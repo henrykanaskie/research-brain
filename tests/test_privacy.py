@@ -262,6 +262,20 @@ def test_a_shareable_paper_with_the_same_title_as_a_private_one_is_not_a_leak(li
         P.guard_prompt("Context: " + IDEA, cloud)
 
 
+def test_words_of_a_private_note_count_beside_a_shareable_note_that_says_them_unless_that_is_its_title(lib):
+    """SECURITY.md, "What a paper says is not yours": the exception is titles (they are in every library chat's list), and no more."""
+    s, P = lib
+    s.create({"type": "note", "title": "Mine", "body": IDEA, "private": True})
+    s.create({"type": "note", "title": "Said again", "body": IDEA, "private": False})
+    P.refresh()
+    cloud = FakeBackend()
+    with pytest.raises(P.PrivacyError):
+        P.guard_prompt("Context: " + IDEA, cloud)
+    s.create({"type": "question", "title": IDEA, "private": False})
+    P.refresh()
+    P.guard_prompt("LIBRARY: " + IDEA, cloud)
+
+
 @pytest.mark.timing  # measures speed: runs alone, after the parallel tests (scripts/run_tests.py)
 def test_guard_speed_2000_private_items(lib):
     """With 2000 private notes the fingerprints build in under 30 s and a 50k-character prompt is checked in

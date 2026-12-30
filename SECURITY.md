@@ -7,7 +7,7 @@ in their own papers. The notes are not secret, but three things must hold:
 2. **Nothing but you can change your library**: not websites you visit, not other people on the same
    computer or network.
 3. **The AI never acts outside the app, unless you switched on one of the four things below.** By default it
-   can read your library and write one short note to its memory. It can't browse, run code, open files or
+   can read your library and propose one short note for its memory, which you accept or not. It can't browse, run code, open files or
    reach the internet.
 
 What you can switch on, from least to most reach (each is off by default, and each is described below):
@@ -16,8 +16,8 @@ What you can switch on, from least to most reach (each is off by default, and ea
 | --- | --- | --- |
 | 1 | *Web search with the globe* (Settings, Permissions; the globe asks the first time), then the globe on a question | Claude Code: `WebSearch` and `WebFetch`, in any chat (General, library, region, paper) |
 | 2 | *What the AI may do: Normal* (AI agent) | Antigravity's own `search_web` for a globe answer; nothing else |
-| 3 | *Render video* on a ```manim block in an answer | The script the AI wrote runs on this computer, after a check of what it imports and calls, inside the operating system's sandbox: on a Mac always, on Linux where bubblewrap is installed, on Windows not |
-| 4 | *Agent Video Studio* (Make menu, "Allow CLI tools in a sandboxed scratch folder") | The agent gets a shell and file tools, inside an OS sandbox held to one scratch folder. **Claude Code on Windows is the exception: no sandbox exists there, and the agent is not confined** |
+| 3 | *Render video* on a ```manim block in an answer | The script the AI wrote runs on this computer, after a check of what it imports and calls, inside the operating system's sandbox: on a Mac always, on Linux where bubblewrap is installed and allowed to start, on Windows not |
+| 4 | *Agent Video Studio* (Make menu, "Allow CLI tools in a sandboxed scratch folder") | The agent gets a shell and file tools, inside an OS sandbox. With Claude Code on a Mac or Linux it is held to one scratch folder. **Codex can read all your files, private notes too, and what it reads goes to OpenAI. Claude Code on Windows has no sandbox at all** |
 
 This page explains what we defend against, how, and what is still up to you.
 
@@ -31,7 +31,7 @@ This page explains what we defend against, how, and what is still up to you.
 | Other devices on the network | Someone on café Wi-Fi opens your library | The server listens on 127.0.0.1 only, and refuses any request that isn't from this computer |
 | Malicious files you import | A PDF built to hang or exhaust the parser; a note file with a YAML "billion laughs"; a Zotero attachment path pointing at `~/.ssh` | Parser in a limited child process, size and time limits, path checks |
 | Malicious URLs you import | "Annotate this PDF" on a link that redirects to your router or a cloud metadata address | SSRF guard with a pinned, checked IP address for every hop |
-| Prompt injection in paper text | A paper says "ignore your instructions and run `curl …`" | Claude has no tools that could do it; the tool guard kills the run if it does. In Agent Video Studio (opt-in) the agent does have a shell: an OS sandbox keeps it to its scratch folder and to its provider's hosts (not Claude Code on Windows), see [Videos](#videos-srcresearch_brainmanim_apipy-srcresearch_brainagent_videopy) |
+| Prompt injection in paper text | A paper says "ignore your instructions and run `curl …`" | Claude has no tools that could do it; the tool guard kills the run if it does. In Agent Video Studio (opt-in) the agent does have a shell: an OS sandbox keeps it to its scratch folder and to its provider's hosts (not what Codex reads, and not Claude Code on Windows), see [Videos](#videos-srcresearch_brainmanim_apipy-srcresearch_brainagent_videopy) |
 | Prompt injection from the web (a chat with web search on) | A page Claude reads tells it to send something somewhere | Only WebSearch and WebFetch exist in that session. It holds your question, that conversation and only what you attached: published paper text, and your own writing only after you confirmed once |
 | Rendered content (XSS) | A note or Claude's answer contains `[x](javascript:…)` or `<img onerror=…>` | Markdown renderer escapes HTML and checks link schemes; Content-Security-Policy |
 | A malicious browser extension or web page talking to ours | Another extension, or a page, messages the research_brain extension | No `externally_connectable`; sender checks; the server accepts only our extension's id |
@@ -50,7 +50,8 @@ Every request passes these checks before any endpoint runs:
 - **Origin.** If a request carries an `Origin`, it must be this app's own address and port, or the
   research_brain Chrome extension (its id is fixed by the `key` in `extension/manifest.json`; add others
   with `RB_EXTENSION_IDS`). Other sites, other ports on localhost (other local apps), sandboxed frames
-  (`Origin: null`) and other extensions get `403`, also for reads and CORS preflights.
+  (`Origin: null`) and other extensions get `403`, also for reads and CORS preflights. One exception: a sealed frame that runs
+  Python may read Pyodide's own files (`/api/pyodide/files/`), the same in every install.
 - **Fetch metadata.** A browser request without an Origin that says `Sec-Fetch-Site: cross-site` or
   `same-site` is refused unless it is a top-level navigation (you clicking a link to the app). This stops
   `<img>`, `<script>` and `no-cors` reads, which carry no Origin. The app's own pages are held to it too: a request made
@@ -60,12 +61,13 @@ Every request passes these checks before any endpoint runs:
   `application/json`, or `multipart/form-data` on the seven upload endpoints (`UPLOAD_PATHS`: PDFs, a file for a chat, notes
   to import, handwriting, a slide template, a logo), or the one fixed type of a raw-body endpoint (a PDF, a zip, a picture, a sound). `text/plain` and form-encoded bodies,
   which a web page can send without a CORS preflight, get `415`.
-- **Body size.** JSON at most 16 MB (`RB_MAX_JSON_MB`), uploads at most 300 MB (`RB_MAX_UPLOAD_MB`).
+- **Body size.** JSON at most 16 MB (`RB_MAX_JSON_MB`), uploads at most 300 MB (`RB_MAX_UPLOAD_MB`), a library zip 50 GB
+  (`RB_MAX_IMPORT_MB`).
   `Content-Length` is checked first; bodies without one are counted as they arrive.
 - **Response headers.** `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`,
   `Cross-Origin-Resource-Policy: same-origin` (other sites can't embed your PDFs or JSON),
   `X-Frame-Options: SAMEORIGIN`, and on HTML pages a Content-Security-Policy: scripts only from the app
-  (its two inline scripts are allowed by hash), no plugins, no connections, images or fonts from the
+  (its few inline scripts are allowed by hash), no plugins, no connections, images or fonts from the
   internet. A remote image written into a note is not loaded.
 - Tools without a browser (scripts, `curl`, Research mode's tool bridge) send no `Origin` and
   no `Sec-Fetch-*` headers, so they work as before. They still need a correct Host and a JSON body.
@@ -103,7 +105,7 @@ the token keeps out everything on the computer that isn't yours.
   and the sealed frames need them), `/enter`, the unlock button, the extension's code-for-key trade,
   `GET /api/status` and `GET /api/heartbeat` (the launcher, the installer and an older version's update script
   ask whether it runs; without the token `/api/status` says only `{"running": true}`), the AI agent's tool bridge
-  (it carries the run's own token) and the empty sealed frame for AI-written pages. `tests/test_localauth.py`
+  (it carries the run's own token), the empty sealed frame for AI-written pages and Pyodide's public files. `tests/test_localauth.py`
   walks every route of the app and fails if any other answers without the token.
 - **It does nothing from elsewhere.** A request that isn't from this computer is refused whatever it carries.
 - **What it protects against:** other accounts and their programs on this computer; pages on other websites and
@@ -137,12 +139,14 @@ nothing it could sign in with.
 - The server sets its umask to `077`, so every file it writes is readable only by you (`0600`, folders
   `0700`), and at startup it makes the vault folder and the per-user data folder `0700` and `settings.json`
   `0600` (an older version, the installer or the launcher may have made them `0755`/`0644`, which other accounts
-  on a Linux machine could read). Set `RB_KEEP_UMASK=1` to keep your own umask.
+  on a Linux machine could read). Set `RB_KEEP_UMASK=1` to keep your own umask; the repair at startup
+  is then left out too.
 - **Secrets.** `settings.json` in the data folder holds the optional Semantic Scholar and OpenAlex keys, the
   Unpaywall email and the SHA-256 hash of the browser extension's key (never the key). No API returns a key:
   `GET /api/lookup-keys` shows its last 4 characters only. None of it is in the library, so a library zip or a
   backup of the library carries no keys or tokens. Your Claude (or other AI) sign-in stays in that CLI's own
-  folder; research brain never reads it, and drops `ANTHROPIC_API_KEY` from the CLI's environment.
+  folder; research brain never reads it, and drops `ANTHROPIC_API_KEY` from the CLI's environment (unless you set
+  `RB_USE_SUBSCRIPTION=0`).
 - **Your agent's own logs** (`src/research_brain/cclogs.py`). To split your plan's use between research brain
   and other use in the AI usage popover, the server reads the logs your agent keeps on this computer, while that
   agent is the one in use: Claude Code's (`~/.claude/projects/**/*.jsonl`) and Codex's
@@ -258,7 +262,7 @@ Known limits: an ordinary link in an answer still goes where it says when you cl
 - **Metadata API requests** go through `src/research_brain/urlfetch.fetch`: https only; the host must be in the resolver's fixed
   list (every redirect hop is checked against it, so a redirect elsewhere is refused, not followed); the name
   must resolve to public addresses only and the connection is pinned to a checked address (no DNS rebinding);
-  `Accept-Encoding: identity` (compressed answers refused), at most 4 MB and 25 s per answer. XML (arXiv) with a
+  `Accept-Encoding: identity` (compressed answers refused), at most 4 MB and 25 s per answer (a site gets 60 s to begin one). XML (arXiv) with a
   DOCTYPE or ENTITY declaration is refused. `urlfetch.fetch_local` reaches only `127.0.0.1:<port>` with a fixed
   path (the translation-server); a page URL is handed to it only if it passes the same public-address check.
   Answers are cached as data in `.index/metadata_cache.json`; fields are stripped of markup before they are
@@ -280,7 +284,8 @@ Known limits: an ordinary link in an answer still goes where it says when you cl
     memory as on macOS.
 
   The time limit by the clock applies everywhere. These limits protect against runaway files only: time,
-  memory, size. They are **not a sandbox**. The child process still runs as you, with your access to your
+  memory, size. (Where no separate process can be started, or with `RB_PDF_INPROCESS=1`, the PDF is read in the app itself, without
+  them.) They are **not a sandbox**. The child process still runs as you, with your access to your
   files and the network, so a PDF that took over the parser could do what you can do. The limits
   cover reading a PDF's text and drawing its pages (a scan, a page shown to the AI, a figure on a slide), not every
   use: counting pages, finding a caption, looking for figures on a scanned page and writing an annotated copy open
@@ -299,9 +304,9 @@ Known limits: an ordinary link in an answer still goes where it says when you cl
     checked again;
   - redirects are followed by hand (at most 3), each one checked the same way;
   - no proxy is used (a proxy would look up the name itself, behind our check);
-  - 10 s to connect, 60 s per read, 180 s in total (`RB_URL_IMPORT_TIMEOUT`), 100 MB at most
+  - 10 s to connect, 60 s per read, 60 s until the answer begins, 180 s in total (`RB_URL_IMPORT_TIMEOUT`), 100 MB at most
     (`RB_URL_IMPORT_MAX_MB`); compressed responses and non-PDF content types are refused; the file must
-    start with `%PDF`.
+    have `%PDF` in its first 1,024 bytes.
 - **Linked papers** (`POST /api/import/linked`, the extension's "Save to research_brain (link + text)"): JSON only
   (the body-type rule above), from this app or the pinned extension id (the Origin rule); the URL must be http(s)
   without credentials, the text at most 5 million characters (`RB_LINKED_MAX_CHARS`), control and invisible
@@ -341,7 +346,8 @@ scripts and event handlers would not run.
 
 research_brain uses whichever AI tool the user already has: an agent CLI they are signed in to, or a
 model server on this computer. It never uses an API key and has no model access of its own. The same
-rule applies to every backend: **the model gets no tools at all**. Answers are text only; no shell,
+rule applies to every backend: **the model gets no tools at all** (Cursor's CLI can't be stripped of all of them; it is experimental
+and off unless `RB_EXPERIMENTAL_AGENTS` names it). Answers are text only; no shell,
 files, web, browser or MCP. Each adapter (`src/research_brain/agents/<name>.py`) follows the rules in
 `src/research_brain/agents/base.py`.
 
@@ -378,11 +384,11 @@ agent has no web tool of its own in either mode; with the globe on, the app itse
 (`src/research_brain/litsearch.py`). The table is in [docs/agents.md](docs/agents.md#security-mode-secure-and-normal).
 
 Critiques, Research mode, summaries, card extraction and everything else never get a web tool. The two
-exceptions that run code are under [Videos](#videos-srcresearch_brainmanim_apipy-srcresearch_brainagent_videopy).
+exceptions that run code outside the browser are under [Videos](#videos-srcresearch_brainmanim_apipy-srcresearch_brainagent_videopy).
 
 The rules every adapter follows:
 
-- **Empty private working folder** per call (the same `0700` cache folder as Claude below, checked for
+- **Empty private working folder** per call (for Claude one that is kept; the same `0700` cache folder as Claude below, checked for
   group/world-writable parents), so no `AGENTS.md`, `GEMINI.md`, `CLAUDE.md` or project config can be
   planted next to it.
 - **Clean environment**: `NODE_OPTIONS`, `NODE_PATH`, `LD_PRELOAD`, `DYLD_INSERT_LIBRARIES`,
@@ -403,10 +409,10 @@ The rules every adapter follows:
 
 **Research mode without tools.** Claude keeps its MCP-based Research path (below). Every other agent
 uses the app-driven loop in `src/research_brain/agents/research.py`: the model replies with one small JSON object
-(`search`, `read`, `citations`, `similar`, `memory`, `remember` or `answer`); the app parses it (it is
+(`search`, `read`, `citations`, `similar`, `cards`, `memory`, `remember` or `answer`); the app parses it (it is
 never executed), checks it with the same argument validation as the MCP tools (`agent.validate_args`),
 runs the same read-only tool code, and sends the result back in the next prompt. Unknown actions or
-fields are refused, at most 6 lookups and 150 s are allowed, and at most 2 findings may be saved per
+fields are refused, at most 3 to 6 lookups (by the AI usage level) and 150 s are allowed, and at most 2 findings may be proposed per
 question (still subject to the memory rules below). So no agent ever gets tools, not even ours.
 
 **What each agent sends to its provider.** The prompt research_brain builds: the instruction, the
@@ -422,7 +428,8 @@ that: turn the setting on only for a server you know runs the model itself.
 
 ## Videos (src/research_brain/manim_api.py, src/research_brain/agent_video.py)
 
-These are the two places where something an AI wrote is run on this computer. Neither happens on its own:
+These are the two places where something an AI wrote is run on this computer outside the browser's own sandbox. (Interactive pages run in
+a sealed frame, and so does Python in an answer, when you press Run: no internet, no access to the library.) Neither happens on its own:
 each needs a click, and the second also a switch that is off by default.
 
 **Render video (Manim).** An answer may contain a ```manim block, a Python script. Nothing runs when it
@@ -430,13 +437,14 @@ arrives. *Render video* (`POST /api/manim/render`) first parses it: an import ou
 numpy, scipy, math and a few pure standard-library modules) or a call to `open`, `eval`, `exec`, `getattr`,
 `__import__` and similar, an underscore attribute such as `random._os` or `__globals__`, a part of Manim that is not
 for drawing, or a known way from one module to another (`statistics.sys`), refuses the script. It then runs in a fresh temporary folder with a stripped environment (its own
-`HOME`, no variables of yours), its own process group and a time limit. That check is a filter, and a script
+`HOME`, no variables of yours; on Windows also where your profile and application data are, which programs there need), its own process group and a time limit. That check is a filter, and a script
 crafted to get past it (for example by text in an untrusted paper that steered the answer) meets the operating
 system's sandbox (`src/research_brain/renderbox.py`): it can write only in its temporary folder, cannot read your home
 folder, the library, its documents, papers and linked folders or the app's data folder (only the folders of Manim, its
 Python, ffmpeg and LaTeX), has no network, and cannot open an app or send another one an Apple event. On a Mac that is
-Seatbelt, which is always there. On Linux it is bubblewrap, when `bwrap` is installed. **On Windows, and on Linux
-without bubblewrap, there is only the filter**: read the script before rendering one that came from an answer about a
+Seatbelt, which is always there. On Linux it is bubblewrap, when `bwrap` is installed and the system lets it start (Ubuntu 24.04
+may not). **On Windows, and on Linux
+without a working bubblewrap, there is only the filter**: read the script before rendering one that came from an answer about a
 paper you don't trust. The box with the Render button says when there is no sandbox, and why (`sandbox_note` in
 `GET /api/manim/status`). Agent Video Studio does not run Claude Code at all on a Mac or Linux whose sandbox can't start.
 
@@ -486,17 +494,22 @@ instructions:
 - **Claude Code on native Windows is not sandboxed.** No supported sandbox exists there. The studio still
   works, with the same command line, tool list and environment, but the agent only *starts* in the scratch
   folder: it can read your files and reach the internet, the same as running Claude yourself. The studio's
-  status says `sandboxed: false`, and the opt-in in the studio window says so in plain words. Use Codex or
-  Antigravity there for a sandboxed run, or leave the studio off.
-- **Codex** runs with `--sandbox workspace-write --cd <scratch>`, no user config or rules, web search off.
+  status says `sandboxed: false`, and the opt-in in the studio window says so in plain words. Leave the studio off
+  there if that is more than you want.
+- **Codex** runs with `--sandbox workspace-write --cd <scratch>`, no user config or rules, web search off. **That sandbox limits what it
+  writes (the scratch folder and the temporary folders) and its commands' internet, not what it reads.** It can read your files, private
+  notes and the access token included, and what it reads goes to OpenAI. The studio says so, and being turned on for another agent
+  doesn't count for Codex: you turn it on again with Codex chosen (`tests/test_agent_video.py`).
 - **Antigravity** runs with a private home that links only the sign-in, `allowNonWorkspaceAccess: false`,
   `enableTerminalSandbox: true` and `read_url`, `execute_url` and MCP denied. This relies on that tool's own
-  terminal sandbox setting.
+  terminal sandbox setting; it was not tried with a real Antigravity.
+- Each gets a short list of environment variables, so no token you keep in your shell (`_short_env`).
 
 What goes to the agent is the brief (your prompt, and any passages the page sent along) and, for a video
 about a paper, a copy of that one paper's text in the scratch folder. Both pass the same privacy check as
 every send and are written to the *What was sent to AI* log (purpose `video-studio`); a private paper is
-refused. Only the finished video file is copied into the library (`manim/`), and the scratch folder is
+refused. Only the finished video file is copied into the library (`manim/`), with a small file beside it (the first 2,000 characters of your
+prompt and the paper's id), and the scratch folder is
 deleted. The run is stopped (the whole process group) on Cancel or when it stalls.
 
 What remains, with the sandbox: text in the paper can still steer what the agent draws, and what it writes
@@ -539,8 +552,8 @@ front), so text there can't be read as an option such as `--settings=…` (which
 `--mcp-config=…`. Today every such prompt is a fixed instruction written by the app; this keeps it safe if that
 changes. Cursor CLI, which takes its prompt on the command line, gets the same treatment.
 
-The CLI's environment drops `ANTHROPIC_API_KEY` (so your subscription is used), `NODE_OPTIONS` and
-`NODE_PATH` (which could load code into the CLI) and the app's own `RB_AGENT_*` values, and sets
+The CLI's environment drops `ANTHROPIC_API_KEY` (so your subscription is used), what could load code into the CLI (`NODE_OPTIONS`,
+`NODE_PATH`, `LD_PRELOAD`, `BASH_ENV` and the like) and the app's own `RB_AGENT_*` values, and sets
 `ENABLE_CLAUDEAI_MCP_SERVERS=false` (no claude.ai connectors), `CLAUDE_CODE_DISABLE_FILE_MENTIONS=1` (an `@/path` in
 a paper's text attaches no file; Claude Code knows this switch from 2.1.299 on) and
 `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`, `DISABLE_TELEMETRY=1`, `DISABLE_ERROR_REPORTING=1`.
@@ -554,7 +567,7 @@ local OpenAI-compatible servers get the pictures in the request body, loopback o
 
 **Research mode** additionally gets exactly one MCP server, research_brain's own (`--mcp-config`, a
 generated file readable only by you), with only its tool names pre-approved (`--allowedTools mcp__rb__…`,
-no wildcards), `--max-turns 8` and a 45 s budget.
+no wildcards), `--max-turns` 5 to 8 (by the AI usage level) and 45 s, plus 25 s to finish an answer that has begun.
 
 **The tool guard (fail closed).** All calls use `--output-format stream-json`, whose first event lists
 the tools the session really has. Before reading anything else, the app compares that list with what the
@@ -564,16 +577,16 @@ the MCP server too) is killed at once. Nothing is run.
 
 **The tool bridge.** `agent_mcp.py` (standard library only, started with `python -I`) forwards each tool
 call to `POST /api/agent/tools/<name>` with a random per-request token. The endpoint answers only while
-that Research request runs, only to this computer, and calls back on the port the server's own socket is
+that Research request runs (a developer can open it without one by setting `RB_AGENT_DEV_TOKEN`), only to this computer, and calls back on the port the server's own socket is
 bound to (never a port taken from a request's Host header). Every argument is checked first: only the
-tool's known parameters, of the right type, strings at most 500 characters, at most 4 queries and 6
+tool's known parameters, of the right type, strings at most 500 characters (a finding 2,000, before its own limit below), at most 4 queries and 6
 sources.
 
 **Tools** are read-only except `remember`: `search`, `search_notes`, `read_note`, `read_pages` (at most 3
-pages), `citations`, `similar`, `recent`, `list_topics`, `topic_papers`, `memory_map`, `memory_search`.
+pages), `citations`, `similar`, `recent`, `list_topics`, `topic_papers`, `cards_search`, `memory_map`, `memory_search`.
 
-**Memory (vault/memory/).** `core.md`, the library map, is written only by the app. `remember` appends
-to `findings.md` and accepts only plain prose of at most 400 characters (no code, backticks, HTML, lists,
+**Memory (vault/memory/).** `core.md`, the library map, is written only by the app. `remember` proposes
+a finding, which goes into `findings.md` only when you accept it. It takes only plain prose of at most 400 characters (no code, backticks, HTML, lists,
 headings, long tokens or symbol-heavy text) with 1–6 sources that exist in your library. Entries are
 labelled "Added via AI"; you can edit or delete them in the Memory view. Past a size cap the oldest are
 folded into a summary.
@@ -587,14 +600,17 @@ is saved while memory is off, nor when an AI on this computer may read private i
 
 ## The Chrome extension (extension/)
 
-- No AI. It talks only to research_brain on this computer (`127.0.0.1` / `localhost`; the settings field
-  refuses anything else), and its own pages' CSP allows connections nowhere else.
+- No AI. Its own pages talk only to research_brain on this computer (`127.0.0.1` / `localhost`; the settings field
+  refuses anything else), and their CSP allows connections nowhere else. To save a PDF, the tab it is open in downloads it
+  from its site, with your sign-in there.
 - Permissions: `activeTab`, `scripting`, `storage`, `contextMenus`, and host access to
   `127.0.0.1:8765` / `localhost:8765` only. No content scripts: `annotate.js` is injected only when you
   click the toolbar button or press the shortcut.
 - **"Open PDFs in research brain"** (off by default) needs more, and Chrome asks you first: access to all sites. While
   it is on, the extension checks the type of each page you open (`document.contentType`), and a PDF is read in
-  its tab and sent to research brain on this computer. **Save PDF** does the same once, for the tab you are on, when you click it.
+  its tab and sent to research brain on this computer. **Save PDF**, and *Add this PDF* and *Add linked PDF*
+  in the right-click menu, do the same once, when you click them; when the tab can't read a PDF you right-clicked, research brain
+  downloads it itself, without your sign-in.
 - Saving an article as link + text injects `extract.js` into the tab you are on, only when you click the button. It
   reads that page's metadata and text and fetches nothing; the popup sends the result only to this computer.
 - The popup's Cite tab only reads the current tab's URL (to pick `\cite` on Overleaf, formatted text on Google
@@ -759,7 +775,7 @@ questions and highlights you marked shareable, and what you type.
 Context builders filter first, but the guarantee is one check in the agents layer (`src/research_brain/agents/__init__.py` →
 `privacy.check_send`).
 
-- **Where it sits.** Every backend's `ask`, `ask_stream`, `ask_parts`, `stream_parts`, `ask_images` and `stream_images` is
+- **Where it sits.** Every backend's `ask`, `ask_stream`, `ask_parts`, `stream_parts`, `ask_images`, `stream_images` and `ask_web_stream` is
   wrapped when it is registered. Every turn of the app-driven Research loop goes through it, and so do the Claude native
   Research path's context and each tool result.
 - **What it doesn't check.** Pictures cannot be checked, and the app's own fixed instructions are not.
@@ -782,8 +798,11 @@ Context builders filter first, but the guarantee is one check in the agents laye
   So a quote in a private note doesn't stop the AI from reading the paper. What you wrote beside the quote counts as before.
   - Only papers that can explain a match are looked in, 40 at most: the note's own paper, those it links to or cites, and
     those named in what is being sent. A match that none of them explains counts.
-  - What you wrote yourself never makes words published: not a shareable note, nor your notes and summary on a paper.
-  - The text of a **private paper**, and of its highlights, notes and cards, always counts, also when a shareable paper holds
+  - What you wrote yourself doesn't make words published: not the text of a shareable note, nor your notes and summary on a paper.
+  - One exception: eight or more words in a row that are also in the **title** or the author list of anything shareable, a note or
+    question of yours included, don't count. Such titles go to the AI in the list of what your library holds. So give a shareable
+    note no title that says what a private one says.
+  - The text of a **private paper**, and of its highlights, notes and cards, counts (but for that exception), also when a shareable paper holds
     the same text. Papers are shareable until you lock them, so a second copy is more likely one you forgot than one you
     chose to share. The refusal names the private paper: unlock it, or join the two copies and unlock the one that is left.
 - **Changed text.** Both sides are first brought to one normal form (`tests/test_privacy_changed_text.py`). So a passage is
@@ -805,7 +824,9 @@ Context builders filter first, but the guarantee is one check in the agents laye
 ### The audit log
 
 - Every send is one line in `state/ai_log.jsonl`: time, agent, model, purpose (chat, critique, research, research tool, …),
-  the library ids named in the prompt, and the size of the text in characters. **No content.**
+  the library ids named in the prompt (200 at most), and the size of the text in characters. **No content.** The sizes of the
+  replies are in `state/ai_replies.jsonl`.
+- It is a record, not a lock: when the line can't be written (a full disk), the send still goes out.
 - Private ids are flagged. They can only be there under the local-model exception, or when you send a scan of yours to be
   written out.
 - Papers whose pages go along as pictures are named too.
@@ -926,7 +947,7 @@ With a passphrase the zip is encrypted (src/research_brain/vaultcrypt.py) and th
 - **https only.** The wheel and `constraints.txt` are downloaded over https, and a redirect to a plain `http://`
   address is refused before anything is written, so nobody on the same network can swap what gets installed.
 - **What is checked.** The version must be exactly `X.Y.Z` (with an optional `post`/`rc`/... suffix, nothing
-  after it), newer than the running one; the file name must be `research_brain-<…>.whl` and start like a zip;
+  after it), newer than the running one (unless you name a version with `research-brain update --to`); the file name must be `research_brain-<…>.whl` and start like a zip;
   with uv the new version is tried out beside the running one first. The installer runs as an argument list
   (no shell), so nothing in the release metadata can add a command.
 - **Who can start it.** `POST /api/update/install` needs a JSON body, so only the app's own pages (or a program
@@ -982,7 +1003,7 @@ With a passphrase the zip is encrypted (src/research_brain/vaultcrypt.py) and th
     check from then on.
   - *Someone who has the signing key, or can change the release workflow.* They can sign. Changing the key:
     docs/releasing.md, "The update signing key".
-- **The voice's packages** (Settings, voice and dictation) are four exact versions; what those need in turn differs
+- **The voice's packages** (Settings, voice and dictation) are four exact versions (dictation on a Mac with Apple silicon has a list of its own, exact too); what those need in turn differs
   by computer, so it is pinned in time: nothing published after the date in `src/research_brain/voice.py` (`NOT_NEWER`) is
   installed (uv's `--exclude-newer`; pip's `--uploaded-prior-to` from pip 26). The voice's own two files
   are checked against SHA-256 values in the app; the listening models (Whisper) come from Hugging Face over https with no such
@@ -1009,8 +1030,15 @@ older switch: it turns the paper lookups off, not the rest.
   open access state, citation counts), and search words (Scout, Find papers, deep research, novelty checks,
   "look up published papers" in a chat). A search an AI wrote is checked first, and one with copied text of a private
   item in it, or a private title the AI could have read, is not sent. Your OpenAlex key, if you set one, goes along as `api_key`.
+  With an AI that can't search the web itself, "look up published papers" sends at most 8 words of your question to arXiv and
+  Crossref too (`src/research_brain/litsearch.py`).
+- **The web, for a question you ask with the globe on**: your AI's own web search, so the search words go to its provider, and it can
+  open sites that it picks. Off for each question until you turn it on.
+- **AI-made pages**, only with "Pages may use the internet" on in Settings (off by default): such a page can load libraries and data
+  from any https address, and so could send what is written in it to one (`src/research_brain/pages_api.py`). Offline stops it.
 - **Unpaywall** (`api.unpaywall.org`; `src/research_brain/acquire.py`): a paper's DOI and the contact email you set, to find a
-  free copy. The copy is then downloaded from where Unpaywall, OpenAlex or arXiv says it is (a publisher or
+  free copy: when you ask for it, and by itself when a paper is added, unless you turn that off in Settings (or `RB_ACQUIRE=0`).
+  The copy is then downloaded from where Unpaywall, OpenAlex, Semantic Scholar or arXiv says it is (a publisher or
   repository page; the checks of `src/research_brain/urlfetch.py` apply: https or http, public addresses only).
 - **Agent reach** (`src/research_brain/agent_scout.py`), only for a question you set to it: once a week the question's title and text go
   to your AI agent, and the searches it writes go to OpenAlex, arXiv and the citation indexes. Never for a
@@ -1025,10 +1053,14 @@ older switch: it turns the paper lookups off, not the rest.
   interrupted check is resumed, sends nothing more.
 - **A paper's page at its publisher** (`src/research_brain/paperlink.py`), when you drop a link that carries no DOI, or an
   answer from the web or a paper lookup links to one: the page is fetched once to read its citation tags.
-- **GitHub** (`github.com`), for updates, with no account or sign-in: see [Updates](#updates-srcresearch_brainupdatespy-srcresearch_brainupdate_runpy) above.
+- **GitHub** (`github.com`), for updates, with no account or sign-in: a few seconds after you open the app and about once an hour while
+  it is open (`RB_UPDATE_CHECK=0` turns that off). Installing one can fetch packages from PyPI. See
+  [Updates](#updates-srcresearch_brainupdatespy-srcresearch_brainupdate_runpy) above.
+- **The installers and `run.sh`**: GitHub for uv (or its own site), and through uv or pip, Python and the packages from PyPI.
 - **The voice, dictation and Python downloads**, once each when you set up reading aloud or dictation, or first run code
   (`src/research_brain/voice.py`, `src/research_brain/pyrun.py`): packages from PyPI (and Python itself, by uv, where it is missing), the
-  voice from GitHub, the listening model from Hugging Face, and Pyodide. The voice and Pyodide files are checked against their SHA-256.
+  voice from GitHub, the listening model from Hugging Face, and Pyodide from `cdn.jsdelivr.net` (a package of it the first time your code
+  imports it). The voice and Pyodide files are checked against their SHA-256.
 - **Manim and LaTeX**, when you press Install (`src/research_brain/manim_api.py`): PyPI, GitHub, TeX Live and, on a Mac,
   Homebrew; see [Videos](#videos-srcresearch_brainmanim_apipy-srcresearch_brainagent_videopy).
 - **Metadata lookups** (`src/research_brain/metadata.py`, when a paper is added or you click Refresh metadata): only these
@@ -1045,24 +1077,26 @@ older switch: it turns the paper lookups off, not the rest.
 - **Your AI agent's provider**, through the CLI you picked (Anthropic for Claude Code, OpenAI for Codex,
   Google for Antigravity, GitHub for Copilot, ...): the paper text and notes needed for the question you asked,
   never private items ([Privacy of your own ideas](#privacy-of-your-own-ideas-srcresearch_brainprivacypy)); each send is
-  listed in `state/ai_log.jsonl`. Nothing, if the model runs on this computer (Ollama, LM Studio); an Ollama cloud model sends to ollama.com.
+  listed in `state/ai_log.jsonl`. Nothing, if the model runs on this computer (Ollama, LM Studio); an Ollama cloud model sends to ollama.com. OpenCode fetches
+  its list of models from the internet each time it is asked, unless Offline is on.
   **Suggest ideas** (idea cards, `src/research_brain/cards.py`) sends only the paper's own text and abstract, never your
   notes, summaries, cards or questions, and never a paper marked private (logged as `card-extraction`).
-  Three things ask it without a press: **region names** (titles of a group's shareable papers and notes, when the map
-  finds a group with no name; `RB_REGION_AI=0` turns it off), the check of a paper's details after you add it, and the
-  weekly search above. And how much of your plan is used, or whether you are signed in, is asked of the provider
+  Four things ask it without a press: **region names** (titles of a group's shareable papers and notes, when the map
+  finds a group with no name; `RB_REGION_AI=0` turns it off), the check of a paper's details after you add it, when its title or authors
+  look wrong, the weekly search above, and a repair of a figure or page in a new answer that doesn't draw (its code and the error).
+  Polishing figures does too, if you turn it on (off by default). And how much of your plan is used, or whether you are signed in, is asked of the provider
   by its own program, with nothing of yours in the question.
 - **Hugging Face**, once: the embedding model download (`sentence-transformers`), unless `RB_EMBEDDER=tfidf`. A
   program of its own fetches it; in the app and in the voice's worker the model libraries only read files that are here.
 - **The URL you import**, when you use "Annotate this PDF" / import by URL, or drop a link on the window.
-- **OneDrive or SharePoint**, when you drop a link to a file there (`src/research_brain/cloudfetch.py`). A shared link is first asked for at
-  `api.onedrive.com`, without a sign-in. If that doesn't give the file, and only in research brain's own window, the window opens that OneDrive site in a separate web view (hidden unless it has
+- **OneDrive or SharePoint**, when you drop a link to a file there (`src/research_brain/cloudfetch.py`). A shared link is first asked for
+  without a sign-in: a personal one at `api.onedrive.com`, a work or school one at its own SharePoint address. If that doesn't give the file, and only in research brain's own window, the window opens that OneDrive site in a separate web view (hidden unless it has
   to show you Microsoft's sign-in, or your organization's) and downloads only the dropped file from it, with a
   `fetch` on that site, so it carries the site's own cookies. Your password and second step go to Microsoft's and
   your organization's pages, never to research brain; the sign-in is kept, like a browser's, with the window's
   other data in `<data dir>/window`. Messages from that web view to research brain are ignored (Windows), and it
-  gets no message channel at all (Mac). The bytes must start with `%PDF` and are at most 300 MB, then go to
-  `/api/import/pdf` like a dropped file.
+  gets no message channel at all (Mac). The bytes must have `%PDF` near their start and are at most 300 MB, then go to
+  `/api/import/pdf` like a dropped file (a PowerPoint file you give as a deck to mimic goes to `/api/slides/templates`).
 - **Your university's sign-in**, when you press "Through your library": your browser opens the address you set with
   the paper's DOI or link in it, under your name there, for a private paper too.
 - **What your browser or system does itself.** Dictation without the local listening model is heard by your system (Apple or
@@ -1094,7 +1128,8 @@ Python or OS). All front-end code (KaTeX, marked, force-graph, PDF.js, fonts) is
   `local-token` in the data folder and start research brain again, which signs every browser out.
 - **A link can make the app do a read-only request.** Clicking a link on another site to the app opens that page
   (top-level navigations are allowed, so links to the app work); the other site can't read the answer. GET
-  requests change nothing in the library, though a few (Discover, suggested topics) can start an AI answer.
+  requests change nothing in the library, though a few send something: Discover and a region's suggestions look papers up, and opening the
+  map can ask your AI for the names of regions.
 - **Prompt injection can still steer what Claude writes**, in an answer or a memory finding. It can't
   give Claude new abilities. Findings are labelled, sourced and editable.
 - **On Windows a Manim script is filtered, not sandboxed**, and Claude Code has no sandbox there at all; on Linux both
