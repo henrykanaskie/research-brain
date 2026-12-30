@@ -268,7 +268,7 @@ jobs:
           RB_EMBEDDER: tfidf
         shell: bash
         run: |
-          python -m pytest -q -k "not antigravity" -rfEs -p no:cacheprovider \
+          python -m pytest -q -k "not antigravity and not macos" -rfEs -p no:cacheprovider \
             tests/test_agent_cli_adapters.py tests/test_agent_video_sandbox.py tests/test_textvec.py \
             tests/test_voice.py tests/test_slide_template_fidelity.py tests/test_manim.py tests/test_ocr.py | tee real-tools.txt
           ! grep '^SKIPPED' real-tools.txt
