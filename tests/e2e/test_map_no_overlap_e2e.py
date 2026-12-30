@@ -353,3 +353,14 @@ def test_a_pile_kept_by_an_earlier_version_is_taken_apart_and_sound_pins_stay(ct
     _reload(page, server)
     _settled(page, 54)
     assert _moved(now, _check(page, "a kept pile, reloaded")) == [], "the repaired map came back different after a reload"
+
+
+def test_a_new_layout_works_out_each_dots_size_a_few_times_not_once_a_pair(ctx, server):
+    """Each save lays the map out again, and that worked out both sizes anew for every pair of dots in every round:
+    with 5,000 papers the page stood still for twenty seconds, and the save waited for it."""
+    page = _open(ctx, server, _graph([200, 100, 100], loose=20))
+    asked = page.evaluate("""() => { const real = Math.log2; let n = 0; Math.log2 = (x) => { n++; return real(x); };
+      try { window.__rb.relayout(); } finally { Math.log2 = real; } return n; }""")
+    assert asked < 20_000_000, asked   # 420 dots: about 7 million in all the rounds; asked for every pair it was 45 to 53 million
+    assert not page.errors
+    page.close()

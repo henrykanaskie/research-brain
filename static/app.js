@@ -2582,6 +2582,9 @@
     // library only the four plain places and the whole name are tried, so planning stays quick.
     const many = items.length > 250;
     const nSpots = 14;
+    // the dots from left to right: a name's place is held against those it could reach, not all of them
+    const across = many ? dots.slice().sort((a, b) => a.sx - b.sx) : [], oMax = Math.max(...across.map((d) => d.o));
+    const firstAt = (x) => { let a = 0, b = across.length; while (a < b) { const c = (a + b) >> 1; if (across[c].sx < x) a = c + 1; else b = c; } return a; };
     // the zoom from which this box clears the names placed so far and every other dot; past `cap` it can't win, so
     // the count stops there
     const near = (d, box, cap = Infinity) => {
@@ -2600,7 +2603,8 @@
           const b = [d.sx + box[0], d.sy + box[1], d.sx + box[2], d.sy + box[3]];
           let cost = side * 0.1 - (was && was.side === side ? 0.6 : 0);
           for (const t of taken) if (boxesMeet(b, t)) cost += 10;
-          for (const m of dots) {
+          for (let i = firstAt(b[0] - oMax); i < across.length && across[i].sx <= b[2] + oMax; i++) {
+            const m = across[i];
             if (m === d || m.sx < b[0] - m.o || m.sx > b[2] + m.o || m.sy < b[1] - m.o || m.sy > b[3] + m.o) continue;
             cost += 10;
           }
@@ -3386,12 +3390,14 @@
     force.contain = () => {
       const free = (n) => n.type !== 'fragment' && !n.__home && !n.__slot && n.fx === undefined && Number.isFinite(n.x);
       const dots = nodes.filter((n) => n.type !== 'fragment' && Number.isFinite(n.x));
+      const size = dots.map(nodeRadius);  // (once: every pair is looked at, millions of them in a big library)
       for (let it = 0; it < 8; it++) {
+        let moved = false;
         // dots in the same space never sit on each other: push overlapping pairs apart (a dot you placed stays)
         for (let i = 0; i < dots.length; i++) {
           const a = dots[i];
           for (let j = i + 1; j < dots.length; j++) {
-            const b = dots[j], min = nodeRadius(a) + nodeRadius(b) + 1.5;
+            const b = dots[j], min = size[i] + size[j] + 1.5;
             let dx = b.x - a.x, dy = b.y - a.y;
             if (Math.abs(dx) >= min || Math.abs(dy) >= min) continue;
             let d = Math.hypot(dx, dy);
@@ -3400,6 +3406,7 @@
             const fa = free(a), fb = free(b);
             if (!fa && !fb) continue;
             const push = (min - d) / d, wa = fa && fb ? 0.5 : fa ? 1 : 0;
+            moved = true;
             a.x -= dx * push * wa; a.y -= dy * push * wa;
             b.x += dx * push * (1 - wa); b.y += dy * push * (1 - wa);
           }
@@ -3409,14 +3416,15 @@
           const own = anchors.get(n.cluster), r = nodeRadius(n);
           if (own) {
             const dx = n.x - own.x, dy = n.y - own.y, d = Math.hypot(dx, dy), lim = Math.max(1, own.r - r - 1);
-            if (d > lim) { n.x = own.x + (dx / d) * lim; n.y = own.y + (dy / d) * lim; }
+            if (d > lim) { n.x = own.x + (dx / d) * lim; n.y = own.y + (dy / d) * lim; moved = true; }
           }
           for (const [cid, b] of anchors) {
             if (cid === n.cluster) continue;
             const dx = n.x - b.x, dy = n.y - b.y, d = Math.hypot(dx, dy) || 0.01, lim = b.r + r + 2 * CLOUD_PAD + 4;
-            if (d < lim && !clash(own, b)) { n.x = b.x + (dx / d) * lim; n.y = b.y + (dy / d) * lim; }
+            if (d < lim && !clash(own, b)) { n.x = b.x + (dx / d) * lim; n.y = b.y + (dy / d) * lim; moved = true; }
           }
         }
+        if (!moved) break;
       }
     };
     force.clash = (a, b) => clash(anchors.get(a), anchors.get(b) || { x: 0, y: 0, r: -Infinity });
@@ -3793,13 +3801,12 @@
   function collideForce() {
     let nodes = [];
     function force() {
-      const n = nodes.length;
+      const n = nodes.length, size = nodes.map((m) => nodeRadius(m) + (m.type === 'fragment' ? 0.4 : 0.9));
       for (let i = 0; i < n; i++) {
-        const a = nodes[i];
-        const ra = nodeRadius(a) + (a.type === 'fragment' ? 0.4 : 0.9);  // dots may sit close; they just don't overlap
+        const a = nodes[i], ra = size[i];  // dots may sit close; they just don't overlap
         for (let j = i + 1; j < n; j++) {
           const b = nodes[j];
-          const rb = nodeRadius(b) + (b.type === 'fragment' ? 0.4 : 0.9);
+          const rb = size[j];
           let dx = b.x - a.x, dy = b.y - a.y;
           const min = ra + rb;
           if (dx > min || dx < -min || dy > min || dy < -min) continue;
