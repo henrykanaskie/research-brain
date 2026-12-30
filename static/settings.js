@@ -474,6 +474,8 @@
       cur = id;
       try { localStorage.setItem('rb.settings-tab', id); } catch { /* fine */ }
       for (const b of tabBtns) { const on = b.dataset.tab === id; b.classList.toggle('on', on); b.setAttribute('aria-selected', String(on)); }
+      const at = tabBtns.find((b) => b.dataset.tab === id);
+      tabsRow.scrollLeft = at.offsetLeft - tabsRow.offsetLeft - (tabsRow.clientWidth - at.offsetWidth) / 2;  // on a phone it is a row that scrolls
       panel.setAttribute('aria-labelledby', 'ls-tab-' + id);
       for (const t of TABS) for (const sec of t.secs) { sec.hidden = t.id !== id; sec.classList.remove('ls-hit'); }
       empty.hidden = true;

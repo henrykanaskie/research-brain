@@ -225,3 +225,15 @@ def test_settings_shows_the_folder_the_extension_is_kept_in(ctx, server):
     assert asked == ["POST"]
     box, row = sec.bounding_box(), sec.locator("#ls-ext-folder").bounding_box()
     assert row["x"] >= box["x"] and row["x"] + row["width"] <= box["x"] + box["width"] + 1  # a long path wraps inside
+
+
+def test_on_a_phone_the_chosen_tab_of_settings_is_on_the_screen(ctx, server):
+    page = ctx.new_page()
+    page.set_viewport_size({"width": 390, "height": 800})
+    page.goto(server["base"])
+    page.wait_for_function("window.__rb && window.__rbSettings && window.__rbSetup")
+    page.evaluate("window.__rbSettings.open('checks')")
+    tab = page.locator(".ls-tab.on")
+    expect(tab).to_have_text("Checks")
+    box = tab.bounding_box()
+    assert box["x"] >= 0 and box["x"] + box["width"] <= 390, box
