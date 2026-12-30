@@ -511,14 +511,15 @@
   }
   /** Saves what is typed in a note on evidence: one save at a time, each with the text it started from (app/versions.py
    *  same). When something else is there by now, nothing more is sent until you say which to keep (evRow). */
-  async function saveNote(qid, eid) {
+  async function saveNote(qid, eid, leaving = false) {
     const key = `${qid}:${eid}`, d = Q.notes.get(key);
     if (!d || d.saving || d.there !== undefined) return;
     clearTimeout(d.timer);
     const text = d.text;
     d.saving = true;
     try {
-      const r = await api('PUT', `/api/questions/${enc(qid)}/evidence/${enc(eid)}`, { user_note: text, was: d.was, kept_as: d.keptAs, library: rb.Drafts.lib });
+      const r = await api('PUT', `/api/questions/${enc(qid)}/evidence/${enc(eid)}`, { user_note: text, was: d.was, kept_as: d.keptAs, library: rb.Drafts.lib },
+        { keepalive: leaving && text.length < 15000 });  // it outlives the page, and carries at most 64 KB
       d.away = false;
       d.was = evItem(qid, eid).user_note = r.item.user_note;
       if (d.text === text) Q.notes.delete(key);
@@ -535,7 +536,7 @@
   window.addEventListener('rb:there', () => { for (const [key, d] of Q.notes) if (d.away) saveNote(...key.split(':')); });
   window.addEventListener('beforeunload', (e) => {
     if (!Q.notes.size) return;
-    for (const [key, d] of Q.notes) { d.keptAs = rb.Drafts.sent(`ev.${key}`); saveNote(...key.split(':')); }
+    for (const [key, d] of Q.notes) { d.keptAs = rb.Drafts.sent(`ev.${key}`); saveNote(...key.split(':'), true); }
     e.preventDefault();
     e.returnValue = '';
   });
