@@ -49,18 +49,22 @@
   };
   /** What is being typed and is nowhere else yet, kept in this browser at every keystroke, so that closing the app, a
    *  crash or an update never loses it: the question in the chat box ('chat'), text of a note until it is saved
-   *  ('note.<id>'). It belongs to the library this window opened: where another one is opened it is dropped, unseen. */
+   *  ('note.<id>'). Each belongs to the library this window opened: with another one it is not shown, and it is there
+   *  again when its own is opened. */
   const Drafts = {
     lib: '',
-    all: () => { try { return Object.keys(localStorage).filter((k) => k.startsWith('rb.draft.')).map((k) => k.slice(9)); } catch { return []; } },
+    key: (name) => `draft.in.${encodeURIComponent(Drafts.lib)}/${name}`,
+    all: () => { try { const at = 'rb.' + Drafts.key(''); return Drafts.lib ? Object.keys(localStorage).filter((k) => k.startsWith(at)).map((k) => k.slice(at.length)) : []; } catch { return []; } },
     set(name, v) {
-      if (v && Drafts.lib) LS.set('draft.' + name, { lib: Drafts.lib, v });
-      else if (!v) try { localStorage.removeItem('rb.draft.' + name); } catch { /* storage off */ }
+      if (!Drafts.lib) return;
+      if (v) LS.set(Drafts.key(name), v); else try { localStorage.removeItem('rb.' + Drafts.key(name)); } catch { /* storage off */ }
     },
-    get(name) { const d = LS.get('draft.' + name, null); return typeof d === 'string' ? d : d && Drafts.lib && d.lib === Drafts.lib ? d.v : null; },  // (a string: kept by an earlier version)
+    get: (name) => (Drafts.lib ? LS.get(Drafts.key(name), null) : null),
     open(lib) {
       Drafts.lib = lib;
-      for (const name of Drafts.all()) { const d = LS.get('draft.' + name, null); if (d && d.lib && d.lib !== lib) Drafts.set(name, null); }
+      const old = LS.get('draft.chat', '');  // the question an earlier version kept
+      if (old && typeof old === 'string' && !Drafts.get('chat')) Drafts.set('chat', old);
+      try { localStorage.removeItem('rb.draft.chat'); } catch { /* storage off */ }
     },
   };
 
@@ -6267,6 +6271,15 @@
     renderPanel();
     if (!newer.length) toast(`What you typed in “${truncate(tt(note.title) || note.id, 50)}” had not been saved. It is back.`, 'info', { ms: 12000 });
   }
+  /** Whether the text a window kept of a note that is gone became a new note as that window closed (beforeunload, else_new). */
+  async function alreadyNew(d) {
+    const title = d.patch.title || d.title, plain = (v) => (Array.isArray(v) ? v.join('; ') : String(v ?? '')).trim();
+    for (const n of [...S.nodes.values()].filter((x) => x.title === title)) {
+      const now = await api('GET', `/api/notes/${encodeURIComponent(n.id)}`).catch(() => null);
+      if (now && Object.entries(d.patch).every(([k, v]) => plain(now[k]) === plain(v))) return true;
+    }
+    return false;
+  }
   /** As the app opens: the note with text that was never saved is opened (unless a link opens another), any more are named. */
   async function keptTexts(opened) {
     for (const name of Drafts.all().filter((n) => n.startsWith('note.'))) {
@@ -6275,6 +6288,7 @@
       const title = truncate(tt(d.title) || id, 50);
       const gone = await api('GET', `/api/notes/${encodeURIComponent(id)}`).then(() => false, (e) => e.status === 404);
       if (gone) {
+        if (await alreadyNew(d)) { Drafts.set(name, null); continue; }
         toast(`“${title}” is not in the library any more, and text you typed in it had not been saved.`, 'info', { ms: 30000, action: { label: 'Save as a new note', fn: async () => {
           try {
             const made = await api('POST', '/api/notes', { ...d.patch, title: d.patch.title || d.title, type: d.type === 'fragment' ? 'note' : d.type, private: d.private });

@@ -140,7 +140,7 @@ def test_text_kept_is_not_put_over_newer_text_without_asking(ctx, server, pick, 
     page.wait_for_function("!Object.keys(localStorage).some((k) => /draft/.test(k))")
 
 
-def test_text_kept_is_neither_shown_nor_kept_where_another_library_is_opened(ctx, server):
+def test_text_kept_is_not_shown_where_another_library_is_opened_and_is_back_in_its_own(ctx, server):
     nid = _note(server)
     page, ta = _opened(ctx, server, nid)
     page.locator("#btn-chat").click()
@@ -156,7 +156,32 @@ def test_text_kept_is_neither_shown_nor_kept_where_another_library_is_opened(ctx
     page.wait_for_timeout(1500)
     assert _call(server.base, "GET", f"/api/notes/{nid}")[1]["body"].strip() == "of somebody else"
     expect(page.locator("#chat-input")).to_have_value("")
-    assert "mine" not in page.evaluate("JSON.stringify(localStorage)")
+    page.close()
+    server.crash()
+    server.start()  # one's own again: nothing was lost
+    page = _page(ctx, server)
+    _wait_body(page, server, nid, "mine alone")
+    expect(page.locator("#chat-input")).to_have_value("a question of mine")
+
+
+def test_text_that_became_a_new_note_as_its_window_closed_is_not_offered_again(ctx, server):
+    nid = _note(server)
+    _call(server.base, "PUT", f"/api/notes/{nid}", {"title": "Renamed"})  # the new note has an id of its own then
+    page, ta = _opened(ctx, server, nid)
+    next((server.folder / "vault").rglob("Renamed.md")).unlink()
+    ta.fill("a page of work")
+    expect(page.locator(".toast", has_text="not in the library any more")).to_be_visible()
+    other = ctx.new_page()
+    page.close(run_before_unload=True)
+    for _ in range(50):
+        notes = [n for n in _call(server.base, "GET", "/api/graph")[1]["nodes"] if n["title"] == "Renamed"]
+        if notes:
+            break
+        other.wait_for_timeout(100)  # (the closing window's question is answered meanwhile)
+    assert len(notes) == 1 and notes[0]["id"] != nid
+    page = _page(ctx, server)
+    page.wait_for_function("window.__rb.S.online && !Object.keys(localStorage).some((k) => /draft/.test(k))")
+    expect(page.locator(".toast", has_text="had not been saved")).to_have_count(0)
 
 
 def test_a_window_still_open_does_not_save_into_another_library(ctx, server):
