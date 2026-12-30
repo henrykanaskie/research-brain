@@ -1383,7 +1383,8 @@ def test_a_page_that_hung_the_app_is_not_started_again_by_itself(page, srv):
     q = _window(page.context, srv)
     _answer(q, "```page\n" + LOOP + "\n```")
     expect(q.locator(STOPPED)).to_be_visible(timeout=10_000)
-    q.locator(STOPPED).get_by_role("button").click()  # started because you asked: it hangs again
+    # started because you asked: it hangs again (the click comes a moment later, or it would wait for the frozen page)
+    q.locator(STOPPED).get_by_role("button").evaluate("(b) => { setTimeout(() => b.click(), 50); }")
     with pytest.raises(Exception, match="Timeout"):
         q.locator("#chat-log .nothing-of-this-name").wait_for(timeout=1000)
         q.locator("#chat").get_attribute("id", timeout=2000)

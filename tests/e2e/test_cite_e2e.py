@@ -15,6 +15,8 @@ import pytest
 
 from rb_testserver import note_file, run_server
 
+from research_brain import fsio   # noqa: E402  (its read waits out the moment in which Windows holds a file being swapped in)
+
 try:
     from playwright.sync_api import Error as PWError
     from playwright.sync_api import expect, sync_playwright
@@ -267,17 +269,17 @@ def test_cite_menus_on_paper_note_topic_and_auto_export(server, page):
     expect(page.locator("#library-settings .ls-msg")).to_contain_text("Wrote 3 entries")
     expect(sec.locator("#ls-auto-exports li")).to_have_count(1)
     expect(sec.locator("#ls-auto-exports li .w")).to_contain_text("written")
-    assert "@article{boeuf2018kinetic," in target.read_text(encoding="utf-8")
+    assert "@article{boeuf2018kinetic," in fsio.read_text(target)
     if SHOTS:
         page.screenshot(path=f"{SHOTS}/cite-settings.png")
     # a change to a paper rewrites the file (the background exporter)
     _call(server["base"], "PUT", f"/api/notes/{server['ids'][1]}", {"title": "Neural operators for edge turbulence"})
     page.wait_for_function("() => true")
     for _ in range(100):
-        if "edge turbulence" in target.read_text(encoding="utf-8"):
+        if "edge turbulence" in fsio.read_text(target):
             break
         page.wait_for_timeout(100)
-    assert "Neural operators for edge turbulence" in target.read_text(encoding="utf-8")
+    assert "Neural operators for edge turbulence" in fsio.read_text(target)
     sec.locator("#ls-auto-exports").get_by_role("button", name="Remove").click()
     expect(page.locator("#library-settings .ls-msg")).to_contain_text("left where it is")
     assert target.exists()

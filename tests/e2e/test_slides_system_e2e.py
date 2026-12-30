@@ -136,7 +136,6 @@ def test_a_slide_opens_even_when_the_strip_is_drawn_again_under_the_click(page):
     page.route("**/api/slides/preview", lambda r: waiting.append(r) if r.request.post_data_json.get("outline", {}).get("type") else r.continue_())
     try:
         slide = box.locator(".sl-th").nth(1).locator(".sl-slide")
-        slide.scroll_into_view_if_needed()
         box.get_by_role("button", name="Text", exact=True).click()
         size = box.locator(".sl-textbox select").first
         size.select_option(index=2)   # the slides are planned again

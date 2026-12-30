@@ -92,19 +92,19 @@ def prog(tmp_path):
 
 def test_a_backup_cut_off_is_no_backup_and_the_next_one_is_whole(prog):
     """Before each step at the backup folder: what is listed there checks out, and a new backup can be made at once."""
-    drive = prog.tmp / "drive"
+    drives = []   # (a new one each time: the files of a backup are read-only, and Windows deletes no such file)
 
     def new_drive():
-        shutil.rmtree(drive, ignore_errors=True)
-        drive.mkdir()
-        prog.write(prog.vault / "state" / "backup.json", json.dumps({"choice": "set", "destination": str(drive)}))
+        drives.append(prog.tmp / "drive" / str(len(drives)))
+        drives[-1].mkdir(parents=True)
+        prog.write(prog.vault / "state" / "backup.json", json.dumps({"choice": "set", "destination": str(drives[-1])}))
 
     check = ("from pathlib import Path; from research_brain import snapshots as S; lib = S.library_of(Path(sys.argv[1])); "
              "store = S.store_dir(lib, sys.argv[2]); ids = S.snapshot_ids(store); assert all(S.verify(store, i)['ok'] for i in ids); "
              "S.run(lib); ids = S.snapshot_ids(store); assert S.verify(store, ids[0])['ok']; print(len(ids))")
 
     def after(n):
-        prog.run(prog.vault, drive, code=check)
+        prog.run(prog.vault, drives[-1], code=check)
         assert prog.notes(prog.vault) == WHOLE
     prog.at_each_step(r" .*/drive/", "backup", before=new_drive, after=after, steps=(1, 3, 6, 9, 12, 15, 20, 25, 30, 33, 35, 37, 38, 39, 40, 41, 42))
     prog.at_each_step(r"rename .*/drive/", "backup", before=new_drive, after=after, half=True, steps=(1, 4, 7))
