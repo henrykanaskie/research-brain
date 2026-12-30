@@ -242,6 +242,14 @@ def sandbox_blocked() -> str:
     return start + f"Updating the sandbox runtime may help (`npm install -g {SRT_PACKAGE}`); then press Check again."
 
 
+def sandbox_problem() -> str:
+    """What the Setup check says on the row of a sandbox runtime that is there and can't start ("" when it can)."""
+    missing = sandbox_missing()
+    if missing:
+        return f"It can't start without {' and '.join(missing)}." if _which("srt") else ""
+    return sandbox_blocked()
+
+
 def _sandbox_error(missing: list[str]) -> str:
     if not missing:
         return f"Agent Video Studio runs Claude Code only inside a sandbox. {sandbox_blocked()} Nothing was run."
@@ -355,6 +363,8 @@ def _claude_env(scratch_dir: Path) -> dict[str, str]:
     node = _which("node")  # srt is a node program: its interpreter must be findable from the short PATH
     if node:
         env["PATH"] = os.pathsep.join([str(Path(node).parent), env["PATH"]])
+    if sys.platform.startswith("linux"):  # and it looks for these on the PATH itself, wherever research brain found them
+        env["PATH"] = os.pathsep.join([env["PATH"], *(str(Path(p).parent) for p in map(_which, ("bwrap", "socat", "rg")) if p)])
     return env
 
 

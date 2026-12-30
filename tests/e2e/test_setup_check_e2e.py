@@ -95,6 +95,24 @@ def test_settings_lists_programs_and_locate_check_again_and_stop_work(ctx, serve
     assert not errors, errors
 
 
+def test_a_sandbox_that_is_there_and_cannot_start_is_not_only_called_found(ctx, server):
+    why = "The sandbox runtime needs Node.js 22.12.0 or newer, and finds 18.19.1 here (/usr/bin/node)."
+    now = _listing(srt="/usr/local/bin/srt")
+    now["programs"][1]["problem"] = why
+    ctx.route("**/api/programs", lambda r: r.fulfill(json=now))
+    ctx.route("**/api/programs/refresh", lambda r: r.fulfill(json=_listing(srt="/usr/local/bin/srt")))
+    page = ctx.new_page()
+    page.goto(server["base"])
+    page.wait_for_function("window.__rb && window.__rbSettings && window.__rbSetup")
+    page.evaluate("window.__rbSettings.open('setup')")
+    row = page.locator("#ls-setup li[data-id=srt]")
+    expect(row.locator(".su-st")).to_have_text("found, but it can’t start")
+    expect(row).to_contain_text(why)
+    page.locator("#ls-setup").get_by_role("button", name="Check again").click()
+    expect(row.locator(".su-st")).to_have_text("found")
+    expect(row).not_to_contain_text(why)
+
+
 def test_video_studio_offers_check_again_and_locate_when_the_sandbox_is_missing(ctx, server):
     job = {"running": False, "done": False, "stage": "", "elapsed": 0, "error": "", "log": [], "url": "", "vid": ""}
     st = {"enabled": True, "active_agent": "claude", "active_name": "Claude Code", "supported": True, "sandboxed": True,

@@ -82,6 +82,47 @@ def test_locate_points_at_a_file_and_stop_goes_back_to_looking(client, tmp_path)
     assert client.post("/api/programs/pick-file").status_code == 501
 
 
+def _npm_srt(tmp_path, body: str) -> Path:
+    cli = _program(tmp_path / "lib" / "sandbox-runtime" / "dist", "cli.js", body)
+    (tmp_path / "bin").mkdir(exist_ok=True)
+    (tmp_path / "bin" / "srt").symlink_to(cli)
+    return cli
+
+
+def test_on_linux_the_sandboxs_parts_are_listed_and_one_that_cannot_start_says_so(client, tmp_path, monkeypatch):
+    """Setup check said "Sandbox runtime: found" while Agent Video Studio said that it does not start."""
+    from research_brain import agent_video
+    monkeypatch.setattr(sys, "platform", "linux")
+    real = programs.report
+    here = lambda name, *a, **k: {**real(name, *a, **k), **({} if (tmp_path / "bin" / str(name)).exists() else {"path": "", "how": ""})}  # noqa: E731
+    monkeypatch.setattr(programs, "report", here)    # (this computer may have bubblewrap or ripgrep of its own)
+    srt = _npm_srt(tmp_path, "echo 'Error: made up' >&2; exit 1")
+    data = client.get("/api/programs").json()
+    for pid in ("bwrap", "socat", "rg"):
+        assert _row(data, pid)["path"] == "" and "sudo apt-get install" in _row(data, pid)["get"]
+    said = _row(data, "srt")["problem"]
+    assert said.startswith("It can't start without") and all(m in said for m in agent_video.sandbox_missing())
+    for name in ("bwrap", "socat", "rg"):
+        _program(tmp_path / "bin", name, "exit 1" if name == "bwrap" else "exit 0")
+    data = client.post("/api/programs/refresh").json()
+    assert _row(data, "srt")["problem"] == agent_video.sandbox_blocked() != ""          # the studio's own words
+    assert "does not let it start" in _row(data, "bwrap")["problem"] and _row(data, "socat")["problem"] == ""
+    _program(tmp_path / "bin", "bwrap")
+    srt.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+    data = client.post("/api/programs/refresh").json()                                  # put right: Check again finds it
+    assert _row(data, "srt")["path"] and not any(r["problem"] for r in data["programs"])
+    picked = _program(tmp_path / "elsewhere", "socat")
+    assert client.put("/api/programs/socat", json={"path": str(picked)}).status_code == 200
+    assert str(picked.parent) in agent_video._claude_env(tmp_path)["PATH"].split(":")   # the runtime finds the chosen one too
+
+
+@pytest.mark.parametrize("platform", ["darwin", "win32"])
+def test_what_only_linux_needs_is_listed_only_there(monkeypatch, platform):
+    monkeypatch.setattr(programs_api.sys, "platform", platform)
+    ids = {t[0] for t in programs_api.tools()}
+    assert "srt" in ids and not ids & {"bwrap", "socat", "rg"}
+
+
 def test_check_again_finds_what_was_installed_meanwhile(client, tmp_path):
     assert _row(client.get("/api/programs").json(), "agy")["path"] == ""
     agy = _program(tmp_path / "bin", "agy", 'echo "1.5.27"')

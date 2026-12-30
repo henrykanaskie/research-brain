@@ -1489,7 +1489,7 @@ The paths the sections above don't describe. Bodies are JSON unless it says othe
 | PUT | `/api/plan-usage/settings` | `{buffer, provider, plan, limits}` |
 | GET | `/api/lookup-keys` | Which paper services have a key of yours (never the key) |
 | PUT | `/api/lookup-keys` | `{service, key}` |
-| GET | `/api/programs` | The programs research brain looks for, and where each was found |
+| GET | `/api/programs` | The programs research brain looks for, where each was found, and `problem`: why one that was found can't start (the sandbox's) |
 | POST | `/api/programs/refresh` | Look again |
 | PUT | `/api/programs/{name}` | `{path}`: use this one (empty: find it) |
 | POST | `/api/programs/pick-file` | Choose a file in the system's dialog → its path |

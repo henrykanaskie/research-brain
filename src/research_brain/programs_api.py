@@ -6,7 +6,7 @@
     POST /api/programs/pick-file    this computer's own file chooser; {"path": null} when cancelled
 
 A row says only what was seen: "found at …, on your PATH", or "not found" with the folders that were looked
-in. Nothing here starts an AI or sends anything; versions come from `--version`, cached with the detection.
+in, and for the sandbox also why it can't start ("problem"). Nothing here starts an AI or sends anything; versions come from `--version`, cached with the detection.
 """
 from __future__ import annotations
 
@@ -18,7 +18,7 @@ from pathlib import Path
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel
 
-from . import agents, programs
+from . import agent_video, agents, programs, renderbox
 
 # programs that are not an AI: id, name, what it is for, how to get it, environment variable, accept
 TOOLS = [
@@ -29,6 +29,16 @@ TOOLS = [
     ("tesseract", "Tesseract", "Reads the text of scanned PDFs (optional; macOS and Windows have their own reader).", "", "", None),
     ("git", "Git", "Keeps a history of your library, when you turn that on in Backup.", "", "", None),
 ]
+# and what both sandboxes are made of on Linux (macOS brings its own, Windows has none)
+LINUX_TOOLS = [
+    ("bwrap", "bubblewrap", "The sandbox around Render video and Agent Video Studio.", "sudo apt-get install bubblewrap", "", None),
+    ("socat", "socat", "The sandbox runtime needs it to start.", "sudo apt-get install socat", "", None),
+    ("rg", "ripgrep", "The sandbox runtime needs it to start.", "sudo apt-get install ripgrep", "", None),
+]
+
+
+def tools() -> list[tuple]:
+    return TOOLS + (LINUX_TOOLS if sys.platform.startswith("linux") else [])
 
 
 class ProgramPathIn(BaseModel):
@@ -71,7 +81,7 @@ def _agent_rows() -> list[dict]:
                      "get": str(getattr(b, "install_hint", "") or ""), **_row(rep, names[0]),
                      "version": det.version if rep["path"] else "",
                      "verified": str(getattr(b, "verified_version", "") or ""),
-                     "newer": bool(getattr(det, "newer", False))})
+                     "newer": bool(getattr(det, "newer", False)), "problem": ""})
     return rows
 
 
@@ -79,19 +89,27 @@ def _row(rep: dict, name: str) -> dict:
     return {"path": rep["path"], "how": rep["how"], "refused": rep["refused"], "chosen": programs.chosen().get(name, "")}
 
 
+def _problem(name: str) -> str:
+    """Why a program that is there can't start, in the words Agent Video Studio and Render video use ("" for none)."""
+    if name == "srt":
+        return agent_video.sandbox_problem()
+    no = renderbox.refused() if name == "bwrap" else ""
+    return no[:1].upper() + no[1:]
+
+
 def listing() -> dict:
     rows = _agent_rows()
-    for name, title, what, get, env_var, accept in TOOLS:
+    for name, title, what, get, env_var, accept in tools():
         rep = programs.report(name, env_var, accept=accept)
         rows.append({"id": name, "name": title, "kind": "tool", "what": what, "get": get, **_row(rep, name),
-                     "version": "", "verified": "", "newer": False})
+                     "version": "", "verified": "", "newer": False, "problem": _problem(name) if rep["path"] else ""})
     any_rep = programs.report("node")
     return {"programs": rows, "searched": any_rep["searched"], "shell_note": any_rep["shell_note"],
             "shell": "" if os.name == "nt" else os.path.basename(os.environ.get("SHELL", "") or "sh")}
 
 
 def _known() -> set[str]:
-    return {r["id"] for r in _agent_rows()} | {t[0] for t in TOOLS}
+    return {r["id"] for r in _agent_rows()} | {t[0] for t in tools()}
 
 
 def install(app: FastAPI, pick_file_cmd=None) -> None:

@@ -7,6 +7,7 @@
  *                 you installed while the app was open
  *   Locate…       you point at the file yourself (this computer's file chooser, or a pasted path); the app uses
  *                 it from then on (PUT /api/programs/<id>), and "Stop using this file" goes back to looking
+ * A program that is there and can't start (the sandbox, on a computer that stops it) says so, and why.
  * A version newer than the one research brain was checked with is said, because that is when an AI's own
  * program may have changed under the app.
  * window.__rbSetup = { settingsSection(say), locate(id, say) }: other panels that report a missing program
@@ -93,9 +94,10 @@
       for (const p of data.programs || []) {
         const li = el('li', { 'data-id': p.id });
         li.append(el('div', { class: 'su-name' }, document.createTextNode(p.name),
-          el('span', { class: `su-st ${p.path ? 'ok' : 'no'}`, text: p.path ? 'found' : 'not found' })));
+          el('span', { class: `su-st ${!p.path ? 'no' : p.problem ? 'su-warn' : 'ok'}`, text: !p.path ? 'not found' : p.problem ? 'found, but it can’t start' : 'found' })));
         if (p.path) {
           li.append(el('div', { class: 'su-sub' }, el('code', { text: p.path }), document.createTextNode(p.how ? ` (${p.how})` : '')));
+          if (p.problem) li.append(el('div', { class: 'su-sub su-warn', text: p.problem }));
           if (p.version) {
             li.append(el('div', { class: 'su-sub' + (p.newer ? ' su-warn' : ''), text: p.newer
               ? `Version ${p.version}: newer than ${p.verified}, the version research brain was checked with. If this AI stops working here while it works in Terminal, the fault is research brain’s: update it.`
