@@ -110,7 +110,7 @@ def make_paper(note: dict) -> None:
 def set_private(note: dict, value: Any) -> None:
     """Write the note's `private` property (app/privacy.py): True or False, or None to remove it (the
     type's default applies again). Kept with the other extra properties, so older versions keep it."""
-    extra = dict(note.get("_extra") or {})
+    extra = {k: v for k, v in (note.get("_extra") or {}).items() if str(k).lower() != "private" or k == "private"}  # (one word for it)
     if value is None or (isinstance(value, str) and not value.strip()):
         extra.pop("private", None)
     else:

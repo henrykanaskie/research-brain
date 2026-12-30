@@ -638,3 +638,51 @@ def test_local_ai_exception(server):
     finally:
         from research_brain import agents
         agents.unregister(fb.id)
+
+
+@pytest.mark.parametrize("link", [
+    "[see [1] here](Notes/Quokka%20plan.md)", "[![p](x.png)](Quokka%20plan.md)", "[over\ntwo lines](Quokka%20plan.md)",
+    "[a](Quokka%20plan.md (its title))", "<Quokka%20plan.md>", "<a href='Quokka%20plan.md'>it</a>", '<img src="Notes/Quokka plan.md">',
+    "obsidian://open?vault=v&file=Notes%2FQuokka%20plan", "[[Notes\\Quokka plan]]"])
+def test_every_way_to_write_a_link_to_a_private_note_is_hidden(lib, link):
+    s, P = lib
+    s.create({"type": "note", "title": "Quokka plan", "body": "mine"})
+    s.create({"type": "note", "title": "Open", "body": "yours", "private": False})
+    text = f"Before {link} after [a paper](https://a.org/x_(1).md), [open](Open.md), a[0](1) and <b class='q'>.\nQuokkas."
+    out = P.scrub(text)
+    assert "quokka" not in out.lower().replace("quokkas", "") and "a private note" in out and P.find_leaks(text) == ["quokka-plan"]
+    assert out.startswith("Before ") and out.endswith("after [a paper](https://a.org/x_(1).md), [open](Open.md), a[0](1) and <b class='q'>.\nQuokkas.")
+
+
+@pytest.mark.parametrize("line, locked", [
+    ("Private: true", True), ("PRIVATE: yes", True), ("private: y", True), ("private: [true]", True), ("private: locked", True),
+    ("private: true\nPrivate: false", True), ("private: n", False), ("Private: false", False), ("private:", False)])
+def test_a_lock_written_in_another_way_is_a_lock(lib, line, locked):
+    from research_brain import noteimport
+    s, P = lib
+    p = s.create({"type": "paper", "title": "Report"})["id"]
+    f = s.note_path(p)
+    f.write_text(f.read_text(encoding="utf-8").replace("---\n", f"---\n{line}\n", 1), encoding="utf-8")
+    s.meta.sync()
+    P.refresh()
+    assert (p in P.private_ids()) is locked
+    assert noteimport.text_note("x.md", f"---\n{line}\n---\nwords").get("private", False) is locked
+    s.update(p, {"private": False})  # unlocked in the app: its own word, once
+    P.refresh()
+    assert p not in P.private_ids() and "rivate: true" not in f.read_text(encoding="utf-8")
+
+
+def test_the_words_of_a_private_paper_whose_text_is_gone_stay_known_while_the_app_runs(lib):
+    s, P = lib
+    text = " ".join(f"quokka{i} cathode{i} helicon{i}" for i in range(20))
+    p = s.create({"type": "paper", "title": "Locked", "private": True})["id"]
+    s.text_path(p).write_text(text, encoding="utf-8")
+    P.refresh()
+    assert P.find_leaks(text) == [p]
+    s.text_path(p).write_bytes(b"")
+    P.refresh()
+    assert P.find_leaks(text) == [p]
+    s.text_path(p).unlink()
+    P.refresh()
+    P.refresh()
+    assert P.find_leaks(text) == [p]

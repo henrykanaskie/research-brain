@@ -393,12 +393,12 @@ def version() -> tuple:
 
 
 # ---------------------------------------------------------------- is it private?
-_TRUE = {"true", "yes", "1", "on", "private"}
-_FALSE = {"false", "no", "0", "off", "shared", "shareable", "public"}
+_FALSE = {"false", "no", "n", "0", "off", "shared", "shareable", "public"}
 
 
 def explicit_flag(item: dict) -> bool | None:
-    """The item's own `private` value (True/False), or None when it doesn't say."""
+    """The item's own `private` value (True/False), or None when it doesn't say. A value that is not understood is a yes: you
+    wrote it to lock something. `Private:` in a file is the same word (as Obsidian has it)."""
     if not isinstance(item, dict):
         return None
     v = item["private_explicit"] if "private_explicit" in item else item.get("private")
@@ -406,17 +406,23 @@ def explicit_flag(item: dict) -> bool | None:
         ex = item.get("_extra")
         if isinstance(ex, dict):
             v = ex.get("private")
-    if isinstance(v, bool):
+            said = {_yes(x) for k, x in ex.items() if str(k).lower() == "private"} - {None}
+            return None if not said else True in said
+    return _yes(v)
+
+
+def _yes(v) -> bool | None:
+    if v is None or isinstance(v, bool):
         return v
     if isinstance(v, (int, float)):
         return bool(v)
     if isinstance(v, str):
         s = v.strip().lower()
-        if s in _TRUE:
-            return True
-        if s in _FALSE:
-            return False
-    return None
+        return None if not s else s not in _FALSE
+    if isinstance(v, (list, tuple, set)):
+        said = {_yes(x) for x in v} - {None}
+        return None if not said else True in said
+    return True
 
 
 def _own(item: dict, kinds_set: set) -> bool:
@@ -634,9 +640,13 @@ def _title_key(s: str) -> str:
     return re.sub(r"\s+", " ", unicodedata.normalize("NFKC", s or "").strip()).casefold()
 
 
-# [text](target), [text](<target with spaces> "title"), and a [label]: target line further down
-_MD_LINK_RE = re.compile(r"\[[^\[\]\n]*\]\(([^()\n]*(?:\([^()\n]*\)[^()\n]*)*)\)|\[[^\[\]\n]+\]:[ \t]*(<[^<>\n]+>|[^\s<>]+)")
-_MD_TITLE_RE = re.compile(r"(?<=\S)\s+(?:\"[^\"\n]*\"|'[^'\n]*')\s*$")
+# What can hold a link that is not a [[link]]: (target), (<target with spaces> "title") after a [text], a [label]: target line
+# further down, <file.md>, an address of Obsidian's, and href or src in HTML
+_MD_LINK_RE = re.compile(r"(?i)\]\((?P<in>[^()\n]*(?:\([^()\n]*\)[^()\n]*)*)\)|\[[^\[\]\n]+\]:[ \t]*(?P<ref><[^<>\n]+>|[^\s<>]+)"
+                         r"|<(?P<auto>[^<>\n\"'=]+\.md(?:#[^<>\n]*)?)>|\b(?:href|src)[ \t]*=[ \t]*(?P<attr>\"[^\"\n]*\"|'[^'\n]*')"
+                         r"|(?P<obs>obsidian://[^\s<>()\[\]\"']+)")
+_MD_HINTS = ("](", "]:", ".md", "obsidian:", "href", "src", "HREF", "SRC", ".MD")
+_MD_TITLE_RE = re.compile(r"(?<=\S)\s+(?:\"[^\"\n]*\"|'[^'\n]*'|\([^()\n]*\))\s*$")
 
 
 def _linked(target: str, ids, links: dict) -> str | None:
@@ -646,7 +656,7 @@ def _linked(target: str, ids, links: dict) -> str | None:
     t = (target or "").strip().rstrip("\\").strip()
     for t in dict.fromkeys((t, unquote(t), html.unescape(t))):
         bare = t.split("#", 1)[0].strip()
-        for c in dict.fromkeys((t, bare, re.sub(r"(?i)\.md$", "", bare.rsplit("/", 1)[-1]).strip())):
+        for c in dict.fromkeys((t, bare, re.sub(r"(?i)\.md$", "", re.split(r"[/\\]", bare)[-1]).strip())):
             if c and c.lower() in ids:
                 return c.lower()
             if c and (hit := links.get(_title_key(c))):
@@ -658,9 +668,26 @@ def _linked_private(idx: dict, target: str) -> str | None:
     return _linked(target, idx["private"], idx["links"])
 
 
+def _text_starts(text: str, end: int) -> int:
+    """Where the [text] of a Markdown link begins whose ] is at `end` (the ! of a picture too): it can hold brackets, a picture that
+    is a link itself, and a line break. `end` when it has no beginning."""
+    depth = 0
+    for i in range(end, max(-1, end - 2000), -1):
+        c = text[i]
+        if c == "]":
+            depth += 1
+        elif c == "[":
+            depth -= 1
+            if not depth:
+                return i - (i > 0 and text[i - 1] == "!")
+        elif c == "\n" and text[max(0, i - 1):i] == "\n":
+            break
+    return end
+
+
 def _md_target(m: re.Match) -> str:
     """What a Markdown link (_MD_LINK_RE) goes to, as a [[target]]; a web address goes to nothing here."""
-    t = _MD_TITLE_RE.sub("", (m.group(1) or m.group(2) or "").strip()).strip("<>")
+    t = _MD_TITLE_RE.sub("", (m[m.lastgroup] or "").strip().strip("\"'")).strip("<>")
     if t.lower().startswith("obsidian:"):
         t = (parse_qs(urlsplit(t).query).get("file") or [""])[0]
     elif re.match(r"(?i)(?!file:)[a-z][a-z0-9+.-]*://|mailto:", t):
@@ -947,6 +974,10 @@ def _rebuild(key) -> None:
             hs = hit[1]
         else:
             hs = set(_shingle_hashes(_counted(item_text), True))
+            if hit and hit[0] and hit[0][1] and (not version or not version[1]) and n.get("type") == "paper":
+                hs |= hit[1]  # its text is gone or was wiped while the app runs: what it said stays known
+                version = hit[0][1]
+                ck, own = (ck[0], version), None
             if own is not None:  # all of it (an import keeps 4 million characters at most)
                 try:
                     hs.update(_shingle_hashes(_counted(own.read_text(encoding="utf-8", errors="ignore")), True))
@@ -1105,7 +1136,7 @@ def find_leaks(text: str, min_matches: int = MIN_MATCHES, *, sources=()) -> list
             hit = _linked_private(idx, m.group(1))
             if hit:
                 found[hit] = None
-    if "](" in text or "]:" in text:
+    if any(h in text for h in _MD_HINTS):
         for m in _MD_LINK_RE.finditer(text):
             hit = _linked_private(idx, _md_target(m))
             if hit:
@@ -1184,7 +1215,7 @@ _MARKER_RE = re.compile(r"(?i)\s*(?:page|section)\b")  # [[page 3]] in a paper's
 def scrub(text: str, agent=None) -> str:
     """Links to private notes ([[id]], [[title]], [text](file.md), see _linked_private) become "[[a private note]]". When it
     is not known which deleted ones were private (UNKNOWN), so does every [[link]] to something that is not in the library."""
-    if not text or not ("[[" in text or "](" in text or "]:" in text) or local_exception(agent):
+    if not text or not ("[[" in text or any(h in text for h in _MD_HINTS)) or local_exception(agent):
         return text
     idx = _fresh_index()
     private = idx.get("private")
@@ -1196,11 +1227,21 @@ def scrub(text: str, agent=None) -> str:
         lost = idx["unknown"] and not _MARKER_RE.match(t) and not _linked(t, idx["all_ids"], idx["all_links"]) and t.strip().lower() not in idx["known"]
         return REDACTED if lost or _linked_private(idx, t) else m.group(0)
 
-    def md(m):
-        if not _linked_private(idx, _md_target(m)):
-            return m.group(0)
-        return REDACTED if m.group(2) is None else m.group(0)[:m.start(2) - m.start()] + "a private note"
-    return _MD_LINK_RE.sub(md, _LINK_RE.sub(sub, text))
+    text = _LINK_RE.sub(sub, text)
+    out: list[str] = []
+    end = len(text)
+    for m in reversed(list(_MD_LINK_RE.finditer(text))):  # from the end: a link round another one goes with all that is in it
+        if m.end() > end or not _linked_private(idx, _md_target(m)):
+            continue
+        start, put = m.span(m.lastgroup)[0], "a private note"
+        tail = m.end(m.lastgroup)
+        if m.lastgroup == "in":
+            start, tail, put = _text_starts(text, m.start()), m.end(), REDACTED
+        elif m.lastgroup == "attr":
+            put = '"a private note"'
+        out += [text[tail:end], put]
+        end = start
+    return "".join(reversed([*out, text[:end]])) if out else text
 
 
 def copies_private(text: str) -> list[str]:

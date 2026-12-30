@@ -640,10 +640,10 @@ def text_note(name: str, text: str) -> dict:
             fm = load_frontmatter(m.group(1))
         except yaml.YAMLError:
             fm = None
-            line = re.search(r"^private:\s*(.*)$", m.group(1), re.M)
+            line = re.search(r"^private\s*:\s*(.*)$", m.group(1), re.M | re.I)
             private = bool(line) and privacy.explicit_flag({"private": line[1].split("#")[0].strip(" \t\"'")}) is not False
         if isinstance(fm, dict):
-            private = privacy.explicit_flag(fm) is True
+            private = privacy.explicit_flag({"_extra": fm}) is True
             text = text[m.end():]
             t = fm.get("title")
             title = str(t).strip() if isinstance(t, (str, int, float)) else ""
