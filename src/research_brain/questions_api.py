@@ -193,10 +193,12 @@ class VerdictIn(BaseModel):
     user_note: str | None = None
     was: str | None = None   # the note it started from (app/versions.py same)
     kept_as: str | None = None   # a closing window's copy of it (app/safety_api.py)
+    library: str | None = None   # the one the window opened
 
 
 @router.put("/api/questions/{qid}/evidence/{eid}")
 def api_question_verdict(qid: str, eid: str, body: VerdictIn):
+    safety_api.own_library({"library": body.library})
     q = _question(qid)
     try:
         item = Q.set_verdict(ctx.store, qid, eid, body.verdict, body.user_note, body.was)

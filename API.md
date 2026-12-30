@@ -95,8 +95,9 @@ own origin, trades a one-time code from `POST /api/extension/code` for its key, 
   note, `{"new_note": id}`. Both are said in `/api/status` `told`. `kept_as` is an id for the copy the window keeps in the
   browser; `GET /api/kept/{id}` → `{saved}` says later whether that request was saved (the last 200 are known; an evidence
   note's save takes it too).
-  `library` (the `vault` of `/api/status` that the window opened; also with `POST /api/notes`) makes the answer a `409`,
-  with nothing saved, when another library is open here by now.
+  `library` (the `vault` of `/api/status` that the window opened; also with `POST /api/notes`, `PUT /api/chats/{key}`,
+  `PATCH /api/fragments/{id}` and an evidence note's save) makes the answer a `409`, with nothing saved, when another library
+  is open here by now.
 - Versions of a note's text (`src/research_brain/versions.py`; the newest 20 per note, in `<library>/.versions/`):
   `GET /api/notes/{id}/versions` → `{versions: [{id, at, why, title, chars, words, preview}], keep}`;
   `GET /api/notes/{id}/versions/{vid}` → `{id, at, why, title, body, tags, other: {what else of it the note doesn't say now, its title too}}`;
@@ -1256,6 +1257,8 @@ manifest and its service worker, which caches `/static/` only).
 ## ADDED: A question is kept as it is sent (static/app.js saveAsked, static/viewer.html)
 - `PUT /api/chats/{key}` is sent with the question before it is answered, and again with the answer. A `user` message that
   no `assistant` message follows has no answer: the chat shows it with Ask again and doesn't send it with the next question.
+  While it is being answered in another window of the same browser (a Web Lock says so, `static/drafts.js` answering) that is
+  said instead, and the answer is shown once it is saved.
 
 ## ADDED: The chat opens on the conversation just left, or on a new one (src/research_brain/chats.py put_away)
 - `POST /api/chats/{key}/put-away` → `{"key": "<key>~<stamp>"}` (`""` when there was nothing to keep): the

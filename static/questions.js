@@ -493,7 +493,7 @@
   }
 
   const evItem = (qid, eid) => { const ev = Q.evidence.get(qid); return (ev && ev.items.find((x) => x.id === eid)) || {}; };
-  /** A note on evidence that is not saved yet is kept in the browser, as the text of a note is (static/app.js Drafts). */
+  /** A note on evidence that is not saved yet is kept in the browser, as the text of a note is (static/drafts.js). */
   const keepNote = (key, d) => rb.Drafts.set(`ev.${key}`, d && { title: d.title, was: d.was, text: d.text });
   /** What closed windows left of them for this question is in its place again, and saved (saveNote). */
   async function bringNotesBack(qid, ev) {
@@ -518,17 +518,21 @@
     const text = d.text;
     d.saving = true;
     try {
-      const r = await api('PUT', `/api/questions/${enc(qid)}/evidence/${enc(eid)}`, { user_note: text, was: d.was, kept_as: d.keptAs });
+      const r = await api('PUT', `/api/questions/${enc(qid)}/evidence/${enc(eid)}`, { user_note: text, was: d.was, kept_as: d.keptAs, library: rb.Drafts.lib });
+      d.away = false;
       d.was = evItem(qid, eid).user_note = r.item.user_note;
       if (d.text === text) Q.notes.delete(key);
       keepNote(key, Q.notes.get(key));
     } catch (e) {
       if (e.status === 409 && e.data && e.data.code === 'changed') d.there = e.data.now;
+      d.away = !e.status || /^research brain has another library open/.test(e.message);
       if (d.there !== undefined && S.cur && S.cur.id === qid) drawEvidence(qid, { keepFocus: true }); else toastErr(e, 'Could not save your note');
     }
     d.saving = false;
     if (d.text !== text) saveNote(qid, eid);  // typed since
   }
+  // research brain, or this library in it, was not there: saved once it is
+  window.addEventListener('rb:there', () => { for (const [key, d] of Q.notes) if (d.away) saveNote(...key.split(':')); });
   window.addEventListener('beforeunload', (e) => {
     if (!Q.notes.size) return;
     for (const [key, d] of Q.notes) { d.keptAs = rb.Drafts.sent(`ev.${key}`); saveNote(...key.split(':')); }

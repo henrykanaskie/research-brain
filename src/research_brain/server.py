@@ -3719,6 +3719,7 @@ class ChatThreadIn(BaseModel):
     messages: list[dict] = []
     title: str = ""
     seen: list[str] | None = None  # the marks of the messages this window was last given (app/chats.py merge)
+    library: str | None = None  # the one the window opened (app/safety_api.py own_library)
 
 
 def _chat_marked(d: dict) -> dict:
@@ -3744,6 +3745,7 @@ def api_chat_thread(key: str):
 
 @app.put("/api/chats/{key}")
 def api_chat_thread_save(key: str, body: ChatThreadIn):
+    safety_api.own_library({"library": body.library}, typed=False)
     if not body.messages:  # New chat: the next question starts a new live session (app/chat_session.py)
         from . import chat_session
         chat_session.drop(key)

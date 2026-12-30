@@ -1178,6 +1178,10 @@
       }
       // it was not there for a while: what could not be saved meanwhile is saved now (into the library it was typed in)
       if (back && S.saveErr && !S.gone && st.vault === Drafts.lib) doSave();
+      if (st.vault === Drafts.lib) {
+        emit('there');  // (static/questions.js: notes on evidence)
+        if (chatLeft) chatLeft();
+      }
       // low on disk space: say so once (and again only if it gets lower), before adding a PDF fails (app/diskspace.py)
       const dk = st.disk || {};
       if (dk.low && dk.free != null && (S.spaceWarned == null || dk.free < S.spaceWarned * 0.5)) {
@@ -8723,12 +8727,13 @@
   /** Save the conversation with the library (older turns are condensed there, see app/chats.py). */
   const chatSeen = {};  // key -> the marks of the messages the server last gave this window (app/chats.py merge)
   let chatSaveErr = '', chatSaving = Promise.resolve();
+  let chatLeft = null;  // saves the conversation that could not be saved, once research brain is there again (loadStatus)
   function persistChat(key = chatKey(), thread = S.chat, title = chatTitle()) {
     S.chatThreads[key] = thread;
     const mine = keepable(thread), sent = new Set(kept(thread));
-    return chatSaving = chatSaving.then(() => api('PUT', `/api/chats/${encodeURIComponent(key)}`, { messages: mine, title, seen: chatSeen[key] || [] }))
+    return chatSaving = chatSaving.then(() => api('PUT', `/api/chats/${encodeURIComponent(key)}`, { messages: mine, title, seen: chatSeen[key] || [], library: Drafts.lib }))
       .then((d) => {
-        chatSaveErr = '';
+        chatSaveErr = ''; chatLeft = null;
         chatSeen[key] = d.seen;
         if (key === chatKey()) S.chatSummarised = !!d.summary;
         if (d.merged && S.chatThreads[key] === thread) takeMerged(thread, d.merged, sent);
@@ -8737,6 +8742,7 @@
       })
       .catch((e) => {
         console.warn('could not save the conversation', e);
+        chatLeft = mine.length ? () => { if (thread === S.chat && !S.chatBusy) persistChat(key, thread, title); else if (thread !== S.chat) chatLeft = null; } : null;
         // (research brain is not there: a question that goes unanswered says so in the conversation)
         if (!e.status && (S.chatBusy || (S.chat.length && S.chat[S.chat.length - 1].error))) return;
         if (chatSaveErr !== e.message) toastErr(e, mine.length ? 'This conversation could not be saved. It stays here until you close the window' : 'The conversation kept here before was not put away');
@@ -9948,7 +9954,7 @@
   async function archiveChat(key = chatKey(), thread = S.chat, title = chatTitle()) {
     const msgs = keepable(thread);
     if (!msgs.length) return true;
-    try { await api('PUT', `/api/chats/${encodeURIComponent(key + '~' + Date.now().toString(36))}`, { messages: msgs, title }); return true; }
+    try { await api('PUT', `/api/chats/${encodeURIComponent(key + '~' + Date.now().toString(36))}`, { messages: msgs, title, library: Drafts.lib }); return true; }
     catch (e) { toastErr(e, 'The conversation could not be kept in Past chats, so it stays open'); return false; }
   }
   function chatScopeName(base, title) {

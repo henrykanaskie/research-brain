@@ -335,3 +335,44 @@ def test_saved_views_and_what_is_attached_stay_in_their_library(ctx, server):
     page.locator(".gv-btn").click()
     expect(page.locator(".gv-view")).to_contain_text("my doubts")
     assert [a["title"] for a in page.evaluate("window.__rb.S.chatAttach")] == ["Sheath"]
+
+
+# ---------------------------------------------------------------- windows left open while the library changes
+def test_a_window_left_open_does_not_save_its_conversation_into_another_library(ctx, server):
+    page = _page(ctx, server)
+    page.locator("#btn-chat").click()
+    _ask(page, "asked in the first library")
+    server.crash()
+    server.start("other")
+    _ask(page, "asked with another one open")
+    expect(page.locator(".toast", has_text="another library open now").first).to_contain_text("Open the library it belongs to")
+    assert _call(server.base, "GET", "/api/chats")[1] == []
+    server.crash()
+    server.start()
+    page.evaluate("window.__rb.loadStatus()")
+    page.wait_for_function("async () => (await (await fetch('/api/chats/library')).json()).messages.some((m) => m.content === 'asked with another one open')")
+
+
+def test_a_note_on_evidence_is_saved_once_research_brain_is_there_again(ctx, server):
+    text = "The plume divergence of a krypton thruster grows with discharge voltage and background pressure."
+    _call(server.base, "POST", "/api/notes", {"type": "note", "title": "Plume divergence", "body": text})
+    qid = _call(server.base, "POST", "/api/notes", {"type": "question", "title": "What makes the plume of a krypton thruster diverge?", "body": text})[1]["id"]
+    _call(server.base, "POST", f"/api/questions/{qid}/rescan")
+    page = _page(ctx, server)
+    page.evaluate("id => window.__rb.openNote(id)", qid)
+    expect(page.locator(".oq-note").first).to_be_visible()
+
+    def saved():
+        return _call(server.base, "GET", f"/api/questions/{qid}/evidence")[1]["items"][0]["user_note"]
+    for library, words in (("other", "with another library open"), ("vault", "after an outage")):
+        server.crash()
+        if library == "other":
+            server.start("other")
+        page.locator(".oq-note").first.fill(words)
+        expect(page.locator(".toast", has_text="Could not save your note").last).to_be_visible()
+        if library == "other":
+            server.crash()
+        server.start()
+        page.evaluate("window.__rb.loadStatus()")
+        page.wait_for_function("() => !RBDrafts.all().length")
+        assert saved() == words
