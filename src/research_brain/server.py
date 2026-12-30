@@ -4,6 +4,7 @@ Run:  ./run.sh   (or: python -m uvicorn app.server:app --host 127.0.0.1 --port 8
 """
 from __future__ import annotations
 
+import bisect
 import contextlib
 import difflib
 import hashlib
@@ -449,7 +450,9 @@ def _indexed_text(n: dict) -> str:
 
 
 def index() -> dict:
-    """Embeddings + top-k neighbours for every note, recomputed only when notes change."""
+    """Embeddings for every note, recomputed only when notes change. Each state of the library has a dict of its own, so
+    a map being worked out in the background keeps the notes it began with."""
+    global _index_cache
     with _index_lock:
         sig = store.signature()
         if _index_cache.get("sig") == sig:
@@ -460,22 +463,50 @@ def index() -> dict:
         for gone in _text_memo.keys() - by_id.keys():
             _text_memo.pop(gone, None)
         ids, m = embedder.matrix(docs)
-        neighbours: dict[str, list[tuple[str, float]]] = {i: [] for i in ids}
-        if m is not None and len(ids) > 1:
-            codes: dict[str, int] = {}
-            roots = np.array([codes.setdefault(_root(by_id[i]), len(codes)) for i in ids])
-            k = min(8, len(ids) - 1)
-            for start, sims in dot_blocks(m, m):
-                sims[roots[start:start + len(sims), None] == roots[None, :]] = -1.0  # a note's own family isn't "similar"
-                top = np.argpartition(-sims, k - 1, axis=1)[:, :k]
-                best = np.take_along_axis(sims, top, axis=1)
-                order = np.argsort(-best, axis=1, kind="stable")
-                cols = np.take_along_axis(top, order, axis=1).tolist()
-                vals = np.minimum(1.0, np.take_along_axis(best, order, axis=1)).tolist()
-                for i, cs, vs in zip(ids[start:], cols, vals):
-                    neighbours[i] = [(ids[c], v) for c, v in zip(cs, vs) if v > 0.01]
-        _index_cache.update(sig=sig, ids=ids, m=m, by_id=by_id, neighbours=neighbours)
+        codes: dict[str, int] = {}
+        roots = np.array([codes.setdefault(_root(by_id[i]), len(codes)) for i in ids])
+        _index_cache = {"sig": sig, "ids": ids, "m": m, "by_id": by_id, "roots": roots, "alike_lock": threading.Lock()}
         return _index_cache
+
+
+def _closest(idx: dict, start: int, sims: np.ndarray) -> list[list[tuple[str, float]]]:
+    """The 8 notes most like each of the notes from `start` on, given how alike they are to every note (a row each)."""
+    ids, roots = idx["ids"], idx["roots"]
+    k = min(8, len(ids) - 1)
+    sims[roots[start:start + len(sims), None] == roots[None, :]] = -1.0  # a note's own family isn't "similar"
+    top = np.argpartition(-sims, k - 1, axis=1)[:, :k]
+    best = np.take_along_axis(sims, top, axis=1)
+    order = np.argsort(-best, axis=1, kind="stable")
+    cols = np.take_along_axis(top, order, axis=1).tolist()
+    vals = np.minimum(1.0, np.take_along_axis(best, order, axis=1)).tolist()
+    return [[(ids[c], v) for c, v in zip(cs, vs) if v > 0.01] for cs, vs in zip(cols, vals)]
+
+
+def _similar_to(idx: dict, nid: str) -> list[tuple[str, float]]:
+    """The notes most like one note: what a save and an opened note show. Comparing one note with the library is a small
+    part of comparing every note with every other, which only the map needs (_neighbours)."""
+    if "neighbours" in idx:
+        return idx["neighbours"].get(nid, [])
+    ids, m = idx["ids"], idx["m"]
+    i = bisect.bisect_left(ids, nid)
+    if m is None or len(ids) < 2 or i == len(ids) or ids[i] != nid:
+        return []
+    return _closest(idx, i, (m @ m[i])[None, :])[0]
+
+
+def _neighbours(idx: dict) -> dict[str, list[tuple[str, float]]]:
+    """Every note's most similar notes, worked out once for each state of the library, when the map asks for them."""
+    if "neighbours" in idx:
+        return idx["neighbours"]
+    with idx["alike_lock"]:
+        if "neighbours" not in idx:
+            ids, m = idx["ids"], idx["m"]
+            out: dict[str, list[tuple[str, float]]] = {i: [] for i in ids}
+            if m is not None and len(ids) > 1:
+                for start, sims in dot_blocks(m, m):
+                    out.update(zip(ids[start:], _closest(idx, start, sims)))
+            idx["neighbours"] = out
+        return idx["neighbours"]
 
 
 def _with_extras(note: dict) -> dict:
@@ -489,7 +520,7 @@ def _with_extras(note: dict) -> dict:
         note["file"] = str(store.note_path(note["id"]))
     note["revs"] = safety_api.versions.revs(note)  # what a save says it started from (app/versions.py: stale saves)
     note["similar"] = [{"id": j, "title": by_id[j]["title"], "type": by_id[j]["type"], "score": round(s, 4)}
-                       for j, s in idx["neighbours"].get(note["id"], []) if j in by_id]
+                       for j, s in _similar_to(idx, note["id"]) if j in by_id]
     note["fragments"] = [{**{k: f[k] for k in ("id", "title", "quote", "locator", "page", "body", "selector")},
                           "color": _frag_color(f)} for f in store.children(note["id"])] if note["type"] != "fragment" else []
     if note["type"] == "fragment":
@@ -880,7 +911,7 @@ def _clusters(idx: dict, links: list[dict]) -> tuple[dict[str, int], list[dict]]
     by_id = idx["by_id"]
     tops = sorted(i for i, n in by_id.items() if n["type"] != "fragment")
     thr = 0.12 if embedder.kind == "tfidf" else 0.42
-    neighbours, q_idx = idx["neighbours"], idx
+    neighbours, q_idx = _neighbours(idx), idx
     centred = _centred_neighbours(idx, tops)
     if centred is not None:  # a neural model: compare papers by what sets them apart (see the helper)
         neighbours, mc = centred
@@ -1816,7 +1847,7 @@ def _similar_edges(idx: dict, cluster_of: dict[str, int]) -> list[dict]:
     with nothing joining it to the rest, and a section of n papers adds only n - 1 lines. Scores are plain
     cosine similarity, which the map's threshold is set against."""
     best: dict[tuple[str, str], float] = {}
-    for i, neigh in idx["neighbours"].items():
+    for i, neigh in _neighbours(idx).items():
         for j, s in neigh[:5]:
             key = tuple(sorted((i, j)))
             best[key] = max(best.get(key, 0.0), s)
@@ -6991,7 +7022,7 @@ class _Lib:
 
     @staticmethod
     def neighbours(nid):
-        return index()["neighbours"].get(nid, [])
+        return _similar_to(index(), nid)
 
     # idea cards (app/cards.py): confirmed ones only, privacy-filtered for this run's agent
     @staticmethod

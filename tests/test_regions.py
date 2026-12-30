@@ -36,6 +36,28 @@ def test_a_paper_added_to_a_topic_joins_its_region(server):
     assert cl[odd] == cl[ids[0]] >= 0
 
 
+def test_a_save_compares_the_note_it_saved_and_the_map_compares_them_all(server, monkeypatch):
+    """Every save compared every note with every other one, seconds in a library of thousands, to answer with the notes
+    most like the one that was saved. That note is compared with the library, and shows what it would have shown."""
+    srv, c = server
+    about = ["krypton line ratios in a plume", "hall thruster breathing mode", "soil and compost for tomatoes"]
+    ids = [c.post("/api/notes", json={"type": "paper", "title": f"Study {i} of {about[i % 3]}",
+                                      "abstract": f"{about[i % 3]} measured w{i} w{i + 1} w{i * 7 % 13}"}).json()["id"] for i in range(20)]
+    c.post("/api/notes", json={"type": "fragment", "parent": ids[0], "quote": f"{about[0]} measured"})  # its own family
+    whole = []
+    blocks = srv.dot_blocks
+    monkeypatch.setattr(srv, "dot_blocks", lambda a, b: whole.append(len(a)) or blocks(a, b))
+    saved = c.put(f"/api/notes/{ids[0]}", json={"body": "krypton again"}).json()
+    opened = {i: c.get(f"/api/notes/{i}").json()["similar"] for i in ids}
+    assert whole == [] and saved["similar"] == opened[ids[0]]
+    c.get("/api/graph")
+    c.get("/api/graph")
+    assert whole == [21]
+    for i in ids:  # (what the map worked out is what a note shows from then on)
+        now = c.get(f"/api/notes/{i}").json()["similar"]
+        assert opened[i] and {x["id"]: x["score"] for x in opened[i]} == {x["id"]: x["score"] for x in now}
+
+
 def test_moving_a_paper_to_another_region_moves_it_and_a_main_region_decides_between_two(server):
     """"Put in region" used to add a paper to the other region and leave it in its own, where the bigger region kept
     it: it never moved. Moving takes it out of the region it's in; a paper you keep in two regions is drawn in the
