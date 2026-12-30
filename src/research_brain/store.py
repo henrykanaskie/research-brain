@@ -181,18 +181,18 @@ def load_frontmatter(text: str):
         raise yaml.YAMLError(str(e)) from None
 
 
-_PROPERTY = re.compile(r"[A-Za-z_][\w -]*:(\s|$)")
+_OURS = re.compile(r"id:[ \t]*['\"]?[a-z0-9]")  # how the properties of a file saved here begin (Store._dump)
 
 
 def torn(raw: str, had: bool) -> str:
     """What happened to a note file that was wiped or cut short (a full disk, a sync program, a disk fault), "" when
     nothing did. had: the note had properties when it was last read. An empty file, or one with a line of dashes at its top,
-    is otherwise a person's own."""
+    is otherwise a person's own, also when "Agenda: speak with Bob" follows them."""
     if raw.startswith("\0"):
         return "its file holds zeros where it was"
     if had and not raw.strip("\0 \t\n-"):
         return "its file is empty"
-    if raw.startswith("---\n") and "\n---\n" not in raw[3:] and not raw.rstrip().endswith("\n---") and (had or _PROPERTY.match(raw[4:])):
+    if raw.startswith("---\n") and "\n---\n" not in raw[3:] and not raw.rstrip().endswith("\n---") and (had or _OURS.match(raw[4:])):
         return "its file ends before its properties do"
     return ""
 

@@ -789,13 +789,15 @@ def test_a_wiped_note_can_be_deleted(client, srv, monkeypatch):
 def test_a_file_you_put_in_the_notes_folder_without_properties_is_an_ordinary_note(client, srv, monkeypatch):
     monkeypatch.setattr(srv.privacy, "RECHECK_SECONDS", 0.0)
     client.put("/api/privacy/settings", json={"private_by_default": ["question"]})
-    texts = {"plain": "Words of mine\n", "blank": "", "rule": "---\nWords under a line\n", "two": "---\nWords\n---\nmore\n"}
+    texts = {"plain": "Words of mine\n", "blank": "", "rule": "---\nWords under a line\n", "two": "---\nWords\n---\nmore\n",
+             "meeting": "---\nAgenda: speak with Bob\n\nThe long text of my meeting\n", "todo": "---\nTODO:\n- a\n- b\n"}
     for name, text in texts.items():
         (srv.store.notes_dir / f"{name}.md").write_text(text, encoding="utf-8")
     for again in (False, True):
         for name in texts:
             n = client.get(f"/api/notes/{name}").json()
             assert not n["private"] and not n.get("_yaml_error"), (name, again)
+            assert name not in ("meeting", "todo") or n["body"] == texts[name].rstrip()
         (srv.store.notes_dir / "plain.md").write_text("", encoding="utf-8")
     for name in texts:
         assert client.put(f"/api/notes/{name}", json={"body": "new"}).status_code == 200
