@@ -563,6 +563,13 @@ folded into a summary.
   refuses anything else), and its own pages' CSP allows connections nowhere else.
 - Permissions: `activeTab`, `scripting`, `storage`, `contextMenus`, and host access to
   `127.0.0.1:8765` / `localhost:8765` only. No content scripts: `annotate.js` is injected only when you
+**What the AI remembers about you is saved without a click.** An answer that ends in `<remember>…</remember>` adds that
+line to `about.md`, which goes along with every chat, and shows "Remembered" with the line below the answer. An answer can be
+steered by the text of a paper, so a paper can have a sentence about you written there. The limits: one line for each
+conversation, at most 200 characters and 20 lines in all; it has to be a plain sentence that reads as a lasting fact about you
+(`about_fact_ok` in `src/research_brain/memory.py`), which a made up one can be; an older line is never pushed out; nothing
+is saved while memory is off, nor when an AI on this computer may read private items. You see, edit and delete the lines, and switch their use off, in *Memory › About you*.
+
   click the toolbar button or press the shortcut.
 - **"Open PDFs in research brain"** (off by default) needs more, and Chrome asks you first: access to all sites. While
   it is on, the extension checks the type of each page you open (`document.contentType`), and a PDF is read in
