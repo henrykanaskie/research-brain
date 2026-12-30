@@ -491,7 +491,7 @@ def _move_ai_summary(a_id: str, b_id: str) -> int:
 
 def _move_review(a_id: str, b_id: str) -> int:
     from . import review as r
-    with r._lock:
+    with ctx.store.lock:
         data = ctx.store.load_json(r.FILE)
         items = data.get("items") or {}
         if b_id in items and a_id not in items:

@@ -1891,7 +1891,7 @@ def api_delete_note(nid: str, pdf: str = ""):
     info = {"id": nid, "type": note["type"], "links": [x for x in note["links"] if store.exists(x)], "children": [],
             "regions": [t["slug"] for t in topics_mod.topics_for(store, nid)],
             "subsections": [s["id"] for s in subsections_mod.load(store) if nid in s["members"]],
-            "engagement": {k: v for k, v in _engagement().items() if k in gone}}
+            "engagement": {k: v for k, v in _engagement().items() if k in gone}, "review": reviewer.schedules(gone)}
     if store.is_linked(nid):  # its PDF is a file of yours that stays where it is: which one (app/linked.py)
         x = store.links.data()["files"].get(nid) or {}
         info["linked"] = {"f": x.get("f"), "rel": x.get("rel"), "size": x.get("size") or 0}
@@ -2093,6 +2093,7 @@ def api_restore_note(body: NoteRestoreIn):
             except OSError:
                 pass
         shutil.rmtree(d, ignore_errors=True)
+    reviewer.give_back(info.get("review"))
     eng = {k: v for k, v in (info.get("engagement") or {}).items() if store.exists(k)}
     if eng:
         with _eng_lock:
@@ -5098,6 +5099,7 @@ def api_zotero_job(job_id: str):
 from . import review as review_mod  # noqa: E402  (kept with its endpoints)
 
 reviewer = review_mod.Review(store)
+store.listen(reviewer.on_store)
 
 
 class GradeIn(BaseModel):

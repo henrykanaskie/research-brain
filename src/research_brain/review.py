@@ -10,7 +10,8 @@ An item's id is the id of the note it comes from (each note yields at most one i
 Schedule state lives in vault/state/review.json (backed up with the vault):
   {"items": {id: {"kind", "reps", "ease", "interval", "due": "YYYY-MM-DD", "history": [{"at", "grade"}]}},
    "days":  {"YYYY-MM-DD": {"new": int, "reviewed": int}}}
-State for notes that no longer exist is dropped on every load, so deleted sources disappear.
+A note that is deleted takes its schedule with it (Undo gives it back). One that is only not there right now (a
+sync tool replacing its file, a folder not mounted yet) is not in the queue, and its schedule waits for it.
 
 Scheduling is SM-2 (grades 0-5; < 3 is a lapse) with two common refinements so the four buttons
 give different intervals: "Hard" grows the interval by 1.2x instead of the ease factor, and "Easy"
@@ -19,7 +20,6 @@ gets a 1.3x bonus. The UI maps Again/Hard/Good/Easy to grades 1/3/4/5.
 from __future__ import annotations
 
 import datetime as dt
-import threading
 
 from .store import Store, now_iso
 
@@ -28,7 +28,6 @@ NEW_PER_DAY = 5
 START_EASE = 2.5
 MIN_EASE = 1.3
 BUTTONS = {"again": 1, "hard": 3, "good": 4, "easy": 5}
-_lock = threading.RLock()
 
 
 def _today() -> dt.date:  # monkeypatched in tests
@@ -89,19 +88,36 @@ class Review:
         self.store = store
 
     # ---------- persistence ----------
-    def load(self, notes: list[dict] | None = None) -> tuple[dict, dict[str, dict]]:
-        """(state, current items). Prunes state for notes that are gone."""
-        notes = self.store.all() if notes is None else notes
+    def _data(self) -> dict:
         data = self.store.load_json(FILE)
         data.setdefault("items", {})
         data.setdefault("days", {})
-        alive = {n["id"] for n in notes}
-        gone = [k for k in data["items"] if k not in alive]
-        for k in gone:
-            del data["items"][k]
-        if gone:
-            self.store.save_json(FILE, data)
-        return data, items_from(notes)
+        return data
+
+    def load(self) -> tuple[dict, dict[str, dict]]:
+        """(state, current items)."""
+        return self._data(), items_from(self.store.all())
+
+    def schedules(self, ids) -> dict:
+        """The schedules of these notes, kept for Undo when they are deleted (give_back)."""
+        items = self._data()["items"]
+        return {i: items[i] for i in ids if i in items}
+
+    def give_back(self, items) -> None:
+        items = {k: v for k, v in (items or {}).items() if self.store.exists(k) and isinstance(v, dict)}
+        if items:
+            with self.store.lock:
+                data = self._data()
+                data["items"].update(items)
+                self.store.save_json(FILE, data)
+
+    def on_store(self, kind: str, nid: str) -> None:
+        """A note that is deleted takes its schedule with it: a later one that gets the same id starts afresh."""
+        if kind == "deleted":
+            with self.store.lock:
+                data = self._data()
+                if data["items"].pop(nid, None):
+                    self.store.save_json(FILE, data)
 
     # ---------- queue ----------
     def _new_left(self, data: dict, today: dt.date) -> int:
@@ -116,7 +132,7 @@ class Review:
         return due, new[: self._new_left(data, today)]
 
     def queue(self, limit: int = 10) -> dict:
-        with _lock:
+        with self.store.lock:
             today = _today()
             data, items = self.load()
             due, new = self._ordered(data, items, today)
@@ -140,7 +156,7 @@ class Review:
         return items[item_id]
 
     def grade(self, item_id: str, grade: int, recalled_text: str = "") -> dict:
-        with _lock:
+        with self.store.lock:
             today = _today()
             data, items = self.load()
             if item_id not in items:
@@ -165,7 +181,7 @@ class Review:
 
     # ---------- stats ----------
     def stats(self) -> dict:
-        with _lock:
+        with self.store.lock:
             today = _today()
             data, items = self.load()
             due, new = self._ordered(data, items, today)

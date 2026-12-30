@@ -153,6 +153,41 @@ def test_items_disappear_with_source(env, tmp_path):
     assert c.post(f"/api/review/{p['id']}/grade", json={"grade": 4}).status_code == 404
 
 
+def test_a_note_missing_for_a_moment_keeps_its_schedule(env, tmp_path):
+    """A sync tool takes a file away and puts it back (or its folder is not mounted yet): the first look at the review
+    queue in between dropped its schedule and history for good."""
+    c, server, day = env
+    n = note(c, type="note", title="N", summary="idea")["id"]
+    c.post(f"/api/review/{n}/grade", json={"grade": "easy"})
+    path = server.store.note_path(n)
+    away = tmp_path / "away.md"
+    path.rename(away)
+    assert c.get("/api/review/queue").json()["total"] == 0
+    away.rename(path)
+    q = c.get("/api/review/queue").json()
+    assert q["total"] == 1 and q["items"] == [], q  # still due in 4 days, not new
+    assert len(json.loads((tmp_path / "vault/state/review.json").read_text(encoding="utf-8"))["items"][n]["history"]) == 1
+
+
+def test_undo_brings_the_schedule_back_and_a_new_note_starts_afresh(env, tmp_path):
+    c, server, day = env
+    p = note(c, type="paper", title="P", summary="mine")["id"]
+    f = note(c, type="fragment", parent=p, quote="q", body="my note")["id"]
+    for i in (p, f):
+        c.post(f"/api/review/{i}/grade", json={"grade": 4})
+    items = lambda: json.loads((tmp_path / "vault/state/review.json").read_text(encoding="utf-8"))["items"]
+    before = items()
+    tok = c.delete(f"/api/notes/{p}").json()["restore"]["token"]
+    assert items() == {}
+    assert c.post("/api/notes/restore", json={"token": tok}).status_code == 201 and items() == before
+    tok = c.delete(f"/api/fragments/{f}").json()["restore"]["token"]
+    assert set(items()) == {p}
+    assert c.post("/api/fragments/restore", json={"token": tok}).status_code == 201 and items() == before
+    c.delete(f"/api/notes/{p}")
+    assert note(c, type="paper", title="P", summary="mine")["id"] == p
+    assert c.get("/api/review/queue").json()["items"][0]["is_new"] is True
+
+
 def test_stats_streak(env):
     c, server, day = env
     a = note(c, type="note", title="A", summary="aaa")["id"]

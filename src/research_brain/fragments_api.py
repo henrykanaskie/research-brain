@@ -13,6 +13,7 @@ from pydantic import BaseModel
 from . import cloudfetch, metadata, netgate, paperlink, pdfmerge, privacy, scholar, urlfetch
 from .acquire import sha256_file
 from .pdftext import extract, guess_title, why_unreadable
+from .review import Review
 
 FRAG_COLORS = ("", "yellow", "green", "blue", "purple")  # "" = the default red
 FRAGMENT_NOTE_MAX = 20000  # characters of a highlight's note
@@ -156,9 +157,11 @@ def install(app: FastAPI, *, store, get_note, with_extras, match_url, engagement
         with store.lock:
             f = _fragment(fid)
             linked = [x for x in f["links"] if store.exists(x)]
+            schedules = Review(store).schedules([fid])
             dest = store.delete(fid)
             token = dest.name
-            (dest / "restore.json").write_text(json.dumps({"id": fid, "links": linked}), encoding="utf-8")
+            (dest / "restore.json").write_text(json.dumps(
+                {"id": fid, "links": linked, "review": schedules}), encoding="utf-8")
         fragments_changed(f["parent"], fid)
         with eng_lock:
             data = engagement()
@@ -196,6 +199,7 @@ def install(app: FastAPI, *, store, get_note, with_extras, match_url, engagement
                     if not o.get("_yaml_error") and fid not in o["links"]:
                         o["links"].append(fid)
                         store.save(o)
+            Review(store).give_back(info.get("review"))
             shutil.rmtree(d, ignore_errors=True)
         fragments_changed(note["parent"], fid)
         out = with_extras(store.get(fid))
