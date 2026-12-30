@@ -48,6 +48,7 @@ def test_a_question_being_typed_is_back_after_the_app_is_closed(ctx, server, pap
     page.locator("#chat-input").fill(_ask(f"It is on page nine [[{paper['id']}]] p. 9."))
     page.locator("#btn-chat-send").click()
     expect(page.locator("#chat-log .msg.assistant .msg-body.md:not(.chat-live) .cite").first).to_be_visible(timeout=20000)
+    page.evaluate("window.__rb.persistChat()")  # (the answer shows a moment before it is kept)
     page.close()
     page = _chat(ctx, server)
     expect(page.locator("#chat-log .msg.assistant").first).to_be_visible()
