@@ -1171,7 +1171,7 @@ def test_an_empty_folder_you_removed_stops_nothing(tidied, running):
 
 @pytest.mark.parametrize("running", [False, True])
 @pytest.mark.parametrize("name", ["Topics", "PDFs"])
-def test_regions_and_pdfs_whose_folder_is_gone_are_not_made_anew(tidied, name, running):
+def test_regions_and_pdfs_whose_folder_is_gone_are_not_made_anew(tidied, monkeypatch, name, running):
     from research_brain import paths, topics
     s = tidied()
     topics.create_topic(s, "Sheaths")
@@ -1189,6 +1189,17 @@ def test_regions_and_pdfs_whose_folder_is_gone_are_not_made_anew(tidied, name, r
         with pytest.raises(paths.FolderGone):
             topics.create_topic(s, "Nozzles") if name == "Topics" else tidied.pdf(s, "a-paper")
         assert not d.exists()
+    if name == "PDFs" and running:  # nor by Undo, whose PDF then has nowhere to go
+        import types
+        from research_brain import server
+        monkeypatch.setattr(server, "store", s)
+        t = s._trash_folder("a-paper-2")
+        (t / "restore.json").write_text(json.dumps({"id": "a-paper-2"}))
+        (t / "a-paper-2.md").write_text("---\nid: a-paper-2\ntype: paper\ntitle: A paper 2\n---\n")
+        (t / "a-paper-2.pdf").write_bytes(b"%PDF")
+        with pytest.raises(paths.FolderGone):
+            server._restore_note(t.name, types.SimpleNamespace())
+        assert not d.exists() and (t / "a-paper-2.pdf").exists()
     d.mkdir()  # as it says, to go on without
     for _ in range(2):
         topics.list_topics(s), s.all()

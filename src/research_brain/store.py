@@ -275,7 +275,7 @@ class Store:
         self.links = Links(self.root)
         self.text_dir = self.root / "text"
         self.trash_dir = self.root / ".trash"
-        for d in (self.text_dir, self.index_dir, self.trash_dir, *([] if self._pdfs_away() else [self.pdf_dir])):
+        for d in (self.text_dir, self.index_dir, self.trash_dir, *([] if self.pdfs_away() else [self.pdf_dir])):
             d.mkdir(parents=True, exist_ok=True)
         paths.keep_places(self.root)
         self.layout.scan()
@@ -297,7 +297,7 @@ class Store:
         """The Notes folder: where a note you write outside the app (in Obsidian, a text editor) goes."""
         return self.layout.type_dir("note")
 
-    def _pdfs_away(self) -> paths.Unreadable | None:
+    def pdfs_away(self) -> paths.Unreadable | None:
         """The papers folder, when it held PDFs and is not there."""
         from . import papers, privacy
         from .layout import PDFS_DIR
@@ -312,7 +312,7 @@ class Store:
         """What is not where it was: the documents folder, or each folder in it that held notes or PDFs (of Topics, app/topics.py says it)."""
         if not self.docs.is_dir():
             return [paths.Away(self.docs, "The folder with your papers and notes", self.root / "state" / paths.LIBRARY_CONFIG, '"documents"')]
-        pdfs = self._pdfs_away()
+        pdfs = self.pdfs_away()
         return [*map(paths.FolderGone, self.layout.gone), *([pdfs] if pdfs else [])]
 
     def _meta_ok(self) -> bool:
@@ -355,7 +355,7 @@ class Store:
         from . import diskspace, papers
         if self.is_linked(nid):  # a new PDF for a paper whose linked file is gone: it goes in the papers folder,
             self.links.unlink(nid)  # never into your own folder
-        if away := self._pdfs_away():
+        if away := self.pdfs_away():
             raise away
         dest = self.pdf_path(nid)
         diskspace.put_file(Path(src), dest, online_only=papers.online_only(self.root), copy=copy)

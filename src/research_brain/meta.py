@@ -267,7 +267,7 @@ class MetaIndex:
         return self.store.layout.scan()
 
     def _note_pdfs(self, held: bool) -> None:
-        """Remember whether the papers folder has PDFs in it (Store._pdfs_away, paths.check). A folder you chose that is quite
+        """Remember whether the papers folder has PDFs in it (Store.pdfs_away, paths.check). A folder you chose that is quite
         empty now is not said to have none: a drive that is not connected leaves one."""
         from . import papers, privacy
         from .layout import PDFS_DIR

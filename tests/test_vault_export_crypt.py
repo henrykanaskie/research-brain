@@ -172,7 +172,7 @@ def test_keys_the_extensions_key_and_the_local_token_are_never_in_an_export(dirs
     rels = {rel for _p, rel in vaultzip.iter_files(lib)}
     assert "PDFs/paper.pdf" in rels
     assert not any("settings.json" in r for r in rels)
-    assert not {"PDFs/settings.json", "PDFs/local-token", "PDFs/storage.log"} & rels
+    assert not {"PDFs/settings.json", "PDFs/libraries.json", "PDFs/local-token", "PDFs/storage.log"} & rels
     out = dirs / "wide.zip"
     vaultzip.export_zip(lib, out)
     assert _zip_holds(out.read_bytes(), SECRETS) == []

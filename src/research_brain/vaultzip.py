@@ -100,7 +100,7 @@ def _now() -> str:
 # ---------------------------------------------------------------- export
 # the per-user data folder's own files (app/paths.py, app/apikeys.py, app/extkeys.py): keys, key hashes, the
 # local access token, logs. Never part of a library, so never part of an export.
-DATA_FILES = ("settings.json", "local-token", "storage.log", "app.log")
+DATA_FILES = ("settings.json", "settings.json.lock", "libraries.json", "local-token", "storage.log", "app.log")
 
 
 def _private_files() -> set[str]:

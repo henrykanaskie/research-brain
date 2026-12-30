@@ -118,6 +118,8 @@ def _keep_libraries(settings: dict) -> None:
         now = {k: settings[k] for k in _LIBRARY_KEYS if settings.get(k)}
         if _kept_libraries() != now:
             write_json_atomic(copy, now)
+    except ImportError:  # (loaded on its own, outside the package: the app writes it)
+        pass
     except OSError as e:
         log(f"{copy} could not be written: {type(e).__name__}")
 

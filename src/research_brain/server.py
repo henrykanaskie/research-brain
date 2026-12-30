@@ -2182,6 +2182,8 @@ def _restore_note(tok: str, job, again: bool = False) -> dict:
             return restore_fragment(tok, job, again)
         if note.get("_yaml_error"):  # saving it would erase its properties: it stays in the trash, nothing moved
             raise HTTPException(409, "That note's file has properties that can't be read. It is still in the library's .trash folder.")
+        if (away := store.pdfs_away()) and ((d / f"{nid}.pdf").is_file() or info.get("pdf_kept")):
+            raise away  # (its PDF has nowhere to go: all of it stays in the trash)
         job.half = True
         # its PDF (from its trash folder, or from "Removed from library" if it was kept) and what was read from it
         missing = []
@@ -2205,6 +2207,8 @@ def _restore_note(tok: str, job, again: bool = False) -> dict:
         elif pdf_src.is_file() and not pdf_src.is_symlink() and not store.pdf_path(nid).exists():
             store.pdf_path(nid).parent.mkdir(parents=True, exist_ok=True)
             fsio.move(pdf_src, store.pdf_path(nid))
+            from .layout import PDFS_DIR
+            privacy.note_folder(store.root, PDFS_DIR, True)
         elif kept:
             missing.append("pdf")
         for ext in ("txt", "ocr.json", "items.json", "figs.json"):  # the text read from it, and what was found in it
