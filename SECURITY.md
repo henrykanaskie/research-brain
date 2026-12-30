@@ -645,11 +645,12 @@ Three smaller ways are not the library itself, but can carry words of it:
   program holding it): everything counts as private, papers too, nothing goes to an AI and web search is off. The app says so,
   and your own settings hold again as soon as the file can be read. A damaged one is kept beside the new one, in which every
   kind is private by default. When the file is gone although this library had one (`state/meta.json` notes that), it is the
-  same until it is back or you choose your permissions again in Settings, Permissions. A note whose own file can't be opened keeps the lock it had when it was last read;
+  same until it is back or you choose your permissions again in Settings, Permissions. This is looked at before every send,
+  so it also holds when the file goes, is damaged or is replaced while the app runs. A note whose own file can't be opened keeps the lock it had when it was last read;
   so does one that iCloud Drive has taken off the computer on macOS 11 to 13, where a hidden `.Name.md.icloud` takes its place.
 - The same holds for all notes in a folder that can't be opened. When a folder that held notes disappears while the app
   runs (a cloud folder that is not connected any more), nothing goes to an AI until it is back or you make a new one.
-  The app says which folder it is.
+  The app says which folder it is. Whether these folders are there is looked at before every send.
 - A note file that was wiped or cut short inside its properties (a full disk, a sync program) counts as private. The app
   shows the note as it was last read, says so, and saves nothing over the file until you click **Put this text back** or restore
   one of its versions; what the file held is then kept in the library's `.trash/`. An empty file, or one without properties,

@@ -903,6 +903,63 @@ def test_while_a_folder_of_notes_cannot_be_seen_its_private_ones_go_to_no_ai(cli
     assert client.post("/api/notes", json={"type": "paper", "title": "New"}).status_code == 201
 
 
+@pytest.mark.parametrize("name", ["Notes", "Questions"])
+def test_a_folder_that_goes_while_the_app_runs_stops_the_next_send_and_no_other(client, srv, name):
+    """The app said that nothing goes to an AI, and the AI answered until something else was saved."""
+    for t in ("paper", "note", "question"):
+        client.post("/api/notes", json={"type": t, "title": f"A {t}", "body": "made up"})
+    ask = lambda text: srv.privacy.check_send(None, "chat", [text])  # noqa: E731
+    ask("What is a plasma?")
+    d = srv.store.docs / name
+    d.rename(d.with_name("away"))
+    for text in ("What is a plasma?", "What is a sheath?"):  # (the first was let through a moment ago)
+        with pytest.raises(srv.privacy.PrivacyError, match="is not there"):
+            ask(text)
+    assert "nothing goes to an AI" in notices(client)
+    d.with_name("away").rename(d)
+    ask("What is a plasma?")
+    assert not notices(client)
+
+
+def test_permissions_that_go_or_are_damaged_while_the_app_runs_hold_the_next_send(client, srv):
+    """They were read once, at the start: a missing or damaged file, and one from another computer, changed nothing."""
+    privacy, f = srv.privacy, srv.store.root / "state" / "privacy.json"
+    paper = client.post("/api/notes", json={"type": "paper", "title": "Thruster draft"}).json()["id"]
+    client.put("/api/privacy/settings", json={"private_by_default": ["note"], "web_search": True})
+    privacy.guard_prompt("What is a plasma?", None)
+    state, mine = f.parent, f.read_bytes()
+    for lose, back in ((f.unlink, lambda: f.write_bytes(mine)),
+                       (lambda: state.rename(state.with_name("away")), lambda: (__import__("shutil").rmtree(state), state.with_name("away").rename(state)))):
+        lose()
+        with pytest.raises(privacy.PrivacyError, match="privacy.json is missing"):
+            privacy.guard_prompt("What is a plasma?", None)
+        assert privacy.is_private_id(paper) and not privacy.settings()["web_search"]
+        back()
+        privacy.guard_prompt("What is a plasma?", None)
+        assert privacy.settings()["web_search"] and not privacy.is_private_id(paper) and not notices(client)
+    f.write_text(json.dumps({"private_by_default": ["note", "paper"], "defaults": 2}), encoding="utf-8")  # by a sync program
+    privacy.guard_prompt("What is a plasma?", None)
+    assert privacy.is_private_id(paper)
+    f.write_bytes(mine[:-9])
+    privacy.guard_prompt("What is a plasma?", None)
+    assert "were damaged" in notices(client) and privacy.is_private_id(paper) and not privacy.settings()["web_search"]
+
+
+def test_idea_cards_that_are_damaged_or_go_hold_the_very_next_send(client, srv):
+    paper = client.post("/api/notes", json={"type": "paper", "title": "Thruster draft"}).json()["id"]
+    client.post(f"/api/papers/{paper}/cards", json={"kind": "claim", "text": "A nozzle", "private": True})
+    f = srv.store.root / "cards" / f"{paper}.json"
+    whole = f.read_bytes()
+    srv.privacy.guard_prompt("What is a plasma?", None)
+    for lose, back in ((lambda: f.write_bytes(whole[:-20]), lambda: f.write_bytes(whole)),
+                       (lambda: f.parent.rename(f.parent.with_name("away")), lambda: f.parent.with_name("away").rename(f.parent))):
+        lose()
+        with pytest.raises(srv.privacy.PrivacyError, match="cards"):
+            srv.privacy.guard_prompt("What is a plasma?", None)
+        back()
+        srv.privacy.guard_prompt("What is a plasma?", None)
+
+
 def test_a_folder_that_cannot_be_opened_and_of_which_nothing_is_known_holds_what_goes_to_the_ai(client, srv, monkeypatch):
     monkeypatch.setattr(srv.privacy, "RECHECK_SECONDS", 0.0)
     s = srv.store

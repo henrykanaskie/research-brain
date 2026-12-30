@@ -128,7 +128,11 @@ _settings_cache: dict | None = None
 _settings_rev = 0
 _held_at: float | None = None  # when the settings could last not be read (tried again after RECHECK_SECONDS)
 _missing = False            # they could not be read because their file is not there, though this library had one
+_settings_last: dict | None = None  # as they were last read or saved
+_settings_file: tuple | None = None  # the time and size of their file then
+_settings_at = 0.0          # when that was last looked at
 _index: dict = {}           # see _rebuild()
+_folders_were: list | None = None  # see _look_now()
 _item_cache: dict = {}      # id -> (key, frozenset of shingle hashes)
 _checked_at = 0.0
 _log_lock = threading.Lock()
@@ -136,10 +140,10 @@ _log_lock = threading.Lock()
 
 def configure(store) -> None:
     """Point the module at the library being served (app/server.py does this at start-up)."""
-    global _store, _settings_cache, _held_at, _index, _item_cache, _checked_at
+    global _store, _settings_cache, _settings_last, _held_at, _index, _item_cache, _checked_at, _folders_were, _settings_file
     with _lock:
         _store = store
-        _settings_cache = _held_at = None
+        _settings_cache = _settings_last = _settings_file = _held_at = _folders_were = None
         _index = {}
         _item_cache = {}
         _checked_at = 0.0
@@ -203,14 +207,40 @@ def cards_had(root: Path) -> list[str]:
         return []
 
 
+def _settings_there() -> tuple | None:
+    if _store is None:
+        return None
+    try:
+        st = os.stat(Path(_store.root) / "state" / SETTINGS_FILE)
+        return st.st_mtime_ns, st.st_size
+    except OSError:
+        return None
+
+
+def _look_at_settings() -> None:
+    """Have the settings read again when their file is another one than was read, is gone, or could not be read."""
+    global _settings_cache, _settings_rev, _settings_at, _held_at
+    with _lock:
+        _settings_at = time.monotonic()
+        if _settings_cache is not None and _settings_there() != _settings_file:
+            _settings_cache = None
+            _settings_rev += 1
+        if _settings_cache is None:
+            _held_at = None
+
+
 def settings() -> dict:
     """The library's privacy settings, defaults filled in. While their file can't be read (on_hold), the closed ones: not
     kept, so that yours hold again as soon as it can."""
-    global _settings_cache, _held_at, _missing, _checked_at
+    global _settings_cache, _settings_last, _settings_file, _held_at, _missing, _checked_at
     with _lock:
+        if _settings_cache is not None and time.monotonic() - _settings_at >= RECHECK_SECONDS:
+            _look_at_settings()
         if _settings_cache is None and (_held_at is None or time.monotonic() - _held_at >= RECHECK_SECONDS):
             try:
-                _settings_cache, _held_at, _checked_at = _read_settings(), None, 0.0
+                there = _settings_there()
+                _settings_cache = _settings_last = _read_settings()
+                _settings_file, _held_at, _checked_at = there, None, 0.0
             except OSError as e:
                 print(f"[research_brain] privacy: {SETTINGS_FILE} can't be read: {applog.why(e)}")
                 _held_at, _missing = time.monotonic(), e.errno in (errno.ENOENT, errno.ENOSPC)  # (set aside, disk full)
@@ -249,7 +279,7 @@ def _read_settings() -> dict:
     from . import fsio
     p = d / SETTINGS_FILE
     there = p.exists() or fsio.evicted(p)
-    if not there and _had(d, SETTINGS_FILE):
+    if not there and (_settings_file or _had(d, SETTINGS_FILE)):  # (meta.json may have gone with it)
         raise FileNotFoundError(errno.ENOENT, "it is not there any more", str(p))
     data = fsio.load_json(p)
     if there and not p.exists():
@@ -315,12 +345,12 @@ def save_settings(private_by_default=None, private_ok_for_local_ai=None, web_sea
     """Change the settings (None keeps a value). Returns the new settings. Raises OSError, with nothing changed, when the
     ones you have can't be read: what is saved is those with the change. When their file is gone, the last ones known, else the
     closed ones, take its place."""
-    global _settings_cache, _settings_rev, _held_at
+    global _settings_cache, _settings_last, _settings_file, _settings_rev, _held_at
     with _lock:
         try:
             cur = _read_settings()
         except FileNotFoundError:
-            cur = _settings_from(_settings_cache or CLOSED)
+            cur = _settings_from(_settings_last or CLOSED)
         if private_by_default is not None:
             if not isinstance(private_by_default, (list, tuple, set)):
                 raise ValueError("private_by_default must be a list of types")
@@ -340,7 +370,8 @@ def save_settings(private_by_default=None, private_ok_for_local_ai=None, web_sea
             from .paths import write_json_atomic
             write_json_atomic(d / SETTINGS_FILE, cur)
             _mark(d, SETTINGS_FILE)
-        _settings_cache, _held_at = cur, None
+        _settings_cache = _settings_last = cur
+        _settings_file, _held_at = _settings_there(), None
         _settings_rev += 1
         _approved.clear()
         return settings()
@@ -706,12 +737,38 @@ def _cheap_key():
     return (getattr(s, "rev", 0), getattr(meta, "gen", None), _settings_rev, getattr(getattr(cards, "_cs", None), "rev", 0))
 
 
-def _fresh_index() -> dict:
-    """The private-items index, rebuilt if the library or the settings changed."""
+def _folder_state(d: str) -> str:
+    try:
+        os.scandir(d).close()
+        return "open"
+    except OSError as e:
+        return type(e).__name__
+
+
+def _look_now() -> None:
+    """Before each send, however short ago the library was looked at: whether what stops the AI while it is missing or can't
+    be read (the permissions, a folder of notes, the idea cards) is still there. A few files and folders are asked after,
+    not every note; the library is only gone through when one of them is not as it was."""
+    global _checked_at, _folders_were
+    _look_at_settings()
+    if _index and (_index["failed"] or _index["key"][2] != _cards_sig()):
+        _checked_at = 0.0
+    layout = getattr(_store, "layout", None)
+    if layout is not None:
+        folders = [(d, _folder_state(d)) for d in sorted(list(layout.had))]
+        if folders != _folders_were:
+            layout.scan()
+            _folders_were, _checked_at = [(d, _folder_state(d)) for d in sorted(list(layout.had))], 0.0
+
+
+def _fresh_index(sending: bool = False) -> dict:
+    """The private-items index, rebuilt if the library or the settings changed. sending: see _look_now."""
     global _checked_at
     if _store is None:
         return {}
     with _lock:
+        if sending:
+            _look_now()
         now = time.monotonic()
         ck = _cheap_key()
         if _index and _index.get("cheap") == ck and now - _checked_at < RECHECK_SECONDS:
@@ -721,7 +778,10 @@ def _fresh_index() -> dict:
         except Exception:
             sig = None
         _checked_at = now
-        key = (sig, _settings_rev, _cards_sig())
+        layout = getattr(_store, "layout", None)
+        # (a folder that goes, or can't be opened, changes no note: they stay as they were last read)
+        away = (*map(str, layout.gone), "|", *map(str, layout.unread)) if layout is not None else ()
+        key = (sig, _settings_rev, _cards_sig(), away)
         if _index and _index.get("key") == key and not _index.get("failed"):  # a failed reading is tried again
             _index["cheap"] = _cheap_key()
             return _index
@@ -1089,7 +1149,7 @@ def guard_prompt(text: str, agent, *, sources=None) -> None:
     knows went into the text (see find_leaks). No-op for the local-AI exception."""
     if local_exception(agent):
         return
-    if _fresh_index().get("failed"):
+    if _fresh_index(sending=True).get("failed"):
         if said := on_hold() or _index.get("why"):
             raise PrivacyError(f"Nothing was sent to {_agent_label(agent)}. {said}")
         raise PrivacyError(f"research brain couldn't check which of your notes are private just now, so nothing was "
@@ -1346,7 +1406,7 @@ def check_send(agent, purpose: str, parts, *, sources=None, approve=(), typed: i
         return parts
     now = time.monotonic()
     with _lock:
-        ikey = _fresh_index().get("key")  # an item made private since then ends every approval
+        ikey = _fresh_index(sending=True).get("key")  # an item made private since then ends every approval
         for k in [k for k, t in _approved.items() if t < now]:
             _approved.pop(k, None)
         ok = [bool(p) and _akey(agent, p, ikey) in _approved for p in parts]
