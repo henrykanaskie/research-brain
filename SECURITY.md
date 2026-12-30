@@ -728,7 +728,8 @@ questions and highlights you marked shareable, and what you type.
 - A summary you reviewed when you compacted a chat loses the lines that cite the item.
 - **Deleted while private:** the library remembers the ids and titles that were private when last seen
   (`state/private_seen.json`), also when a file is moved away while the app is closed. So earlier answers, findings and links
-  about a deleted item stay out as well.
+  about a deleted item stay out as well. When that list is damaged or lost, what can still be read of it counts, and from then
+  on every link to something that is not in the library is taken out of what is sent.
 - A deleted item counts as shareable once an item with its id is in the library again and is shareable: the item restored, or
   added again, and unlocked.
 

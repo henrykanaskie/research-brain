@@ -84,6 +84,7 @@ SETTINGS_FILE = "privacy.json"
 LOG_FILE = "ai_log.jsonl"
 REPLY_FILE = "ai_replies.jsonl"
 SEEN_FILE = "private_seen.json"  # what was private when last seen: {id: the names links use for it}, see _rebuild()
+UNKNOWN = "?"  # in it, once it was damaged or lost: there were more, and which is not known
 LOG_MAX_BYTES = int(os.environ.get("RB_AI_LOG_MAX_BYTES", str(5 * 1024 * 1024)))
 DEFAULT_PRIVATE = ("fragment", "note", "question")
 OLD_DEFAULT_PRIVATE = ["note", "question"]  # before "defaults": 2: attached notes and highlights were shareable
@@ -158,7 +159,7 @@ def _state_dir() -> Path | None:
 def _had(state: Path, name: str) -> bool:
     """Whether this library has had the state file `name` (_mark): when it is not there now, it was lost."""
     from . import paths
-    return name in (paths.read_known(state / "meta.json").get("had") or []) or any(state.glob(f"{name}.corrupt-*"))
+    return name in _strings(paths.read_known(state / "meta.json").get("had")) or any(state.glob(f"{name}.corrupt-*"))
 
 
 def _mark(state: Path, name: str) -> None:
@@ -167,7 +168,7 @@ def _mark(state: Path, name: str) -> None:
     p = state / "meta.json"
     try:
         meta = paths.read_known(p)
-        if "schema" in meta and name not in (had := meta.get("had") or []):
+        if "schema" in meta and name not in (had := _strings(meta.get("had"))):
             paths.write_json_atomic(p, {**meta, "had": [*had, name]})
     except OSError as e:  # the next time it is read or saved
         print(f"[research_brain] privacy: couldn't note in meta.json that there is a {name}: {type(e).__name__}")
@@ -385,7 +386,8 @@ def seen(root: Path, nid: str) -> bool:
     """Whether this id was private when the library was last looked at (see _rebuild). When that can't be told: yes."""
     from . import paths
     try:
-        return nid in paths.read_known(Path(root) / "state" / SEEN_FILE)
+        known = paths.read_known(Path(root) / "state" / SEEN_FILE)
+        return nid in known or UNKNOWN in known
     except OSError:
         return True
 
@@ -718,16 +720,38 @@ def _private_cards(private_notes: set) -> list[dict] | None:
 
 
 def _load_seen() -> dict[str, list[str]]:
-    from . import fsio
+    """What the file holds. Of a damaged one, all that can still be read; then, and when it is lost, UNKNOWN is in it."""
+    from . import fsio, paths
     d = _state_dir()
-    data = fsio.load_json(d / SEEN_FILE) if d is not None else {}
+    if d is None:
+        return {}
+    p = d / SEEN_FILE
+    try:
+        data = paths.read_known(p)
+        if not data and not p.exists() and _had(d, SEEN_FILE):
+            data = {UNKNOWN: []}
+    except paths.Unreadable as e:
+        if e.held:
+            raise
+        data, raw = {UNKNOWN: []}, fsio.read_bytes(p).decode("utf-8", "ignore")
+        for m in _SEEN_RE.finditer(raw):
+            try:
+                data[json.loads(m.group(1))] = json.loads(m.group(2) or "[]")
+            except ValueError:
+                continue
+        fsio.load_json(p)  # (set aside)
+        _save_seen(data)
     return {i: [str(t) for t in v] for i, v in data.items() if isinstance(v, list)}
+
+
+_SEEN_RE = re.compile(r'''("(?:[^"\\]|\\.)*")\s*:\s*(\[(?:[^"\]]|"(?:[^"\\]|\\.)*")*\])?''')
 
 
 def _save_seen(seen: dict) -> None:
     from .paths import write_json_atomic
     try:
         write_json_atomic(_state_dir() / SEEN_FILE, seen)
+        _mark(_state_dir(), SEEN_FILE)
     except OSError as e:
         print(f"[research_brain] privacy: couldn't write {SEEN_FILE}: {type(e).__name__}")
 
@@ -830,7 +854,10 @@ def _rebuild(key) -> None:
     names.update({i: v for i, v in seen.items() if i not in known})
     if names != seen and not failed:
         _save_seen(names)
+    unknown = UNKNOWN in names
     for i, own_names in names.items():
+        if i == UNKNOWN:
+            continue
         private.add(i)
         if i.count("-") >= 2:
             bare.add(i)
@@ -872,7 +899,7 @@ def _rebuild(key) -> None:
     _index = {"key": key, "cheap": _cheap_key(), "private": frozenset(private), "shingles": shingles,
               "bare": frozenset(bare), "titles": titles, "links": links, "all_links": all_links, "all_ids": frozenset(by_id), "by_id": by_id,
               "cards": {str(c.get("id") or ""): c for c in cards_found}, "documents": {},
-              "types": {str(n.get("type") or "note") for n in by_id.values()}, "failed": failed, "why": why}
+              "types": {str(n.get("type") or "note") for n in by_id.values()}, "failed": failed, "why": why, "unknown": unknown, "known": known}
 
 
 # ---------------------------------------------------------------- the check
@@ -1018,17 +1045,23 @@ def hide_ids(text: str) -> str:
     return re.sub(r"[a-z0-9][a-z0-9-]*", lambda m: "(hidden)" if m.group(0) in priv else m.group(0), text)
 
 
+_MARKER_RE = re.compile(r"(?i)\s*(?:page|section)\b")  # [[page 3]] in a paper's text (app/chunks.py)
+
+
 def scrub(text: str, agent=None) -> str:
-    """Links to private notes ([[id]], [[title]], [text](file.md), see _linked_private) become "[[a private note]]"."""
+    """Links to private notes ([[id]], [[title]], [text](file.md), see _linked_private) become "[[a private note]]". When it
+    is not known which deleted ones were private (UNKNOWN), so does every [[link]] to something that is not in the library."""
     if not text or not ("[[" in text or "](" in text or "]:" in text) or local_exception(agent):
         return text
     idx = _fresh_index()
     private = idx.get("private")
-    if not private:
+    if not private and not idx.get("unknown"):
         return text
 
     def sub(m):
-        return REDACTED if _linked_private(idx, m.group(1)) else m.group(0)
+        t = m.group(1)
+        lost = idx["unknown"] and not _MARKER_RE.match(t) and not _linked(t, idx["all_ids"], idx["all_links"]) and t.strip().lower() not in idx["known"]
+        return REDACTED if lost or _linked_private(idx, t) else m.group(0)
 
     def md(m):
         if not _linked_private(idx, _md_target(m)):

@@ -594,6 +594,29 @@ def test_a_relative_folder_given_at_the_start_is_kept_whole(tmp_path, monkeypatc
     assert paths.documents_dir(tmp_path / "mine") == tmp_path / "notes"
 
 
+@pytest.mark.parametrize("how", ["cut", "zeros", "gone"])
+def test_deleted_private_items_stay_private_when_the_list_of_them_is_damaged_or_lost(client, srv, monkeypatch, how):
+    """The list was set aside and an empty one started: links to them went along in what is sent."""
+    privacy = srv.privacy
+    monkeypatch.setattr(privacy, "RECHECK_SECONDS", 0.0)
+    here = client.post("/api/notes", json={"type": "paper", "title": "Sheaths"}).json()["id"]
+    gone = [client.post("/api/notes", json={"type": "paper", "title": t, "private": True}).json()["id"] for t in ("Quiet lattice", "Loud lattice")]
+    privacy.private_ids()
+    for i in gone:
+        client.delete(f"/api/notes/{i}")
+    asked = f"See [[{gone[0]}]], [[{gone[1]}]], [[{here}]] and [[page 3]]."
+    want = f"See [[a private note]], [[a private note]], [[{here}]] and [[page 3]]."
+    assert privacy.scrub(asked) == want
+    f = srv.store.root / "state" / "private_seen.json"
+    raw = f.read_bytes()
+    f.unlink() if how == "gone" else f.write_bytes(raw[:-5] if how == "cut" else b"\0" * len(raw))
+    for _ in range(2):
+        privacy.configure(srv.store)  # a start
+        assert privacy.scrub(asked) == want
+        privacy.guard_prompt("What is a plasma?", None)
+    assert how != "cut" or gone[0] in privacy.private_ids()
+
+
 # ---------------------------------------------------------------- a note's file wiped or cut short, a folder that is away
 WHOLE = "Cobalt lanthanide zirconium emitters quench whenever magnetron sidebands resonate near ninety kelvin inside annular discharge chambers"
 
