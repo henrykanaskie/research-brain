@@ -18,7 +18,7 @@ import threading
 import time
 import uuid
 
-from . import applog, fsio
+from . import applog
 from . import scholar
 from .store import now_iso
 
@@ -110,14 +110,10 @@ def _set_cites(store, nid: str, cites: list[str]) -> bool:
             note = store.get(nid)
         except KeyError:
             return False
-        if note["cites"] == cites:
+        if note["cites"] == cites or note.get("_yaml_error"):  # (a file that can't be read well is never saved over)
             return False
         note["cites"] = cites
-        path = store.note_path(nid)
-        tmp = path.with_suffix(".md.tmp")
-        tmp.write_text(store._dump(note), encoding="utf-8", newline="\n")
-        fsio.replace(tmp, path)
-        store.rev += 1
+        store.save(note, touch=False)
         return True
 
 

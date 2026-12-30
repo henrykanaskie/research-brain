@@ -100,3 +100,19 @@ def test_each_file_of_the_library_you_made_is_kept(data, tmp_path):
         damage(state / privacy.SETTINGS_FILE, lambda: privacy.save_settings(web_search=False))
     finally:
         privacy._store, privacy._settings_cache = old, None
+
+
+def test_the_papers_it_cites_are_never_written_into_a_file_that_cannot_be_read_well(data, tmp_path):
+    """A paper's file in an old Windows encoding is shown and never saved over (Store.save refuses it). The list of the
+    papers it cites was written by a save of its own, which put its own reading of the file in place of the file."""
+    from research_brain import citations
+    from research_brain.store import Store
+    s = Store(tmp_path / "vault")
+    a, b = (s.create({"type": "paper", "title": t})["id"] for t in ("Schrödinger's equation", "Another paper"))
+    f = s.note_path(a)
+    f.write_bytes(f.read_text(encoding="utf-8").encode("cp1252"))
+    before = f.read_bytes()
+    assert citations._set_cites(s, a, [b]) is False
+    assert f.read_bytes() == before
+    was = s.get(b)["updated"]
+    assert citations._set_cites(s, b, [a]) is True and s.get(b)["cites"] == [a] and s.get(b)["updated"] == was
