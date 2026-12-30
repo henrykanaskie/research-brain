@@ -477,15 +477,21 @@ from pathlib import Path
 
 
 def _app_dir() -> Path:
+    """The install that RB_DATA_DIR names, else the one this file is in. When that is not in the usual folder, the program is told
+    so: the installer alone may have been given RB_DATA_DIR."""
     env = os.environ.get("RB_DATA_DIR", "").strip()
     if env:
         return Path(env).expanduser() / "app"
-    home = Path.home()
+    app, home = Path(os.path.abspath(__file__)).parent.parent, Path.home()
     if sys.platform == "darwin":
-        return home / "Library" / "Application Support" / "research_brain" / "app"
-    if os.name == "nt":
-        return Path(os.environ.get("APPDATA") or str(home / "AppData" / "Roaming")) / "research_brain" / "app"
-    return Path(os.environ.get("XDG_DATA_HOME", "").strip() or str(home / ".local" / "share")) / "research_brain" / "app"
+        usual = home / "Library" / "Application Support"
+    elif os.name == "nt":
+        usual = Path(os.environ.get("APPDATA") or str(home / "AppData" / "Roaming"))
+    else:
+        usual = Path(os.environ.get("XDG_DATA_HOME", "").strip() or str(home / ".local" / "share"))
+    if os.path.realpath(app) != os.path.realpath(usual / "research_brain" / "app"):
+        os.environ["RB_DATA_DIR"] = str(app.parent)
+    return app
 
 
 def _read(path):

@@ -60,7 +60,8 @@ profiles/
 3. `active_profile` in `settings.json`, which the app's profile switcher writes.
 4. `default`.
 
-`RB_DATA_DIR` moves the whole data folder, for a portable install or for tests.
+`RB_DATA_DIR` moves the whole data folder, for a portable install or for tests. A copy installed with it opens that folder from
+then on, without it being set again.
 `research-brain where` prints the result of these rules.
 
 A file that says where things are (`settings.json`, and in the library `state/library.json`, `state/papers.json`,
