@@ -106,7 +106,7 @@
             low.length ? el('span', { class: 'ocr-low', text: ` Low confidence: ${pages(low)}.` }) : null,
             left && miss.length ? ` ${miss.length === 1 ? 'One page still has' : `${miss.length} pages still have`} no text.` : null, failed || null));
         } else if (left) {
-          const what = st.unread ? 'This PDF has no text that could be read'
+          const what = st.unread ? 'research brain has not read any text from this PDF (it tries when the PDF is opened)'
             : miss.length >= st.pages ? 'This PDF is a scan: its pages have no text'
               : `${miss.length} of this PDF’s ${st.pages} pages ${miss.length === 1 ? 'has' : 'have'} no text (scanned)`;
           kids.push(say(el('b', { text: 'No text. ' }), `${what}, so search and the AI can’t read ${st.unread || miss.length >= st.pages ? 'it' : 'them'}.`,

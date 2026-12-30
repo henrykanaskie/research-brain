@@ -7,7 +7,9 @@ Run:  .venv/bin/python -m pytest -q tests/test_killed_midway.py
 import json
 import os
 import shutil
+import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 
@@ -42,6 +44,22 @@ class Library:
                                      headers={"Content-Type": f"multipart/form-data; boundary={cut}"})
         with urllib.request.urlopen(req, timeout=60) as r:
             return json.load(r)["id"]
+
+    def add_pdf_from_the_browser(self, pdf, title="", note=""):
+        """The PDF added as the extension's "Save PDF" does it. Returns the paper's id."""
+        q = urllib.parse.urlencode({"title": title, "note": note, "source_url": "https://pub.example/a.pdf"})
+        req = urllib.request.Request(f"{self.srv.base}/api/import/pdf-bytes?{q}", data=pdf, headers={"Content-Type": "application/pdf"})
+        with urllib.request.urlopen(req, timeout=60) as r:
+            return json.load(r)["id"]
+
+    def eventually(self, nid, key):
+        """The note, once `key` of it is there (it is read in the background after a start)."""
+        for _ in range(100):
+            n = self.ask("GET", f"/api/notes/{nid}")
+            if n[key]:
+                break
+            time.sleep(0.1)
+        return n
 
     def killed(self, nth, at, *request, half=False) -> bool:
         """The request, with the server killed just before the nth step that `at` is found in. False: it was done."""
@@ -244,6 +262,47 @@ def test_an_imported_pdf_is_never_there_unread(lib):
             assert len(notes) == 1, notes
             got = lib.ask("GET", "/api/notes/" + lib.add_pdf(pdf))
             assert got["has_pdf"] and got["has_text"]
+
+
+@pytest.mark.parametrize("attach", [False, True])
+def test_a_pdf_saved_from_the_browser_is_never_there_unread(lib, attach):
+    """As above, for the extension's "Save PDF", for a new paper and for one that is here without its PDF."""
+    title, pdf = "Sheath physics of iodine", make_pdf("Sheath physics of iodine", "Ions enter the sheath at the Bohm speed.")
+    told = 0
+    for n in range(1, 30):
+        shutil.rmtree(lib.vault, ignore_errors=True)
+        with lib.open() as lib.srv:
+            note = lib.ask("POST", "/api/notes", {"type": "paper", "title": title})["id"] if attach else ""
+            lib.arm.write_text(json.dumps({"at": STEP, "nth": n}), encoding="utf-8")
+            try:
+                lib.add_pdf_from_the_browser(pdf, title, note)
+                break
+            except OSError:
+                pass
+            finally:
+                lib.arm.unlink()
+        with lib.open() as lib.srv:
+            assert lib.files("text") or not lib.files("PDFs"), n
+            if any(not f.endswith(".tmp") for f in lib.files("Papers")) and not lib.files("PDFs") and not attach:
+                assert lib.told("without it: add the PDF again"), n
+                told += 1
+            got = lib.ask("GET", "/api/notes/" + lib.add_pdf_from_the_browser(pdf, title, note))
+            assert got["has_pdf"] and got["has_text"]
+            assert len([f for f in lib.files("Papers") if not f.endswith(".tmp")]) == 1
+    assert n > 3 and (attach or told)
+
+
+def test_a_pdf_that_nobody_read_is_read_at_the_next_start(lib):
+    """What an earlier version left when it was stopped: the PDF in its place, and nothing that was read from it."""
+    with lib.open() as lib.srv:
+        nid = lib.add_pdf(make_pdf("Sheath physics of iodine", "The zyzzyva of the ions enters the sheath at the Bohm speed."))
+        scan = lib.ask("POST", "/api/notes", {"type": "note", "title": "A file that is no PDF"})["id"]
+    (lib.vault / "text" / f"{nid}.txt").unlink()
+    (lib.vault / "PDFs" / f"{scan}.pdf").write_bytes(b"%PDF-1.4 and then nothing")
+    with lib.open() as lib.srv:
+        assert lib.eventually(nid, "has_text")["has_text"]
+        assert "zyzzyva" in (lib.vault / "text" / f"{nid}.txt").read_text(encoding="utf-8")
+        assert not lib.ask("GET", f"/api/notes/{scan}")["has_text"]
 
 
 def test_a_library_with_a_record_nobody_can_read_opens(lib):

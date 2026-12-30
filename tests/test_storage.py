@@ -346,6 +346,30 @@ def test_acquisition_sources_fallbacks_and_ssrf_guard(dirs, monkeypatch):
     assert rec["state"] == "duplicate" and rec["same_as"] == n["id"] and not store.get(d["id"])["has_pdf"]
 
 
+def test_a_free_pdf_is_never_stored_without_its_text(dirs, monkeypatch):
+    """Stopped between the two (a full disk, a kill), the paper had a PDF nobody had read, and the search for a free copy
+    left it at that."""
+    from research_brain import acquire, fsio
+    from research_brain.store import Store
+    web = FakeWeb()
+    web.install(monkeypatch, acquire)
+    web.routes["https://arxiv.org/pdf/2101.00001"] = make_pdf("Sheaths", "Ions enter the sheath.")
+    store = Store(dirs / "v")
+    nid = store.create({"type": "paper", "title": "Sheaths", "arxiv": "2101.00001"})["id"]
+    real = fsio.write_atomic
+
+    def full(path, data, tmp=None):
+        if Path(path).suffix == ".txt":
+            raise OSError(28, "No space left on device", str(path))
+        return real(path, data, tmp)
+    monkeypatch.setattr(fsio, "write_atomic", full)
+    assert acquire.acquire(store, nid)["state"] == "no-space" and not store.get(nid)["has_pdf"]
+    monkeypatch.setattr(fsio, "write_atomic", real)
+    assert acquire.acquire(store, nid)["state"] == "found"
+    n = store.get(nid)
+    assert n["has_pdf"] and n["has_text"]
+
+
 def test_acquire_disabled_and_settings_off(dirs, monkeypatch):
     c, server = load_server(monkeypatch, vault=dirs / "v")  # conftest: RB_ACQUIRE=0
     r = c.post("/api/import/lookup", json={"query": "1706.03762"}).json()

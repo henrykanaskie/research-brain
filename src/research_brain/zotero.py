@@ -722,8 +722,7 @@ def _copy_pdf(store, nid: str, src: Path) -> bool:
         text, _ = extract(src)  # read from Zotero's copy: the stored one may go online only (app/diskspace.py)
     except Exception:
         text = ""
-    store.put_pdf(nid, src, copy=True)  # copy, never move: the Zotero file stays where it is
-    store.write_text(nid, text)
+    store.add_pdf(nid, src, text, copy=True)  # copy, never move: the Zotero file stays where it is
     return True
 
 

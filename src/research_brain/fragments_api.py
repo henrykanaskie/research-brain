@@ -85,7 +85,7 @@ def urlsplit_path(u: str) -> str:
 
 def install(app: FastAPI, *, store, get_note, with_extras, match_url, engagement, eng_lock, eng_rev,
             fragments_changed, add_by_link_or_query, same_file, store_pdf, pdf_ids, same_title,
-            resolve_meta, create_paper) -> tuple:
+            resolve_meta, new_paper) -> tuple:
     """Mount /api/fragments* and /api/import/url routes on `app`; returns the two the server also calls itself."""
     def _fragment(fid: str) -> dict:
         f = get_note(fid)
@@ -288,8 +288,7 @@ def install(app: FastAPI, *, store, get_note, with_extras, match_url, engagement
                 shutil.rmtree(tmp.parent, ignore_errors=True)
             resolve_meta(dup["id"], meta)
             return _viewer_out(dup["id"], duplicate=True)
-        note = create_paper(meta, meta_hint={"url": url}, wait=metadata.WAIT_ON_IMPORT)
-        store_pdf(note["id"], tmp, text)
+        note = new_paper(meta, tmp, text, meta_hint={"url": url}, wait=metadata.WAIT_ON_IMPORT)
         return _viewer_out(note["id"])
 
     return api_restore_fragment, api_import_url

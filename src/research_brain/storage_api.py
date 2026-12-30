@@ -53,14 +53,16 @@ UI_KEY_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_.\-]{0,63}$")
 SAVE_MODES = ("link", "pdf")
 
 ctx = SimpleNamespace(store=None, vault=None, resolved=None, create_paper=None, with_extras=None,
-                      match_url=None, same_title=None, guess_title=None, publish=None, hashes=None)
+                      match_url=None, same_title=None, guess_title=None, publish=None, hashes=None,
+                      same_file=None, store_pdf=None, new_paper=None)
 
 
 def install(app, *, store, resolved, create_paper, with_extras, match_url, same_title, guess_title,
-            publish=None) -> None:
+            publish=None, same_file, store_pdf, new_paper) -> None:
     ctx.store, ctx.resolved, ctx.vault = store, resolved, Path(resolved.vault)
     ctx.create_paper, ctx.with_extras, ctx.match_url = create_paper, with_extras, match_url
     ctx.same_title, ctx.guess_title, ctx.publish = same_title, guess_title, publish
+    ctx.same_file, ctx.store_pdf, ctx.new_paper = same_file, store_pdf, new_paper
     ctx.hashes = acquire.PdfHashes(store)
     app.include_router(router)
 
@@ -372,15 +374,6 @@ def _viewer(nid: str, **flags) -> dict:
     return out
 
 
-def _attach(nid: str, tmp: Path, text: str) -> None:
-    store = ctx.store
-    with store.lock:
-        store.put_pdf(nid, tmp)  # room checked first (app/diskspace.py)
-        n = store.get(nid)
-        store.write_text(nid, text, note=n)
-        store.save(n)
-
-
 def _link_text(nid: str, text: str, url: str = "") -> bool:
     """A linked paper: keep the PDF's text (with its [[page N]] markers), not the file. Never touches a paper
     that has a PDF (except recording the url). True if text was written."""
@@ -409,7 +402,7 @@ def _ingest(tmp: Path, source_url: str, doi: str, title: str, keep_pdf: bool = T
         if target["has_pdf"]:
             return _viewer(target["id"], duplicate=True, existing=True)
     sha = acquire.sha256_file(tmp)
-    owner = ctx.hashes.owner(sha)
+    owner = ctx.same_file(tmp)
     if owner:
         return _viewer(owner, duplicate=True, existing=True)
     info: dict = {}
@@ -424,7 +417,7 @@ def _ingest(tmp: Path, source_url: str, doi: str, title: str, keep_pdf: bool = T
         ids.update({k: v for k, v in declared.items() if v and k in ids})
         return ids
     if target is not None:
-        _attach(target["id"], tmp, text)  # the PDF's page text replaces a linked article's section text
+        ctx.store_pdf(target["id"], tmp, text)  # the PDF's page text replaces a linked article's section text
         if not target["doi"] and not target["arxiv"]:
             ids = pdf_ids()
             if ids["doi"] or ids["arxiv"]:
@@ -436,7 +429,7 @@ def _ingest(tmp: Path, source_url: str, doi: str, title: str, keep_pdf: bool = T
 
     def keep(nid: str) -> None:
         if keep_pdf:
-            _attach(nid, tmp, text)
+            ctx.store_pdf(nid, tmp, text)
         else:
             _link_text(nid, text, source_url)
     ids = pdf_ids()
@@ -484,15 +477,18 @@ def _ingest(tmp: Path, source_url: str, doi: str, title: str, keep_pdf: bool = T
     if not meta.get("title"):
         meta["title"] = guess
     dup = store.find_duplicate(meta.get("doi", ""), meta.get("arxiv", ""), meta.get("s2_id", ""))
+    dup = dup or (pdfmerge.matching_paper(store, [meta["title"], guess], meta) if keep_pdf else None)  # as an added file's
     if dup:
         if dup["has_pdf"]:
             return _viewer(dup["id"], duplicate=True, existing=True)
         keep(dup["id"])
         _resolve(dup["id"], meta)
         return _viewer(dup["id"], duplicate=True, attached=keep_pdf, linked=not keep_pdf)
-    note = ctx.create_paper(meta, meta_hint={"url": source_url}, wait=metadata.WAIT_ON_IMPORT)
-    keep(note["id"])
-    if not keep_pdf:
+    if keep_pdf:
+        note = ctx.new_paper(meta, tmp, text, meta_hint={"url": source_url}, wait=metadata.WAIT_ON_IMPORT)
+    else:
+        note = ctx.create_paper(meta, meta_hint={"url": source_url}, wait=metadata.WAIT_ON_IMPORT)
+        keep(note["id"])
         on_linked_added(note["id"], meta)
     return _viewer(note["id"], linked=not keep_pdf)
 

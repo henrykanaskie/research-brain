@@ -670,7 +670,7 @@ def test_details_found_while_a_linked_pdf_is_read_are_kept(srv, tmp_path, monkey
 
     lookups.clear()
     srv.store.update(nid, {"title": "scan", "authors": []})
-    assert srv._read_linked_now(nid)
+    assert srv._read_pdf_now(nid)
     for t in lookups:
         t.join(10)
     assert lookups and srv.store.get(nid)["title"] == "Looked up"

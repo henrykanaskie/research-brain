@@ -309,6 +309,23 @@ class Store:
         diskspace.put_file(Path(src), dest, online_only=papers.online_only(self.root), copy=copy)
         return dest
 
+    def add_pdf(self, nid: str, src: Path, text: str, copy: bool = False) -> None:
+        """A paper's PDF and the text read from it, the one way every import stores them. The text first: a PDF without
+        it, if the app stopped in between, was never read, and the same file added again is "already in your library".
+        The text of a paper still without its PDF is there when the PDF is added again."""
+        with self.lock:
+            had, linked = self.text_path(nid).exists(), self.get(nid)["source"] == "linked"
+            self.write_text(nid, text)
+            try:
+                self.put_pdf(nid, src, copy=copy)
+            except BaseException:
+                if not had:
+                    self.text_path(nid).unlink(missing_ok=True)
+                raise
+            self.rev += 1  # what is worked out from the notes sees the PDF
+            if linked:  # it was a link and its text: its file says that it has the PDF now
+                self.save(self.get(nid))
+
     def fill_missing_abstracts(self) -> list[str]:
         """Give every paper that has PDF text but no abstract the one its PDF prints (see write_text).
         Runs at startup for papers stored before this existed; idempotent. Returns the ids it changed."""

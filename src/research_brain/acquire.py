@@ -307,16 +307,13 @@ def acquire(store, nid: str, meta: dict | None = None, *, email: str = "", hashe
                     rec = {"state": "has-pdf", "at": _now()}
                     break
                 try:
-                    store.put_pdf(nid, tmp)
+                    store.add_pdf(nid, tmp, text)
                 except OSError as e:
                     if not diskspace.is_disk_full(e):
                         raise
                     rec = {"state": "no-space", "at": _now(), "message": str(e) if isinstance(e, diskspace.DiskFull)
                            else diskspace.FULL_MESSAGE, "tried": tried}
                     break
-                store.write_text(nid, text)
-                n = store.get(nid)
-                store.save(n)  # bumps the revision so indexes and open pages see the new PDF
             rec = {"state": "found", "at": _now(), "source": source, "url": url, "final_url": final,
                    "sha256": sha, "tried": tried}
             break

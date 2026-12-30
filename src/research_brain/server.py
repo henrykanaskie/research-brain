@@ -271,12 +271,12 @@ def _fulltext(nid: str) -> str:
 
 
 def _fulltext_needed(nid: str) -> str:
-    """_fulltext for one paper you're asking about right now: one in a folder of papers whose text wasn't read
-    yet (no room when it was added) is read first. Never used over the whole library (the index), which would
+    """_fulltext for one paper you're asking about right now: one whose PDF wasn't read yet (one in a folder of papers, with
+    no room when it was added) is read first. Never used over the whole library (the index), which would
     download every such PDF at once."""
     try:
-        if store.is_linked(nid) and not store.text_path(nid).exists():
-            _read_linked_now(nid)
+        if store.pdf_path(nid).exists() and not store.text_path(nid).exists():
+            _read_pdf_now(nid)
     except KeyError:
         pass
     return _fulltext(nid)
@@ -2564,26 +2564,29 @@ async def _save_upload(file: UploadFile, allow_pptx: bool = False) -> Path:
 
 
 def _store_pdf(nid: str, tmp_pdf: Path, text: str) -> None:
-    # the text first: a PDF without it, if the app stopped in between, was never read (the same file added again is
-    # "already in your library"). The text of a paper still without its PDF is there when the PDF is added again.
-    had = store.text_path(nid).exists()
-    store.write_text(nid, text)
     try:
-        store.put_pdf(nid, tmp_pdf)  # room checked first (app/diskspace.py)
-    except BaseException:
-        if not had:
-            store.text_path(nid).unlink(missing_ok=True)
-        raise
+        store.add_pdf(nid, tmp_pdf, text)
     finally:
         shutil.rmtree(tmp_pdf.parent, ignore_errors=True)
+
+
+def _new_paper(meta: dict, tmp_pdf: Path, text: str, **kw) -> dict:
+    """A paper that is not here yet, with its PDF. Stopped in between, the next start says that the PDF is missing."""
+    with unfinished.doing(store, "import", title=meta["title"], doi=meta.get("doi") or "", arxiv=meta.get("arxiv") or ""):
+        note = _create_paper(meta, **kw)
+        _store_pdf(note["id"], tmp_pdf, text)
+    return note
 
 
 def _same_file(tmp: Path) -> str | None:
     """The paper whose stored PDF has exactly these bytes, if any (app/papers.py: one copy each)."""
     try:
-        return papers_mod.find_by_hash(store, papers_mod._sha(tmp))
+        same = papers_mod.find_by_hash(store, papers_mod._sha(tmp))
     except OSError:
         return None
+    if same and not store.text_path(same).exists():  # stored, and never read: read now
+        _read_pdf_now(same)
+    return same
 
 
 def _downloads_copy(out: dict, filename: str, nid: str) -> dict:
@@ -2612,7 +2615,7 @@ def _import_once(tmp: Path, filename: str, quick: bool = False) -> dict:
         lock = _sha_locks.setdefault(sha, threading.Lock())
     with lock:
         try:
-            same = papers_mod.find_by_hash(store, sha)
+            same = _same_file(tmp)
             if same:  # the very same file is already in the library: open it, don't make a second copy
                 shutil.rmtree(tmp.parent, ignore_errors=True)
                 out = _with_extras(store.get(same))
@@ -2946,9 +2949,7 @@ def _import_pdf_tmp(tmp: Path, filename: str, quick: bool = False) -> dict:
             else:
                 shutil.rmtree(tmp.parent, ignore_errors=True)
         else:
-            with unfinished.doing(store, "import", title=meta["title"], doi=meta.get("doi") or "", arxiv=meta.get("arxiv") or ""):
-                note = _create_paper(meta)  # the resolver runs in the background (this endpoint is async: no waiting)
-                _store_pdf(note["id"], tmp, text)
+            note = _new_paper(meta, tmp, text)  # the resolver runs in the background (this endpoint is async: no waiting)
     if dup:
         _resolve_meta(dup["id"], meta)
         out = _with_extras(store.get(dup["id"]))
@@ -3047,14 +3048,20 @@ def held_bytes() -> int:
     return sum(_HELD.values())
 
 
-def _read_linked_now(nid: str, give_back: bool = True) -> bool:
-    """Read the text of a linked PDF that was added unread (no room then). True if it was read. give_back: send it
-    back online afterwards (not when you opened it to look at it)."""
+_unreadable: dict[str, tuple] = {}  # PDFs that could not be read, as they were then: not tried again until they change
+
+
+def _read_pdf_now(nid: str, give_back: bool = True) -> bool:
+    """Read the text of a PDF that is here unread: a linked one that was added so (no room then), or one that was stored
+    just before the app stopped. True if it was read. give_back: send it back online afterwards (not when you opened it
+    to look at it)."""
     from .acquire import cloud_only
     try:
         path = store.pdf_path(nid)
         st = path.stat()
     except (KeyError, OSError):
+        return False
+    if _unreadable.get(nid) == (st.st_size, st.st_mtime_ns):
         return False
     was_cloud = cloud_only(st)
     if was_cloud:
@@ -3065,9 +3072,9 @@ def _read_linked_now(nid: str, give_back: bool = True) -> bool:
     try:
         info: dict = {}
         text, _ = extract(path, info=info)
-        ids = _pdf_ids(text, info)
         with store.lock:  # (as in _import_linked)
             n = store.get(nid)
+            ids = _pdf_ids(text, info) if n["type"] == "paper" else {"doi": "", "arxiv": ""}
             for k in ("doi", "arxiv"):
                 if not n.get(k) and ids[k]:
                     n[k] = ids[k]
@@ -3078,7 +3085,8 @@ def _read_linked_now(nid: str, give_back: bool = True) -> bool:
         event_bus.publish({"type": "notes-changed", "ids": [nid]})
         return True
     except Exception as e:
-        print(f"[research_brain] couldn't read the linked PDF of {nid}: {applog.why(e)}")
+        _unreadable[nid] = (st.st_size, st.st_mtime_ns)
+        print(f"[research_brain] couldn't read the PDF of {nid}: {applog.why(e)}")
         return False
     finally:
         if was_cloud and give_back and not diskspace.give_back(path):
@@ -3124,8 +3132,19 @@ _reading_later: set[str] = set()
 _reading_later_lock = threading.Lock()
 
 
-def _read_linked_later(nid: str) -> None:
-    """Opened a linked PDF whose text hasn't been read yet: read it in the background (it's here now anyway)."""
+def _read_unread() -> None:
+    """At the start: the PDFs that nobody has read yet. Not one that is online only: reading it would download it."""
+    from .acquire import cloud_only
+    for n in store.all():
+        try:
+            if n.get("has_pdf") and not store.text_path(n["id"]).exists() and not cloud_only(store.pdf_path(n["id"]).stat()):
+                _read_pdf_now(n["id"])
+        except (KeyError, OSError):
+            continue
+
+
+def _read_pdf_later(nid: str) -> None:
+    """Opened a PDF whose text hasn't been read yet: read it in the background (it's here now anyway)."""
     with _reading_later_lock:
         if nid in _reading_later:
             return
@@ -3133,7 +3152,7 @@ def _read_linked_later(nid: str) -> None:
 
     def run():
         try:
-            _read_linked_now(nid, give_back=False)
+            _read_pdf_now(nid, give_back=False)
         finally:
             with _reading_later_lock:
                 _reading_later.discard(nid)
@@ -3336,8 +3355,8 @@ def get_pdf(nid: str):
     p = store.pdf_path(nid)
     if not p.exists():
         raise HTTPException(404, "This note has no PDF")
-    if store.is_linked(nid) and not store.text_path(nid).exists():  # added unread (no room then): read it now
-        _read_linked_later(nid)
+    if not store.text_path(nid).exists():  # added unread (no room then): read it now
+        _read_pdf_later(nid)
     # Range requests (FileResponse answers them), so the viewer's pdf.js reads the pages it shows first instead of
     # waiting for the whole file; ETag and no-cache: a reopened paper comes from the browser's cache after a quick
     # check, and a PDF replaced under the same id is never shown stale
@@ -5213,6 +5232,7 @@ def _warm_index():
             _safe(_graph_data)  # (not api_graph: that may ask your AI for the regions' names, with no window open)
         finally:
             _map_there.set()
+        _safe(_read_unread)
     _map_there.clear()
     threading.Thread(target=warm, daemon=True).start()
 
@@ -7450,7 +7470,7 @@ api_restore_fragment, api_import_url = fragments_api.install(
     app, store=store, get_note=_get, with_extras=_with_extras, match_url=_match_url,
     engagement=_engagement, eng_lock=_eng_lock, eng_rev=_eng_rev, fragments_changed=_fragments_changed,
     add_by_link_or_query=_add_by_link_or_query, same_file=_same_file, store_pdf=_store_pdf,
-    pdf_ids=_pdf_ids, same_title=_same_title, resolve_meta=_resolve_meta, create_paper=_create_paper)
+    pdf_ids=_pdf_ids, same_title=_same_title, resolve_meta=_resolve_meta, new_paper=_new_paper)
 
 
 # ---------------------------------------------------------------- one paper, one PDF: joining a PDF's paper to the paper it is (app/pdfmerge.py)
@@ -7461,7 +7481,7 @@ pdfmerge.install(app, store=store, with_extras=_with_extras, wiki=lambda: _wiki(
 # ---------------------------------------------------------------- folders of papers kept where they are (app/linked_api.py)
 from . import linked_api  # noqa: E402
 linked_api.install(app, store=store, import_one=_import_linked, file_in_topic=_file_in_topic,
-                   ask=lambda i, c, p: _ask(i, c, p), publish=event_bus.publish, read_later=_read_linked_now,
+                   ask=lambda i, c, p: _ask(i, c, p), publish=event_bus.publish, read_later=_read_pdf_now,
                    held=held_bytes)
 
 
@@ -7507,7 +7527,8 @@ updates_api.install(app, stop=lambda: api_quit({}))
 # ---------------------------------------------------------------- library, profiles, storage (app/storage_api.py)
 from . import storage_api  # noqa: E402
 storage_api.install(app, store=store, resolved=RESOLVED, create_paper=_create_paper, with_extras=_with_extras,
-                    match_url=_match_url, same_title=_same_title, guess_title=guess_title, publish=event_bus.publish)
+                    match_url=_match_url, same_title=_same_title, guess_title=guess_title, publish=event_bus.publish,
+                    same_file=_same_file, store_pdf=_store_pdf, new_paper=_new_paper)
 
 # ---------------------------------------------------------------- open questions (app/questions.py, app/questions_api.py)
 # Evidence is matched locally (passage index, note index, idea cards) in a background thread; nothing about a
