@@ -163,6 +163,26 @@ def test_idea_cards_that_cannot_be_read_hold_what_goes_to_the_ai(client, srv, he
     srv.privacy.guard_prompt("What is a plasma?", None)
 
 
+@pytest.mark.parametrize("left", ['{"paper": "x", "cards": [{"id": "c_1', "", "{}", "\0\0\0\0"])
+def test_damaged_idea_cards_are_said_to_be_so_and_hold_what_goes_to_the_ai(client, srv, monkeypatch, left):
+    """The paper looked as if it had no cards, and the words of a private one went along in what is sent."""
+    monkeypatch.setattr(srv.privacy, "RECHECK_SECONDS", 0.0)
+    paper = client.post("/api/notes", json={"type": "paper", "title": "Sheaths"}).json()["id"]
+    client.post(f"/api/papers/{paper}/cards", json={"kind": "claim", "text": "A segmented nozzle", "private": True})
+    f = srv.store.root / "cards" / f"{paper}.json"
+    whole = f.read_bytes()
+    f.write_text(left, encoding="utf-8")
+    with pytest.raises(srv.privacy.PrivacyError, match="idea cards is damaged"):
+        srv.privacy.guard_prompt("What is a plasma?", None)
+    assert "idea cards is damaged" in notices(client)
+    assert str(f) in client.get(f"/api/papers/{paper}/cards").json()["unreadable"]
+    assert client.post(f"/api/papers/{paper}/cards", json={"kind": "claim", "text": "Another"}).status_code >= 400
+    assert f.read_text(encoding="utf-8") == left
+    f.write_bytes(whole)
+    srv.privacy.guard_prompt("What is a plasma?", None)
+    assert "idea cards" not in notices(client) and not client.get(f"/api/papers/{paper}/cards").json()["unreadable"]
+
+
 # ---------------------------------------------------------------- Offline and the AI you chose
 @pytest.mark.parametrize("damaged", [False, True])
 def test_offline_holds_while_the_settings_cannot_be_read(client, srv, held, damaged):

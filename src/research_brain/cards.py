@@ -451,9 +451,12 @@ class CardStore:
         except (OSError, ValueError) as e:
             print(f"[research_brain] can't read {p.name}: {applog.why(e)}")
             return {"paper": pid, "cards": [], "extractions": [], "_unreadable": "damaged" if isinstance(e, ValueError) else "held"}
-        if not isinstance(data, dict):
-            data = {"cards": data if isinstance(data, list) else []}
-        cards = [c for c in data.get("cards") or [] if isinstance(c, dict) and ID_RE.fullmatch(str(c.get("id") or ""))
+        if isinstance(data, list):
+            data = {"cards": data}
+        if not isinstance(data, dict) or not isinstance(data.get("cards"), list):  # (save always writes them)
+            print(f"[research_brain] can't read {p.name}: there are no cards in it")
+            return {"paper": pid, "cards": [], "extractions": [], "_unreadable": "damaged"}
+        cards = [c for c in data["cards"] if isinstance(c, dict) and ID_RE.fullmatch(str(c.get("id") or ""))
                  and c.get("kind") in KINDS]
         for c in cards:
             c["paper"] = pid
@@ -464,6 +467,17 @@ class CardStore:
             c["private"] = bool(c.get("private"))
             c["locator"] = c.get("locator") if isinstance(c.get("locator"), dict) else {"quote": ""}
         return {"paper": pid, "cards": cards, "extractions": list(data.get("extractions") or [])[-10:]}
+
+    def why(self, data: dict) -> str:
+        """What is wrong with the file `data` was loaded from, and what to do, for a person; or ""."""
+        if not data.get("_unreadable"):
+            return ""
+        p = self.path(data["paper"])
+        if data["_unreadable"] == "held":
+            return (f"research brain can't open the file with a paper's idea cards just now: {p}. Another program may be using it, or "
+                    "your cloud folder has not downloaded it yet.")
+        return (f"The file with a paper's idea cards is damaged: {p}. Put back an earlier copy of it, from a backup or your cloud "
+                "service. If there is none, delete it: the cards start anew.")
 
     def save(self, pid: str, data: dict) -> None:
         with self.lock:

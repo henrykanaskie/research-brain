@@ -189,6 +189,11 @@ def settings() -> dict:
         return dict(out, private_by_default=list(out["private_by_default"]))
 
 
+def cards_unread() -> str:
+    """What to tell you while the idea cards of a paper can't be read, or "" (as of the last look: this one doesn't wait)."""
+    return _index.get("cards_why", "")
+
+
 def on_hold() -> str:
     """What to tell you while the settings can't be read (then everything is private and nothing is sent), or ""."""
     settings()
@@ -701,22 +706,21 @@ def _cards_sig() -> str:
         return ""
 
 
-def _private_cards(private_notes: set) -> list[dict] | None:
-    """Idea cards that are private; None if the cards couldn't be read (then the check fails closed)."""
+def _private_cards(private_notes: set) -> list[dict] | str:
+    """Idea cards that are private; or, when the cards of a paper couldn't be read, why (then the check fails closed)."""
     from . import cards
     if getattr(cards, "_cs", None) is None:  # no idea cards here (not set up): nothing to check
         return []
     try:
         cs = cards.card_store()
         found = [cs.load(pid) for pid in cs.papers()]
-        if any(d.get("_unreadable") == "held" for d in found):
-            print("[research_brain] privacy: the idea cards of a paper can't be read just now")
-            return None
+        if why := next(filter(None, map(cs.why, found)), ""):
+            return why
         return [c for d in found for c in d["cards"]
                 if c.get("private") or str(c.get("paper") or "") in private_notes]
     except Exception as e:
         print(f"[research_brain] privacy: couldn't read the idea cards: {applog.why(e)}")
-        return None
+        return "Your idea cards can't be read just now."
 
 
 def _load_seen() -> dict[str, list[str]]:
@@ -837,8 +841,9 @@ def _rebuild(key) -> None:
     # private idea cards (written by hand, or on a private paper) are fingerprinted too, so the guard
     # backs up the cards module's own filters
     cards_found = _private_cards(private | set(gone))
-    if cards_found is None:
-        failed, cards_found = True, []
+    cards_why = ""
+    if isinstance(cards_found, str):
+        cards_why, failed, cards_found = f"{cards_found} Until then nothing goes to an AI: some may be private.", True, []
     for c in cards_found:
         cid = str(c.get("id") or "")
         if not cid:
@@ -899,7 +904,7 @@ def _rebuild(key) -> None:
     _index = {"key": key, "cheap": _cheap_key(), "private": frozenset(private), "shingles": shingles,
               "bare": frozenset(bare), "titles": titles, "links": links, "all_links": all_links, "all_ids": frozenset(by_id), "by_id": by_id,
               "cards": {str(c.get("id") or ""): c for c in cards_found}, "documents": {},
-              "types": {str(n.get("type") or "note") for n in by_id.values()}, "failed": failed, "why": why, "unknown": unknown, "known": known}
+              "types": {str(n.get("type") or "note") for n in by_id.values()}, "failed": failed, "why": why or cards_why, "cards_why": cards_why, "unknown": unknown, "known": known}
 
 
 # ---------------------------------------------------------------- the check

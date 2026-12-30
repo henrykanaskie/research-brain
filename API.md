@@ -1014,7 +1014,7 @@ conflict, score, text, status, href, value_text}]` + `conflicts` (count).
 
 - `GET /api/papers/{id}/cards` → `{"paper": {id, title, has_pdf, has_text, source, private}, "cards": [Card+],
   "counts": {suggested, confirmed, edited, rejected}, "agent": {available, name, id, why}, "job": Job|null,
-  "extractions", "default_private": bool, "max_ai": 25}`. 404 unknown, 400 not a paper.
+  "extractions", "default_private": bool, "max_ai": 25, "unreadable": "" or why its file can't be read}`. 404 unknown, 400 not a paper.
 - `POST /api/papers/{id}/cards` body `{kind, text?, latex?, quantity?, locator?: {quote, page?, section?}, private?}` →
   201 Card (origin `user`, status `confirmed`; `private` defaults to true when standalone notes are private by
   default, src/research_brain/privacy.py). A quote found in the paper is marked `verified` and gets its page. 400 for a bad kind, a

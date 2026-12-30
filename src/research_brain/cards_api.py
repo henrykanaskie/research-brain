@@ -195,7 +195,8 @@ def api_paper_cards(pid: str):
     n = _paper(pid)
     by_id = _notes()
     links_by, by_card = _link_maps()
-    data = cards.card_store().load(pid)
+    cs = cards.card_store()
+    data = cs.load(pid)
     rows = [card_out(c, by_id, links_by, by_card) for c in data["cards"]]
     counts = {s: sum(1 for c in data["cards"] if c["status"] == s) for s in cards.STATUSES}
     run = cards.jobs.running(pid)
@@ -203,7 +204,7 @@ def api_paper_cards(pid: str):
                       "source": n.get("source") or "", "private": paper_private(n)},
             "cards": rows, "counts": counts, "agent": _agent_info(), "job": run[0] if run else None,
             "extractions": data.get("extractions") or [], "default_private": default_private(),
-            "max_ai": cards.MAX_AI_CARDS}
+            "max_ai": cards.MAX_AI_CARDS, "unreadable": cs.why(data)}
 
 
 class CardIn(BaseModel):

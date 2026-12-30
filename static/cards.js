@@ -103,7 +103,7 @@
     const n = d ? d.cards.filter((c) => c.status !== 'rejected').length : 0;
     const sugN = d ? (d.counts.suggested || 0) : 0;
     const acts = h('div', { class: 'ic-acts' });
-    if (d) {
+    if (d && !d.unreadable) {
       const busy = !!P.job;
       const sugBtn = h('button', { type: 'button', class: 'btn btn-sm needs-claude' + (busy ? ' busy' : ''), 'data-act': 'ideas-suggest',
         title: 'The AI reads this paper’s own text (never your notes) and suggests its key claims, equations, measured values and methods, each with a quote from the paper.',
@@ -116,6 +116,7 @@
     sec.append(h('div', { class: 'sec-head' }, h('span', { class: 'sec-title' }, 'Ideas', n ? h('span', { class: 'n', text: String(n) }) : null),
       h('div', { class: 'spacer' }), acts));
     if (!d) { sec.append(h('div', { class: 'empty-list', text: 'Loading ideas…' })); box.replaceChildren(sec); return; }
+    if (d.unreadable) { sec.append(h('div', { class: 'dup-box unreadable', role: 'note', text: d.unreadable })); box.replaceChildren(sec); return; }
     if (P.job) sec.append(h('p', { class: 'ic-note', 'aria-live': 'polite', text: P.job.message || 'Suggesting ideas…' }));
     if (d.agent && !d.agent.available && !d.cards.length) {
       sec.append(h('p', { class: 'ic-note', text: `No AI agent is available to suggest ideas (${d.agent.why || 'none found'}). You can still add cards by hand.` }));
