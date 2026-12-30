@@ -2535,7 +2535,7 @@ def api_unmention(nid: str, body: LinkIn):
 def api_search(q: str = "", limit: int = 20, fragments: bool = False):
     # Full-text search (SQLite FTS5, prefix match on every word, bm25 with the title boosted; see app/meta.py).
     # Falls back to the substring match below if the index is unavailable or q has no searchable words.
-    limit = max(1, min(limit, 100))
+    limit = max(1, min(limit, 20_000))  # (the search box asks for all: what matches is counted, marked and exported)
     if store._meta_ok():
         hits = store.meta.search(q, limit, fragments) if q.strip() else store.meta.recent(limit, fragments)
         if hits is not None:
@@ -2556,7 +2556,7 @@ def api_search(q: str = "", limit: int = 20, fragments: bool = False):
         notes = [n for s, n in sorted((x for x in scored if x[0] is not None), key=lambda x: (x[0], x[1]["title"]))]
     else:
         notes.sort(key=lambda n: n["updated"], reverse=True)
-    return [{"id": n["id"], "title": n["title"], "type": n["type"], "year": n["year"]} for n in notes[:max(1, min(limit, 100))]]
+    return [{"id": n["id"], "title": n["title"], "type": n["type"], "year": n["year"]} for n in notes[:limit]]
 
 
 # ---------------------------------------------------------------- import

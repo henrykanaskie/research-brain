@@ -761,7 +761,7 @@ asks for this, also press the reload arrow on the extension's card in `chrome://
 ### Saving papers: link + text, or the PDF too
 
 By default a paper saved from a publisher page is **link + text**: research_brain keeps the article's URL, its full
-text (`vault/text/<id>.txt`) and its metadata, not the PDF file. Search, similar papers, the graph, citation links
+text (`vault/text/<id>.txt`) and its metadata, not the PDF file. Similar papers, the graph, citation links
 and the AI features (chat, Research, critiques) all work from the text, so nothing is lost. Linked papers look like
 any other paper; the panel shows a small link icon, **Open article** (the publisher's page, in your browser) and
 **Get the PDF**, which first looks for a free legal copy (arXiv, Semantic Scholar, Unpaywall) and otherwise asks you

@@ -6031,14 +6031,36 @@
   }
   /** What an empty list is called: `none`, or that the library has not come in yet (a large one takes a while). */
   const nothing = (none) => (S.loaded ? none : S.unloaded ? 'Your library is not loaded.' : 'Your library is still loading. Try again in a moment.');
-  function updateSearch(fromInput = true) {
+  /** The notes with these words in what is written in them (the text of a note, a summary, an abstract, Saved because), which the
+   *  map doesn't have: the server's search has. They come a moment after those that match by name, and follow them. */
+  let words = { q: '', ids: new Set() }, wordsT = 0, wordsAsked = '';
+  function findWords(q, wait = 150) {
+    clearTimeout(wordsT);
+    wordsAsked = q;
+    if (!q) return Promise.resolve();
+    return new Promise((done) => {
+      wordsT = setTimeout(async () => {
+        try {
+          const hits = await api('GET', `/api/search?q=${encodeURIComponent(q)}&limit=20000&fragments=true`);
+          if (q === wordsAsked) {
+            words = { q, ids: new Set(hits.map((n) => n.id)) };
+            updateSearch(false, true);
+            window.dispatchEvent(new Event('rb:searched'));
+          }
+        } catch { /* research brain is not there: what matches by name is shown */ }
+        done();
+      }, wait);
+    });
+  }
+  function updateSearch(fromInput = true, found = false) {
     const q = S.search.trim().toLowerCase();
+    if (!found) findWords(q);
     S.matches = new Set();
     S.ranked = [];
     if (q) {
       const ranked = [];
       for (const n of [...S.nodes.values(), ...(S.folded ? S.folded.values() : [])]) {
-        const m = nodeMatches(n, q);
+        const m = nodeMatches(n, q) || (words.q === q && words.ids.has(n.id) ? 5 : 0);
         if (m) ranked.push({ n, m, pre: (n.title || '').toLowerCase().startsWith(q) ? 0 : 1, frag: n.type === 'fragment' ? 1 : 0 });
       }
       ranked.sort((a, b) => a.pre - b.pre || a.m - b.m || a.frag - b.frag || (a.n.title || '').localeCompare(b.n.title || ''));
@@ -6709,7 +6731,7 @@
       if (n.type === 'paper' && window.__rbPdfMerge) acts.push(h('button', { class: 'btn btn-text', 'data-act': 'pdf-of', title: 'This PDF is a paper you already have in your library without its PDF: join them into one paper', onclick: () => window.__rbPdfMerge.pick(n) }, 'This is the PDF of…'));
     } else if (n.type === 'paper' && n.source === 'linked') {
       out.push(h('div', { class: 'linked-line' }, h('span', { class: 'kind-link', html: LINK_SVG }),
-        h('span', null, h('b', { text: 'Linked article. ' }), n.has_text ? 'Its link, full text and metadata are saved; search, citations and the AI features use the text. The PDF file isn’t kept.' : 'Its link and metadata are saved, not the PDF file.')));
+        h('span', null, h('b', { text: 'Linked article. ' }), n.has_text ? 'Its link, full text and metadata are saved; citations and the AI features use the text. The PDF file isn’t kept.' : 'Its link and metadata are saved, not the PDF file.')));
       if (httpUrl(n.url)) {
         const a = h('a', { class: 'btn', href: httpUrl(n.url), target: '_blank', rel: 'noopener noreferrer', title: 'Open the article on its site (your browser, your access)' }, 'Open article');
         const badge = h('span', { class: 'access-badge', hidden: true });
@@ -10484,10 +10506,13 @@
     if (S.unloaded) refreshGraph();
     if (S.nodes.size > 3000) searchT = setTimeout(() => updateSearch(), 150); else updateSearch();
   });
-  searchInput.addEventListener('keydown', (e) => {
+  searchInput.addEventListener('keydown', async (e) => {
     if (e.key === 'Enter') {
       e.preventDefault();
       updateSearch();
+      const asked = S.search;
+      if (asked.trim() && !(S.ranked || []).length) await findWords(asked.trim().toLowerCase(), 0);
+      if (S.search !== asked) return;
       const first = (S.ranked || [])[0];
       if (first) openNote(first.id, { center: true });
       else if (S.search.trim()) toast(nothing('Nothing matches that search.'), 'info', { ms: 2000 });

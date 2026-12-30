@@ -5,7 +5,7 @@ vault/.index/meta.sqlite (safe to delete; it is rebuilt from the files):
 
     notes      one row per note: the parsed note as JSON, plus the file's mtime_ns and size and a few
                lookup columns (type, url, doi, arxiv, s2_id, parent, updated)
-    notes_fts  FTS5 over title, summary, body, quote, abstract, tags, authors (prefix-indexed)
+    notes_fts  FTS5 over title, summary, body, quote, abstract, tags, authors, saved_because (prefix-indexed)
 
 Freshness: `sync()` lists notes/ (one os.scandir, no file reads) and re-parses only files whose
 mtime or size changed, so edits made outside the app (Obsidian, git pull, a text editor) show up on
@@ -30,10 +30,10 @@ from pathlib import Path
 
 from . import applog
 
-SCHEMA_VERSION = 1
-FTS_COLUMNS = ("title", "summary", "body", "quote", "abstract", "tags", "authors")
+SCHEMA_VERSION = 2
+FTS_COLUMNS = ("title", "summary", "body", "quote", "abstract", "tags", "authors", "saved_because")
 # bm25 column weights, in FTS_COLUMNS order: a hit in the title counts most, then tags/authors
-BM25_WEIGHTS = (10.0, 2.0, 1.0, 1.5, 1.0, 4.0, 4.0)
+BM25_WEIGHTS = (10.0, 2.0, 1.0, 1.5, 1.0, 4.0, 4.0, 2.0)
 SELF_WRITE_TTL = 2.0  # seconds a write made by the app itself is remembered (to ignore its watcher event)
 
 _TOKEN_RE = re.compile(r"[\w][\w\-']*", re.UNICODE)

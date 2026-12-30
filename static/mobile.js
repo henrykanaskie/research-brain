@@ -208,6 +208,7 @@
       rb.updateSearch();
       renderLibrary();
     });
+    window.addEventListener('rb:searched', () => renderLibrary());
     libSearch.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); libSearch.blur(); } });
     libChips = h('div', { class: 'm-chips', role: 'tablist', 'aria-label': 'Show' });
     libCount = h('div', { class: 'm-count tnum', 'aria-live': 'polite' });

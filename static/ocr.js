@@ -142,7 +142,7 @@
     const title = r.truncate ? r.truncate(note.title || 'This PDF', 50) : (note.title || 'This PDF');
     if (busy(st) || (st.auto && st.engine)) { r.toast(`“${title}” is a scan: its text is being recognised on this computer.`, 'info', { ms: 7000 }); return; }
     if (!st.engine) return;  // the paper's page says why there is nothing to recognise it with
-    r.toast(`“${title}” is a scan with no text, so it can’t be searched. Recognise its text on this computer?`, 'info', { ms: 15000,
+    r.toast(`“${title}” is a scan with no text, so the AI can’t read it. Recognise its text on this computer?`, 'info', { ms: 15000,
       action: { label: 'Recognise text', fn: async () => {
         try { await call('POST', url(note.id)); const line = document.querySelector(`#ocr-line[data-paper="${CSS.escape(note.id)}"]`); if (line && r.reloadCur) r.reloadCur(); }
         catch (e) { r.toast(e.message, 'error'); }
