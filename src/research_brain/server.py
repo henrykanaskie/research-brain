@@ -2630,9 +2630,13 @@ def _import_once(tmp: Path, filename: str, quick: bool = False) -> dict:
                         _sha_locks.pop(k, None)
 
 
+def _region_name(name: str) -> str:
+    return re.sub(r"\s+", " ", (name or "").strip())[:80]
+
+
 def _file_in_topic(nid: str, name: str) -> str:
     """Put a note in the topic called `name` (any case), making the topic if there isn't one. Its slug."""
-    name = re.sub(r"\s+", " ", (name or "").strip())[:80]
+    name = _region_name(name)
     if not name:
         return ""
     def find():
@@ -2700,25 +2704,35 @@ async def api_import_notes(files: list[UploadFile] = File(...), topic: str = For
         found += got
         skipped += skip
     have = {_note_key(n["title"], n.get("body") or ""): n for n in store.all() if n["type"] == "note"}
-    created = []
-    for n in found:
-        key = _note_key(n["title"], n["body"])
-        if key in have:
-            if n.get("private") and privacy.explicit_flag(have[key]) is None:  # the file says so, the note here says nothing
-                store.update(have[key]["id"], {"private": True})
-            skipped.append({"name": n["name"], "why": "already in your library"})
-            continue
-        if not n["body"].strip() and not n["title"].strip():
-            skipped.append({"name": n["name"], "why": "empty"})
-            continue
-        note = have[key] = store.create({"type": "note", "title": n["title"], "body": n["body"], "tags": n["tags"],
-                                         "private": n.get("private") or None})
-        if topic:
-            _file_in_topic(note["id"], topic)
-        created.append({"id": note["id"], "title": note["title"]})
+    created, topic = [], _region_name(topic)
+    with unfinished.doing(store, "notes", topic=topic) as job:
+        for n in found:
+            key = _note_key(n["title"], n["body"])
+            if key in have:
+                nid, why = have[key]["id"], "already in your library"
+                if n.get("private") and privacy.explicit_flag(have[key]) is None:  # the file says so, the note here says nothing
+                    store.update(nid, {"private": True})
+                if topic and topic.casefold() not in {t["name"].casefold() for t in topics_mod.topics_for(store, nid)}:
+                    _file_in_topic(nid, topic)
+                    why += f", now in “{topic}”"
+                skipped.append({"name": n["name"], "why": why})
+                continue
+            if not n["body"].strip() and not n["title"].strip():
+                skipped.append({"name": n["name"], "why": "empty"})
+                continue
+            note = have[key] = store.create({"type": "note", "title": n["title"], "body": n["body"], "tags": n["tags"],
+                                             "private": n.get("private") or None})
+            job.half = True
+            if topic:
+                _file_in_topic(note["id"], topic)
+            created.append({"id": note["id"], "title": note["title"]})
     if created:
         event_bus.publish({"type": "notes-changed", "ids": [c["id"] for c in created]})
     return {"created": created, "skipped": skipped}
+
+
+def _scans(title: str) -> list[str]:
+    return sorted(n["id"] for n in store.all() if n["type"] == "note" and n["title"] == title and "handwritten" in n["tags"])
 
 
 @app.post("/api/import/handwritten", status_code=201)
@@ -2764,10 +2778,16 @@ async def api_import_handwritten(files: list[UploadFile] = File(...), title: str
     finally:
         for d in datas:
             uploads.remove(d)
-    note = store.create({"type": "note", "title": title, "body": "", "tags": ["handwritten"]})
-    _store_pdf(note["id"], dest, text)  # removes tmpdir
-    if topic:
-        _file_in_topic(note["id"], topic)
+    with unfinished.doing(store, "scan", title=title, topic=topic, had=_scans(title)) as job:
+        note = store.create({"type": "note", "title": title, "body": "", "tags": ["handwritten"]})
+        try:
+            _store_pdf(note["id"], dest, text)  # removes tmpdir
+        except BaseException:
+            store.delete(note["id"])  # without its pages it is an empty note
+            raise
+        job.half = True
+        if topic:
+            _file_in_topic(note["id"], topic)
     event_bus.publish({"type": "notes-changed", "ids": [note["id"]]})
     return _with_extras(store.get(note["id"]))
 
@@ -7747,6 +7767,23 @@ def _finish_import(title: str, doi: str, arxiv: str) -> str:
                        "It is not in your library") + ": add the PDF again.", note=note["id"] if note else "")
 
 
+def _finish_scan(title: str, topic: str, had: list[str]) -> str:
+    """As with a PDF: the file is its owner's to add again. A note without its pages is empty, and goes."""
+    said = f"{STOPPED}adding the scan “{title}”. "
+    for nid in [i for i in _scans(title) if i not in had]:
+        if store.pdf_path(nid).exists():
+            if topic:
+                _file_in_topic(nid, topic)
+            return said + "That is finished now."
+        store.delete(nid)
+    return said + "It is not in your library: add it again."
+
+
+def _finish_notes(topic: str) -> str:
+    return (f"{STOPPED}importing notes" + (f" into “{topic}”" if topic else "") + ". Import the files again: a note that is in "
+            "your library already is not added twice" + (", and goes into that region." if topic else "."))
+
+
 def _finish_article(title: str, url: str) -> str:
     """An article saved from its page: its text was only in the browser."""
     note = _match_url(url)
@@ -7778,7 +7815,7 @@ def _finish_papers_folder(to: str) -> str:
 
 
 unfinished.finish(store, {"delete": _finish_delete, "restore": _finish_restore, "rename": _finish_rename,
-                          "merge": _finish_merge, "link": _finish_link, "import": _finish_import, "article": _finish_article,
+                          "merge": _finish_merge, "link": _finish_link, "import": _finish_import, "article": _finish_article, "scan": _finish_scan, "notes": _finish_notes,
                           "regions": _finish_regions, "papers folder": _finish_papers_folder})
 
 

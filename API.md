@@ -1225,7 +1225,8 @@ manifest and its service worker, which caches `/static/` only).
   skipped: [{name, why, count?}]}` (`count`: a line that stands for that many files of a zip, which aren't notes or whose
   path leads out of it). Reads `.md/.markdown/.txt` (YAML frontmatter `title`/`tags`, else a first `# Heading`,
   else the file name), `.html/.htm`, `.docx`, and `.zip` files of them (hidden folders and `__MACOSX` skipped;
-  at most 2000 notes and 200 MB unpacked). A note with the same title and text as one you have is skipped.
+  at most 2000 notes and 200 MB unpacked). A note with the same title and text as one you have is skipped, and put in
+  `topic` when it isn't there yet.
 - `POST /api/import/handwritten` multipart `files` (one PDF, or JPEG photos: one PDF page each, in the order sent)
   + optional `title`, `topic` → `201` Note (type `note`, tag `handwritten`, `has_pdf`). The scan is kept as it is;
   a scan without a text layer is fine.

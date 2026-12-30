@@ -30,9 +30,9 @@ class Library:
         return run_server(self.vault, app="crash_app:app",
                           env={"RB_CRASH_ARM": str(self.arm), "PYTHONPATH": os.pathsep.join(filter(None, path))})
 
-    def ask(self, method, path, body=None):
-        data = None if body is None else json.dumps(body).encode()
-        req = urllib.request.Request(self.srv.base + path, data=data, method=method, headers={"Content-Type": "application/json"})
+    def ask(self, method, path, body=None, ctype="application/json"):
+        data = body if body is None or isinstance(body, bytes) else json.dumps(body).encode()
+        req = urllib.request.Request(self.srv.base + path, data=data, method=method, headers={"Content-Type": ctype})
         with urllib.request.urlopen(req, timeout=30) as r:
             return json.load(r)
 
@@ -302,6 +302,48 @@ def test_an_article_saved_without_its_text_is_said(lib):
         assert lib.ask("GET", "/api/notes/linked-paper")["has_text"]
     lib.at_each_step(lambda: lib.ask("POST", "/api/notes", {"type": "note", "title": "x"})["id"], STEP,
                      lambda _: ("POST", "/api/import/linked", page), check)
+
+
+def form(fields, files):
+    cut = "----a-part-of-the-form"
+    out = [f'--{cut}\r\nContent-Disposition: form-data; name="{k}"\r\n\r\n{v}\r\n'.encode() for k, v in fields.items()]
+    out += [f'--{cut}\r\nContent-Disposition: form-data; name="files"; filename="{n}"\r\n\r\n'.encode() + data + b"\r\n" for n, data in files]
+    return b"".join(out) + f"--{cut}--\r\n".encode(), f"multipart/form-data; boundary={cut}"
+
+
+def members(lib, name):
+    slug = next(t["slug"] for t in lib.ask("GET", "/api/topics") if t["name"] == name)
+    return sorted(i["id"] for g in lib.ask("GET", f"/api/topics/{slug}")["groups"] for i in g["items"])
+
+
+def in_the_region(lib):
+    x = lib.ask("POST", "/api/notes", {"type": "note", "title": "x"})["id"]
+    lib.ask("POST", "/api/topics", {"name": "Lab", "members": [x]})
+
+
+def test_a_scan_is_a_note_with_its_pages_or_not_there(lib):
+    """Stopped in between, an empty note stayed without a word, and adding the scan again made a second one."""
+    scan = form({"title": "Lab book page 12", "topic": "Lab"}, [("scan.pdf", make_pdf("Lab book", "Ran the source at 300 W."))])
+
+    def check(_):
+        notes = [t for t in lib.files("Notes") if t.startswith("Lab book")]
+        if notes:
+            nid = "lab-book-page-12"
+            assert lib.ask("GET", f"/api/notes/{nid}")["has_pdf"] and nid in members(lib, "Lab")
+        else:
+            assert lib.told("adding the scan “Lab book page 12”. It is not in your library: add it again") and not lib.files("PDFs")
+    lib.at_each_step(lambda: in_the_region(lib), STEP, lambda _: ("POST", "/api/import/handwritten", *scan), check)
+
+
+def test_notes_imported_into_a_region_are_all_in_it_when_imported_again(lib):
+    files = form({"topic": "Lab"}, [(f"n{k}.md", f"# Note {k}\n\ntext {k}".encode()) for k in range(2)])
+
+    def check(_):
+        assert lib.told("importing notes into “Lab”. Import the files again")
+        lib.ask("POST", "/api/import/notes", *files)
+        assert len([f for f in lib.files("Notes") if not f.endswith(".tmp")]) == 3
+        assert members(lib, "Lab") == ["note-0", "note-1", "x"]
+    lib.at_each_step(lambda: in_the_region(lib), STEP, lambda _: ("POST", "/api/import/notes", *files), check)
 
 
 def test_a_pdf_that_nobody_read_is_read_at_the_next_start(lib):

@@ -36,6 +36,12 @@ class CutShort(OSError):
     def __str__(self) -> str:
         from . import diskspace
         why = "This computer's disk is full" if diskspace.is_disk_full(self.__cause__) else "A file could not be written"
+        if self.op == "notes":
+            return (f"{why}, so this stopped halfway. Make room, or close the program that holds the file, and import the same files "
+                    "again: a note that is in your library already is not added twice.")
+        if self.op == "scan":
+            return (f"{why}, so your scan is in your library but not in its region yet. research brain puts it there the next time "
+                    "it starts.")
         then = "puts your regions back as they were" if self.op == "regions" else "finishes it"
         return (f"{why}, so this stopped halfway. Nothing is lost. Make room, or close the program that holds the file, and do it "
                 f"again; otherwise research brain {then} the next time it starts.")
