@@ -3060,14 +3060,16 @@
           // (not while you drag a dot: its linked dots follow it, wherever you take it)
           // a paper is IN its section: past its section's rim, a firm pull back inside; and it stays out of every
           // other section's cloud (a paper of no section stays out of all of them)
-          const own = anchors.get(n.cluster);
+          const own = anchors.get(n.cluster), nr = nodeRadius(n);
           if (own) {
-            const dx = n.x - own.x, dy = n.y - own.y, d = Math.hypot(dx, dy), lim = own.r - nodeRadius(n);
+            const dx = n.x - own.x, dy = n.y - own.y, d = Math.hypot(dx, dy), lim = own.r - nr;
             if (d > lim && d > 0) { const over = (Math.min(2.5, (d - lim) * 0.12) * energy(alpha)) / d; n.vx -= dx * over; n.vy -= dy * over; }
           }
           for (const [cid, b] of anchors) {
             if (cid === n.cluster) continue;
-            const dx = n.x - b.x, dy = n.y - b.y, d = Math.hypot(dx, dy) || 0.01, lim = b.r + nodeRadius(n) + 2 * CLOUD_PAD + 4;
+            const dx = n.x - b.x, dy = n.y - b.y, lim = b.r + nr + 2 * CLOUD_PAD + 4;
+            if (Math.abs(dx) >= lim || Math.abs(dy) >= lim) continue;
+            const d = Math.hypot(dx, dy) || 0.01;
             if (d < lim && !clash(own, b)) { const push = (Math.min(2.5, (lim - d) * 0.15) * energy(alpha)) / d; n.vx += dx * push; n.vy += dy * push; }
           }
         }
@@ -3455,7 +3457,9 @@
           }
           for (const [cid, b] of anchors) {
             if (cid === n.cluster) continue;
-            const dx = n.x - b.x, dy = n.y - b.y, d = Math.hypot(dx, dy) || 0.01, lim = b.r + r + 2 * CLOUD_PAD + 4;
+            const dx = n.x - b.x, dy = n.y - b.y, lim = b.r + r + 2 * CLOUD_PAD + 4;
+            if (Math.abs(dx) >= lim || Math.abs(dy) >= lim) continue;
+            const d = Math.hypot(dx, dy) || 0.01;
             if (d < lim && !clash(own, b)) { n.x = b.x + (dx / d) * lim; n.y = b.y + (dy / d) * lim; moved = true; }
           }
         }
@@ -3524,45 +3528,52 @@
    *  your links, shared topics and questions; the server's `near`) side by side, unrelated ones further
    *  out. A small spring layout on the regions alone; packRegions then spaces them so none overlap. */
   function affinityLayout(ids, sizes) {
-    const GAP = 14;
-    const rad = (id) => 6.2 * Math.sqrt(sizes.get(id)) + 7;
-    const aff = new Map();
-    for (const c of S.clusters || []) for (const [o, w] of c.near || []) aff.set(c.id + ':' + o, Number(w) || 0);
-    const P = new Map();
-    ids.forEach((id, i) => {  // start on a golden spiral so the result doesn't depend on chance
+    const GAP = 14, n = ids.length, at = new Map(ids.map((id, i) => [id, i]));
+    const rad = Float64Array.from(ids, (id) => 6.2 * Math.sqrt(sizes.get(id)) + 7);
+    const X = new Float64Array(n), Y = new Float64Array(n);
+    for (let i = 0; i < n; i++) {  // start on a golden spiral so the result doesn't depend on chance
       const a = i * 2.39996, r = i ? 30 * Math.sqrt(i) : 0;
-      P.set(id, { x: Math.cos(a) * r, y: Math.sin(a) * r * 0.8 });
-    });
-    if (ids.length < 3) return P;
+      X[i] = Math.cos(a) * r; Y[i] = Math.sin(a) * r * 0.8;
+    }
+    const result = () => new Map(ids.map((id, i) => [id, { x: X[i], y: Y[i] }]));
+    if (n < 3) return result();
+    const near = ids.map(() => []);  // each region's related ones: [its place in ids, how much]
+    for (const c of S.clusters || []) {
+      if (at.has(c.id)) for (const [o, w] of c.near || []) if (at.has(o)) near[at.get(c.id)].push([at.get(o), Number(w) || 0]);
+    }
+    const W = new Float64Array(n);  // the region at hand's: 0 for the many it has nothing to do with
     for (let it = 0; it < 300; it++) {
       const step = 0.12 * (1 - it / 300) + 0.02;
-      for (let i = 0; i < ids.length; i++) {
-        const a = P.get(ids[i]);
+      for (let i = 0; i < n; i++) {
+        const ax = X[i], ay = Y[i], ar = rad[i];
         let fx = 0, fy = 0;
-        for (let j = 0; j < ids.length; j++) {
+        for (const [j, w] of near[i]) W[j] = w;
+        for (let j = 0; j < n; j++) {
           if (i === j) continue;
-          const b = P.get(ids[j]);
-          const w = aff.get(ids[i] + ':' + ids[j]) || 0;
           // related: rest just apart; unrelated: only a little further, and only pushed apart (never pulled
           // out to a set distance), so three regions make a triangle around the middle rather than a chain
-          const want = (rad(ids[i]) + rad(ids[j]) + GAP) * (1 + 0.5 * (1 - Math.min(1, w * 1.6)));
-          let dx = a.x - b.x, dy = a.y - b.y; const d = Math.hypot(dx, dy) || 0.01;
+          const w = W[j], want = (ar + rad[j] + GAP) * (1 + 0.5 * (1 - Math.min(1, w * 1.6)));
+          const dx = ax - X[j], dy = ay - Y[j];
+          // far apart and unrelated, as nearly every pair of hundreds is: seen without the slower exact distance
+          if (w <= 0 && dx * dx + dy * dy > want * want * 1.000001) continue;
+          const d = Math.hypot(dx, dy) || 0.01;
           if (w <= 0 && d >= want) continue;
           const pull = (d - want) / d * (w > 0 ? 0.5 + w : 0.3);
           fx -= dx * pull; fy -= dy * pull;
         }
+        for (const [j] of near[i]) W[j] = 0;
         // and every region is drawn toward the middle, bigger ones more, so the map stays round and centred
         const g = 0.06 * Math.sqrt(sizes.get(ids[i]));
-        fx -= a.x * g; fy -= a.y * g;
-        a.x += fx * step / ids.length; a.y += fy * step / ids.length;
+        fx -= ax * g; fy -= ay * g;
+        X[i] += fx * step / n; Y[i] += fy * step / n;
       }
     }
     // centre it, so the map stays around the middle
     let cx = 0, cy = 0;
-    for (const p of P.values()) { cx += p.x; cy += p.y; }
-    cx /= P.size; cy /= P.size;
-    for (const p of P.values()) { p.x -= cx; p.y -= cy; }
-    return P;
+    for (let i = 0; i < n; i++) { cx += X[i]; cy += Y[i]; }
+    cx /= n; cy /= n;
+    for (let i = 0; i < n; i++) { X[i] -= cx; Y[i] -= cy; }
+    return result();
   }
   /** Pull the sections in toward the middle until each one sits a set gap from its neighbours, never further:
    *  the related-regions layout says which sections sit side by side, and this keeps that arrangement but
@@ -3621,32 +3632,40 @@
   }
   /** push overlapping section boxes apart (a section you dragged stays put) */
   function clearBoxes(all, passes) {
-    for (let p = 0; p < passes; p++) {
-      let moved = false;
-      for (let i = 0; i < all.length; i++) {
-        const a = all[i];
-        for (let j = i + 1; j < all.length; j++) {
+    // the boxes as sectionBox gives them, in plain rows of numbers: hundreds of sections are billions of comparisons
+    const n = all.length, X = Float64Array.from(all, (a) => a.x), Y = Float64Array.from(all, (a) => a.y);
+    const box = all.map(sectionBox), HW = Float64Array.from(box, (b) => b.hw), HH = Float64Array.from(box, (b) => b.hh);
+    const DOWN = Float64Array.from(all, (a) => a.r * 0.91), CY = Y.map((y, i) => y + DOWN[i] - HH[i]);  // the boxes' middles
+    let moved = true;
+    for (let p = 0; p < passes && moved; p++) {
+      moved = false;
+      for (let i = 0; i < n; i++) {
+        const a = all[i], ahw = HW[i], ahh = HH[i];
+        let ax = X[i], ay = CY[i];
+        for (let j = i + 1; j < n; j++) {
+          const dx = X[j] - ax, w = ahw + HW[j], dy = CY[j] - ay, h = ahh + HH[j];
+          // (one & for both: nearly every pair is apart, and two tests in turn cost half as much again)
+          if (!((Math.abs(dx) < w + GAP_X) & (Math.abs(dy) < h + GAP_Y))) continue;
           const b = all[j];
           if (a.mine && b.mine) continue;
-          const A = sectionBox(a), B = sectionBox(b);
-          const dx = B.cx - A.cx, dy = B.cy - A.cy;
           // two sections that were already on the map hold still until one grows into half the usual gap: a
           // paper added to one doesn't nudge its neighbours (and all their papers) by a fraction of a pixel
           const k = a.was && b.was ? 0.5 : 1;
-          const ox = A.hw + B.hw + GAP_X * k - Math.abs(dx), oy = A.hh + B.hh + GAP_Y * k - Math.abs(dy);
+          const ox = w + GAP_X * k - Math.abs(dx), oy = h + GAP_Y * k - Math.abs(dy);
           if (ox <= 0.01 || oy <= 0.01) continue;
           // apart along the axis that needs the shorter move for the boxes' shape (a wide box would otherwise
           // always be pushed up or down, and the sections would stack into one tall column)
           const wa = a.mine ? 0 : b.mine ? 1 : 0.5;
           let mx = 0, my = 0;
-          if (ox / (A.hw + B.hw) < oy / (A.hh + B.hh)) mx = (dx === 0 ? 1 : Math.sign(dx)) * ox; else my = (dy === 0 ? 1 : Math.sign(dy)) * oy;
-          a.x -= mx * wa; a.y -= my * wa;
-          b.x += mx * (1 - wa); b.y += my * (1 - wa);
+          if (ox / w < oy / h) mx = (dx === 0 ? 1 : Math.sign(dx)) * ox; else my = (dy === 0 ? 1 : Math.sign(dy)) * oy;
+          X[i] -= mx * wa; Y[i] -= my * wa;
+          X[j] += mx * (1 - wa); Y[j] += my * (1 - wa);
+          ax = X[i]; ay = CY[i] = Y[i] + DOWN[i] - ahh; CY[j] = Y[j] + DOWN[j] - HH[j];
           moved = true;
         }
       }
-      if (!moved) return;
     }
+    all.forEach((a, i) => { a.x = X[i]; a.y = Y[i]; });
   }
   function packBoxes(anchors, shape) {
     const all = [...anchors.values()];
@@ -3687,7 +3706,10 @@
       for (let t = 0; !spot && t < 4000; t++) {
         const ang = t * 0.35 + id * 0.7, rad = t ? 2 + t * 0.9 : 0;
         const x = o.x + Math.cos(ang) * rad, y = o.y + Math.sin(ang) * rad * 0.8;  // a little wider than tall, like a screen
-        if (placed.every((p) => Math.hypot(p.x - x, p.y - y) >= p.r + r + GAP)) spot = { x, y };
+        if (placed.every((p) => {  // (well clear, as most are, is seen without the slower exact distance)
+          const dx = p.x - x, dy = p.y - y, lim = p.r + r + GAP;
+          return dx * dx + dy * dy > lim * lim * 1.000001 || Math.hypot(dx, dy) >= lim;
+        })) spot = { x, y };
       }
       spot = spot || { x: placed.length * 50, y: 0 };
       const d = { x: spot.x, y: spot.y, r };

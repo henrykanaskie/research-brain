@@ -280,3 +280,46 @@ def test_fit_shows_a_map_too_large_for_the_usual_smallest_zoom(ctx, server):
     page.click("#btn-zoom-fit")
     page.wait_for_function("""() => [...window.__rb.S.nodes.values()].every((n) => {
         const p = window.__rb.fg.graph2ScreenCoords(n.x, n.y); return p.x > 0 && p.y > 0 && p.x < innerWidth && p.y < innerHeight; })""", timeout=5000)
+
+
+def _made_up_map(page, sizes, near):
+    """The server's map swapped for one of made-up regions: sizes[i] papers each, near[i] = [[another region, how related]]."""
+    def answer(route):
+        resp = route.fetch()
+        g = resp.json()
+        paper = {"type": "paper", "year": 2020, "authors": [], "tags": [], "parent": "", "quote": "", "degree": 0, "sub": -1, "mass": 1,
+                 "opens": 0, "has_pdf": False, "status": "", "source": "", "url": "", "private": False}
+        g["nodes"] = [{**paper, "id": f"p{r}-{k}", "title": f"Paper {k}", "cluster": r} for r, n in enumerate(sizes) for k in range(n)]
+        g["clusters"] = [{"id": r, "label": f"R{r}", "size": n, "topic": None, "near": near[r]} for r, n in enumerate(sizes)]
+        g["links"], g["similar"], g["subsections"] = [], [], []
+        route.fulfill(response=resp, json=g)
+    page.route("**/api/graph", answer)
+
+
+# where a new map puts twelve regions, as the versions up to 3.1.0 did
+PLACES = [[-38.2, -5.07], [-162.02, 46.66], [83.07, 3.19], [58.67, 94.45], [-156.73, -45.52], [78.86, -85.79],
+          [-49.82, 87.22], [-25.1, -95.72], [189.03, 0.43], [-270.38, 0.43], [178.21, -78.28], [160.9, 84.9]]
+
+
+def test_a_new_map_puts_its_regions_where_earlier_versions_did(ctx, server):
+    """The arrangement was made faster for hundreds of regions; it must come out the same."""
+    page = ctx.new_page()
+    sizes = [14, 11, 9, 8, 7, 6, 5, 4, 3, 3, 2, 2]
+    _made_up_map(page, sizes, [[[(r * 5 + 1) % 12, 0.9], [(r + 3) % 12, 0.4]] if r % 3 else [] for r in range(12)])
+    page.goto(server["base"] + "/")
+    _settled(page)
+    at = page.evaluate("() => [...Array(12).keys()].map((r) => { const a = window.__rb.fg.d3Force('regions').regionAt(r); return [a.x, a.y]; })")
+    assert all(abs(a - b) < TOL for p, q in zip(at, PLACES) for a, b in zip(p, q)), at
+
+
+def test_hundreds_of_small_regions_are_placed_without_measuring_every_pair_each_time(ctx, server):
+    """5,000 papers in 840 automatic regions: every pair of regions was measured 300 times, and the page stood still for a
+    minute. Counted here, not timed: exact distances are for the pairs that are near each other."""
+    page = ctx.new_page()
+    n = 200
+    _made_up_map(page, [2] * n, [[[(r * 7 + 1) % n, 0.5]] for r in range(n)])
+    page.add_init_script("window.__measured = 0; const h = Math.hypot; Math.hypot = (...a) => { window.__measured++; return h(...a); };")
+    page.goto(server["base"] + "/")
+    page.wait_for_function("() => window.__rb && window.__rb.S.stops >= 1", timeout=60000)
+    measured = page.evaluate("window.__measured")
+    assert measured < 300 * n * n / 4, measured
