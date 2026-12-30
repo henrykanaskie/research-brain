@@ -298,7 +298,10 @@ class MetaIndex:
                 removed = [nid for nid in known if nid not in disk]
                 # a file that can't be opened just now may be any of the notes that are missing: they stay as last read, with
                 # their lock, until it can (Store.get says so)
-                removed = [] if self.store.layout.unread else self._confirm_missing(removed, len(known))
+                lay = self.store.layout
+                if lay.gone:  # and so do those of a folder that is gone, until it is back or a new one is made (Layout.ensure)
+                    removed = [i for i in removed if i not in self.notes or lay.type_dir(self.notes[i]["type"]) not in lay.gone]
+                removed = [] if lay.unread else self._confirm_missing(removed, len(known))
                 puts = []
                 for nid in changed:
                     try:

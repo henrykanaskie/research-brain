@@ -260,9 +260,10 @@ class Store:
         self.docs = paths.documents_dir(self.root)  # Papers/, Notes/, Questions/, ... (app/layout.py)
         paths.remember_documents_dir(self.root, self.docs)
         self.layout = Layout(self.docs)
-        self.layout.ensure()
         self.index_dir = self.root / ".index"
-        self.layout.last_names = {note_name(n): n["id"] for n in last_known(self.index_dir) if n["type"] != "fragment"}
+        last = last_known(self.index_dir)
+        self.layout.ensure({n["type"] for n in last})
+        self.layout.last_names = {note_name(n): n["id"] for n in last if n["type"] != "fragment"}
         from .papers import folder_for  # <documents>/PDFs, or the papers folder chosen in settings (app/papers.py)
         self.pdf_dir = folder_for(self.root)
         from .linked import Links  # PDFs kept where they are, in your own folders of papers (app/linked.py)

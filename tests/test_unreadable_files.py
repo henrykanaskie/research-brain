@@ -597,6 +597,26 @@ def test_a_library_whose_folder_is_not_there_does_not_open_as_an_empty_one(lib, 
     assert [n["title"] for n in Store(lib).all()] == ["Sheaths"]
 
 
+def test_a_folder_of_notes_that_is_gone_at_the_start_is_not_made_anew(lib, tmp_path):
+    """A new empty one hid that the notes were gone, and what was private among them went for deleted."""
+    from research_brain import paths
+    from research_brain.store import Store
+    docs = tmp_path / "Drive" / "My notes"
+    s = Store(lib)
+    s.create({"type": "paper", "title": "A paper", "body": "x"})
+    note = next(n["id"] for n in s.all() if n["type"] == "note")
+    (docs / "Notes").rename(docs / "Notes.away")
+    for _ in range(3):   # however often it is started meanwhile
+        s = Store(lib)
+        s.all()
+        assert s.layout.gone == [docs / "Notes"] and not (docs / "Notes").exists() and s.exists(note)
+        with pytest.raises(paths.FolderGone):
+            s.create({"type": "note", "title": "Later", "body": "x"})
+    (docs / "Notes.away").rename(docs / "Notes")
+    s = Store(lib)
+    assert s.layout.gone == [] and sorted(n["title"] for n in s.all()) == ["A paper", "Sheaths"]
+
+
 def test_the_folder_can_be_told_or_started_anew(lib, tmp_path):
     from research_brain import migrate, paths
     from research_brain.store import Store

@@ -122,9 +122,18 @@ class Layout:
     def type_dir(self, typ: str) -> Path:
         return self.docs / TYPE_DIRS.get(typ, TYPE_DIRS["note"])
 
-    def ensure(self) -> None:
+    def ensure(self, held: set[str] = frozenset()) -> None:
+        """Make the folders. held: the types that had notes when the library was last open. A folder of theirs that is not
+        there now is not made anew, which would hide that they are gone (gone) - unless there are no notes at all: then the
+        library starts afresh."""
+        away = {n for t, n in TYPE_DIRS.items() if t in held and not os.path.lexists(self.docs / n)}
+        if away and any(next((self.docs / n).rglob("*.md"), None) for n in set(TYPE_DIRS.values()) - away):
+            self.had = {str(self.docs / n) for n in away}
+        else:
+            away = set()
         for name in DOC_DIRS:
-            (self.docs / name).mkdir(parents=True, exist_ok=True)
+            if name not in away:
+                (self.docs / name).mkdir(parents=True, exist_ok=True)
 
     # ---------------------------------------------------------------- reading the disk
     def _walk(self, dirs: dict[str, int], unread: list[Path], gone: list[Path]):
