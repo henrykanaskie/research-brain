@@ -80,25 +80,28 @@ def _make_workdir() -> Path:
 
 LEFT_AFTER = 24 * 3600   # a work folder this long untouched belongs to no run that is still going
 _WORK_FOLDER = re.compile(r"^[a-z0-9_]+_[a-z0-9_]{8}$")   # what tempfile.mkdtemp(prefix="..._") names a folder
+# the same in the computer's temporary folder: files being exported, imported and added (not rb_sup_, which the running
+# app keeps for as long as it runs)
+_TEMP_FOLDER = re.compile(r"^rb_(export|import|upload|local|hand|libpdf|urlpdf|zotero|bbt)_[a-z0-9_]{8}$")
 
 
 def sweep_workdirs(now: float | None = None) -> int:
     """Remove the work folders of runs that never got to remove their own: an AI's run, a sign-in check or a
     video render makes a private folder and deletes it at its end, but not when the app is closed or killed in
-    the middle. Only folders named the way the app names them, in its own private cache, untouched for a day."""
+    the middle; so does an export or import, whose folder can hold a zip of the whole library. Only folders named the way
+    the app names them, in its own private cache and the temporary folder, untouched for a day."""
     base = _private_base()
-    if base is None:
-        return 0
     now = time.time() if now is None else now
     gone = 0
-    for folder in (base, base / "claude", base / "video_studio"):
+    for folder in ([base, base / "claude", base / "video_studio"] if base else []) + [Path(tempfile.gettempdir())]:
+        named = _WORK_FOLDER if folder != Path(tempfile.gettempdir()) else _TEMP_FOLDER
         try:
             entries = list(os.scandir(folder))
         except OSError:
             continue
         for e in entries:
             try:
-                if e.name in ("claude", "video_studio") or not _WORK_FOLDER.match(e.name) or not e.is_dir(follow_symlinks=False):
+                if e.name in ("claude", "video_studio") or not named.match(e.name) or not e.is_dir(follow_symlinks=False):
                     continue
                 if now - e.stat(follow_symlinks=False).st_mtime < LEFT_AFTER:
                     continue

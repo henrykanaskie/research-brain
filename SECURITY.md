@@ -831,6 +831,9 @@ With a passphrase the zip is encrypted (src/research_brain/vaultcrypt.py) and th
   refused: an export never falls back to a plain zip. On the command line it is typed at a hidden prompt (or
   read from standard input), never given as an argument. A wrong passphrase and a damaged first chunk cannot be
   told apart, so the message says "Wrong passphrase, or the file is damaged"; no profile and no temp file is left.
+- **The plain zip it is made from** is in this computer's temporary folder, in a folder only you can open, never beside the
+  file you export, and is deleted as soon as the encrypted one is whole. If the app is stopped in between it stays there:
+  the first start a day later deletes it.
 
 ### Limits
 

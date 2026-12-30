@@ -301,15 +301,16 @@ def cmd_export(a) -> int:
         passphrase = _ask_passphrase("Passphrase for the export", confirm=True)
         if passphrase is None:
             return 1
-        plain = dest.with_name(dest.name + ".plain.tmp")  # .tmp: never picked up by an export or a backup
+        # what is encrypted is first a plain zip: never beside `dest`, which may be a cloud folder or somebody's USB stick
+        from . import diskspace
+        tmpdir = Path(tempfile.mkdtemp(prefix="rb_export_"))
         try:
-            m = vaultzip.export_zip(r.vault, plain, include_pdfs=not a.no_pdfs, copies=2)
-            vaultcrypt.encrypt_file(plain, dest, passphrase)
+            m = vaultzip.export_zip(r.vault, tmpdir / "plain.zip", include_pdfs=not a.no_pdfs)
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            diskspace.ensure_room(dest.parent, (tmpdir / "plain.zip").stat().st_size, "the export")
+            vaultcrypt.encrypt_file(tmpdir / "plain.zip", dest, passphrase)
         finally:
-            try:
-                plain.unlink()
-            except OSError:
-                pass
+            shutil.rmtree(tmpdir, ignore_errors=True)
     paths.log(f"exported {r.vault} to {a.file} (encrypted={'yes' if a.encrypt else 'no'})")
     print(f"Wrote {a.file}: {m['notes']} notes, {m['pdfs']} PDFs, {m['bytes'] / 1e6:.1f} MB"
           + (", encrypted with your passphrase" if a.encrypt else ""))

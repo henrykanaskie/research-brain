@@ -107,9 +107,10 @@ def test_a_backup_cut_off_is_no_backup_and_the_next_one_is_whole(prog):
     prog.at_each_step(r"rename .*/drive/", "backup", before=new_drive, after=after, half=True, steps=(1, 4, 7))
 
 
-@pytest.mark.parametrize("name, more", [("lib.zip", [])])
+@pytest.mark.parametrize("name, more", [("lib.zip", []), ("lib.rbvault", ["--encrypt"])])
 def test_an_export_cut_off_leaves_no_file_of_that_name(prog, name, more):
-    """The old file of that name stays whole."""
+    """The old file of that name stays whole. What an encrypted one is made from is never beside it, where a cloud
+    folder or a USB stick would have it: it is in this computer's own temporary folder."""
     out = prog.tmp / "out"
 
     def fresh():
@@ -120,6 +121,8 @@ def test_an_export_cut_off_leaves_no_file_of_that_name(prog, name, more):
     def after(n):
         assert (out / name).read_bytes() == b"the last one"
         assert not [p.name for p in out.iterdir() if not p.name.endswith(".tmp") and p.name != name]
+        for p in out.iterdir():
+            assert not (more and zipfile.is_zipfile(p)) and not (more and b"words of note" in p.read_bytes()), p.name
     prog.at_each_step(r"^(write|rename) .*lib\.", "export", out / name, *more, before=fresh, after=after)
 
 
