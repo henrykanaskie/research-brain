@@ -24,7 +24,7 @@ from fastapi import APIRouter, HTTPException
 from fastapi.responses import Response
 from pydantic import BaseModel
 
-from . import applog, cards, units
+from . import applog, cards, units, versions
 
 router = APIRouter()
 ctx = SimpleNamespace(store=None, publish=None, article_url=None, keys=(None, {}))
@@ -255,7 +255,7 @@ def api_patch_card(cid: str, body: CardPatch):
     try:
         c = cards.card_store().update(cid, fields, verify=_verify, was=was)
     except KeyError:
-        raise HTTPException(404, "No card with that id")
+        raise HTTPException(404, versions.GONE)
     except ValueError as e:
         raise HTTPException(400, str(e))
     _changed(c["paper"])

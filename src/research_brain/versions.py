@@ -215,6 +215,9 @@ def join_tags(now: list, was: list, new: list) -> list:
            [t for t in new if str(t).casefold() not in old | have]
 
 
+GONE = "It was deleted somewhere else, so nothing was saved. If you were writing in it, your words are still in the box to copy."
+
+
 class Changed(Exception):
     """A save that would replace words it never saw."""
 

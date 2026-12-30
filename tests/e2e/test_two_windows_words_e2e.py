@@ -115,6 +115,60 @@ def test_a_line_about_you_in_two_windows(ctx, server):
     assert not a.errors and not b.errors
 
 
+def test_a_line_being_edited_stays_while_other_things_are_done(ctx, server):
+    """Adding a line, a save in another window, or closing Memory drew the list again, and what was being typed was gone."""
+    base = server["base"]
+    _call(base, "PUT", "/api/weeks/settings", {"on": True})
+    wk = _get(server, "/api/weeks")["current"]
+    title = _engine(ctx, "first line")
+    e = _call(base, "POST", f"/api/weeks/{wk}/entries", {"text": title})[1]["entry"]
+    x = _call(base, "POST", "/api/memory/about", {"text": f"I study {title}"})[1]
+    p = _page(ctx, server)
+    p.evaluate("window.RB.commands.run('weeks.open')")
+    p.locator(".wk-entry", has_text=title).hover()
+    p.locator(".wk-entry", has_text=title).locator(".wk-edit").click()
+    p.locator(".mm-ab", has_text=title).get_by_role("button", name="Edit").click()
+    line, about = p.locator(".wk-entry textarea"), p.locator(".mm-ab input")
+    line.fill("ten minutes of rewriting")
+    about.fill("I study iodine now")
+    p.locator(".wk-add-in").fill(f"another in {title}")
+    p.locator(".wk-add-btn").click()
+    expect(p.locator(".wk-entry", has_text=f"another in {title}")).to_be_visible()
+    add = p.get_by_placeholder("Add something for it to remember")
+    add.fill(f"I like short answers, {title}")
+    add.press("Enter")
+    expect(p.locator(".mm-ab", has_text="I like short answers")).to_be_visible()
+    expect(line).to_have_value("ten minutes of rewriting")
+    expect(about).to_have_value("I study iodine now")
+    # changed elsewhere meanwhile: said, and the warning stays too
+    _call(base, "PUT", f"/api/weeks/{wk}/entries/{e['id']}", {"text": "from the other window"})
+    row = p.locator(".wk-entry", has=p.locator("textarea"))
+    row.get_by_role("button", name="Save").click()
+    expect(row.locator(".changed-now")).to_contain_text("from the other window")
+    p.locator(".wk-add-in").fill(f"a third in {title}")
+    p.locator(".wk-add-btn").click()
+    expect(p.locator(".wk-entry", has_text=f"a third in {title}")).to_be_visible()
+    expect(row.locator(".changed-now")).to_contain_text("from the other window")
+    # Memory closed and opened again
+    p.locator(".mm-head").get_by_role("button", name="Close").click()
+    p.evaluate("window.RB.commands.run('weeks.open')")
+    expect(line).to_have_value("ten minutes of rewriting")
+    row.get_by_role("button", name="Save").click()
+    expect(line).to_have_count(0)
+    assert "ten minutes of rewriting" in [i["text"] for i in _get(server, f"/api/weeks/{wk}")["entries"]]
+    # deleted elsewhere: told in plain words, and the text stays
+    _call(base, "DELETE", f"/api/memory/about/{x['id']}")
+    mine = p.locator(".mm-ab", has=p.locator("input"))
+    mine.get_by_role("button", name="Save").click()
+    expect(p.locator(".toast", has_text="deleted somewhere else")).to_be_visible()
+    p.evaluate("window.__rbMemory.reload()")
+    p.wait_for_timeout(500)
+    expect(about).to_have_value("I study iodine now")
+    mine.get_by_role("button", name="Cancel").click()
+    expect(about).to_have_count(0)
+    assert not p.errors
+
+
 def test_an_idea_card_in_two_windows(ctx, server):
     pid = _make(server, type="paper", title="Cards twice", body="x")
     _call(server["base"], "POST", f"/api/papers/{pid}/cards", {"kind": "claim", "text": "as first written"})

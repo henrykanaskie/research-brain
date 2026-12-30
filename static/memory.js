@@ -75,9 +75,13 @@
   style.textContent = CSS;
   document.head.appendChild(style);
 
-  let view = null, data = null, editing = null;
+  let view = null, data = null;
+  // id -> the row with the box you are writing in: the same one each time the view is drawn again (as in static/weeks.js)
+  const edits = new Map();
+  const edit = (x, make) => { edits.set(x.id, make(x, () => { edits.delete(x.id); paint(); })); paint(); };
+  const orphans = (cls, rows) => [...edits].filter(([id, el]) => el.classList.contains(cls) && !rows.some((x) => x.id === id)).map(([, el]) => el);
 
-  let about = { on: true, items: [] }, aboutEdit = null;
+  let about = { on: true, items: [] }, aboutAdd = null;
   async function load() {
     try { data = await api('GET', '/api/memory'); }
     catch (e) { data = { core: '', findings: [], summary: [], ...data, error: e.message }; }  // said where the findings are
@@ -130,28 +134,29 @@
     const sw = h('input', { type: 'checkbox', 'aria-label': 'Use what it remembers in chats' });
     sw.checked = !!about.on;
     sw.onchange = async () => { try { about = await api('PUT', '/api/memory/about-on', { on: sw.checked }); paint(); } catch (e) { toastErr(e, "Couldn't change that"); } };
+    const lineEdit = (it, over) => {
+      const inp = h('input', { type: 'text', class: 'mm-ab-in', maxlength: 200 }); inp.value = it.text;
+      let was = it.text;
+      const save = async () => {
+        try { await api('PUT', `/api/memory/about/${encodeURIComponent(it.id)}`, { text: inp.value, was }); edits.delete(it.id); load(); } catch (e) {
+          const now = rb.changedElsewhere(e, (line) => inp.closest('li').append(line));
+          if (now) was = now.now; else toastErr(e, "Couldn't save");
+        }
+      };
+      inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); save(); } if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); over(); } });
+      setTimeout(() => inp.focus(), 0);
+      return h('li', { class: 'mm-ab' }, inp, h('button', { type: 'button', class: 'btn btn-primary btn-sm', text: 'Save', onclick: save }),
+        h('button', { type: 'button', class: 'btn btn-text btn-sm', text: 'Cancel', onclick: over }));
+    };
     const row = (it) => {
-      if (aboutEdit === it.id) {
-        const inp = h('input', { type: 'text', class: 'mm-ab-in', maxlength: 200 }); inp.value = it.text;
-        let was = it.text;
-        const save = async () => {
-          try { await api('PUT', `/api/memory/about/${encodeURIComponent(it.id)}`, { text: inp.value, was }); aboutEdit = null; load(); } catch (e) {
-            const now = rb.changedElsewhere(e, (line) => inp.closest('li').append(line));
-            if (now) was = now.now; else toastErr(e, "Couldn't save");
-          }
-        };
-        inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); save(); } if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); aboutEdit = null; paint(); } });
-        setTimeout(() => inp.focus(), 0);
-        return h('li', { class: 'mm-ab' }, inp, h('button', { type: 'button', class: 'btn btn-primary btn-sm', text: 'Save', onclick: save }),
-          h('button', { type: 'button', class: 'btn btn-text btn-sm', text: 'Cancel', onclick: () => { aboutEdit = null; paint(); } }));
-      }
+      if (edits.has(it.id)) return edits.get(it.id);
       return h('li', { class: 'mm-ab' }, h('span', { class: 't', text: it.text }), h('span', { class: 'd', text: it.date }),
-        h('button', { type: 'button', class: 'btn btn-text btn-sm', text: 'Edit', onclick: () => { aboutEdit = it.id; paint(); } }),
+        h('button', { type: 'button', class: 'btn btn-text btn-sm', text: 'Edit', onclick: () => edit(it, lineEdit) }),
         h('button', { type: 'button', class: 'btn btn-text btn-sm btn-danger-text', text: 'Delete', onclick: async () => {
           try { await api('DELETE', `/api/memory/about/${encodeURIComponent(it.id)}`); load(); } catch (e) { toastErr(e, "Couldn't delete"); } } }));
     };
-    const add = h('input', { type: 'text', class: 'mm-ab-in', maxlength: 200, placeholder: 'Add something for it to remember, e.g. “I study iodine Hall thrusters”' });
-    add.addEventListener('keydown', async (e) => {
+    const add = aboutAdd || h('input', { type: 'text', class: 'mm-ab-in', maxlength: 200, placeholder: 'Add something for it to remember, e.g. “I study iodine Hall thrusters”' });
+    if (!aboutAdd) (aboutAdd = add).addEventListener('keydown', async (e) => {
       if (e.key !== 'Enter' || !add.value.trim()) return;
       e.preventDefault();
       try { await api('POST', '/api/memory/about', { text: add.value }); add.value = ''; load(); } catch (err) { toastErr(err, "Couldn't add it"); }
@@ -167,7 +172,7 @@
         h('label', { class: 'mm-ab-sw' }, sw, ' Use in chats')),
       h('p', { class: 'sub', text: `What ${RB.aiName()} remembers about you and your research across conversations. It adds a short line when you tell it something lasting about yourself (at most one per conversation; never facts about papers, private notes or personal details); every chat gets this list, kept to ${max} short lines. Edit, delete or add your own.` }),
       full, unread(about),
-      items.length || about.error ? h('ul', { class: 'mm-ab-list' }, items.slice().reverse().map(row)) : h('div', { class: 'mm-empty', text: 'Nothing yet.' }),
+      items.length || about.error || orphans('mm-ab', items).length ? h('ul', { class: 'mm-ab-list' }, orphans('mm-ab', items), items.slice().reverse().map(row)) : h('div', { class: 'mm-empty', text: 'Nothing yet.' }),
       add,
       h('label', { class: 'mm-ab-local' }, loc, ' Let AI models running on this computer (Ollama, LM Studio) add to memory too'));
   }
@@ -181,8 +186,9 @@
     paint();
     load();
   }
-  function close() { if (view) { view.remove(); view = null; editing = null; } }
+  function close() { if (view) { view.remove(); view = null; } }
   const isOpen = () => !!view;
+  const writing = () => [...edits.values()].some((el) => el.contains(document.activeElement));  // Esc is that box's own then
 
   function chip(s) {
     if (!s.exists) return h('span', { class: 'mm-chip gone', title: `${s.id} is no longer in the library`, text: s.id });
@@ -192,40 +198,42 @@
       s.title || s.id, pdfPage ? h('span', { class: 'pg', text: `p. ${pdfPage}` }) : null);
   }
 
+  const findingBox = (f) => h('article', { class: 'mm-f', 'data-id': f.id }, h('div', { class: 'meta' }, h('span', { class: 'ai', text: data.label || 'Added via AI' }),
+    h('span', { class: 'tnum', text: f.date }), f.edited ? h('span', { text: `edited ${f.edited}` }) : null));
+  function findingEdit(f, over) {
+    const box = findingBox(f);
+    const ta = h('textarea', { 'aria-label': 'Finding text', maxlength: 400 });
+    ta.value = f.text;
+    const count = h('span', { class: 'count' });
+    const upd = () => { count.textContent = `${ta.value.length} / 400`; count.classList.toggle('over', ta.value.length > 400); };
+    ta.addEventListener('input', upd); upd();
+    let was = f.text;
+    const save = async () => {
+      try {
+        await api('PUT', `/api/memory/findings/${encodeURIComponent(f.id)}`, { text: ta.value, was });
+        edits.delete(f.id); toast('Finding saved', 'info'); load();
+      } catch (e) {
+        const now = rb.changedElsewhere(e, (line) => ta.after(line));
+        if (now) was = now.now; else toastErr(e, "Couldn't save");
+      }
+    };
+    ta.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); save(); }
+      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); over(); }
+    });
+    box.append(ta, h('div', { class: 'acts' },
+      h('button', { type: 'button', class: 'btn btn-primary btn-sm', text: 'Save', onclick: save }),
+      h('button', { type: 'button', class: 'btn btn-text btn-sm', text: 'Cancel', onclick: over }), count),
+      h('div', { class: 'chips' }, f.sources.map(chip)));
+    setTimeout(() => ta.focus(), 0);
+    return box;
+  }
   function finding(f) {
-    const box = h('article', { class: 'mm-f', 'data-id': f.id });
-    const meta = h('div', { class: 'meta' }, h('span', { class: 'ai', text: data.label || 'Added via AI' }),
-      h('span', { class: 'tnum', text: f.date }), f.edited ? h('span', { text: `edited ${f.edited}` }) : null);
-    if (editing === f.id) {
-      const ta = h('textarea', { 'aria-label': 'Finding text', maxlength: 400 });
-      ta.value = f.text;
-      const count = h('span', { class: 'count' });
-      const upd = () => { count.textContent = `${ta.value.length} / 400`; count.classList.toggle('over', ta.value.length > 400); };
-      ta.addEventListener('input', upd); upd();
-      let was = f.text;
-      const save = async () => {
-        try {
-          await api('PUT', `/api/memory/findings/${encodeURIComponent(f.id)}`, { text: ta.value, was });
-          editing = null; toast('Finding saved', 'info'); load();
-        } catch (e) {
-          const now = rb.changedElsewhere(e, (line) => ta.after(line));
-          if (now) was = now.now; else toastErr(e, "Couldn't save");
-        }
-      };
-      ta.addEventListener('keydown', (e) => {
-        if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); save(); }
-        if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); editing = null; paint(); }
-      });
-      box.append(meta, ta, h('div', { class: 'acts' },
-        h('button', { type: 'button', class: 'btn btn-primary btn-sm', text: 'Save', onclick: save }),
-        h('button', { type: 'button', class: 'btn btn-text btn-sm', text: 'Cancel', onclick: () => { editing = null; paint(); } }), count),
-        h('div', { class: 'chips' }, f.sources.map(chip)));
-      setTimeout(() => ta.focus(), 0);
-      return box;
-    }
-    box.append(meta, h('div', { class: 'txt md', html: renderMD(f.text) }), h('div', { class: 'chips' }, f.sources.map(chip)),
+    if (edits.has(f.id)) return edits.get(f.id);
+    const box = findingBox(f);
+    box.append(h('div', { class: 'txt md', html: renderMD(f.text) }), h('div', { class: 'chips' }, f.sources.map(chip)),
       h('div', { class: 'acts' },
-        h('button', { type: 'button', class: 'btn btn-text btn-sm', text: 'Edit', onclick: () => { editing = f.id; paint(); } }),
+        h('button', { type: 'button', class: 'btn btn-text btn-sm', text: 'Edit', onclick: () => edit(f, findingEdit) }),
         h('button', { type: 'button', class: 'btn btn-text btn-sm btn-danger-text', text: 'Delete', onclick: () => del(f) })));
     return box;
   }
@@ -256,12 +264,13 @@
     const fs = d.findings || [];
     const findSec = h('section', { class: 'mm-sec' }, h('h2', { text: `Findings${fs.length ? ` (${fs.length})` : ''}` }),
       h('p', { class: 'sub', text: 'Added via AI during Research, and kept because you approved them. Each lists the notes it came from.' }),
-      unread(d), fs.length || d.error ? fs.map(finding) : h('div', { class: 'mm-empty', text: `No findings yet. When ${RB.aiName()} finds something worth keeping during Research, it proposes one short, sourced sentence, and it is kept here once you approve it.` }),
+      unread(d), orphans('mm-f', fs), fs.length || d.error ? fs.map(finding) : h('div', { class: 'mm-empty', text: `No findings yet. When ${RB.aiName()} finds something worth keeping during Research, it proposes one short, sourced sentence, and it is kept here once you approve it.` }),
       (d.summary || []).length ? h('div', { class: 'mm-summary' }, h('h2', { text: 'Earlier findings, summarised' }),
         h('ul', {}, d.summary.map((s) => h('li', { html: renderMD(s, { inline: true }) })))) : null);
-    const top = view.scrollTop;
+    const top = view.scrollTop, at = document.activeElement;
     view.replaceChildren(h('div', { class: 'mm-col' }, head, lede, window.__rbWeeks ? window.__rbWeeks.section(fresh) : null, pendingSection(), aboutSection(), h('div', { class: 'mm-grid' }, mapSec, findSec)));
     view.scrollTop = top;
+    if (at && at !== document.activeElement && view.contains(at)) at.focus({ preventScroll: true });
     fresh = false;
   }
 
@@ -273,8 +282,8 @@
     chatHead.insertBefore(b, clear || null);
   }
   const C = window.RB && window.RB.commands;
-  if (C && C.layer) { try { C.layer({ id: 'memory', order: 80, isOpen: () => isOpen() && !editing, close }); } catch (e) { console.error(e); } }
-  else document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && isOpen() && !editing) { e.preventDefault(); close(); } });
+  if (C && C.layer) { try { C.layer({ id: 'memory', order: 80, isOpen: () => isOpen() && !writing(), close }); } catch (e) { console.error(e); } }
+  else document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && isOpen() && !writing()) { e.preventDefault(); close(); } });
   if (C && C.register) {
     try {
       C.register({ id: 'memory.open', title: 'Open memory', group: 'Research', keys: 'G then M',

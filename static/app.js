@@ -6070,8 +6070,9 @@
    *  its place. Returns the answer, or null for any other error (told as usual by whoever asked). */
   function changedElsewhere(e, put) {
     if (e.status !== 409 || !e.data || e.data.code !== 'changed') return null;
-    for (const x of $$('.changed-now')) x.remove();
-    put(changedNow(e.data.now, 'Save again to put yours in its place, or Cancel to keep that.'));
+    const line = changedNow(e.data.now, 'Save again to put yours in its place, or Cancel to keep that.');
+    put(line);
+    for (const x of $$('.changed-now', line.parentElement)) if (x !== line) x.remove();
     return e.data;
   }
   const changedNow = (now, ...what) => h('div', { class: 'dup-box changed-now', role: 'alert' }, 'This was changed somewhere else since you opened it, so nothing was saved over it. It says now:',

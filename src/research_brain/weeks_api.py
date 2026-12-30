@@ -22,7 +22,7 @@ from __future__ import annotations
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel
 
-from . import applog, weeks
+from . import applog, versions, weeks
 
 router = APIRouter()
 _agent_fn = None
@@ -148,7 +148,7 @@ def put_entry(key: str, eid: str, body: EntryIn):
     except ValueError as err:
         raise HTTPException(400, str(err))
     except KeyError:
-        raise HTTPException(404, "That entry is not in this week")
+        raise HTTPException(404, versions.GONE)
     return {"entry": e, "week": weeks.view(key)}
 
 

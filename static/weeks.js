@@ -122,7 +122,10 @@
   let st = null;          // {on, hosted_ok, current, hosted, agent}: the option
   let wk = null;          // the week on screen (GET /api/weeks/{key})
   let failed = '';        // the week could not be read: why
-  let editLine = null, editEntry = null, showRemoved = false, draft = '', draftLocked = false, focusAdd = false;
+  // "<week> <line id>" -> its row with the box you are writing in: the same one each time the list is drawn again, so that
+  // nothing else you do, here or in another window, takes away what is typed
+  const edits = new Map();
+  let showRemoved = false, draft = '', draftLocked = false, focusAdd = false;
   const FOLD = 8;         // a group longer than this shows its first lines and "Show all"
   let unfolded = new Set();
   let by = 'kind';
@@ -191,7 +194,7 @@
     paint();
   }
   const reload = () => load(wk ? wk.week : '');
-  async function go(key) { editLine = editEntry = null; showRemoved = false; unfolded = new Set(); await load(key); }
+  async function go(key) { showRemoved = false; unfolded = new Set(); await load(key); }
   async function act(fn, errMsg, changed) {
     try {
       const r = await fn();
@@ -232,24 +235,33 @@
     out.push(text.slice(last));
     return out;
   }
+  const editKey = (x) => `${wk.week} ${x.id}`;
+  function edit(x, make) {
+    const key = editKey(x);
+    edits.set(key, make(x, wk.week, () => { edits.delete(key); paint(); }));
+    paint();
+  }
+  /** The rows being written in whose line another window deleted: they stay, so the words can be copied. */
+  const orphans = (cls, rows) => [...edits].filter(([k, el]) => k.startsWith(`${wk.week} `) && el.classList.contains(cls) && !rows.some((x) => editKey(x) === k)).map(([, el]) => el);
+  function entryEdit(e, week, over) {
+    const ta = h('textarea', { class: 'wk-in', 'aria-label': 'Your line', maxlength: 2000 });
+    ta.value = e.text;
+    let was = e.text;
+    const save = async () => {
+      if (!ta.value.trim()) { toast('Write something, or delete the line.', 'info'); return; }
+      if (await act(() => api('PUT', `/api/weeks/${week}/entries/${encodeURIComponent(e.id)}`, { text: ta.value, was }), '', { put: (line) => ta.after(line), was: (now) => { was = now; } })) over();
+    };
+    ta.addEventListener('keydown', (ev) => {
+      if (ev.key === 'Enter' && (ev.metaKey || ev.ctrlKey)) { ev.preventDefault(); save(); }
+      if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); over(); }
+    });
+    setTimeout(() => ta.focus(), 0);
+    return h('li', { class: 'wk-entry', 'data-id': e.id }, h('div', { class: 'wk-main' }, ta, h('div', { class: 'wk-edit-row' },
+      h('button', { type: 'button', class: 'btn btn-primary btn-sm', text: 'Save', onclick: save }),
+      h('button', { type: 'button', class: 'btn btn-text btn-sm', text: 'Cancel', onclick: over }))));
+  }
   function entryRow(e) {
-    if (editEntry === e.id) {
-      const ta = h('textarea', { class: 'wk-in', 'aria-label': 'Your line', maxlength: 2000 });
-      ta.value = e.text;
-      let was = e.text;
-      const save = async () => {
-        if (!ta.value.trim()) { toast('Write something, or delete the line.', 'info'); return; }
-        if (await act(() => api('PUT', `/api/weeks/${wk.week}/entries/${encodeURIComponent(e.id)}`, { text: ta.value, was }), '', { put: (line) => ta.after(line), was: (now) => { was = now; } })) { editEntry = null; paint(); }
-      };
-      ta.addEventListener('keydown', (ev) => {
-        if (ev.key === 'Enter' && (ev.metaKey || ev.ctrlKey)) { ev.preventDefault(); save(); }
-        if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); editEntry = null; paint(); }
-      });
-      setTimeout(() => ta.focus(), 0);
-      return h('li', { class: 'wk-entry', 'data-id': e.id }, h('div', { class: 'wk-main' }, ta, h('div', { class: 'wk-edit-row' },
-        h('button', { type: 'button', class: 'btn btn-primary btn-sm', text: 'Save', onclick: save }),
-        h('button', { type: 'button', class: 'btn btn-text btn-sm', text: 'Cancel', onclick: () => { editEntry = null; paint(); } }))));
-    }
+    if (edits.has(editKey(e))) return edits.get(editKey(e));
     const lock = h('button', { type: 'button', class: 'wk-lock', 'aria-pressed': e.locked ? 'true' : 'false', html: e.locked ? SVG.lock : SVG.open,
       'aria-label': e.locked ? 'Kept on this computer. Click to let it go along with the week' : 'Goes along with the week. Click to keep it on this computer',
       title: e.locked ? 'Kept on this computer: no AI is given this line. Click to let it go along with the week.' : 'Goes along when you put this week on a question. Click to keep it on this computer.',
@@ -258,7 +270,7 @@
       h('div', { class: 'wk-main' }, h('div', { class: 'wk-text' }, entryText(String(e.text || ''))),
         e.locked ? h('div', { class: 'wk-kept', text: 'Kept on this computer' }) : null),
       lock,
-      h('button', { type: 'button', class: 'wk-x wk-edit', html: SVG.pencil, title: 'Edit this line', 'aria-label': 'Edit this line', onclick: () => { editEntry = e.id; paint(); } }),
+      h('button', { type: 'button', class: 'wk-x wk-edit', html: SVG.pencil, title: 'Edit this line', 'aria-label': 'Edit this line', onclick: () => edit(e, entryEdit) }),
       h('button', { type: 'button', class: 'wk-x wk-del', html: SVG.x, title: 'Delete this line', 'aria-label': 'Delete this line',
         onclick: async () => {
           const ok = await rb.confirmDialog('Delete this line?', 'It is your own line in this week. Deleting removes it for good.', 'Delete');
@@ -292,22 +304,23 @@
       h('label', { class: 'wk-keep', title: 'A line kept on this computer is never given to an AI, not even with the week.' }, keep, ' Keep on this computer'),
       h('span', { class: 'spacer' }), count, btn));
   }
+  function lineEdit(ln, week, over) {
+    const inp = h('input', { type: 'text', class: 'wk-in', maxlength: 500, 'aria-label': 'This line, in your words' });
+    inp.value = ln.text;
+    let was = ln.text;
+    const save = (text) => act(() => api('PUT', `/api/weeks/${week}/lines`, { id: ln.id, text, was }), '', { put: (line) => inp.after(line), was: (now) => { was = now; } }).then((ok) => { if (ok) over(); });
+    inp.addEventListener('keydown', (ev) => {
+      if (ev.key === 'Enter') { ev.preventDefault(); save(inp.value); }
+      if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); over(); }
+    });
+    setTimeout(() => { inp.focus(); inp.select(); }, 0);
+    return h('li', { class: 'wk-line editing', 'data-id': ln.id }, h('div', { class: 'wk-main' }, inp, h('div', { class: 'wk-edit-row' },
+      h('button', { type: 'button', class: 'btn btn-primary btn-sm', text: 'Save', onclick: () => save(inp.value) }),
+      h('button', { type: 'button', class: 'btn btn-text btn-sm', text: 'Cancel', onclick: over }),
+      ln.edited ? h('button', { type: 'button', class: 'btn btn-text btn-sm wk-orig', text: 'Back to what was recorded', onclick: () => save('') }) : null)));
+  }
   function lineRow(ln) {
-    if (editLine === ln.id) {
-      const inp = h('input', { type: 'text', class: 'wk-in', maxlength: 500, 'aria-label': 'This line, in your words' });
-      inp.value = ln.text;
-      let was = ln.text;
-      const save = (text) => act(() => api('PUT', `/api/weeks/${wk.week}/lines`, { id: ln.id, text, was }), '', { put: (line) => inp.after(line), was: (now) => { was = now; } }).then((ok) => { if (ok) { editLine = null; paint(); } });
-      inp.addEventListener('keydown', (ev) => {
-        if (ev.key === 'Enter') { ev.preventDefault(); save(inp.value); }
-        if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); editLine = null; paint(); }
-      });
-      setTimeout(() => { inp.focus(); inp.select(); }, 0);
-      return h('li', { class: 'wk-line editing', 'data-id': ln.id }, h('div', { class: 'wk-main' }, inp, h('div', { class: 'wk-edit-row' },
-        h('button', { type: 'button', class: 'btn btn-primary btn-sm', text: 'Save', onclick: () => save(inp.value) }),
-        h('button', { type: 'button', class: 'btn btn-text btn-sm', text: 'Cancel', onclick: () => { editLine = null; paint(); } }),
-        ln.edited ? h('button', { type: 'button', class: 'btn btn-text btn-sm wk-orig', text: 'Back to what was recorded', onclick: () => save('') }) : null)));
-    }
+    if (edits.has(editKey(ln))) return edits.get(editKey(ln));
     const region = by === 'region' ? '' : regionOf(ln.ref);
     const main = opens(ln)
       ? h('button', { type: 'button', class: 'wk-open', text: ln.text, onclick: () => openLine(ln) })
@@ -320,7 +333,7 @@
     return h('li', { class: 'wk-line', 'data-id': ln.id, 'data-kind': ln.kind },
       h('span', { class: 'wk-day', text: dayOf(ln.at) }),
       h('div', { class: 'wk-main' }, main, meta.childNodes.length ? meta : null),
-      h('button', { type: 'button', class: 'wk-x wk-edit', html: SVG.pencil, title: 'Rewrite this line in your words', 'aria-label': 'Rewrite this line', onclick: () => { editLine = ln.id; paint(); } }),
+      h('button', { type: 'button', class: 'wk-x wk-edit', html: SVG.pencil, title: 'Rewrite this line in your words', 'aria-label': 'Rewrite this line', onclick: () => edit(ln, lineEdit) }),
       h('button', { type: 'button', class: 'wk-x wk-rm', html: SVG.x, title: 'Take this line out of the week', 'aria-label': 'Take this line out of the week',
         onclick: () => act(() => api('POST', `/api/weeks/${wk.week}/lines/remove`, { id: ln.id })) }));
   }
@@ -340,7 +353,7 @@
   }
   function groupPart([name, rows]) {
     const folded = rows.length > FOLD + 2 && !unfolded.has(name);
-    const shown = folded ? rows.filter((ln, i) => i < FOLD || ln.id === editLine) : rows;
+    const shown = folded ? rows.filter((ln, i) => i < FOLD || edits.has(editKey(ln))) : rows;
     return h('div', { class: 'wk-g', 'data-group': name }, h('h4', { text: rows.length > FOLD + 2 ? `${name} (${rows.length})` : name }),
       h('ul', { class: 'wk-list' }, shown.map(lineRow)),
       rows.length > FOLD + 2 ? h('button', { type: 'button', class: 'btn btn-text btn-sm wk-more', 'aria-expanded': String(!folded),
@@ -393,9 +406,10 @@
       h('span', { class: 'spacer' }), swLabel);
     const sub = h('p', { class: 'sub', text: `${wk.span}, Monday to Sunday. What you wrote, read, asked and made, kept in your library on this computer. A week goes to an AI only when you put it on a question, and private lines never go along.` });
     const entries = wk.entries || [], lines = wk.lines || [];
+    const mine = [...entries.map(entryRow), ...orphans('wk-entry', entries)];
     const own = h('div', { class: 'wk-own' },
       h('div', { class: 'wk-part-head' }, h('h3', { text: `In your words${entries.length ? ` (${entries.length})` : ''}` })),
-      entries.length ? h('ul', { class: 'wk-list wk-entries' }, entries.map(entryRow))
+      mine.length ? h('ul', { class: 'wk-list wk-entries' }, mine)
         : h('div', { class: 'wk-none', text: 'Nothing of your own yet. What you add here is kept word for word and comes first when slides are made from the week.' }),
       addBox());
     const seg = h('span', { class: 'wk-seg', role: 'group', 'aria-label': 'Group the lines' },
@@ -408,6 +422,7 @@
       h('div', { class: 'wk-part-head' }, h('h3', { text: `Recorded by the app${lines.length ? ` (${lines.length})` : ''}` }), h('span', { class: 'spacer' }), lines.length ? seg : null),
       lines.length ? groups(lines).map(groupPart)
         : h('div', { class: 'wk-none wk-empty', text: nothing }),
+      h('ul', { class: 'wk-list' }, orphans('wk-line', lines)),
       removedPart());
     const empty = !entries.length && !lines.length;
     const foot = h('div', { class: 'wk-foot' },
@@ -415,7 +430,9 @@
         title: empty ? 'There is nothing in this week to make slides from yet' : 'Opens the chat with Slides picked and this week on the question. You see what is sent before it goes.', onclick: statusSlides }),
       h('button', { type: 'button', class: 'btn btn-sm wk-copy', text: 'Copy as Markdown', disabled: empty, title: 'The whole week, private lines too, on the clipboard. No file is written.', onclick: copyMarkdown }),
       wk.frozen && !wk.current ? h('span', { class: 'wk-note', text: 'This week is closed: its lines stay as they are.' }) : null);
+    const at = document.activeElement;
     sec.replaceChildren(head, sub, h('div', { class: 'wk-cols' }, own, rec), foot);
+    if (at && at !== document.activeElement && sec.contains(at)) at.focus({ preventScroll: true });
   }
 
   async function copyMarkdown() {
@@ -551,7 +568,7 @@
   }
   /** The Memory view asks for the section each time it paints; opened fresh, it shows this week again. */
   function section(fresh) {
-    if (fresh) { editLine = editEntry = null; showRemoved = false; unfolded = new Set(); load(''); }
+    if (fresh) { showRemoved = false; unfolded = new Set(); load(''); }
     else if (!st) load('');
     return sec;
   }

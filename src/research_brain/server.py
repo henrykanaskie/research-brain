@@ -7360,7 +7360,7 @@ def api_memory_about_edit(item_id: str, body: AboutIn):
     try:
         return memory.edit_about(item_id, body.text, body.was)
     except KeyError:
-        raise HTTPException(404, "Nothing remembered with that id")
+        raise HTTPException(404, safety_api.versions.GONE)
     except memory_mod.MemoryError as e:
         raise HTTPException(400, str(e))
 
@@ -7385,7 +7385,7 @@ def api_memory_edit(entry_id: str, body: FindingPatch):
     try:
         return _finding_json(memory.edit_finding(entry_id, body.text, body.sources, body.was))
     except KeyError:
-        raise HTTPException(404, "No finding with that id")
+        raise HTTPException(404, safety_api.versions.GONE)
     except memory_mod.MemoryError as e:
         raise HTTPException(400, str(e))
 
