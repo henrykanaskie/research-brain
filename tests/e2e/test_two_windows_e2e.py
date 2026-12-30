@@ -325,6 +325,7 @@ def test_what_is_typed_on_while_a_question_opens_by_itself_answers_nothing(ctx, 
     page.keyboard.press("Escape")  # by the keyboard alone: Esc puts it off, with the text still there
     expect(ask).to_be_hidden()
     expect(_body(page)).to_have_value("v0 my next thought")
+    page.wait_for_function("!window.__rb.S.staleAsk")  # (it is put away under Versions first)
     page.evaluate("() => { window.__rb.saveNow(); }")
     expect(ask).to_be_visible()
     mine = ask.get_by_role("button", name="Keep mine")
