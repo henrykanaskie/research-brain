@@ -65,6 +65,7 @@ Nothing here imports numpy or the web stack.
 from __future__ import annotations
 
 import datetime as dt
+import errno
 import functools
 import html
 import itertools
@@ -124,6 +125,7 @@ _store = None
 _settings_cache: dict | None = None
 _settings_rev = 0
 _held_at: float | None = None  # when the settings could last not be read (tried again after RECHECK_SECONDS)
+_missing = False            # they could not be read because their file is not there, though this library had one
 _index: dict = {}           # see _rebuild()
 _item_cache: dict = {}      # id -> (key, frozenset of shingle hashes)
 _checked_at = 0.0
@@ -153,17 +155,35 @@ def _state_dir() -> Path | None:
     return d
 
 
+def _had(state: Path, name: str) -> bool:
+    """Whether this library has had the state file `name` (_mark): when it is not there now, it was lost."""
+    from . import paths
+    return name in (paths.read_known(state / "meta.json").get("had") or []) or any(state.glob(f"{name}.corrupt-*"))
+
+
+def _mark(state: Path, name: str) -> None:
+    """Remember in meta.json that the library has the state file `name`."""
+    from . import paths
+    p = state / "meta.json"
+    try:
+        meta = paths.read_known(p)
+        if "schema" in meta and name not in (had := meta.get("had") or []):
+            paths.write_json_atomic(p, {**meta, "had": [*had, name]})
+    except OSError as e:  # the next time it is read or saved
+        print(f"[research_brain] privacy: couldn't note in meta.json that there is a {name}: {type(e).__name__}")
+
+
 def settings() -> dict:
     """The library's privacy settings, defaults filled in. While their file can't be read (on_hold), the closed ones: not
     kept, so that yours hold again as soon as it can."""
-    global _settings_cache, _held_at, _checked_at
+    global _settings_cache, _held_at, _missing, _checked_at
     with _lock:
         if _settings_cache is None and (_held_at is None or time.monotonic() - _held_at >= RECHECK_SECONDS):
             try:
                 _settings_cache, _held_at, _checked_at = _read_settings(), None, 0.0
             except OSError as e:
                 print(f"[research_brain] privacy: {SETTINGS_FILE} can't be read: {applog.why(e)}")
-                _held_at = time.monotonic()
+                _held_at, _missing = time.monotonic(), e.errno in (errno.ENOENT, errno.ENOSPC)  # (set aside, disk full)
         out = CLOSED if _settings_cache is None else _settings_cache
         return dict(out, private_by_default=list(out["private_by_default"]))
 
@@ -173,6 +193,10 @@ def on_hold() -> str:
     settings()
     if _held_at is None:
         return ""
+    if _missing:
+        return (f"Your permissions are not there: {SETTINGS_FILE} is missing from {Path(_store.root) / 'state'}. Until it is back, "
+                "everything counts as private: nothing goes to an AI and nothing is searched on the web. Put it back from a backup "
+                "or your cloud service, or choose your permissions again in Settings, Permissions.")
     return (f"Your permissions can't be read just now: research brain can't open {SETTINGS_FILE} in {Path(_store.root) / 'state'}. "
             "Another program may be using it, or your cloud folder has not downloaded it yet. Until it can be opened, "
             "everything counts as private: nothing goes to an AI and nothing is searched on the web. Then your own "
@@ -180,14 +204,17 @@ def on_hold() -> str:
 
 
 def _read_settings() -> dict:
-    """The settings as their file has them. Raises OSError when it is there and can't be opened. A damaged one is set
-    aside, and the closed settings take its place: what you had marked as private by default is not known any more."""
+    """The settings as their file has them. Raises OSError when it is there and can't be opened, FileNotFoundError when this
+    library had one and it is gone. A damaged one is set aside, and the closed settings take its place (when they can't be
+    saved, it is gone): what you had marked as private by default is not known any more."""
     d = _state_dir()
     if d is None:
         return _settings_from({})
     from . import fsio
     p = d / SETTINGS_FILE
     there = p.exists()
+    if not there and _had(d, SETTINGS_FILE):
+        raise FileNotFoundError(errno.ENOENT, "it is not there any more", str(p))
     data = fsio.load_json(p)
     if there and not p.exists():
         data = dict(CLOSED, defaults=DEFAULTS_VERSION)
@@ -196,6 +223,8 @@ def _read_settings() -> dict:
         getattr(_store, "notices", []).append(
             f"Your permissions ({SETTINGS_FILE}) were damaged. Until you choose them again in Settings, Permissions, every "
             "kind of item is private by default, and the AI may not search the web.")
+    if there:
+        _mark(d, SETTINGS_FILE)
     return _settings_from(data)
 
 
@@ -248,10 +277,14 @@ def more_open(state: Path) -> list[str]:
 
 def save_settings(private_by_default=None, private_ok_for_local_ai=None, web_search=None, web_with_attachments=None) -> dict:
     """Change the settings (None keeps a value). Returns the new settings. Raises OSError, with nothing changed, when the
-    ones you have can't be read: what is saved is those with the change."""
+    ones you have can't be read: what is saved is those with the change. When their file is gone, the last ones known, else the
+    closed ones, take its place."""
     global _settings_cache, _settings_rev, _held_at
     with _lock:
-        cur = _read_settings()
+        try:
+            cur = _read_settings()
+        except FileNotFoundError:
+            cur = _settings_from(_settings_cache or CLOSED)
         if private_by_default is not None:
             if not isinstance(private_by_default, (list, tuple, set)):
                 raise ValueError("private_by_default must be a list of types")
@@ -270,6 +303,7 @@ def save_settings(private_by_default=None, private_ok_for_local_ai=None, web_sea
         if d is not None:
             from .paths import write_json_atomic
             write_json_atomic(d / SETTINGS_FILE, cur)
+            _mark(d, SETTINGS_FILE)
         _settings_cache, _held_at = cur, None
         _settings_rev += 1
         _approved.clear()

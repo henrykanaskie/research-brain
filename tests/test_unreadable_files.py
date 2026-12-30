@@ -94,6 +94,52 @@ def test_damaged_permissions_do_not_become_the_open_defaults(client, srv):
     assert "paper" in privacy.settings()["private_by_default"]
 
 
+def test_permissions_that_are_gone_hold_everything_until_they_are_back_or_chosen_again(client, srv, monkeypatch):
+    """At a start without the file the open defaults held, and the file was not read when it was back."""
+    privacy = srv.privacy
+    monkeypatch.setattr(privacy, "RECHECK_SECONDS", 0.0)
+    f = srv.store.root / "state" / "privacy.json"
+    privacy.guard_prompt("What is a plasma?", None)  # a new library, which never had any
+    assert not f.exists() and "permissions" not in notices(client)
+    paper = client.post("/api/notes", json={"type": "paper", "title": "Secret thruster draft"}).json()["id"]
+    client.put("/api/privacy/settings", json={"private_by_default": ["paper"], "web_search": True})
+    mine = f.read_bytes()
+    f.unlink()
+    privacy.configure(srv.store)  # a start
+    assert privacy.is_private_id(paper) and not privacy.settings()["web_search"] and "privacy.json is missing" in notices(client)
+    with pytest.raises(privacy.PrivacyError, match="privacy.json is missing"):
+        privacy.guard_prompt("What is a plasma?", None)
+    f.write_bytes(mine)
+    assert privacy.settings()["web_search"] and "permissions" not in notices(client)
+    privacy.guard_prompt("What is a plasma?", None)
+    f.unlink()
+    privacy.configure(srv.store)
+    client.put("/api/privacy/settings", json={"private_by_default": ["note"]})
+    assert "permissions" not in notices(client) and not privacy.is_private_id(paper) and not privacy.settings()["web_search"]
+    privacy.guard_prompt("What is a plasma?", None)
+    f.unlink()  # while the app runs: what you had is still known, and stays
+    client.put("/api/privacy/settings", json={"web_search": True})
+    assert json.loads(f.read_text())["private_by_default"] == ["note"]
+
+
+def test_damaged_permissions_on_a_full_disk_do_not_become_the_open_defaults(client, srv, monkeypatch):
+    from research_brain import fsio
+    privacy = srv.privacy
+    monkeypatch.setattr(privacy, "RECHECK_SECONDS", 0.0)
+    f = srv.store.root / "state" / "privacy.json"
+    f.write_text('{"private_by_default": ["pap', encoding="utf-8")
+    with monkeypatch.context() as m:
+        def full(path, data, tmp=None):
+            raise OSError(errno.ENOSPC, "No space left on device", str(path))
+        m.setattr(fsio, "write_atomic", full)
+        privacy.configure(srv.store)
+        for _ in range(3):
+            assert privacy.settings()["private_by_default"] == sorted(privacy.KNOWN_KINDS) and privacy.on_hold()
+    assert privacy.on_hold() and not f.exists()  # and with room again: until you choose
+    client.put("/api/privacy/settings", json={"private_by_default": ["note"]})
+    assert not privacy.on_hold() and privacy.settings()["private_by_default"] == ["note"]
+
+
 def test_the_permissions_of_a_library_to_import_are_read_or_the_import_stops(srv, held, tmp_path):
     from research_brain import privacy
     (tmp_path / "privacy.json").write_text(json.dumps({"private_ok_for_local_ai": True}), encoding="utf-8")

@@ -641,7 +641,8 @@ Three smaller ways are not the library itself, but can carry words of it:
 - The same while `state/privacy.json` is there and can't be opened (a cloud folder that has not downloaded it, another
   program holding it): everything counts as private, papers too, nothing goes to an AI and web search is off. The app says so,
   and your own settings hold again as soon as the file can be read. A damaged one is kept beside the new one, in which every
-  kind is private by default. A note whose own file can't be opened keeps the lock it had when it was last read.
+  kind is private by default. When the file is gone although this library had one (`state/meta.json` notes that), it is the
+  same until it is back or you choose your permissions again in Settings, Permissions. A note whose own file can't be opened keeps the lock it had when it was last read.
 - The same holds for all notes in a folder that can't be opened. When a folder that held notes disappears while the app
   runs (a cloud folder that is not connected any more), nothing goes to an AI until it is back or you make a new one.
   The app says which folder it is.
