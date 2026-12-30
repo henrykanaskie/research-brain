@@ -19,7 +19,7 @@ TYPED = "How does the breathing mode depend on the\nmagnetic field near the exit
 def _chat(ctx, server):
     page = ctx.new_page()
     page.goto(server["base"] + "/")
-    page.wait_for_function("window.__rb && window.__rb.S")
+    page.wait_for_function("window.__rb && window.__rb.S && window.RBDrafts.lib")  # (it has looked at what closed windows left)
     page.locator("#btn-chat").click()
     return page
 
