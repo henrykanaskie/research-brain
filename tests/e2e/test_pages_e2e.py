@@ -1394,10 +1394,12 @@ def test_a_good_page_starts_by_itself_every_time(page, srv):
     of its start."""
     two = "```page\n" + GOOD + "\n```\n\n```page\n" + GOOD.replace("works", "other") + "\n```\n\n```page\n" + GOOD + "\n```"
     other = _window(page.context, srv)
+    page.evaluate(MARKS_WRITTEN)
     for _ in range(3):
         _answer(page, two)
     expect(page.locator("#chat-log iframe.pg-frame")).to_have_count(3)
-    page.wait_for_function(NMARKS + " === 2")
+    page.wait_for_function("""(srcs) => srcs.every((s) => window.__marked.includes(window.RBBlocks.hang.hashOf(s)))""",
+                           arg=[GOOD, GOOD.replace("works", "other")])   # (written down as they come: each is there for two seconds only)
     _answer(other, two)
     expect(_frame(other, 2).locator("#ok")).to_have_text("works", timeout=12_000)
     assert other.locator(STOPPED).count() == 0
