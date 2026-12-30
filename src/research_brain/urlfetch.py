@@ -32,6 +32,7 @@ import os
 import socket
 import ssl
 import tempfile
+import threading
 import time
 from pathlib import Path
 from urllib.parse import urljoin, urlsplit
@@ -39,6 +40,7 @@ from urllib.parse import urljoin, urlsplit
 MAX_REDIRECTS = 3
 MAX_MB = int(os.environ.get("RB_URL_IMPORT_MAX_MB", "100"))
 TIMEOUT = (10, 60)  # connect, read (seconds)
+HEAD_TIMEOUT = 60.0  # from the request to the last line of the answer's headers
 TOTAL_TIMEOUT = float(os.environ.get("RB_URL_IMPORT_TIMEOUT", "180"))  # whole download
 UA = "research_brain/1.0 (local PDF import)"
 
@@ -175,11 +177,20 @@ def _answer(conn) -> "_Response":
     that hangs ends too, not only one that moves."""
     from . import cancel
     unhook = cancel.on_cancel(lambda: _shut(conn))
+    too_late = threading.Event()
+    late = threading.Timer(HEAD_TIMEOUT, lambda: (too_late.set(), _shut(conn)))  # a read's own limit starts again with every byte
+    late.daemon = True
+    late.start()
     try:
-        return _Response(conn, conn.getresponse(), unhook)
+        resp = conn.getresponse()
+        if too_late.is_set():  # (shut then: headers that stop there read as all of them)
+            raise TimeoutError("the answer took too long to begin")
+        return _Response(conn, resp, unhook)
     except BaseException:
         unhook()
         raise
+    finally:
+        late.cancel()
 
 
 class _Response:
@@ -191,8 +202,8 @@ class _Response:
         self.headers = {k: v for k, v in resp.getheaders()}
 
     def iter_content(self, n: int):
-        while True:
-            chunk = self._resp.read(n)
+        while True:  # read1: what has come, so that the caller sees the time also when little comes at once
+            chunk = self._resp.read1(n)
             if not chunk:
                 return
             yield chunk

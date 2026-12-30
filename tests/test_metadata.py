@@ -407,6 +407,37 @@ def test_an_answer_that_keeps_trickling_in_is_cut_off(monkeypatch):
     assert now[0] == 21
 
 
+@pytest.mark.parametrize("where", ["headers", "body"])
+def test_a_site_that_drips_is_given_up_on_time(monkeypatch, where):
+    """A byte now and then, from a real connection: a read waited for a whole block, and each byte began its time anew."""
+    import socket
+    import threading
+
+    from research_brain import urlfetch
+    monkeypatch.setattr(urlfetch, "HEAD_TIMEOUT", 1.0)
+    lst = socket.create_server(("127.0.0.1", 0))
+
+    def drip():
+        c, _ = lst.accept()
+        try:
+            c.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 1000\r\n" + (b"\r\n" if where == "body" else b"X-Slow: "))
+            for _ in range(40):
+                time.sleep(0.2)
+                c.sendall(b"x")
+        except OSError:
+            pass
+        finally:
+            c.close()
+    threading.Thread(target=drip, daemon=True).start()
+    began = time.monotonic()
+    try:
+        with pytest.raises(urlfetch.FetchError):
+            urlfetch.fetch_local(lst.getsockname()[1], "/web", total_timeout=1.0)
+        assert time.monotonic() - began < 5
+    finally:
+        lst.close()
+
+
 def test_only_allowed_hosts_public_addresses_and_plain_small_answers(net, resolver, monkeypatch):
     """Compressed or oversized answers are refused; redirects to other hosts aren't followed; every request goes
     over https to an allowed API host; a private address is refused before connecting; the local fetch only
