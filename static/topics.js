@@ -532,7 +532,7 @@
           onclick: () => window.__rbBulk && window.__rbBulk.reorganize({ topics: [slug] }) })),
       ...(broken ? [] : [qb]),
       h('div', { class: 'td-sec' },
-        h('div', { class: 'sec-head' }, h('span', { class: 'sec-title' }, 'Papers', h('span', { class: 'n', text: String(d.count) }))),
+        h('div', { class: 'sec-head' }, h('span', { class: 'sec-title' }, 'Papers', d.torn ? null : h('span', { class: 'n', text: String(d.count) }))),
         groups.length || broken ? groups : h('div', { class: 'td-empty', text: 'No papers yet. Open a paper and add it under Regions, just below its title.' })),
       h('div', { class: 'td-danger' }, del),
     ];
