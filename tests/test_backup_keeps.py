@@ -662,3 +662,23 @@ def test_the_command_line_says_what_is_wrong_with_an_export_or_import(tmp_path, 
     monkeypatch.setattr(vaultzip, "_new_file", _no_room)
     assert cli.main(["import", str(tmp_path / "x.zip"), "--profile", "a"]) == 1
     assert "the disk is full" in capsys.readouterr().err
+
+
+# ---------------------------------------------------------------- names another system has no room for
+def test_a_backup_with_names_windows_does_not_allow_is_restored_there(lib, tmp_path, monkeypatch):
+    names = ["Meeting 10:30.md", "Meeting 10-30.md", "aux.md", "\\..\\..\\out.md", "why?.md"]
+    if os.name != "nt":
+        for n in names:
+            (_docs(lib) / "Notes" / n).write_text(n)
+    r = _run(lib, tmp_path)
+    monkeypatch.setattr(S, "_local", lambda rel, real=S._local: real(rel, True))
+    assert [S._local(f"Notes/{n}") for n in names] == [
+        "Notes/Meeting 10-30.md", "Notes/Meeting 10-30.md", "Notes/_aux.md", "Notes/-..-..-out.md", "Notes/why-.md"]
+    assert not any(s.get("damaged") for s in S.snapshots(Path(r["store"])))
+    rep = S.restore(Path(r["store"]), r["id"], tmp_path / "back")
+    assert rep["ok"] and rep["verified"] == rep["files"] == r["files"]
+    if os.name != "nt":
+        back = tmp_path / "back" / "documents" / "Notes"
+        assert rep["renamed_count"] == 4 and {f["as"] for f in rep["renamed"]} == {
+            f"documents/{n}" for n in ("Notes/Meeting 10-30 2.md", "Notes/_aux.md", "Notes/-..-..-out.md", "Notes/why-.md")}
+        assert {p.read_text() for p in back.iterdir()} >= set(names)

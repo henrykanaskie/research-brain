@@ -236,6 +236,10 @@
         `${Number(r.verified).toLocaleString()} of ${count(r.files, 'file')} match the backup’s checksum. ${count(r.failed_count, 'file')} could not be restored correctly:`),
         el('ul', {}, r.failed.map((x) => el('li', { text: `${x.file}: ${x.why}` }))));
     }
+    if (r.renamed_count) {
+      kids.push(el('div', { style: 'margin-top:6px', text: `${count(r.renamed_count, 'file')} had a name this computer doesn’t allow, or takes for the name of another file, and ${r.renamed_count === 1 ? 'has' : 'have'} a new one:` }),
+        el('ul', { style: 'color:inherit' }, r.renamed.map((x) => el('li', { text: `${x.file} is now ${x.as}` }))));
+    }
     kids.push(el('div', { style: 'margin-top:6px', text: `The restored library is the folder ${r.library}. Your current library was not changed, and the restored one makes no backups until you choose a folder for it. To open the restored one, make it a profile with: research-brain profiles create restored --path "${r.library}" and then pick it under Settings, Library, Profiles.` }));
     return el('div', { class: `bk-report ${r.ok ? 'ok' : 'bad'}`, 'data-ok': String(!!r.ok) }, kids);
   }

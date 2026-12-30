@@ -260,6 +260,8 @@ def cmd_restore(a) -> int:
           f"checksums ({snapshots.human(r['bytes'])}).")
     for f in r["failed"]:
         print(f"  NOT restored: {f['file']} ({f['why']})", file=sys.stderr)
+    for f in r["renamed"]:
+        print(f"  under another name, which this computer allows: {f['file']} is {f['as']}")
     if r["ok"]:
         print(f"Open it with: research-brain serve --vault \"{r['library']}\"")
     return 0 if r["ok"] else 1

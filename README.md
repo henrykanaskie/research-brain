@@ -890,7 +890,9 @@ another drive is best (an external drive, or a folder a sync service keeps a cop
   was cut off (the drive filled up, the app was closed) is never listed as a backup, and what a backup that didn't fit
   had copied is deleted again.
 - **Restore:** **Settings › Library › Backup › Restore** puts a backup into a new, empty folder, never over the
-  library you are using, and compares every restored file with its checksum. A folder with a file named
+  library you are using, and compares every restored file with its checksum. It lists the backups of your other
+  libraries in the same folder too. On Windows a file whose name isn't allowed there gets one that is, and the report
+  names it. A folder with a file named
   `RESTORE NOT FINISHED.txt` holds a restore that was cut off: delete it and restore again. Without the app:
   `research-brain restore --from "<backup folder>" --into "<new folder>"`.
 

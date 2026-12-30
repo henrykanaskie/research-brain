@@ -679,12 +679,18 @@ def read_manifest(store: Path, snap_id: str) -> dict:
 
 
 def _safe_rel(rel: str) -> bool:
-    """A manifest path that stays inside its folder: no empty, "." or ".." part, nothing absolute, and on Windows
-    no backslash or drive letter (there they would be separators)."""
-    parts = rel.split("/")
-    if not rel or rel.startswith(("/", "\\")) or any(x in ("", ".", "..") for x in parts):
-        return False
-    return not (os.name == "nt" and any("\\" in x or ":" in x for x in parts))
+    """A manifest path that stays inside its folder: no empty, "." or ".." part, nothing absolute (_local does the rest)."""
+    return bool(rel) and not any(x in ("", ".", "..") for x in rel.split("/"))
+
+
+def _local(rel: str, windows: bool = os.name == "nt") -> str:
+    """A manifest path as this computer can write it. A Mac or Linux allows names Windows doesn't ("Meeting 10:30.md", a
+    backslash, "aux.md"), and there some of them would lead out of the folder."""
+    if not windows:
+        return rel
+    from .layout import _RESERVED
+    parts = [re.sub(r'[\x00-\x1f<>:"|?*\\]', "-", x).rstrip(" .") or "-" for x in rel.split("/")]
+    return "/".join(f"_{x}" if _RESERVED.match(x.split(".")[0].rstrip()) else x for x in parts)
 
 
 def snapshot_ids(store: Path) -> list[str]:
@@ -1141,7 +1147,7 @@ def _check_stored(lib: Library, store: Path, entries: list[dict], new: dict, cop
 
 def _relink(store: Path, sid: str, f: dict) -> None:
     """A file in the folder of an earlier snapshot, linked to the good copy: it was a link to the bad one."""
-    dst = fsio.long(store / "snapshots" / sid / "files" / f["root"] / f["path"])
+    dst = fsio.long(store / "snapshots" / sid / "files" / f["root"] / _local(f["path"]))
     tmp = dst.with_name(f".{f['sha256'][:16]}.partial")
     try:
         _link(_obj(store, f["sha256"]), tmp)
@@ -1171,7 +1177,7 @@ def _mend(lib: Library, store: Path, bad: Path, sha: str, files: list[dict]) -> 
         return False
     for f in files:
         try:
-            good = _copy_in(store, fsio.long(lib.roots[f["root"]] / f["path"]))[0] == sha
+            good = _copy_in(store, fsio.long(lib.roots[f["root"]] / _local(f["path"])))[0] == sha
         except OSError:
             continue
         if good:
@@ -1207,7 +1213,7 @@ def _link_tree(store: Path, files: Path, entries: list[dict]) -> bool:
     links the first one fails: no tree is made (False) and Restore is how the files come back."""
     made = 0
     for f in entries:
-        dst = fsio.long(files / f["root"] / f["path"])
+        dst = fsio.long(files / f["root"] / _local(f["path"]))
         try:
             dst.parent.mkdir(parents=True, exist_ok=True)
             _link(_obj(store, f["sha256"]), dst)
@@ -1293,13 +1299,15 @@ def _restore(store: Path, snap_id: str, into, live, progress) -> dict:
                                            "again.\n", encoding="utf-8")
     except OSError as e:
         raise BackupError(f"That folder couldn't be made ({e.strerror or e}).")
-    failed, restored, nbytes = [], [], 0
+    from .vaultzip import _new_file
+    failed, restored, nbytes, renamed, numbers = [], [], 0, [], {}
     for i, f in enumerate(m["files"]):
         held = f["root"] == "library" and f["path"] in [f"state/{n}" for n in POINTERS]
-        dst = fsio.long(target / f["root"] / (f["path"] + HOLD if held else f["path"]))
+        dst = fsio.long(target / f["root"] / (f["path"] + HOLD if held else _local(f["path"])))
         try:
             dst.parent.mkdir(parents=True, exist_ok=True)
-            with open(_obj(store, f["sha256"]), "rb") as fin, open(dst, "xb") as out:
+            with open(_obj(store, f["sha256"]), "rb") as fin, _new_file(dst, numbers) as out:
+                dst = Path(out.name)   # ("sheath 2.md", where "Sheath.md" is the same name to this disk)
                 shutil.copyfileobj(fin, out, 1 << 20)
                 out.flush()
                 os.fsync(out.fileno())
@@ -1308,6 +1316,9 @@ def _restore(store: Path, snap_id: str, into, live, progress) -> dict:
             except OSError:
                 pass
             restored.append((f, dst))
+            now = fsio.plain(dst)[len(fsio.plain(target / f["root"])) + 1:].replace(os.sep, "/")
+            if not held and now != f["path"]:
+                renamed.append({"file": f"{f['root']}/{f['path']}", "as": f"{f['root']}/{now}"})
         except OSError as e:
             if diskspace.is_disk_full(e):
                 raise
@@ -1328,6 +1339,7 @@ def _restore(store: Path, snap_id: str, into, live, progress) -> dict:
     report = {
         "ok": not failed, "id": snap_id, "at": m.get("at") or "", "into": str(target), "files": len(m["files"]),
         "verified": verified, "bytes": nbytes, "failed": failed[:200], "failed_count": len(failed),
+        "renamed": renamed[:200], "renamed_count": len(renamed),
         "adjusted": adjusted, "library": str(target / "library"),
         "left_out": m.get("left_out") or {},
     }

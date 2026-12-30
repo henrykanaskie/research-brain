@@ -795,8 +795,8 @@ snapshot a day while the app runs. Settings live in `vault/state/backup.json`.
   libraries in the same folder (`folder`: where that library was).
 - `POST /api/backup/restore` `{"snapshot": id, "into": "/absolute/new/folder", "store"?: one of "others"}` → 202; the result is `job` in
   `GET /api/backup`: `{"running","files","of","report"|"error"}`, report `{"ok","id","at","into","library","files",
-  "verified","bytes","failed": [{"file","why"}],"failed_count","adjusted": [files repointed],"left_out"}`. 400:
-  unknown or damaged snapshot, a folder that is not empty, or one inside (or around) the library or the backup folder.
+  "verified","bytes","failed": [{"file","why"}],"failed_count","renamed": [{"file","as"}],"renamed_count","adjusted": [files repointed],"left_out"}`. 400:
+  unknown or damaged snapshot, too little room, a folder that is not empty, or one inside (or around) the library or the backup folder.
 - No backup is made, and none is thinned, while the documents or papers folder is missing, or holds almost nothing of
   what the last backup had of it (`error`).
 - Schedule: first check 45 s after the start, then every minute; a backup is due 24 h after the last one, 1 h after a
