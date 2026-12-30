@@ -750,7 +750,7 @@
         if (xhr.status >= 200 && xhr.status < 300) resolve(data);
         else reject(new Error(errText(data, xhr.status)));
       };
-      xhr.onerror = () => reject(new Error('Upload failed — cannot reach the server.'));
+      xhr.onerror = () => reject(new Error(NOT_THERE));
       const fd = new FormData();
       fd.append('file', file, file.name);
       xhr.send(fd);
@@ -807,13 +807,14 @@
   }
 
   /** Resolves true (OK), false (Cancel) or 'alt' when altLabel gives a third choice. */
-  function confirmDialog(title, text, okLabel = 'Delete', altLabel = '', opts = {}) {  // opts.danger false: a plain "yes" button
+  function confirmDialog(title, text, okLabel = 'Delete', altLabel = '', opts = {}) {  // opts.danger false: a plain "yes" button; 'alt': the third choice is the one that loses something
     return new Promise((resolve) => {
       const m = $('#modal');
       $('#modal-title').textContent = title;
       $('#modal-text').textContent = text;
       const ok = $('#modal-ok'), cancel = $('#modal-cancel'), alt = $('#modal-alt');
-      ok.textContent = okLabel; ok.className = opts.danger === false ? 'btn btn-primary' : 'btn btn-danger';
+      ok.textContent = okLabel; ok.className = opts.danger === false || opts.danger === 'alt' ? 'btn btn-primary' : 'btn btn-danger';
+      alt.className = opts.danger === 'alt' ? 'btn btn-danger' : 'btn';
       alt.hidden = !altLabel; alt.textContent = altLabel || '';
       m.hidden = false;
       const prevFocus = document.activeElement;
@@ -6486,7 +6487,7 @@
       const gone = S.cur && S.gone === S.cur.id;
       const choice = await confirmDialog(`“${truncate(title, 50)}” isn’t saved`,
         gone ? 'It is not in the library any more: its file was moved or deleted. What you wrote is still here.'
-          : `The save didn’t go through${S.saveErr ? ` (${S.saveErr})` : ''}. Your changes are still here.`, gone ? 'Save as a new note' : 'Try again', 'Discard changes');
+          : `The save didn’t go through. ${S.saveErr ? S.saveErr.replace(/[^.!?]$/, '$&.') + ' ' : ''}Your changes are still here.`, gone ? 'Save as a new note' : 'Try again', 'Discard changes', { danger: 'alt' });
       if (choice === 'alt') { dropText(); setSaveInd('', ''); return true; }
       if (choice !== true) return false;  // stay on it
       if (await (gone ? saveAsNew(false) : saveNow())) return true;

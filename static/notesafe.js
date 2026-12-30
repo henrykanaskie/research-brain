@@ -16,13 +16,13 @@
 
   const CSS = `
   .ns-back { position: fixed; inset: 0; z-index: 90; background: color-mix(in srgb, var(--ground) 70%, transparent); display: flex; align-items: center; justify-content: center; padding: 16px; }
-  .ns-card { width: min(720px, 100%); max-height: calc(100vh - 32px); display: flex; flex-direction: column; background: var(--sheet); border: 1px solid var(--rule); padding: 20px 22px 16px; box-sizing: border-box; }
+  .ns-card { width: min(720px, 100%); max-height: calc(100vh - 32px); display: flex; flex-direction: column; background: var(--sheet); border: 1px solid color-mix(in srgb, var(--rule) 85%, transparent); border-radius: var(--r-lg); box-shadow: var(--elev-shadow); padding: 20px 22px 16px; box-sizing: border-box; }
   .ns-title { font: 600 18px/1.3 var(--serif); margin: 0 0 8px; }
   .ns-title:focus { outline: none; }
   .ns-text { color: var(--ink-2); line-height: 1.55; margin: 0 0 12px; }
   .ns-two { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; min-height: 0; overflow: auto; }
   @media (max-width: 640px) { .ns-two { grid-template-columns: 1fr; } }
-  .ns-side { border: 1px solid var(--rule); padding: 10px 12px; min-width: 0; }
+  .ns-side { border: 1px solid var(--rule); border-radius: var(--r-md, 8px); padding: 10px 12px; min-width: 0; }
   .ns-side h3 { font: 600 12px var(--sans); margin: 0 0 6px; color: var(--ink); }
   .ns-side .f { font: 500 11.5px var(--sans); color: var(--ink-3); margin: 8px 0 2px; }
   .ns-side pre { margin: 0; font: 13px/1.5 var(--serif); color: var(--ink); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 38vh; overflow: auto; }
