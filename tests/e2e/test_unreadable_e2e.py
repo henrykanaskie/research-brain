@@ -62,6 +62,29 @@ def test_a_note_whose_properties_cant_be_read_says_so_and_takes_no_typing(page, 
     expect(page.locator("#panel-body .title-input")).to_have_value("Plasma sheaths")
 
 
+def test_a_wiped_note_and_damaged_idea_cards_say_so(page, srv):
+    post = lambda url, data: page.request.post(srv.base + url, data=data, headers={"Origin": srv.base}).json()  # noqa: E731
+    nid = post("/api/notes", {"type": "paper", "title": "Wiped paper", "body": "What I wrote."})["id"]
+    post(f"/api/papers/{nid}/cards", {"kind": "claim", "text": "A nozzle"})
+    file, cards = srv.vault / "Papers" / "Wiped paper.md", srv.vault / "cards" / f"{nid}.json"
+    whole, all_cards = file.read_bytes(), cards.read_bytes()
+    cards.write_bytes(all_cards[:-20])
+    page.goto(srv.base + f"/#note={nid}")
+    expect(page.locator("#ideas-sec .unreadable")).to_contain_text(str(cards))
+    expect(page.locator("#ideas-sec button")).to_have_count(0)
+    cards.write_bytes(all_cards)
+    file.write_bytes(b"")
+    page.evaluate("window.__rb.reloadCur()")
+    note = page.locator("#panel-body .unreadable").first
+    expect(note).to_contain_text("You see it as it was last read")
+    expect(note).to_contain_text(str(file))
+    expect(page.locator("#panel-body")).to_contain_text("What I wrote.")
+    assert file.read_bytes() == b""
+    file.write_bytes(whole)
+    page.evaluate("window.__rb.reloadCur()")
+    expect(page.locator("#panel-body .title-input")).to_have_value("Wiped paper")
+
+
 def test_a_region_whose_file_cant_be_read_says_so_and_takes_no_typing(page, srv):
     nid = page.request.post(srv.base + "/api/notes", data={"type": "note", "title": "In the region"},
                             headers={"Origin": srv.base}).json()["id"]
