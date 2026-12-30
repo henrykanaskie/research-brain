@@ -1,8 +1,9 @@
 """Work that takes several files, and the app stopping in the middle of it (a crash, the power, a forced quit).
 
 Every single file is written whole or not at all (app/fsio.py). A deleted paper is its note, its PDF, its text, its
-highlights, the links to it and its idea cards; a link is in both notes; a new paper is its note and its PDF; merging two papers, renaming one that others link to, changing regions
-and moving the papers folder are as many. Each says what it is about to do in <library>/state/unfinished.json before its
+highlights, the links to it and its idea cards; a link is in both notes; a new paper is its note and its PDF, a scan its note and its pages; merging two papers,
+renaming one that others link to, changing regions, filing imported notes in one, bringing back a highlight and moving the
+papers folder are as many. Each says what it is about to do in <library>/state/unfinished.json before its
 first file changes (doing), and strikes it out after the last one. What is still there at the next start was cut short:
 finish() does it again from its beginning, which each of them can take, or puts it back as it was, and says so in the
 window (GET /api/status notices).

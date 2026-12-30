@@ -242,6 +242,10 @@ works because the request is then same-origin.
 - **Everything autosaves to disk.** Every edit is written to its Markdown file within about a second (a few seconds in a library of thousands of papers),
   using a temp file and an atomic rename. Review history, open counts, topics and memory are files
   in the vault.
+- **Until it is on disk it is in the browser.** Text typed in a note is kept in localStorage at every keystroke until the
+  save has gone through, as the question in the chat box is until it is sent. If research brain stops meanwhile, the text
+  is saved when it is back, or is there again when the window is opened the next time; when the note was changed since,
+  you are asked which to keep. It belongs to one library: opening another one in the same browser drops it.
 - **UI state that matters lives in the library, not the browser.** `static/settings.js` mirrors these
   keys to `state/ui.json` (`PUT /api/ui-state`, every few seconds and when the tab is hidden): panel
   width, theme, similarity and citation toggles, threshold, graph filter and saved views, chat mode,

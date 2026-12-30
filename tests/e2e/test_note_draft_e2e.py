@@ -1,0 +1,190 @@
+"""Text typed in a note that could not be saved is kept in the browser (static/app.js, as the chat box does): research
+brain stopping, or a window that is loaded again meanwhile, never loses it, and it never replaces newer text unasked.
+
+Run:  python -m pytest -q tests/e2e/test_note_draft_e2e.py
+"""
+from __future__ import annotations
+
+import os
+import re
+import subprocess
+import sys
+import time
+
+import pytest
+
+pytest.importorskip("playwright.sync_api")
+from playwright.sync_api import expect  # noqa: E402
+
+from rb_testserver import OFFLINE_ENV, _die_with_parent, free_socket, known_server  # noqa: E402
+from test_data_safety_e2e import _body, _call, _page, _wait_body  # noqa: E402
+
+pytestmark = pytest.mark.skipif(os.name != "posix", reason="starts research brain again at the same address")
+LONG = "word " * 14000  # more than a request sent by a closing window can carry
+NOTE = "() => { const c = window.__rb.S.cur; return c && c.id; }"
+
+
+class App:
+    """research brain at one address, which can stop as in a crash and be there again."""
+
+    def __init__(self, folder):
+        with free_socket() as s:
+            self.port = s.getsockname()[1]
+        self.folder, self.base, self.proc = folder, f"http://127.0.0.1:{self.port}", None
+
+    def start(self, library="vault"):
+        env = {**os.environ, **OFFLINE_ENV, "RB_VAULT": str(self.folder / library), "RB_DATA_DIR": str(self.folder / "data"),
+               "RB_CLAUDE_WORKDIR": str(self.folder / "work"), "RB_FAKE_CLAUDE": "1", "RB_EMBEDDER": "tfidf", "RB_OCR_ENGINE": "none",
+               "RB_BACKUP_ASK": "0", "RB_UI_RESTORE": "0", "RB_PORT": str(self.port)}
+        with open(self.folder / "log", "a") as log:
+            self.proc = subprocess.Popen([sys.executable, "-m", "uvicorn", "research_brain.server:app", "--host", "127.0.0.1", "--port",
+                                          str(self.port), "--log-level", "warning"], env=env, stdout=log, stderr=log, preexec_fn=_die_with_parent)
+        for _ in range(200):
+            try:
+                return _call(self.base, "GET", "/api/status")
+            except OSError:
+                time.sleep(0.2)
+        raise AssertionError((self.folder / "log").read_text())
+
+    def crash(self):
+        self.proc.kill()
+        self.proc.wait(10)
+
+    def __getitem__(self, key):  # what the shared fixtures and helpers read
+        return getattr(self, key)
+
+
+@pytest.fixture()
+def server(tmp_path):
+    app = App(tmp_path)
+    with known_server(app.port, tmp_path / "data"):
+        app.start()
+        yield app
+        app.crash()
+
+
+def _note(server, body="old"):
+    return _call(server.base, "POST", "/api/notes", {"type": "note", "title": "Plan", "body": body})[1]["id"]
+
+
+def _opened(ctx, server, nid):
+    page = _page(ctx, server)
+    page.on("dialog", lambda d: d.accept())
+    page.evaluate("(id) => window.__rb.openNote(id)", nid)
+    return page, _body(page)
+
+
+def _unsaved(page, server, ta, text):
+    """`text`, typed while research brain is not there."""
+    server.crash()
+    ta.fill(text)
+    expect(page.locator("#save-indicator")).to_have_text("Not saved")
+
+
+def _loaded_again(page):
+    page.reload()
+    page.wait_for_function("window.__rb && window.__rb.openNote && window.__rbSafety")
+
+
+def test_the_dot_says_at_once_that_research_brain_stopped_and_what_was_typed_is_saved_when_it_is_back(ctx, server):
+    nid = _note(server)
+    page, ta = _opened(ctx, server, nid)
+    page.wait_for_function("window.RBEvents.live")
+    server.crash()
+    expect(page.locator("#status")).to_have_class(re.compile("down"), timeout=5000)
+    ta.fill("a new thought")
+    expect(page.locator(".toast", has_text="Open it again").first).to_be_visible()
+    server.start()
+    _wait_body(page, server, nid, "a new thought")
+    expect(page.locator("#save-indicator")).to_have_text("Saved")
+    expect(page.locator("#status")).not_to_have_class(re.compile("down"))
+    assert page.evaluate("Object.keys(localStorage).filter((k) => /draft/.test(k))") == []
+
+
+def test_long_text_not_saved_is_back_when_the_window_loads_again(ctx, server):
+    nid = _note(server)
+    page, ta = _opened(ctx, server, nid)
+    _unsaved(page, server, ta, LONG + "and the end")
+    page.close()  # the window goes, with research brain not there to take anything
+    server.start()
+    page = _page(ctx, server)
+    page.wait_for_function(NOTE)
+    expect(page.locator(".toast", has_text="not been saved")).to_be_visible()
+    expect(_body(page)).to_have_value(LONG + "and the end")
+    _wait_body(page, server, nid, LONG + "and the end")
+    page.wait_for_function("!window.__rb.unsaved()")
+    _loaded_again(page)
+    page.wait_for_timeout(1500)
+    assert page.evaluate(NOTE) is None  # told once: it is saved
+
+
+@pytest.mark.parametrize("pick, stays", [("#ns-theirs", "newer"), ("#ns-mine", "mine")])
+def test_text_kept_is_not_put_over_newer_text_without_asking(ctx, server, pick, stays):
+    nid = _note(server)
+    page, ta = _opened(ctx, server, nid)
+    _unsaved(page, server, ta, "mine")
+    page.close()
+    server.start()
+    _call(server.base, "PUT", f"/api/notes/{nid}", {"body": "newer"})
+    page = _page(ctx, server)
+    expect(page.locator(".ns-card")).to_contain_text("changed somewhere else")
+    expect(page.locator(".ns-card")).to_contain_text("newer")
+    assert page.evaluate("window.__rb.S.cur.body").strip() == "newer"
+    page.wait_for_timeout(1500)
+    assert _call(server.base, "GET", f"/api/notes/{nid}")[1]["body"].strip() == "newer"
+    page.locator(pick).click()
+    _wait_body(page, server, nid, stays)
+    expect(_body(page)).to_have_value(re.compile(rf"^{stays}\s*$"))
+    given_up = _call(server.base, "GET", f"/api/notes/{nid}/versions")[1]["versions"]
+    assert any(({"newer", "mine"} - {stays}).pop() in v["preview"] for v in given_up)
+    page.wait_for_function("!Object.keys(localStorage).some((k) => /draft/.test(k))")
+
+
+def test_text_kept_is_neither_shown_nor_kept_where_another_library_is_opened(ctx, server):
+    nid = _note(server)
+    page, ta = _opened(ctx, server, nid)
+    page.locator("#btn-chat").click()
+    page.locator("#chat-input").fill("a question of mine")
+    _unsaved(page, server, ta, "mine alone")
+    page.close()
+    server.start("other")
+    assert _note(server, "of somebody else") == nid
+    page = _page(ctx, server)
+    page.wait_for_function("window.__rb.S.online")
+    page.evaluate("(id) => window.__rb.openNote(id)", nid)
+    expect(_body(page)).to_have_value(re.compile("of somebody else"))
+    page.wait_for_timeout(1500)
+    assert _call(server.base, "GET", f"/api/notes/{nid}")[1]["body"].strip() == "of somebody else"
+    expect(page.locator("#chat-input")).to_have_value("")
+    assert "mine" not in page.evaluate("JSON.stringify(localStorage)")
+
+
+def test_a_window_still_open_does_not_save_into_another_library(ctx, server):
+    nid = _note(server)
+    page, ta = _opened(ctx, server, nid)
+    _unsaved(page, server, ta, "mine alone")
+    server.start("other")
+    assert _note(server, "old") == nid  # the same words, in a library that is another
+    page.wait_for_function("window.__rb.S.online")
+    page.wait_for_timeout(1500)
+    assert _call(server.base, "GET", f"/api/notes/{nid}")[1]["body"].strip() == "old"
+    expect(ta).to_have_value("mine alone")
+
+
+def test_text_discarded_or_of_a_note_that_is_gone(ctx, server):
+    nid = _note(server)
+    page, ta = _opened(ctx, server, nid)
+    _unsaved(page, server, ta, "a page of work")
+    page.close()
+    server.start()
+    _call(server.base, "DELETE", f"/api/notes/{nid}")
+    page = _page(ctx, server)
+    page.locator(".toast", has_text="not in the library any more").get_by_role("button", name="Save as a new note").click()
+    page.wait_for_function(NOTE)
+    new = page.evaluate(NOTE)
+    assert _call(server.base, "GET", f"/api/notes/{new}")[1]["body"].strip() == "a page of work"
+    ta = _body(page)
+    _unsaved(page, server, ta, "a slip")
+    page.evaluate("void window.__rb.askBeforeClose()")
+    page.get_by_role("button", name="Close without saving").click()
+    page.wait_for_function("!Object.keys(localStorage).some((k) => /draft/.test(k))")

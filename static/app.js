@@ -47,6 +47,22 @@
     get(k, d) { try { const v = localStorage.getItem('rb.' + k); return v === null ? d : JSON.parse(v); } catch { return d; } },
     set(k, v) { try { localStorage.setItem('rb.' + k, JSON.stringify(v)); } catch { /* ignore */ } },
   };
+  /** What is being typed and is nowhere else yet, kept in this browser at every keystroke, so that closing the app, a
+   *  crash or an update never loses it: the question in the chat box ('chat'), text of a note until it is saved
+   *  ('note.<id>'). It belongs to the library this window opened: where another one is opened it is dropped, unseen. */
+  const Drafts = {
+    lib: '',
+    all: () => { try { return Object.keys(localStorage).filter((k) => k.startsWith('rb.draft.')).map((k) => k.slice(9)); } catch { return []; } },
+    set(name, v) {
+      if (v && Drafts.lib) LS.set('draft.' + name, { lib: Drafts.lib, v });
+      else if (!v) try { localStorage.removeItem('rb.draft.' + name); } catch { /* storage off */ }
+    },
+    get(name) { const d = LS.get('draft.' + name, null); return typeof d === 'string' ? d : d && Drafts.lib && d.lib === Drafts.lib ? d.v : null; },  // (a string: kept by an earlier version)
+    open(lib) {
+      Drafts.lib = lib;
+      for (const name of Drafts.all()) { const d = LS.get('draft.' + name, null); if (d && d.lib && d.lib !== lib) Drafts.set(name, null); }
+    },
+  };
 
   const S = {
     status: null,           // last /api/status
@@ -1137,7 +1153,11 @@
     const el = $('#status');
     try {
       const st = await api('GET', '/api/status');
+      const back = !S.online;
       S.status = st; S.online = true;
+      if (!Drafts.lib && st.vault) Drafts.open(st.vault);
+      // it was not there for a while: what could not be saved meanwhile is saved now (into the library it was typed in)
+      if (back && S.saveErr && !S.gone && st.vault === Drafts.lib) doSave();
       // low on disk space: say so once (and again only if it gets lower), before adding a PDF fails (app/diskspace.py)
       const dk = st.disk || {};
       if (dk.low && dk.free != null && (S.spaceWarned == null || dk.free < S.spaceWarned * 0.5)) {
@@ -5353,7 +5373,7 @@
         const written = !!String(n.body || '').trim() || (n.fragments || []).length > 0 || (n.title || '') !== title0;
         if (written && !(await confirmDialog(`Delete “${truncate(tt(n.title) || id, 60)}”?`,
           'Undo takes back making this note, and you have written in it since. It will be moved to the library\'s .trash folder, so you can still recover it from disk.'))) return false;
-        if (open()) { clearTimeout(S.saveTimer); S.saveTimer = null; S.patch = {}; S.cur = null; S.selected = null; setPanelOpen(false); }
+        if (open()) { dropText(); S.cur = null; S.selected = null; setPanelOpen(false); }
         spot = whereDotsSit().get(id) || null;
         token = ((await api('DELETE', `/api/notes/${e}`)).restore || {}).token || null;
         await refreshGraph();
@@ -5385,7 +5405,7 @@
         if (r && (r.missing || []).includes('pdf')) toast('Its PDF is no longer where it was, so the paper is back without it.', 'info', { ms: 9000 });
       },
       redo: async () => {
-        if (S.cur && S.cur.id === id) { await flushSave(); clearTimeout(S.saveTimer); S.saveTimer = null; S.patch = {}; S.cur = null; S.selected = null; setPanelOpen(false); }
+        if (S.cur && S.cur.id === id) { await flushSave(); dropText(); S.cur = null; S.selected = null; setPanelOpen(false); }
         spot = whereDotsSit().get(id) || spot;
         const r = await api('DELETE', `/api/notes/${encodeURIComponent(id)}${q || ''}`);
         tok = (r.restore || {}).token || null;  // none: the next Undo says it can't be undone any more
@@ -6085,9 +6105,11 @@
     indexNote(note);
     // the note already open, read again (clicked in a list while it was open): what was changed while it was being
     // read is kept and saved. It was thrown away, so a status chosen in that moment silently went back.
+    const fresh = !S.cur || S.cur.id !== id;
     S.cur = withMine(note);
     S.saveErr = null;
     renderPanel();
+    if (fresh) bringBack(note).catch((e) => console.error(e));
     emit('panel', { id: note.id, type: note.type || 'note' });
     if (center && userMovedAt < openedAt) centerOn(id);  // not if you've moved the graph since
     if (focusTitle) { const t = $('.title-input', pbody); if (t) { t.hidden = false; t.focus(); t.select(); } }
@@ -6209,10 +6231,61 @@
     const choice = await confirmDialog(`Save “${truncate(title, 50)}” before closing?`,
       S.saveErr ? `The last save didn’t go through (${S.saveErr}). Your changes are still here.` : 'Some of your changes haven’t been saved yet.',
       'Save and close', 'Close without saving');
-    if (choice === 'alt') { S.patch = {}; S.saveErr = null; clearTimeout(S.saveTimer); S.saveTimer = null; close(); return; }
+    if (choice === 'alt') { dropText(); close(); return; }
     if (choice !== true) return;  // keep editing
     if (await saveNow()) close();
     else toast('Still not saved, so research brain stayed open. Try again, or copy your text somewhere safe.', 'error', { ms: 10000 });
+  }
+
+  /** The words of this note that are not on disk yet, kept in this browser (Drafts) with what they were based on. */
+  function keepText() {
+    const c = S.cur, mine = { ...(S.inflight || {}), ...S.patch };
+    const patch = Object.fromEntries(Object.entries(mine).filter(([k]) => k === 'tags' || (c.revs && k in c.revs)));
+    Drafts.set('note.' + c.id, Object.keys(patch).length ? { title: c.title, type: c.type, private: c.private, patch, revs: c.revs, tagsWas: c.tagsWas } : null);
+  }
+  /** What was typed in this note and is not on disk is given up, or has gone somewhere else. */
+  function dropText() {
+    clearTimeout(S.saveTimer); S.saveTimer = null; S.patch = {}; S.saveErr = null;
+    if (S.cur) Drafts.set('note.' + S.cur.id, null);
+  }
+  /** Text of this note that a window kept (keepText) and nobody saved: it is there again, and saved. When the note says
+   *  something newer, that is what is shown, and you are asked which to keep. */
+  async function bringBack(note) {
+    const d = Drafts.get('note.' + note.id);
+    if (!d || note._yaml_error) return;
+    const plain = (v) => (Array.isArray(v) ? v.join('; ') : String(v ?? '')).trim(), was = d.revs || {};
+    const patch = Object.fromEntries(Object.entries(d.patch).filter(([k, v]) => plain(v) !== plain(note[k])));
+    const newer = Object.keys(patch).filter((k) => k in was && note.revs[k] !== was[k]);
+    const pick = newer.length ? await window.__rbSafety.staleChoice(note, { fields: newer, theirs: note }, patch) : 'mine';
+    if (!S.cur || S.cur.id !== note.id) return;  // you went on to another note: it is asked again with this one
+    if (pick === 'theirs') for (const k of newer) delete patch[k];
+    if (!Object.keys(patch).length) { Drafts.set('note.' + note.id, null); return; }
+    if (pick === 'mine') S.forceSave = !!newer.length; else S.staleLater = Date.now() + 60000;
+    for (const k of Object.keys(patch)) if (k in was) S.cur.revs[k] = was[k];
+    if (patch.tags) S.cur.tagsWas = d.tagsWas;
+    queueSave(patch);
+    renderPanel();
+    if (!newer.length) toast(`What you typed in “${truncate(tt(note.title) || note.id, 50)}” had not been saved. It is back.`, 'info', { ms: 12000 });
+  }
+  /** As the app opens: the note with text that was never saved is opened (unless a link opens another), any more are named. */
+  async function keptTexts(opened) {
+    for (const name of Drafts.all().filter((n) => n.startsWith('note.'))) {
+      const d = Drafts.get(name), id = name.slice(5);
+      if (!d) continue;
+      const title = truncate(tt(d.title) || id, 50);
+      const gone = await api('GET', `/api/notes/${encodeURIComponent(id)}`).then(() => false, (e) => e.status === 404);
+      if (gone) {
+        toast(`“${title}” is not in the library any more, and text you typed in it had not been saved.`, 'info', { ms: 30000, action: { label: 'Save as a new note', fn: async () => {
+          try {
+            const made = await api('POST', '/api/notes', { ...d.patch, title: d.patch.title || d.title, type: d.type === 'fragment' ? 'note' : d.type, private: d.private });
+            Drafts.set(name, null);
+            await refreshGraph();
+            openNote(made.id, { center: true });
+          } catch (e) { toastErr(e, 'Couldn’t save it as a new note'); }
+        } } });
+      } else if (!opened) { opened = true; await openNote(id, { center: true }); }
+      else if (S.opening !== id && (!S.cur || S.cur.id !== id)) toast(`What you typed in “${title}” has not been saved. It is there again when you open the note.`, 'info', { ms: 30000, action: { label: 'Open the note', fn: () => openNote(id, { center: true }) } });
+    }
   }
 
   function queueSave(fields) {
@@ -6220,6 +6293,7 @@
     if ('tags' in fields && !S.cur.tagsWas) S.cur.tagsWas = S.cur.tags || [];
     Object.assign(S.patch, fields);
     Object.assign(S.cur, fields);
+    keepText();
     // local graph update for title/tags so labels stay in sync immediately
     const n = S.nodes.get(S.cur.id);
     if (n) {
@@ -6254,6 +6328,7 @@
         if (S.cur && S.cur.id === id) {
           // what this save wrote is what the next one starts from. The rest isn't: another window's change to it isn't shown here yet
           for (const k of Object.keys(patch)) if (updated && updated.revs && k in updated.revs) S.cur.revs[k] = updated.revs[k];
+          keepText();
           if (patch.tags) {
             S.cur.tagsWas = S.patch.tags ? patch.tags : null;
             const box = $('.tags-box', pbody);  // with the tags another window gave it
@@ -6301,6 +6376,7 @@
       } else if (pick === 'theirs') {
         for (const k of info.fields) delete S.patch[k];
         S.saveErr = null; clearTimeout(S.saveTimer); S.saveTimer = null;
+        keepText();
         S.staleAsk = null;
         await reloadCur();
         if (!unsaved()) setSaveInd('', 'Saved');
@@ -6320,7 +6396,7 @@
     return true;
   }
   async function savedAsNew(id, open = true) {
-    clearTimeout(S.saveTimer); S.saveTimer = null; S.patch = {}; S.saveErr = null; S.gone = null; S.cur = null;
+    dropText(); S.gone = null; S.cur = null;
     await refreshGraph();
     if (open) await openNote(id, { center: true });
     toast('Saved as a new note.', 'ok', open ? {} : { action: { label: 'Open', fn: () => openNote(id, { center: true }) } });
@@ -6350,7 +6426,7 @@
       const choice = await confirmDialog(`“${truncate(title, 50)}” isn’t saved`,
         gone ? 'It is not in the library any more: its file was moved or deleted. What you wrote is still here.'
           : `The save didn’t go through${S.saveErr ? ` (${S.saveErr})` : ''}. Your changes are still here.`, gone ? 'Save as a new note' : 'Try again', 'Discard changes');
-      if (choice === 'alt') { S.patch = {}; S.saveErr = null; clearTimeout(S.saveTimer); S.saveTimer = null; setSaveInd('', ''); return true; }
+      if (choice === 'alt') { dropText(); setSaveInd('', ''); return true; }
       if (choice !== true) return false;  // stay on it
       if (await (gone ? saveAsNew(false) : saveNow())) return true;
     }
@@ -7673,7 +7749,7 @@
       }
       del.disabled = true;
       try {
-        clearTimeout(S.saveTimer); S.saveTimer = null; S.patch = {};
+        dropText();
         const r = await api('DELETE', `/api/notes/${encodeURIComponent(n.id)}${q}`);
         const entry = r.restore && r.restore.token ? undoableDelete(n, r.restore.token, q) : null;
         const said = toast(r.pdf === 'kept' ? 'Removed from your library. The PDF is in your papers folder under “Removed from library”.'
@@ -9603,7 +9679,7 @@
     if (window.__rbChatFiles && window.__rbChatFiles.busy()) { toast('Still reading your PDF…', 'info'); return; }
     const images = hasImages ? CI.take() : [];
     const q = ta.value.trim() ? ta.value : 'Look at the image' + (images.length === 1 ? '' : 's') + ' I attached.'; ta.value = ''; ta.style.height = '';
-    LS.set('draft.chat', '');  // sent: no longer a question being typed
+    Drafts.set('chat', '');  // sent: no longer a question being typed
     $('#chat-preview').innerHTML = '';
     if (S.chatBusy) {  // still answering: queue it, sent once the answer finishes (chatDone)
       S.chatQueue.push(q.trim());
@@ -9626,10 +9702,9 @@
   }, true);
   void chatLE;
   $('#chat-input').addEventListener('input', (e) => { const t = e.target; t.style.height = 'auto'; t.style.height = Math.min(160, t.scrollHeight + 2) + 'px'; });
-  // A question being typed is kept at every keystroke, so closing the app, a crash or an update never loses it:
-  // it is back in the box the next time the app opens, until it is sent or deleted.
-  $('#chat-input').addEventListener('input', (e) => LS.set('draft.chat', e.target.value));
-  { const ta = $('#chat-input'), kept = LS.get('draft.chat', ''); if (kept && typeof kept === 'string' && !ta.value) { ta.value = kept; ta.dispatchEvent(new Event('input')); } }
+  // A question being typed (Drafts) is back in the box the next time the app opens, until it is sent or deleted.
+  $('#chat-input').addEventListener('input', () => firstStatus.then(() => Drafts.set('chat', $('#chat-input').value)));
+  firstStatus.then(() => { const ta = $('#chat-input'), kept = Drafts.get('chat'); if (kept && !ta.value) { ta.value = kept; ta.dispatchEvent(new Event('input')); } });
   $('#btn-chat-clear').addEventListener('click', async () => {
     if (S.chatBusy) { toast('Wait for the current answer to finish first.', 'info'); return; }
     S.chatGen = (S.chatGen || 0) + 1;  // a remembered conversation still loading (restoreChat) doesn't come back
@@ -10598,13 +10673,14 @@
     // deep links: the viewer, its fragment cards and the Chrome extension link to /#note=<id>
     const openFromHash = () => {
       const m = /(?:^#|&)note=([^&]+)/.exec(location.hash || '');
-      if (!m) return;
+      if (!m) return false;
       let id = m[1];
       try { id = decodeURIComponent(id); } catch { /* keep raw */ }
       history.replaceState(null, '', location.pathname + location.search);
       openNote(id, { center: true });
+      return true;
     };
-    openFromHash();
+    keptTexts(openFromHash());
     window.addEventListener('hashchange', openFromHash);
     setInterval(loadStatus, 30000);
     if (window.RBEvents) {  // at once when research brain stops, and when it is there again
