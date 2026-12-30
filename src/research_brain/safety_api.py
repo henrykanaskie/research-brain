@@ -18,6 +18,10 @@ field being saved was changed on disk since, and saves nothing. With "force": tr
 what was on disk is kept as a version first. "tags_was" (the tags the editor had) with "tags": what it added and took
 away is done to the tags that are there now.
 
+Text a window keeps in the browser until it is saved (static/app.js Drafts)
+    GET  /api/kept/{id}                   {saved}: whether the text that a closing window sent with this "kept_as" was
+                                          saved: nobody was there to hear it
+
 Findings waiting for approval (app/memory.py)
     GET    /api/memory/pending                 {pending: [{id, date, text, sources: [{id, page, title, exists}]}]}
     POST   /api/memory/pending/{id}/accept     {text?}: keep it (it moves into findings.md)
@@ -25,13 +29,14 @@ Findings waiting for approval (app/memory.py)
 """
 from __future__ import annotations
 
+import re
 from types import SimpleNamespace
 
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
-from . import fsio, netgate, versions
+from . import applog, fsio, netgate, versions
 from .memory import MemoryError as _MemoryError
 
 router = APIRouter()
@@ -56,6 +61,31 @@ def api_offline():
 @router.put("/api/offline")
 def api_set_offline(body: OnIn):
     return netgate.set_offline(body.on)
+
+
+# ---------------------------------------------------------------- text kept in the browser
+def own_library(body: dict) -> None:
+    """Takes "library" out of `body`: the one the window opened, which can be another one than is open here by now."""
+    lib = body.pop("library", None)
+    if lib and lib != str(ctx.store.root):
+        raise HTTPException(409, f"research brain has another library open now ({ctx.store.root}), so this was not saved there. "
+                                 f"Your text is kept in this browser until the library it belongs to ({lib}) is opened again")
+
+
+def saved_copy(kept_as) -> None:
+    if not isinstance(kept_as, str) or not re.fullmatch(r"[a-z0-9]{1,40}", kept_as):
+        return
+    try:
+        with ctx.store.lock:
+            had = list(ctx.store.load_json("kept-saved.json").items())
+            ctx.store.save_json("kept-saved.json", dict([*had[-199:], (kept_as, 1)]))
+    except OSError as e:  # the text is offered again, then
+        print(f"[research_brain] couldn't keep that a closing window's text was saved: {applog.why(e)}")
+
+
+@router.get("/api/kept/{kept_as}")
+def api_kept(kept_as: str):
+    return {"saved": kept_as in ctx.store.load_json("kept-saved.json")}
 
 
 # ---------------------------------------------------------------- stale saves

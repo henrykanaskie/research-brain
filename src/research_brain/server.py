@@ -1943,6 +1943,7 @@ def api_get_note(nid: str):
 @app.post("/api/notes", status_code=201)
 def api_create_note(body: NoteIn):
     data = body.model_dump()
+    safety_api.own_library(data)
     t = data.get("type") or "note"
     if t not in ("note", "paper", "fragment", "question"):
         raise HTTPException(400, "type must be note, paper, fragment or question")
@@ -1987,9 +1988,13 @@ def _left_behind(nid: str, body: dict) -> dict:
 
 @app.put("/api/notes/{nid}")
 def api_update_note(nid: str, body: dict):
+    safety_api.own_library(body)
+    kept_as = body.pop("kept_as", None)  # the closing window's copy of this text (GET /api/kept/{id})
     with store.lock:
         if isinstance(body.get("leaving"), dict) and not store.exists(nid) and not store.layout.unread:
-            return _left_behind(nid, body)
+            made = _left_behind(nid, body)
+            safety_api.saved_copy(kept_as)
+            return made
         body.pop("else_new", None)
         old = _get(nid)
         stale = safety_api.guard_save(old, body)  # based on an older version than the one on disk: 409, nothing saved
@@ -2010,6 +2015,7 @@ def api_update_note(nid: str, body: dict):
             job.half = True
             if named and note["title"] != old["title"]:
                 rewritten = _rewrite_title_links(nid, old["title"], note["title"], before, idx0["by_id"])
+        safety_api.saved_copy(kept_as)
         weeks_api.status_changed(old, note)  # read, reading, answered: the weekly memory's log, while it is on
     out = _with_extras(note)
     if rewritten:

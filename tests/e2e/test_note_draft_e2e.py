@@ -213,3 +213,111 @@ def test_text_discarded_or_of_a_note_that_is_gone(ctx, server):
     page.evaluate("void window.__rb.askBeforeClose()")
     page.get_by_role("button", name="Close without saving").click()
     page.wait_for_function("!Object.keys(localStorage).some((k) => /draft/.test(k))")
+
+
+def _closed(ctx, page):
+    """The window is closed and "Leave" chosen, right after the last key."""
+    other = ctx.new_page()  # (the browser stays)
+    page.close(run_before_unload=True)
+    other.wait_for_timeout(1500)
+    other.close()
+
+
+def _kept(page):
+    return page.evaluate("Object.keys(localStorage).filter((k) => /draft/.test(k))")
+
+
+def _asks_nothing(ctx, server):
+    page = _page(ctx, server)
+    page.wait_for_function("window.__rb.S.online")
+    page.wait_for_timeout(1500)
+    expect(page.locator(".ns-card")).to_have_count(0)
+    expect(page.locator(".toast", has_text="had not been saved")).to_have_count(0)
+    assert _kept(page) == []
+
+
+@pytest.mark.parametrize("then", ["changed", "deleted"])
+def test_text_that_was_saved_as_its_window_closed_is_not_brought_up_again(ctx, server, then):
+    nid = _note(server)
+    page, ta = _opened(ctx, server, nid)
+    ta.fill("first idea")
+    _closed(ctx, page)
+    assert _call(server.base, "GET", f"/api/notes/{nid}")[1]["body"].strip() == "first idea"
+    if then == "changed":
+        _call(server.base, "PUT", f"/api/notes/{nid}", {"body": "first idea, much improved"})
+    else:
+        _call(server.base, "DELETE", f"/api/notes/{nid}")
+    server.crash()
+    server.start()  # the next day
+    _asks_nothing(ctx, server)
+
+
+def test_text_of_a_note_that_is_gone_can_be_given_up(ctx, server):
+    nid = _note(server)
+    page, ta = _opened(ctx, server, nid)
+    _unsaved(page, server, ta, "a page of work")
+    page.close()
+    server.start()
+    _call(server.base, "DELETE", f"/api/notes/{nid}")
+    page = _page(ctx, server)
+    told = page.locator(".toast", has_text="had not been saved: “a page of work”")
+    told.get_by_role("button", name="Discard").click()
+    expect(told).to_have_count(0)
+    page.close()
+    _asks_nothing(ctx, server)
+
+
+def test_text_a_closed_window_left_outlives_what_another_window_types(ctx, server):
+    nid = _note(server)
+    a, ta = _opened(ctx, server, nid)
+    b, tb = _opened(ctx, server, nid)
+    _unsaved(a, server, ta, "an hour in the first window")
+    a.close()
+    tb.fill("a word in the second")
+    expect(b.locator("#save-indicator")).to_have_text("Not saved")
+    b.close()
+    server.start()
+    page = _page(ctx, server)
+    ask = page.get_by_role("dialog", name="This note was changed somewhere else")  # the one, and then the other
+    expect(ask).to_contain_text("an hour in the first window")
+    expect(ask).to_contain_text("a word in the second")
+    ask.get_by_role("button", name="Keep mine").click()
+    _wait_body(page, server, nid, "a word in the second")
+    page.wait_for_function("!Object.keys(localStorage).some((k) => /draft/.test(k))")
+    assert any("an hour in the first" in v["preview"] for v in _call(server.base, "GET", f"/api/notes/{nid}/versions")[1]["versions"])
+
+
+def test_a_window_does_not_bring_up_what_another_one_is_still_typing(ctx, server):
+    nid = _note(server)
+    a, ta = _opened(ctx, server, nid)
+    ta.press("Control+End")
+    b = ctx.new_page()
+    b.goto(server.base + "/", wait_until="commit")
+    for _ in range(40):
+        ta.press_sequentially("x")
+        b.wait_for_timeout(60)
+    _wait_body(a, server, nid, "old" + "x" * 40)
+    expect(a.locator(".ns-card")).to_have_count(0)
+    assert b.evaluate(NOTE) is None
+    expect(b.locator(".toast", has_text="had not been saved")).to_have_count(0)
+
+
+def test_nothing_is_saved_into_another_library_opened_under_a_window(ctx, server):
+    nid = _note(server)
+    page, ta = _opened(ctx, server, nid)
+    server.crash()
+    server.start("other")
+    ta.fill("a thought of the first library")
+    expect(page.locator(".toast", has_text="another library open now").first).to_contain_text("Your text is kept in this browser")
+    server.crash()
+    server.start()  # its own again, with the window still open
+    _wait_body(page, server, nid, "a thought of the first library")
+    server.crash()
+    server.start("other")
+    ta.fill("another thought of it")
+    _closed(ctx, page)
+    assert _call(server.base, "GET", "/api/graph")[1]["nodes"] == []
+    assert _call(server.base, "GET", "/api/status")[1]["told"] == []
+    server.crash()
+    server.start()
+    _wait_body(_page(ctx, server), server, nid, "another thought of it")

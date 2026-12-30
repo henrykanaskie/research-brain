@@ -48,25 +48,61 @@
     set(k, v) { try { localStorage.setItem('rb.' + k, JSON.stringify(v)); } catch { /* ignore */ } },
   };
   /** What is being typed and is nowhere else yet, kept in this browser at every keystroke, so that closing the app, a
-   *  crash or an update never loses it: the question in the chat box ('chat'), text of a note until it is saved
-   *  ('note.<id>'). Each belongs to the library this window opened: with another one it is not shown, and it is there
-   *  again when its own is opened. */
+   *  crash or an update never loses it: the question in the chat box ('chat'), text of a note ('note.<id>') and a note on a
+   *  piece of evidence ('ev.<question>:<evidence>') until it is saved. Each is kept as <what it is>@<window>, so no window
+   *  writes over the text of another, and belongs to the library this window opened: with another one it is not shown, and
+   *  it is there again when its own is opened. */
   const Drafts = {
     lib: '',
+    win: Date.now().toString(36) + Math.random().toString(36).slice(2, 10),
     key: (name) => `draft.in.${encodeURIComponent(Drafts.lib)}/${name}`,
+    own: (what) => `${what}@${Drafts.win}`,
     all: () => { try { const at = 'rb.' + Drafts.key(''); return Drafts.lib ? Object.keys(localStorage).filter((k) => k.startsWith(at)).map((k) => k.slice(at.length)) : []; } catch { return []; } },
-    set(name, v) {
+    set(what, v) {
       if (!Drafts.lib) return;
-      if (v) LS.set(Drafts.key(name), v); else try { localStorage.removeItem('rb.' + Drafts.key(name)); } catch { /* storage off */ }
+      if (v) LS.set(Drafts.key(Drafts.own(what)), { ...v, at: Date.now() }); else Drafts.drop(Drafts.own(what));
     },
+    drop(name) { try { localStorage.removeItem('rb.' + Drafts.key(name)); } catch { /* storage off */ } },
     get: (name) => (Drafts.lib ? LS.get(Drafts.key(name), null) : null),
+    /** Marks what this window keeps of it with the id that the request it sends as it closes carries (kept_as). */
+    sent(what) {
+      const d = Drafts.get(Drafts.own(what)), id = Date.now().toString(36) + Math.random().toString(36).slice(2, 12);
+      if (d) Drafts.set(what, { ...d, sent: id });
+      return id;
+    },
+    /** What windows that are closed left of it, oldest first: [[name, kept]]. `what` ends in "." or ":" for all that start
+     *  so. Not what an open window is still at, nor what a closing one sent and research brain has saved. */
+    async left(what) {
+      const of = () => Drafts.all().filter((n) => { const w = n.split('@')[0]; return w === what || (/[.:]$/.test(what) && w.startsWith(what)); });
+      const isOpen = async () => {
+        let held = [];
+        try { held = (await navigator.locks.query()).held.map((l) => l.name); } catch { /* not known at this address: they count as closed */ }
+        return (n) => !n.endsWith('@' + Drafts.win) && held.includes('rb.window.' + n.split('@')[1]);
+      };
+      let names = of();
+      if (!names.length) return [];
+      let open = await isOpen();
+      if (names.some(open)) {  // one that closed just now can count as open for a moment
+        await new Promise((r) => setTimeout(r, 400));
+        open = await isOpen(); names = of();
+      }
+      const out = [];
+      for (const name of names.filter((n) => !open(n))) {
+        const d = Drafts.get(name);
+        if (d && d.sent && (await api('GET', `/api/kept/${d.sent}`).catch(() => ({}))).saved) Drafts.drop(name);
+        else if (d) out.push([name, d]);
+      }
+      return out.sort((a, b) => (a[1].at || 0) - (b[1].at || 0));
+    },
     open(lib) {
       Drafts.lib = lib;
       const old = LS.get('draft.chat', '');  // the question an earlier version kept
-      if (old && typeof old === 'string' && !Drafts.get('chat')) Drafts.set('chat', old);
+      if (old && typeof old === 'string') Drafts.set('chat', { text: old });
       try { localStorage.removeItem('rb.draft.chat'); } catch { /* storage off */ }
     },
   };
+  // held for as long as this window is there, also when it goes without a word
+  try { navigator.locks.request('rb.window.' + Drafts.win, () => new Promise(() => {})).catch(() => {}); } catch { /* not at this address */ }
 
   const S = {
     status: null,           // last /api/status
@@ -730,7 +766,8 @@
     const box = $('#toasts');
     const el = h('div', { class: `toast ${kind}`, role: kind === 'error' ? 'alert' : 'status' },
       h('span', { class: 't-msg', text: msg }),
-      opts.action ? h('button', { class: 'btn btn-sm', text: opts.action.label, onclick: (e) => { e.stopPropagation(); opts.action.fn(); kill(); } }) : null);
+      opts.action ? h('button', { class: 'btn btn-sm', text: opts.action.label, onclick: (e) => { e.stopPropagation(); opts.action.fn(); kill(); } }) : null,
+      opts.also ? h('button', { class: 'btn btn-text btn-sm', text: opts.also.label, onclick: (e) => { e.stopPropagation(); opts.also.fn(); kill(); } }) : null);
     const kill = () => { el.style.opacity = '0'; el.style.transition = 'opacity .2s'; setTimeout(() => el.remove(), 200); };
     el.addEventListener('click', kill);
     box.appendChild(el);
@@ -1157,7 +1194,7 @@
     const el = $('#status');
     try {
       const st = await api('GET', '/api/status');
-      const back = !S.online;
+      const back = !S.online || (S.status && S.status.vault !== st.vault);  // (also when it was away too shortly to be missed)
       S.status = st; S.online = true;
       if (!Drafts.lib && st.vault) Drafts.open(st.vault);
       // it was not there for a while: what could not be saved meanwhile is saved now (into the library it was typed in)
@@ -6113,7 +6150,7 @@
     S.cur = withMine(note);
     S.saveErr = null;
     renderPanel();
-    if (fresh) bringBack(note).catch((e) => console.error(e));
+    if (fresh) bringBack(id).catch((e) => console.error(e));
     emit('panel', { id: note.id, type: note.type || 'note' });
     if (center && userMovedAt < openedAt) centerOn(id);  // not if you've moved the graph since
     if (focusTitle) { const t = $('.title-input', pbody); if (t) { t.hidden = false; t.focus(); t.select(); } }
@@ -6245,60 +6282,66 @@
   function keepText() {
     const c = S.cur, mine = { ...(S.inflight || {}), ...S.patch };
     const patch = Object.fromEntries(Object.entries(mine).filter(([k]) => k === 'tags' || (c.revs && k in c.revs)));
-    Drafts.set('note.' + c.id, Object.keys(patch).length ? { title: c.title, type: c.type, private: c.private, patch, revs: c.revs, tagsWas: c.tagsWas } : null);
+Drafts.set('note.' + c.id, Object.keys(patch).length ? { title: c.title, type: c.type, private: c.private, quote: c.quote, patch, revs: c.revs, tagsWas: c.tagsWas } : null);
   }
   /** What was typed in this note and is not on disk is given up, or has gone somewhere else. */
   function dropText() {
     clearTimeout(S.saveTimer); S.saveTimer = null; S.patch = {}; S.saveErr = null;
     if (S.cur) Drafts.set('note.' + S.cur.id, null);
   }
-  /** Text of this note that a window kept (keepText) and nobody saved: it is there again, and saved. When the note says
-   *  something newer, that is what is shown, and you are asked which to keep. */
-  async function bringBack(note) {
-    const d = Drafts.get('note.' + note.id);
-    if (!d || note._yaml_error) return;
+  /** Text of this note that a closed window kept (keepText) and nobody saved: it is there again, and saved. When the note
+   *  says something newer, that is what is shown, and you are asked which to keep. One window's after the other's. */
+  async function bringBack(id) {
+    for (const [name, d] of await Drafts.left('note.' + id)) if (!(await bringOne(id, name, d))) return;
+  }
+  /** True when that is settled and the next one can be looked at. */
+  async function bringOne(id, name, d) {
+    await flushSave();  // the one before it, or what you typed meanwhile
+    const note = S.cur;
+    if (!note || note.id !== id || note._yaml_error || unsaved()) return false;
     const plain = (v) => (Array.isArray(v) ? v.join('; ') : String(v ?? '')).trim(), was = d.revs || {};
     const patch = Object.fromEntries(Object.entries(d.patch).filter(([k, v]) => plain(v) !== plain(note[k])));
     const newer = Object.keys(patch).filter((k) => k in was && note.revs[k] !== was[k]);
     const pick = newer.length ? await window.__rbSafety.staleChoice(note, { fields: newer, theirs: note }, patch) : 'mine';
-    if (!S.cur || S.cur.id !== note.id) return;  // you went on to another note: it is asked again with this one
+    if (!S.cur || S.cur.id !== id) return false;  // you went on to another note: it is asked again with this one
     if (pick === 'theirs') for (const k of newer) delete patch[k];
-    if (!Object.keys(patch).length) { Drafts.set('note.' + note.id, null); return; }
-    if (pick === 'mine') S.forceSave = !!newer.length; else S.staleLater = Date.now() + 60000;
-    for (const k of Object.keys(patch)) if (k in was) S.cur.revs[k] = was[k];
-    if (patch.tags) S.cur.tagsWas = d.tagsWas;
-    queueSave(patch);
-    renderPanel();
-    if (!newer.length) toast(`What you typed in “${truncate(tt(note.title) || note.id, 50)}” had not been saved. It is back.`, 'info', { ms: 12000 });
-  }
-  /** Whether the text a window kept of a note that is gone became a new note as that window closed (beforeunload, else_new). */
-  async function alreadyNew(d) {
-    const title = d.patch.title || d.title, plain = (v) => (Array.isArray(v) ? v.join('; ') : String(v ?? '')).trim();
-    for (const n of [...S.nodes.values()].filter((x) => x.title === title)) {
-      const now = await api('GET', `/api/notes/${encodeURIComponent(n.id)}`).catch(() => null);
-      if (now && Object.entries(d.patch).every(([k, v]) => plain(now[k]) === plain(v))) return true;
+    if (Object.keys(patch).length) {
+      if (pick === 'mine') S.forceSave = !!newer.length; else S.staleLater = Date.now() + 60000;
+      for (const k of Object.keys(patch)) if (k in was) S.cur.revs[k] = was[k];
+      if (patch.tags) S.cur.tagsWas = d.tagsWas;
+      queueSave(patch);  // (kept as this window's own from here)
+      renderPanel();
+      if (!newer.length) toast(`What you typed in “${truncate(tt(note.title) || id, 50)}” had not been saved. It is back.`, 'info', { ms: 12000 });
     }
-    return false;
+    if (!Object.keys(patch).length || name !== Drafts.own('note.' + id)) Drafts.drop(name);
+    return pick !== null;
+  }
+  /** Text that was never saved, of something that is gone: it can become a new note, or be given up. */
+  function offerKept(name, d, where = `“${truncate(tt(d.title), 50)}” is not in the library any more`) {
+    const body = d.text ?? d.patch.body ?? '';
+    toast(`${where}, and text you typed in it had not been saved: “${truncate(String(body || Object.values(d.patch || {})[0] || '').trim(), 80)}”`, 'info', { ms: 30000,
+      action: { label: 'Save as a new note', fn: async () => {
+        try {
+          // (a highlight without its paper is a note, with the words it was on)
+          const made = await api('POST', '/api/notes', { ...d.patch, private: d.private ?? true, title: (d.patch && d.patch.title) || d.title, type: !d.type || d.type === 'fragment' ? 'note' : d.type,
+            body: d.quote ? `> ${d.quote}\n\n${body}` : body, library: Drafts.lib });
+          Drafts.drop(name);
+          await refreshGraph();
+          openNote(made.id, { center: true });
+        } catch (e) { toastErr(e, 'Couldn’t save it as a new note'); }
+      } },
+      also: { label: 'Discard', fn: () => Drafts.drop(name) } });
   }
   /** As the app opens: the note with text that was never saved is opened (unless a link opens another), any more are named. */
   async function keptTexts(opened) {
-    for (const name of Drafts.all().filter((n) => n.startsWith('note.'))) {
-      const d = Drafts.get(name), id = name.slice(5);
-      if (!d) continue;
-      const title = truncate(tt(d.title) || id, 50);
-      const gone = await api('GET', `/api/notes/${encodeURIComponent(id)}`).then(() => false, (e) => e.status === 404);
-      if (gone) {
-        if (await alreadyNew(d)) { Drafts.set(name, null); continue; }
-        toast(`“${title}” is not in the library any more, and text you typed in it had not been saved.`, 'info', { ms: 30000, action: { label: 'Save as a new note', fn: async () => {
-          try {
-            const made = await api('POST', '/api/notes', { ...d.patch, title: d.patch.title || d.title, type: d.type === 'fragment' ? 'note' : d.type, private: d.private });
-            Drafts.set(name, null);
-            await refreshGraph();
-            openNote(made.id, { center: true });
-          } catch (e) { toastErr(e, 'Couldn’t save it as a new note'); }
-        } } });
-      } else if (!opened) { opened = true; await openNote(id, { center: true }); }
-      else if (S.opening !== id && (!S.cur || S.cur.id !== id)) toast(`What you typed in “${title}” has not been saved. It is there again when you open the note.`, 'info', { ms: 30000, action: { label: 'Open the note', fn: () => openNote(id, { center: true }) } });
+    const named = new Set();
+    for (const [name, d] of [...await Drafts.left('note.'), ...await Drafts.left('ev.')]) {
+      const id = name.split(/[.:@]/)[1];
+      if (named.has(id)) continue;
+      if (await api('GET', `/api/notes/${encodeURIComponent(id)}`).then(() => false, (e) => e.status === 404)) { offerKept(name, d); continue; }
+      named.add(id);
+      if (!opened) { opened = true; await openNote(id, { center: true }); }
+      else if (S.opening !== id && (!S.cur || S.cur.id !== id)) toast(`What you typed in “${truncate(tt(d.title) || id, 50)}” has not been saved. It is there again when you open the note.`, 'info', { ms: 30000, action: { label: 'Open the note', fn: () => openNote(id, { center: true }) } });
     }
   }
 
@@ -6333,7 +6376,8 @@
     const p = (async () => {
       try {
         // base_revs: what this text was based on, so a note changed somewhere else is not overwritten (409, staleSave)
-        const send = { ...patch, base_revs: S.cur.revs, tags_was: S.cur.tagsWas };
+        // library: not into another one, opened at this address meanwhile
+        const send = { ...patch, base_revs: S.cur.revs, tags_was: S.cur.tagsWas, library: Drafts.lib };
         if (S.forceSave) { send.force = true; S.forceSave = false; }
         const updated = await api('PUT', `/api/notes/${encodeURIComponent(id)}`, send);
         S.saveErr = null;
@@ -6405,7 +6449,7 @@
   const asNew = (cur, keys = NOTE_FIELDS) => Object.fromEntries(keys.filter((k) => cur[k] != null && cur[k] !== '').map((k) => [k, cur[k]]));
   async function saveAsNew(open = true) {
     let made;
-    try { made = await api('POST', '/api/notes', asNew(S.cur)); } catch (e) { toastErr(e, 'Couldn’t save it as a new note'); return false; }
+    try { made = await api('POST', '/api/notes', { ...asNew(S.cur), library: Drafts.lib }); } catch (e) { toastErr(e, 'Couldn’t save it as a new note'); return false; }
     await savedAsNew(made.id, open);
     return true;
   }
@@ -6459,7 +6503,7 @@
     const cur = S.cur, mine = { ...(S.inflight || {}), ...S.patch };
     if (Object.keys(mine).length) {
       // else_new: with no file of it any more, it becomes a new note (all of it, once that is known)
-      const body = new Blob([JSON.stringify({ ...mine, base_revs: cur.revs, tags_was: cur.tagsWas, leaving: S.inflight || {},
+      const body = new Blob([JSON.stringify({ ...mine, base_revs: cur.revs, tags_was: cur.tagsWas, leaving: S.inflight || {}, library: Drafts.lib, kept_as: Drafts.sent('note.' + cur.id),
         else_new: S.gone === cur.id ? asNew(cur) : asNew(cur, ['type', 'title', 'parent', 'private']) })], { type: 'application/json' });
       // a keepalive request outlives the page, and carries at most 64 KB: a longer one goes while the question is open
       fetch(`/api/notes/${encodeURIComponent(cur.id)}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body, keepalive: body.size < 60000 })
@@ -9698,7 +9742,7 @@
     if (window.__rbChatFiles && window.__rbChatFiles.busy()) { toast('Still reading your PDF…', 'info'); return; }
     const images = hasImages ? CI.take() : [];
     const q = ta.value.trim() ? ta.value : 'Look at the image' + (images.length === 1 ? '' : 's') + ' I attached.'; ta.value = ''; ta.style.height = '';
-    Drafts.set('chat', '');  // sent: no longer a question being typed
+    Drafts.set('chat', null);  // sent: no longer a question being typed
     $('#chat-preview').innerHTML = '';
     if (S.chatBusy) {  // still answering: queue it, sent once the answer finishes (chatDone)
       S.chatQueue.push(q.trim());
@@ -9722,8 +9766,13 @@
   void chatLE;
   $('#chat-input').addEventListener('input', (e) => { const t = e.target; t.style.height = 'auto'; t.style.height = Math.min(160, t.scrollHeight + 2) + 'px'; });
   // A question being typed (Drafts) is back in the box the next time the app opens, until it is sent or deleted.
-  $('#chat-input').addEventListener('input', () => firstStatus.then(() => Drafts.set('chat', $('#chat-input').value)));
-  firstStatus.then(() => { const ta = $('#chat-input'), kept = Drafts.get('chat'); if (kept && !ta.value) { ta.value = kept; ta.dispatchEvent(new Event('input')); } });
+  $('#chat-input').addEventListener('input', () => firstStatus.then(() => { const text = $('#chat-input').value; Drafts.set('chat', text ? { text } : null); }));
+  firstStatus.then(async () => {
+    const ta = $('#chat-input'), [name, kept] = (await Drafts.left('chat')).pop() || [];  // the last one, if windows left more
+    if (!name || ta.value) return;
+    Drafts.drop(name);
+    ta.value = kept.text || kept; ta.dispatchEvent(new Event('input'));  // (it was the text alone in an earlier version)
+  });
   $('#btn-chat-clear').addEventListener('click', async () => {
     if (S.chatBusy) { toast('Wait for the current answer to finish first.', 'info'); return; }
     S.chatGen = (S.chatGen || 0) + 1;  // a remembered conversation still loading (restoreChat) doesn't come back
@@ -10737,7 +10786,7 @@
     rerenderCritique() { const s = S.cur && $('#summary-sec', pbody); if (s && s.__refresh) s.__refresh(); },
     // static/topics.js: run fn(note, panelBody) after every panel render; queueSave patches the open note
     onPanelRender(fn) { (S.panelHooks || (S.panelHooks = [])).push(fn); if (S.cur && !panel.hidden) fn(S.cur, pbody); },
-    queueSave, centerOn, closePanel, persistChat,
+    queueSave, centerOn, closePanel, persistChat, Drafts, offerKept,
     // static/questions.js: a note type with its own panel ({label, render(note) -> nodes}) and the parts it reuses
     registerRenderer(type, r) { (S.renderers || (S.renderers = {}))[type] = r; if (S.cur && S.cur.type === type && !panel.hidden) renderPanel(); },
     titleField, unreadableNote, changedElsewhere, changedNow, section, renderTags, renderBacklinks, renderLinked, renderDanger, renderMD, autosize, renderPanel,

@@ -180,3 +180,19 @@ def test_two_programs_that_write_the_same_memory_file_at_once_both_finish(tmp_pa
     monkeypatch.setattr(fsio, "replace", meanwhile)
     one._write("about.md", "one\n")
     assert one.read("about.md") == "one\n" and not list((tmp_path / "memory").glob(".*.tmp"))
+
+
+def test_a_save_that_names_another_library_is_refused_and_a_closing_one_is_known_to_be_saved(client):
+    lib = client.get("/api/status").json()["vault"]
+    note = client.post("/api/notes", json={"title": "Which library", "body": "v0", "library": lib}).json()
+    url = f"/api/notes/{note['id']}"
+    for r in (client.put(url, json={"body": "v1", "library": "/elsewhere", "leaving": {}, "kept_as": "a1"}),
+              client.put("/api/notes/of-that-one", json={"body": "v1", "library": "/elsewhere", "leaving": {}, "kept_as": "a1"}),
+              client.post("/api/notes", json={"title": "Not here", "library": "/elsewhere"})):
+        assert r.status_code == 409 and "another library open" in r.json()["detail"]
+    assert client.get(url).json()["body"].strip() == "v0" and not client.get("/api/kept/a1").json()["saved"]
+    stale = {"body": "mine", "base_revs": {"body": "older"}, "leaving": {}, "kept_as": "a2", "library": lib}
+    assert client.put(url, json=stale).status_code == 409
+    assert not client.get("/api/kept/a2").json()["saved"]
+    assert client.put(url, json={"body": "v1", "leaving": {}, "kept_as": "a3", "library": lib}).status_code == 200
+    assert client.get("/api/kept/a3").json()["saved"]

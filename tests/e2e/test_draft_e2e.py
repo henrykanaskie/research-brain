@@ -72,3 +72,14 @@ def test_a_question_typed_about_a_paper_is_back_when_the_paper_is_opened_again(c
     page.reload()
     page.locator("#tabAsk").click()
     expect(page.locator("#askInput")).to_have_value("")
+
+
+def test_a_question_being_typed_outlives_one_sent_from_another_window(ctx, server, paper):
+    a, b = _chat(ctx, server), _chat(ctx, server)
+    a.locator("#chat-input").fill("a long question in the first window")
+    b.locator("#chat-input").fill(_ask(f"On page nine [[{paper['id']}]] p. 9."))
+    b.locator("#btn-chat-send").click()
+    expect(b.locator("#chat-input")).to_have_value("")
+    a.close()
+    page = _chat(ctx, server)
+    expect(page.locator("#chat-input")).to_have_value("a long question in the first window")
