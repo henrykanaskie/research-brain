@@ -401,11 +401,14 @@ def test_a_note_on_evidence_is_saved_once_research_brain_is_there_again(ctx, ser
 def test_a_window_that_missed_the_stop_says_that_another_library_is_open(ctx, server):
     """A second window sometimes heard nothing of the change, and looked as if its library were still the open one."""
     page = _page(ctx, server)
+    page.wait_for_function("window.RBDrafts.lib && window.__rb.S.loaded")  # (it knows whose window it is)
+    own = page.evaluate("window.RBDrafts.lib")
     page.evaluate("window.RBEvents.close()")  # hears nothing
     server.crash()
     server.start("other")
     page.evaluate("window.__rb.loadStatus()")  # (every 30 seconds, and when the window is looked at again)
     cover = page.locator("#rb-stopped")
+    assert page.evaluate("window.RBDrafts.lib") == own != page.evaluate("window.__rb.S.status.vault")
     expect(cover).to_contain_text("another library open now", timeout=1500)
     expect(cover).not_to_contain_text("has stopped")
     page.evaluate("window.__rb.loadStatus()")
