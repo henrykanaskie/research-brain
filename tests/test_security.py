@@ -1115,3 +1115,15 @@ def test_a_picture_in_an_answer_gets_a_picture_and_no_other_route_answers_it(tmp
             elif path not in ("/static", "/api/pyodide/files/{name}"):
                 assert refused, f"{path} answers a request made by showing a {dest}"
     assert set(SHOWS) <= seen and len(seen) > 120
+
+
+def test_half_a_character_in_a_request_is_kept_as_an_unreadable_one(app_env):
+    """A page that shortens a text in the middle of an emoji sends half of it, which no file takes: "Internal Server Error"."""
+    from fastapi.testclient import TestClient
+    c = TestClient(app_env[1].app, raise_server_exceptions=False)
+    r = c.post("/api/notes", content=rb'{"type": "note", "title": "Half \ud83d", "body": "whole \ud83d\ude00, half \ude00 and \\\\ud83d"}',
+               headers={"Content-Type": "application/json"})
+    assert r.status_code in (200, 201), r.text
+    note = c.get("/api/notes/" + r.json()["id"]).json()
+    assert note["title"] == "Half \ufffd" and "whole \U0001f600, half \ufffd and \\\\ud83d" in note["body"]
+

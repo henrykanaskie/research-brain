@@ -148,6 +148,17 @@ def strict_json(text: str | bytes):
     return json.loads(text, parse_constant=no, parse_float=number)
 
 
+def whole_characters(value):
+    """The same JSON with every half of a character in its texts made a \ufffd."""
+    if isinstance(value, str):
+        return value.encode("utf-16", "surrogatepass").decode("utf-16", "replace")
+    if isinstance(value, list):
+        return [whole_characters(v) for v in value]
+    if isinstance(value, dict):
+        return {whole_characters(k): whole_characters(v) for k, v in value.items()}
+    return value
+
+
 def load_json(path, kind=dict):
     """What a JSON file of the library holds, for a reader whose caller may save it again: `kind()` when the file
     is missing. A damaged one, or one holding something other than a `kind`, is set aside first (set_aside), so that

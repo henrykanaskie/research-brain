@@ -179,7 +179,10 @@ app.add_middleware(CORSMiddleware, allow_origin_regex=ALLOWED_ORIGIN_RE.pattern,
 async def _json_body(self: Request):
     """What FastAPI reads every route's JSON body with (Request.json), with the numbers that are none refused (422)."""
     if not hasattr(self, "_json"):
-        self._json = fsio.strict_json(await self.body())
+        raw = await self.body()
+        self._json = fsio.strict_json(raw)
+        if b"\\ud" in raw.lower():  # (a character cut in two, as when a page shortens a text in an emoji: no file takes one)
+            self._json = fsio.whole_characters(self._json)
     return self._json
 Request.json = _json_body
 
