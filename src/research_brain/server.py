@@ -1722,11 +1722,11 @@ def _graph_data(name_regions: bool = False) -> dict:
     if name_regions:  # research-area names from your AI agent, in the background, once per set of papers
         _region_namer.maybe(clusters, _mem, by_id)
     private = privacy.private_ids()  # the panel and graph show a lock; nothing private leaves via AI or export
-    similar = _similar_edges(idx, cluster_of)
+    similar, opens = _similar_edges(idx, cluster_of), _engagement()
     nodes = [{"id": n["id"], "type": n["type"], "title": n["title"], "year": n["year"], "authors": n["authors"][:3],
               "tags": n["tags"], "parent": n["parent"], "quote": n["quote"][:200], "degree": degree[n["id"]],
               "cluster": cluster_of.get(n["id"], -1), "sub": idx.get("_sub_of", {}).get(n["id"], -1),
-              "mass": _mass(n, by_id), "opens": _engagement().get(n["id"], 0), "has_pdf": n["has_pdf"],
+              "mass": _mass(n, by_id), "opens": opens.get(n["id"], 0), "has_pdf": n["has_pdf"],
               "status": n.get("status") or "", "source": n.get("source") or "",
               "url": n["url"] if n.get("source") == "linked" else "", "private": n["id"] in private}
              for n in by_id.values()]

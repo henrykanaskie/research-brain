@@ -162,17 +162,27 @@ def dot_blocks(a, b, size: int = 512):
         yield i, out
 
 
+class Seen:
+    """What a caller that fits nearly the same texts again and again keeps from one time to the next: every text's words,
+    as numbers. A save changes one text of thousands, and counting the words is most of the work."""
+
+    def __init__(self):
+        self.terms: dict[str, int] = {}
+        self.texts: dict[str, tuple[np.ndarray, np.ndarray]] = {}  # text -> (its terms, how often it has each)
+
+
 class CountVectorizer:
-    """Term counts per document (scikit-learn's CountVectorizer, for the options research_brain uses)."""
+    """Term counts per document (scikit-learn's CountVectorizer, for the options research_brain uses). With `seen`, the
+    terms are in the order they were met in, not sorted."""
 
     def __init__(self, *, lowercase: bool = True, token_pattern: str = DEFAULT_TOKENS, stop_words=None,
-                 ngram_range: tuple[int, int] = (1, 1), min_df: float | int = 1, max_df: float | int = 1.0):
+                 ngram_range: tuple[int, int] = (1, 1), min_df: float | int = 1, max_df: float | int = 1.0, seen: Seen | None = None):
         self.lowercase, self.ngram_range = lowercase, ngram_range
         self.min_df, self.max_df = min_df, max_df
         self._token = re.compile(token_pattern)
         self._stop = ENGLISH_STOP_WORDS if stop_words == "english" else frozenset(stop_words or ())
-        self.vocabulary_: dict[str, int] = {}
-        self.memo: dict[str, Counter] | None = None  # text -> its counts, kept by a caller that fits nearly the same texts again
+        self._keep, self._seen = seen is not None, seen or Seen()
+        self._column = np.zeros(0, dtype=np.int64)  # each term's column, -1 for one that is left out
 
     def _analyze(self, doc: str) -> list[str]:
         tokens = self._token.findall(doc.lower() if self.lowercase else doc)
@@ -186,58 +196,59 @@ class CountVectorizer:
             out += [" ".join(tokens[i:i + n]) for i in range(len(tokens) - n + 1)]
         return out
 
-    def _counts(self, texts) -> list[Counter]:
-        if self.memo is None:
-            return [Counter(self._analyze(t or "")) for t in texts]
-        out = []
-        for t in texts:
-            c = self.memo.get(t)
-            if c is None:
-                c = self.memo[t] = Counter(self._analyze(t or ""))
-            out.append(c)
-        return out
+    def _words(self, text: str, learn: bool) -> tuple[np.ndarray, np.ndarray]:
+        hit = self._seen.texts.get(text)
+        if hit is None:
+            count, terms = Counter(self._analyze(text or "")), self._seen.terms
+            ids = [terms.setdefault(t, len(terms)) for t in count] if learn else [terms.get(t, -1) for t in count]
+            hit = np.array(ids, dtype=np.int32), np.fromiter(count.values(), dtype=np.int32, count=len(count))
+        return hit
 
-    def _fit_vocabulary(self, counts: list[Counter]) -> np.ndarray:
-        """Learn the vocabulary (sorted, document-frequency limits applied); returns each term's df."""
-        df: Counter = Counter()
-        for c in counts:
-            df.update(c.keys())
-        if not df:
+    def _fit(self, texts) -> tuple[Rows, np.ndarray]:
+        """The counts, and in how many texts each term is. Learns which terms there are (document-frequency limits applied)."""
+        words = [self._words(t, True) for t in texts]
+        self._seen.texts = dict(zip(texts, words)) if self._keep else {}  # (what is gone from the library goes here too)
+        n, terms = len(words), self._seen.terms
+        df = np.bincount(np.concatenate([w[0] for w in words]) if words else np.zeros(0, np.int32), minlength=len(terms))
+        if not df.any():
             raise ValueError("empty vocabulary; perhaps the documents only contain stop words")
-        n = len(counts)
         hi = self.max_df if isinstance(self.max_df, int) and not isinstance(self.max_df, bool) else self.max_df * n
         lo = self.min_df if isinstance(self.min_df, int) and not isinstance(self.min_df, bool) else self.min_df * n
         if hi < lo:
             raise ValueError("max_df corresponds to < documents than min_df")
-        terms = sorted(t for t, k in df.items() if lo <= k <= hi)
-        if not terms:
+        kept = np.flatnonzero((df >= max(lo, 1)) & (df <= hi))
+        if not len(kept):
             raise ValueError("After pruning, no terms remain. Try a lower min_df or a higher max_df.")
-        self.vocabulary_ = {t: i for i, t in enumerate(terms)}
-        return np.array([df[t] for t in terms], dtype=np.float64)
+        if not self._keep:
+            names = list(terms)
+            kept = np.array(sorted(kept.tolist(), key=names.__getitem__))
+        self._column = np.full(len(terms), -1)
+        self._column[kept] = np.arange(len(kept))
+        return self._matrix(words), df[kept].astype(np.float64)
 
-    def _matrix(self, counts: list[Counter]) -> Rows:
-        vocab = self.vocabulary_
-        sizes = np.fromiter((len(c) for c in counts), dtype=np.int64, count=len(counts))
-        total, get = int(sizes.sum()), vocab.get
-        indices = np.fromiter((get(t, -1) for c in counts for t in c), dtype=np.int64, count=total)
-        data = np.fromiter((k for c in counts for k in c.values()), dtype=np.float64, count=total)
-        rows = np.repeat(np.arange(len(counts)), sizes)
-        known = indices >= 0
-        indices, data, rows = indices[known], data[known], rows[known]
-        order = np.lexsort((indices, rows))  # by row, and by term in each
-        indptr = np.concatenate(([0], np.cumsum(np.bincount(rows, minlength=len(counts))))).astype(np.int64)
-        return Rows(data[order], indices[order], indptr, len(vocab))
+    def _matrix(self, words: list[tuple[np.ndarray, np.ndarray]]) -> Rows:
+        ids = np.concatenate([w[0] for w in words]) if words else np.zeros(0, np.int32)
+        data = np.concatenate([w[1] for w in words]) if words else np.zeros(0, np.int32)
+        rows = np.repeat(np.arange(len(words)), [len(w[0]) for w in words])
+        known = (ids >= 0) & (ids < len(self._column))  # (a later fit with the same `seen` may have met more terms)
+        columns = np.where(known, self._column[np.where(known, ids, 0)], -1) if len(self._column) else np.full(len(ids), -1)
+        known = columns >= 0
+        indptr = np.concatenate(([0], np.cumsum(np.bincount(rows[known], minlength=len(words))))).astype(np.int64)
+        return Rows(data[known].astype(np.float64), columns[known], indptr, int(self._column.max(initial=-1)) + 1)
 
     def fit_transform(self, texts) -> Rows:
-        counts = self._counts(texts)
-        self._fit_vocabulary(counts)
-        return self._matrix(counts)
+        return self._fit(texts)[0]
 
     def transform(self, texts) -> Rows:
-        return self._matrix(self._counts(texts))
+        return self._matrix([self._words(t, False) for t in texts])
+
+    @property
+    def vocabulary_(self) -> dict[str, int]:
+        return {t: int(c) for t, c in zip(self._seen.terms, self._column) if c >= 0}
 
     def get_feature_names_out(self) -> list[str]:
-        return sorted(self.vocabulary_, key=self.vocabulary_.get)
+        vocabulary = self.vocabulary_
+        return sorted(vocabulary, key=vocabulary.get)
 
 
 class TfidfVectorizer(CountVectorizer):
@@ -260,10 +271,9 @@ class TfidfVectorizer(CountVectorizer):
         return Rows(data, m.indices, m.indptr, m.shape[1])
 
     def fit_transform(self, texts) -> Rows:
-        counts = self._counts(texts)
-        df = self._fit_vocabulary(counts)
+        counts, df = self._fit(texts)
         self.idf_ = np.log((1.0 + len(counts)) / (1.0 + df)) + 1.0
-        return self._weigh(self._matrix(counts))
+        return self._weigh(counts)
 
     def transform(self, texts) -> Rows:
-        return self._weigh(self._matrix(self._counts(texts)))
+        return self._weigh(super().transform(texts))

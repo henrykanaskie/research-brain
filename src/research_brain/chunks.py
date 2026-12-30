@@ -25,6 +25,8 @@ from pathlib import Path
 
 import numpy as np
 
+from .textvec import CountVectorizer, Seen, TfidfVectorizer
+
 CHUNK_CHARS = 800
 MAX_CHUNK_CHARS = 1100        # a single paragraph longer than this is split at sentence ends
 MIN_CHUNK_CHARS = 40          # drop page furniture like a lone running header or page number
@@ -444,7 +446,9 @@ class ChunkIndex:
         self._m: np.ndarray | None = None
         self._tfidf = None
         self._sig = None
+        self._seen = Seen(), Seen()  # each passage's words, for the two below
         self._bm25 = None   # (CountVectorizer, doc×term BM25 weight matrix: textvec.Rows)
+        self._made: dict[tuple[str, str], tuple] = {}  # (paper id, key of its passages) -> its words in _papers
         self._papers = None  # (paper ids, TfidfVectorizer, paper×term matrix): what each paper itself is about
 
     # ---- cache files
@@ -484,9 +488,8 @@ class ChunkIndex:
         return np.asarray(v, dtype=np.float32)
 
     def _fit_tfidf(self, texts: list[str]):
-        from .textvec import TfidfVectorizer
         vec = TfidfVectorizer(stop_words="english", sublinear_tf=True, ngram_range=(1, 2), min_df=1,
-                              max_df=0.9 if len(texts) > 20 else 1.0)
+                              max_df=0.9 if len(texts) > 20 else 1.0, seen=self._seen[0])
         try:
             m = vec.fit_transform(texts)
         except ValueError:
@@ -556,7 +559,7 @@ class ChunkIndex:
                 self._m = np.vstack(vecs).astype(np.float32) if vecs else np.zeros((0, dim), np.float32)
             self._rows = rows
             self._sig = sig
-            self._bm25 = self._build_bm25([self._notes[nid]["chunks"][k]["text"] for nid, k in rows]) if rows else None
+            self._bm25 = self._build_bm25([self._notes[nid]["chunks"][k]["text"] for nid, k in rows], self._seen[1]) if rows else None
             self._papers = self._build_papers()
             if changed:
                 try:
@@ -566,11 +569,10 @@ class ChunkIndex:
 
     # ---- lexical side of hybrid retrieval
     @staticmethod
-    def _build_bm25(texts: list[str], k1: float = 1.5, b: float = 0.75):
+    def _build_bm25(texts: list[str], seen: Seen | None = None, k1: float = 1.5, b: float = 0.75):
         """BM25 term weights per chunk. Tokens keep numbers, decimals, subscripts and LaTeX commands
         ("811.3", "kr", "t_e", "\\nabla"), which embeddings blur and researchers search by."""
-        from .textvec import CountVectorizer
-        vec = CountVectorizer(lowercase=True, token_pattern=BM25_TOKENS, stop_words="english")
+        vec = CountVectorizer(lowercase=True, token_pattern=BM25_TOKENS, stop_words="english", seen=seen)
         try:
             tf = vec.fit_transform(texts)
         except ValueError:
@@ -736,8 +738,13 @@ class ChunkIndex:
         """Each paper's own words for papers_for(): (ids, [(title, abstract, body)]) in lower case, the body without
         the reference-list passages of its last part (a paper that cites an EELS measurement is not the EELS paper).
         Called under the lock."""
-        ids, docs = [], []
+        ids, docs, made = [], [], {}
         for nid, v in self._notes.items():
+            if (nid, v["h"]) in self._made:  # as it was the last time
+                made[nid, v["h"]] = self._made[nid, v["h"]]
+                ids.append(nid)
+                docs.append(made[nid, v["h"]])
+                continue
             chs = v["chunks"]
             det = next((c for c in chs if c["src"] == "details"), None)
             if det is None:
@@ -749,6 +756,8 @@ class ChunkIndex:
             ids.append(nid)
             docs.append((_norm(" ".join(title)), _norm(" ".join(c["text"] for c in chs if c["src"] == "abstract")),
                          _norm(body)))
+            made[nid, v["h"]] = docs[-1]
+        self._made = made
         return (ids, docs) if docs else None
 
     def papers_for(self, description: str, notes: list[dict] | None = None, k: int = 5) -> list[dict]:

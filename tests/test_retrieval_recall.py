@@ -223,3 +223,26 @@ def test_described_searches_stay_fast(idx):
     for q in ("the EELS paper", "the optical emission paper", "the R-matrix paper") * 5:
         ix.search(q, k=12, per_note=3, notes=st.all())
     assert (time.perf_counter() - t) / 15 < 0.2
+
+
+def test_a_save_has_only_the_changed_passages_counted_again(tmp_path, monkeypatch):
+    """Every passage of every paper was read into words again after each save: for 5,000 papers a minute of the
+    processor's time, while the map and the chat waited for it."""
+    from research_brain import textvec
+    from research_brain.chunks import ChunkIndex
+    from research_brain.embed import Embedder
+    from research_brain.store import Store
+    monkeypatch.setenv("RB_EMBEDDER", "tfidf")
+    st = Store(tmp_path / "v")
+    for i in range(30):
+        st.create({"type": "paper", "title": f"Paper {i} about sheaths", "abstract": f"The sheath number {i} is thin."})
+    nid = st.create({"type": "note", "title": "Mine", "body": "A plume drifts away from the thruster exit plane slowly."})["id"]
+    ix, read = ChunkIndex(st, Embedder(st.index_dir)), []
+    analyze = textvec.CountVectorizer._analyze
+    monkeypatch.setattr(textvec.CountVectorizer, "_analyze", lambda self, doc: read.append(doc) or analyze(self, doc))
+    ix.search("plume")
+    first, _ = len(read), read.clear()
+    st.update(nid, {"body": "A krypton plume bends towards the cathode in the far field of it."})
+    hits = ix.search("krypton plume")
+    assert hits[0]["id"] == nid and "bends" in hits[0]["text"]
+    assert first > 60 and len(read) < 12 + 31, len(read)   # (31 rows of titles are placed after the fit, each time)
