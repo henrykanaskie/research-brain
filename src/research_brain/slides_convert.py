@@ -14,9 +14,11 @@ from __future__ import annotations
 import json
 import re
 
+from .textscan import Closed
+
 FIG_LANGS = {"chart", "vega-lite", "vegalite", "diagram", "mermaid", "svg"}
-_FENCE = re.compile(r"```[ \t]*([\w.+-]+)[^\n]*\n(.*?)\n```", re.S)
-_TABLE = re.compile(r"(?:^|\n)((?:[ \t]*\|[^\n]*\|[ \t]*\n)[ \t]*\|?[ \t:]*-{2,}[-:| \t]*\|?[ \t]*\n(?:[ \t]*\|[^\n]*\|[ \t]*(?:\n|$))+)")
+_FENCE = Closed(r"```[ \t]*([\w.+-]+)(?![\w.+-])[^\n]*\n(.*?)\n```", "\n```", re.S)
+_TABLE = re.compile(r"(?:^|\n)((?:[ \t]*\|[^\n]*\|[ \t]*\n)[ \t]*(?:[|:][ \t:]*)?--[-:| \t]*\n(?:[ \t]*\|[^\n]*\|[ \t]*(?:\n|$))+)")
 _HEADING = re.compile(r"^\s*(?:#{1,6}\s+(.+?)\s*#*|\*\*(.+?)\*\*:?)\s*$", re.M)
 
 _WHAT = {
@@ -90,7 +92,7 @@ def _title_of(lang: str, src: str, before: str) -> str:
         except (ValueError, AttributeError):
             pass
     if lang == "mermaid":
-        m = re.search(r"^\s*title\s+(.+)$", src, re.M)
+        m = re.search(r"^[^\S\n]*title\s+(.+)$", src, re.M)
         if m:
             return m.group(1).strip()[:160]
     if lang == "svg":

@@ -40,13 +40,14 @@ from .htmltext import closed
 from .noteimport import MAX_LEVEL, _tail
 from .pdftext import extract
 from .scholar import ARXIV_URL_RE, clean_doi
+from .textscan import no_tags
 
 SKIP_TYPES = {"attachment", "note", "annotation"}
 VENUE_FIELDS = ("publicationTitle", "proceedingsTitle", "conferenceName", "bookTitle", "websiteTitle",
                 "blogTitle", "forumTitle", "programTitle", "university", "repository", "publisher")
 TITLE_FIELDS = ("title", "caseName", "nameOfAct", "subject")
 ANNOTATION_TYPES = {1: "highlight", 2: "note", 3: "image", 4: "ink", 5: "underline", 6: "text"}
-ARXIV_ID = r"(\d{4}\.\d{4,5}|[a-z\-]+(?:\.[A-Z]{2})?/\d{7})"
+ARXIV_ID = r"(\d{4}\.\d{4,5}|[a-z\-]{1,20}(?:\.[A-Z]{2})?/\d{7})"
 
 
 class ZoteroError(RuntimeError):
@@ -422,7 +423,7 @@ def _arxiv(fields: dict[str, str]) -> str:
     if m:
         return re.sub(r"v\d+$", "", m.group(1))
     for k in ("archiveID", "extra", "number", "reportNumber"):
-        m = re.search(r"arxiv\s*(?:id)?\s*[:.]?\s*" + ARXIV_ID, fields.get(k, ""), re.I)
+        m = re.search(r"arxiv\s*(?:id\s*)?(?:[:.]\s*)?" + ARXIV_ID, fields.get(k, ""), re.I)
         if m:
             return m.group(1)
     return ""
@@ -617,9 +618,9 @@ def html_to_markdown(src: str) -> str:
         p.feed(closed(src))
         p.close()
     except Exception:
-        return re.sub(r"<[^>]+>", " ", html.unescape(src)).strip()
+        return no_tags(html.unescape(src), " ").strip()
     md = "".join(p.out)
-    md = re.sub(r"[ \t]+\n", "\n", md)
+    md = re.sub(r"(?<![ \t])[ \t]+\n", "\n", md)
     md = re.sub(r"\n{3,}", "\n\n", md)
     return md.strip()
 
@@ -661,7 +662,7 @@ def _frag_title(a: dict) -> str:
     words = (a["quote"] or a["comment"]).split()
     if a.get("note"):  # a note's first line, without its Markdown
         first = next((x for x in a["comment"].splitlines() if x.strip()), "")
-        words = re.sub(r"^\s*(#+|>|-|\d+\.)\s|[*_`]|\[(?=[^\]]*\]\()|\]\([^)]*\)", "", first).split()
+        words = re.sub(r"^\s*(#+|>|-|\d+\.)\s|[*_`]|\[(?=[^\]]*\]\()|\]\([^)]*\)", "", first[:2000]).split()
     if words:
         return " ".join(words[:8]) + ("…" if len(words) > 8 else "")
     return f"p. {a['page_label']}" if a["page_label"] else "Note" if a.get("note") else "Highlight"

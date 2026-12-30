@@ -43,6 +43,38 @@ def sub_wikilinks(text: str, repl) -> str:
     return "".join(out)
 
 
+class Closed:
+    """A pattern whose matches end in `close`, used only as far as the last one in the text: from there on it would
+    read to the end of the text, for nothing, from every place where it can begin."""
+    def __init__(self, pattern: str, close: str, flags: int = 0):
+        self.rx, self.close = re.compile(pattern, flags), close
+
+    def _head(self, text: str) -> int:
+        k = text.rfind(self.close)
+        return 0 if k < 0 else k + len(self.close)
+
+    def finditer(self, text: str):
+        return self.rx.finditer(text[:self._head(text)])
+
+    def sub(self, by, text: str) -> str:
+        k = self._head(text)
+        return self.rx.sub(by, text[:k]) + text[k:]
+
+
+_TAG = Closed(r"<[^>]+>", ">")
+
+
+def no_tags(text: str, by: str = "") -> str:
+    """The text without its HTML tags."""
+    return _TAG.sub(by, text)
+
+
+def json_object(text: str) -> str:
+    r"""What re.search(r"\{.*\}", text, re.S) finds (from the first "{" to the last "}"), or ""."""
+    a, b = text.find("{"), text.rfind("}")
+    return text[a:b + 1] if 0 <= a < b else ""
+
+
 def math_spans(rx: re.Pattern, text: str):
     r"""rx.finditer(text) for a pattern of the maths in a text, as (match, the group that holds it, its LaTeX). A \( or \[
     with no \) or \] after it is hidden from the pattern: it read to the end of the text from each of them."""

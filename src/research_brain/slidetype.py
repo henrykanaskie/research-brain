@@ -258,7 +258,7 @@ _OTHER_THING = re.compile(r"\b(charts?|plots?|graphs?|figures?|diagrams?|axis|ax
 
 
 def _clauses(text: str) -> list[str]:
-    parts = re.split(r"[;,\n]|\.(?=\s|$)|\s+(?:and|but|while|with)\s+(?=(?:the |make |use |set |put |have |all |every|"
+    parts = re.split(r"[;,\n]|\.(?=\s|$)|(?<![^\S\n])\s+(?:and|but|while|with)\s+(?=(?:the |make |use |set |put |have |all |every|"
                      r"slide |sub|title|heading|header|body|bullet|caption|table|footer|text|point|font|size|bigger|smaller|larger|\d))", text, flags=re.I)
     return [p.strip() for p in parts if p and p.strip()]
 

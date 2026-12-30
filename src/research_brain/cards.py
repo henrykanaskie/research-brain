@@ -191,7 +191,7 @@ class PaperText:
 
     def _hit(self, i: int, a: int, b: int, how: str) -> dict:
         page, sec, text = self.segments[i]
-        q = re.sub(r"[-­]\s*\n\s*(?=[a-z])", "", text[a:b])  # the paper's words, without line-end hyphens
+        q = re.sub(r"[-­][^\S\n]*\n\s*(?=[a-z])", "", text[a:b])  # the paper's words, without line-end hyphens
         q = " ".join(q.translate(_LIGATURES).replace("­", "").split())
         if len(q) > MAX_QUOTE:
             q = q[:MAX_QUOTE].rsplit(" ", 1)[0]
@@ -202,7 +202,7 @@ class PaperText:
         return out
 
 
-_NUM_IN_TEXT = re.compile(r"(\d+(?:[.,]\d+)?)(?:\s*(?:[eE]\s*([-+−]?\d+)|\s*(?:x|×|\\times)\s*10\s*\^?\s*\{?\s*([-+−]?\d+)\}?))?")
+_NUM_IN_TEXT = re.compile(r"(\d+(?:[.,]\d+)?)(?:\s*(?:[eE]\s*([-+−]?\d+)|(?:x|×|\\times)\s*10\s*\^?\s*\{?\s*([-+−]?\d+)\}?))?")
 
 
 def numbers_in(text: str) -> list[float]:
@@ -660,7 +660,7 @@ Every card needs "quote": a passage copied character for character from the PAPE
 Prefer results, conclusions and the paper's own measurements over background, related work and values cited from other papers. No duplicates. Fewer good cards beat many weak ones.
 Reply with exactly one JSON object and nothing else: {{"cards": [{{"kind": "...", "text": "...", "quote": "..."}}, ...]}} (add "latex" or "quantity" where they apply). If this part has nothing worth a card: {{"cards": []}}."""
 
-_FENCE = re.compile(r"```(?:json|JSON)?\s*\n?(.*?)```", re.S)
+_FENCE = re.compile(r"```(?:json|JSON)?\s*(?!\s)(.*?)```", re.S)
 # Section headings. A match starts on the heading's own line (or its section number's line): with \s at the start
 # a match could also begin on any blank line before it, and the engine tried every one of them, each scanning the
 # rest of the blank run, with two \s* side by side on top: cubic, so a PDF with a long run of blank lines held

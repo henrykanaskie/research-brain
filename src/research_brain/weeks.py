@@ -692,7 +692,7 @@ def for_ai(keys, agent, by_id: dict | None = None) -> tuple[str, dict]:
                 continue
             text = d["edited"].get(ln["id"]) or ln["text"]
             if ln["kind"] == "highlights" and ln["id"] not in d["edited"] and not all_private:
-                text = re.sub(r"\s*\(\d+ highlights?\)$", "", text)  # "highlighted", with no count and no quote
+                text = re.sub(r"(?:(?<!\s)\s+)?\(\d+ highlights?\)$", "", text)  # "highlighted", with no count and no quote
             if leaks(text):
                 out += 1
                 continue

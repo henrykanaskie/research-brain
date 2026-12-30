@@ -296,7 +296,7 @@ def ids_in(text: str) -> list[tuple[str, str]]:
         if m.group(1):
             kind, val = "arxiv", m.group(1)
         else:
-            kind, val = "doi", re.sub(r"[.,;:)\]]+$", "", m.group(2)).rstrip("/")
+            kind, val = "doi", m.group(2).rstrip(".,;:)]").rstrip("/")
             val = re.sub(r"(?i)(\.pdf|/pdf|/full|/abstract|/meta|/epdf|/html|/fulltext)$", "", val)
             if val.lower().startswith("10.48550/arxiv."):
                 kind, val = "arxiv", val.split(".", 2)[-1]
@@ -339,7 +339,7 @@ def _linked_ids(text: str, have: list[tuple[str, str]], resolve_link, where: dic
 
 WHY_CHARS = 420
 _LINK_WORDS = {"", "link", "here", "pdf", "paper", "source", "doi", "arxiv", "full text", "abstract", "url"}
-_MD_LINK = re.compile(r"\[([^\]]*)\]\((?:[^()]|\([^()]*\))*\)")
+_MD_LINK = re.compile(r"\[([^\]]{0,500})\]\((?:[^()]|\([^()]*\))*\)")
 
 
 def _clean_line(t: str) -> str:
@@ -351,7 +351,7 @@ def _clean_line(t: str) -> str:
     t = re.sub(r"(?i)\barxiv:?\s*\d{4}\.\d{4,5}(v\d+)?", " ", t)
     t = re.sub(r"[*_`]{1,3}", "", t)
     t = re.sub(r"^\s*(?:[-+>]|\d+[.)])\s*", "", t)
-    t = re.sub(r"\(\s*[,;:]?\s*\)|\[\s*\]", " ", t)
+    t = re.sub(r"\(\s*(?:[,;:]\s*)?\)|\[\s*\]", " ", t)
     t = re.sub(r"\s+([,.;:)])", r"\1", re.sub(r"\s+", " ", t)).strip(" -–—,;:")
     return t
 

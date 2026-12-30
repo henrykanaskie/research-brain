@@ -2923,7 +2923,7 @@ def cite_labeller(get_note):
                 return f"{who} {year}".strip()
             t = str(n.get("title") or "a note")
             return (t[:60] + "…") if len(t) > 60 else t
-        out = re.sub(r"\[\[([^\]|]+)(?:\|[^\]]*)?\]\]", one, c).strip()
+        out = re.sub(r"\[\[([^\]|]+)(?:\|[^\]]*)?\]\]", one, str(c)[:1000]).strip()
         return re.sub(r"(\S)\s+(p\.|pp\.|§)", r"\1, \2", out)
     return label
 
@@ -3818,8 +3818,8 @@ def api_revise(body: ReviseIn):
         raise HTTPException(503, "No AI agent is connected")
     context = f"SLIDES:\n```slides\n{dumps(outline)}\n```\n\nREQUEST: {instr}"
     text = ctx.ask(REVISE_INSTRUCTION, context, "slides revise", None, typed=len(instr))  # privacy check and send log in ask
-    m = re.search(r"```[ \t]*slides[^\n]*\n(.*?)\n?```", text or "", re.S | re.I) or \
-        re.search(r"```[^\n]*\n(.*?)\n?```", text or "", re.S)
+    m = re.search(r"(?<!`)```[ \t]*slides[^\n]*\n(.*?)\n?```", text or "", re.S | re.I) or \
+        re.search(r"(?<!`)```[^\n]*\n(.*?)\n?```", text or "", re.S)
     raw = (m.group(1) if m else text or "").strip()
     try:
         revised, warnings = normalize(raw)

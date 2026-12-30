@@ -11,6 +11,8 @@ from __future__ import annotations
 
 import re
 
+from .textscan import Closed
+
 FORMATS: list[dict] = []
 
 
@@ -160,7 +162,7 @@ _LOOKS = r'"look"\s*:\s*"(?:presentation|paper|minimal|expressive)"'
 _LOOK_ONLY = (re.compile(r',\s*"rbStyle"\s*:\s*\{\s*' + _LOOKS + r'\s*\}'),
               re.compile(r'"rbStyle"\s*:\s*\{\s*' + _LOOKS + r'\s*\}\s*,?'))
 _LOOK_ONLY_MM = re.compile(r'\n?^[ \t]*%%[ \t]*rbStyle[ \t]+\{\s*' + _LOOKS + r'\s*\}[ \t]*$', re.M)
-_LOOK_ONLY_SVG = re.compile(r'\s*<!--\s*rbStyle\s+\{\s*' + _LOOKS + r'\s*\}\s*-->')
+_LOOK_ONLY_SVG = re.compile(r'(?:(?<!\s)\s+)?<!--\s*rbStyle\s+\{\s*' + _LOOKS + r'\s*\}\s*-->')
 
 
 def drop_invented_styles(text: str) -> str:
@@ -186,7 +188,7 @@ def drop_invented_styles(text: str) -> str:
 
 # (?<!`): a fence starts at the beginning of a run of backticks only. Without it a long run (a pasted or garbled
 # answer) was retried from every backtick, quadratic; the matches are the same.
-_FENCE = re.compile(r"(?<!`)```[ \t]*([\w.+-]*)[^\n]*\n(.*?)\n```", re.S)
+_FENCE = Closed(r"(?<!`)```[ \t]*(?![ \t])([\w.+-]*)(?![\w.+-])[^\n]*\n(.*?)\n```", "\n```", re.S)
 VEGA = {"vega-lite", "vegalite", "vega", "vl", "vega_lite"}
 
 
@@ -311,7 +313,7 @@ def limit_diagrams(text: str, keep: int | None, need: str | None = None) -> tupl
     out = _FENCE.sub(fix, text)
     if not dropped:
         return text, 0
-    out = re.sub(r"\n*[ \t]*\x00[ \t]*\n*", "\n\n", out).strip("\n")
+    out = re.sub(r"(?:(?<!\n)\n+)?(?:(?<![ \t])[ \t]+)?\x00[ \t]*\n*", "\n\n", out).strip("\n")
     return out, dropped
 
 

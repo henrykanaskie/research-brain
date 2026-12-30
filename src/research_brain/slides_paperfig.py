@@ -45,8 +45,8 @@ THUMB, PAGE_SIDE, CROP_SIDE = 420, 1500, 2600   # long sides in pixels: a thumbn
 PAPER_BASE = 100               # a deck's paper figures are its figures 101, 102, ... (the answer's own are 1 to 50)
 PERMISSION = "Reusing a published figure may need the publisher's permission. The credit stays on the slide."
 
-CAPTION = re.compile(r"^(?:[Ff]ig(?:ure)?\.?|FIG(?:URE)?\.?)\s*([Ss]?\d{1,3})[a-z]?\s*(?:[.:|]|\s+(?=[A-Z(]))")
-REF = re.compile(r"\bfig(?:ure)?s?\.?\s*(S?\d{1,3})\b[^\[]{0,40}\[\[([^\]|]+)(?:\|[^\]]*)?\]\]", re.I)
+CAPTION = re.compile(r"^(?:[Ff]ig(?:ure)?\.?|FIG(?:URE)?\.?)\s*([Ss]?\d{1,3})[a-z]?(?:\s*[.:|]|\s+(?=[A-Z(]))")
+REF = re.compile(r"\bfig(?:ure)?s?\.?\s*(S?\d{1,3})\b[^\[]{0,40}\[\[([^\]|]{1,300})(?:\|[^\]]{0,300})?\]\]", re.I)
 
 
 # ---------------------------------------------------------------- finding figures (runs in the child process)

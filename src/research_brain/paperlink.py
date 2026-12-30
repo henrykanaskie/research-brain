@@ -192,8 +192,8 @@ def from_page(text: str) -> dict:
     """The paper a page describes, from its citation tags (citation_doi, dc.identifier, ...)."""
     if not text:
         return {}
-    metas = {}
-    for m in re.finditer(r"<meta\b[^>]*>", text[:400000], re.I):
+    metas, head = {}, text[:400000]
+    for m in re.finditer(r"<meta\b[^>]*>", head[:head.rfind(">") + 1], re.I):
         tag = m.group(0)
         name = re.search(r"\b(?:name|property)\s*=\s*[\"']([^\"']+)[\"']", tag, re.I)
         val = re.search(r"\bcontent\s*=\s*[\"']([^\"']*)[\"']", tag, re.I)

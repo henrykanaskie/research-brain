@@ -28,7 +28,7 @@ from .cards import PaperText, _norm
 SP = "[  ]"
 CITE_RE = re.compile(r"\[\[([^\[\]\n|]+?)(?:\|[^\[\]\n]*)?\]\]"
                      r"(?:,?" + SP + r"(?:pp?\." + SP + r"?(\d{1,4})|\(pp?\." + SP + r"?(\d{1,4})\)))?")
-_CODE_RE = re.compile(r"(?:^|(?<=\n))[ \t]*(`{3,}|~{3,})[^\n]*\n[\s\S]*?(?:\n[ \t]*\1[ \t]*(?=\n|$)|$)|`[^`\n]+`")
+_CODE_RE = re.compile(r"(?:^|(?<=\n))[ \t]*(`{3,}(?!`)|~{3,}(?!~))[^\n]*\n[\s\S]*?(?:\n[ \t]*\1[ \t]*(?=\n|$)|$)|`[^`\n]+`")
 _BLOCK_SPLIT = re.compile(r"\n[ \t]*\n|\n(?=[ \t]*(?:[-*+]|\d+[.)])[ \t]|[ \t]*#|[ \t]*\|)")
 _SENT_SPLIT = re.compile(r"(?<=[.!?])[\"”')\]]?\s+(?=[A-Z0-9(\[\"“])")
 _QUOTE_RE = re.compile(r"\"([^\"\n]{12,600})\"|“([^”\n]{12,600})”")
@@ -336,7 +336,7 @@ def check_report(report: str, texts: dict[str, str]) -> dict:
         prev_end = 0
         for m in GROUP_RE.finditer(block):
             g += 1
-            handles = re.split(r"\s*[,;]\s*", m.group(1))
+            handles = re.split(r"(?:(?<!\s)\s+)?[,;]\s*", m.group(1))
             for h in handles:
                 if h not in texts and h not in unknown:
                     unknown.append(h)

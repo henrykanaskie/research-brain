@@ -21,6 +21,7 @@ from __future__ import annotations
 
 from . import applog, fsio
 from .htmltext import words
+from .textscan import no_tags
 
 import html
 import re
@@ -62,8 +63,8 @@ DATE_VARS = ("issued", "accessed", "original-date", "event-date", "submitted")
 NAME_PARTS = ("family", "given", "literal", "suffix", "non-dropping-particle", "dropping-particle")
 MAX_VALUE = 20000
 
-ARXIV_ID = r"(\d{4}\.\d{4,5}(?:v\d+)?|[a-z\-]+(?:\.[A-Z]{2})?/\d{7}(?:v\d+)?)"
-_ARXIV_IN_TEXT = re.compile(r"arxiv\s*[:.]?\s*(?:abs/)?" + ARXIV_ID, re.I)
+ARXIV_ID = r"(\d{4}\.\d{4,5}(?:v\d+)?|[a-z\-]{1,20}(?:\.[A-Z]{2})?/\d{7}(?:v\d+)?)"
+_ARXIV_IN_TEXT = re.compile(r"arxiv\s*(?:[:.]\s*)?(?:abs/)?" + ARXIV_ID, re.I)
 _ARXIV_DOI = re.compile(r"10\.48550/arxiv\." + ARXIV_ID, re.I)
 _ARXIV_URL = re.compile(r"arxiv\.org/(?:abs|pdf|html)/" + ARXIV_ID, re.I)
 
@@ -368,7 +369,7 @@ def base_key(item: dict) -> str:
             break
     year = year_of(item)
     word = ""
-    title = re.sub(r"<[^>]+>|\$[^$]*\$", " ", str(item.get("title") or ""))
+    title = re.sub(r"<[^>]+>|\$[^$]*\$", " ", str(item.get("title") or "")[:2000])
     for w in re.split(r"[\s\-–—:;,./()\[\]{}\"'“”‘’!?]+", title):
         lw = _word(w)
         if lw and lw not in STOPWORDS and not lw.isdigit():
@@ -767,7 +768,7 @@ def sanitize_html(s: str) -> str:
 
 
 def html_to_text(s: str) -> str:
-    return html.unescape(re.sub(r"<[^>]+>", "", s))
+    return html.unescape(no_tags(s))
 
 
 def format_items(items: list[dict], style: str = DEFAULT_STYLE, mode: str = "bibliography",
@@ -793,7 +794,7 @@ def format_items(items: list[dict], style: str = DEFAULT_STYLE, mode: str = "bib
                 bib.register(cit)
                 bib.sort()
                 h = _tidy_entry(str(bib.cite(cit, lambda _x: None)))
-                h = re.sub(r"\s+(?=[,;\]\)])", "", h)  # "[1] , [2]" -> "[1], [2]"
+                h = re.sub(r"(?<!\s)\s+(?=[,;\]\)])", "", h)  # "[1] , [2]" -> "[1], [2]"
                 h = sanitize_html(h)
                 return {"html": h, "text": html_to_text(h), "entries": [], "style": style}
             if sty.root.bibliography is None:

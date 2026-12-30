@@ -614,7 +614,7 @@ def _made(scratch_dir: Path) -> dict:
         if board.is_file():
             text = board.read_text(encoding="utf-8", errors="replace")[:200_000]
             out["storyboard"] = bool(text.strip())
-            nums = {int(n) for n in re.findall(r"(?im)^[\s#>*_\-]*(?:\d+[.)]\s*)?[*_]*scene\s+(\d{1,2})\b", text)}
+            nums = {int(n) for n in re.findall(r"(?im)^[ \t#>*_\-]*(?:\d+[.)][ \t*_]*)?scene\s+(\d{1,2})\b", text)}
             out["planned"] = len(nums) if 2 <= len(nums) <= 20 else 0
         clips = set()
         for ext in ("*.mp4", "*.webm", "*.mov"):

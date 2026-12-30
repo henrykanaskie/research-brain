@@ -60,7 +60,7 @@ def terms(text: str) -> list[str]:
 
 def sentences(text: str) -> list[str]:
     """Sentences of one page, without page/section markers and with line-break hyphenation undone."""
-    t = re.sub(r"\[\[(?:page|section)[^\]]*\]\]", " ", text or "")
+    t = re.sub(r"\[\[(?:page|section)[^\]]{0,300}\]\]", " ", text or "")
     t = re.sub(r"(\w)-\n(\w)", r"\1\2", t)
     t = re.sub(r"\s+", " ", t).strip()
     if not t:

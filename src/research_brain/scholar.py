@@ -14,6 +14,7 @@ from urllib.parse import quote
 import requests
 
 from . import apikeys, netgate
+from .textscan import no_tags
 
 S2 = "https://api.semanticscholar.org/graph/v1"
 S2_REC = "https://api.semanticscholar.org/recommendations/v1"
@@ -190,7 +191,7 @@ def crossref_meta(doi: str) -> dict | None:
         if parts and parts[0]:
             year = parts[0]
             break
-    abstract = re.sub(r"<[^>]+>", " ", m.get("abstract") or "")
+    abstract = no_tags(m.get("abstract") or "", " ")
     return {
         "s2_id": "", "title": title, "year": year,
         "authors": [" ".join(x for x in (a.get("given"), a.get("family")) if x) for a in (m.get("author") or [])],

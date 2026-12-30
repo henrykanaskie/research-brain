@@ -126,7 +126,7 @@ def image_png(size: int = 64, rgb: tuple = (255, 140, 0)) -> tuple[str, str]:
 
 
 # ---------------------------------------------------------------- scoring (plain rules, no model)
-_FENCE = re.compile(r"```[ \t]*([A-Za-z0-9_-]*)[ \t]*\r?\n(.*?)```", re.S)
+_FENCE = re.compile(r"```[ \t]*(?:([A-Za-z0-9_-]+)[ \t]*)?\r?\n(.*?)```", re.S)
 _ATTR = re.compile(r"([A-Za-z_][\w-]*)\s*=\s*(?:\"([^\"]*)\"|'([^']*)')")
 
 

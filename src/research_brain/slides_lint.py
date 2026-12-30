@@ -646,7 +646,7 @@ def split_refs(p: dict) -> list[dict]:
 
 # ---------------------------------------------------------------- one-point slides
 def _key(text) -> str:
-    return re.sub(r"[\W_]+", " ", re.sub(r"\s*\((continued|cont\.?|\d+)\)\s*$", "", str(text or ""), flags=re.I)).strip().lower()
+    return re.sub(r"[\W_]+", " ", re.sub(r"(?:(?<!\s)\s+)?\((continued|cont\.?|\d+)\)\s*$", "", str(text or ""), flags=re.I)).strip().lower()
 
 
 def _fragment(p: dict) -> str | None:

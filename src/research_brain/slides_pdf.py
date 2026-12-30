@@ -914,7 +914,7 @@ class Drawer:
                     from reportlab.pdfgen.canvas import _buildColorFunction, _normalizeColors
                     pos = []
                     for st in stops:
-                        m = re.search(r"([\d.]+)%\s*$", st) if isinstance(st, str) else None
+                        m = re.search(r"(?<![\d.])([\d.]+)%\s*$", st) if isinstance(st, str) else None
                         pos.append(min(1.0, max(0.0, float(m.group(1)) / 100)) if m else None)
                     ok = len(pos) == len(colors) and all(v is not None for v in pos) and pos == sorted(pos) \
                         and pos[0] == 0.0 and pos[-1] == 1.0

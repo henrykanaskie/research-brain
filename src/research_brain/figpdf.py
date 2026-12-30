@@ -149,7 +149,7 @@ def _length(v, ref: float = 0.0, font: float = 16.0, default: float = 0.0) -> fl
     s = str(v).strip().lower()
     if not s or s in ("auto", "none", "normal"):
         return default
-    m = re.match(r"^([-+]?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?)\s*(px|pt|pc|in|cm|mm|q|em|ex|rem|%)?$", s)
+    m = re.match(r"^([-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[-+]?\d+)?)\s*(px|pt|pc|in|cm|mm|q|em|ex|rem|%)?$", s)
     if not m:
         return default
     n, u = float(m.group(1)), m.group(2) or "px"
@@ -239,7 +239,7 @@ def _transform(s: str | None):
     m = IDENT
     if not s:
         return m
-    for name, args in re.findall(r"(matrix|translate|scale|rotate|skewX|skewY)\s*\(([^)]*)\)", s):
+    for name, args in re.findall(r"(matrix|translate|scale|rotate|skewX|skewY)\s*\(([^)]*)\)", s[:s.rfind(")") + 1]):
         a = _numbers(args)
         if name == "matrix" and len(a) == 6:
             t = tuple(a)
@@ -537,7 +537,7 @@ def _own_props(e) -> dict[str, str]:
         for decl in st.split(";"):
             if ":" in decl:
                 k, v = decl.split(":", 1)
-                k, v = k.strip().lower(), re.sub(r"\s*!important\s*$", "", v.strip())
+                k, v = k.strip().lower(), re.sub(r"(?:(?<!\s)\s+)?!important\s*$", "", v.strip())
                 if k in INHERITED or k in OWN:
                     out[k] = v
     return out

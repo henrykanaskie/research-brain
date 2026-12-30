@@ -319,8 +319,32 @@ def _walls():
         "the AI's requests": lambda: libctx.strip_markers("[[" + spaces),
         "a paper for deep research": lambda: deepsearch._clip(lines),
         "an article from the browser": lambda: storage_api._clean_text(spaces, "pdf"),
+        "a Zotero note": lambda: zotero.html_to_markdown("<p>" + "a" + "&#32;" * (BIG // 5) + "b"),
+        "a Zotero note's title": lambda: zotero._frag_title({"quote": "", "comment": "[" * BIG, "note": 1, "page_label": ""}),
+        "tags": lambda: textscan.no_tags(tags),
+        "a note's title": lambda: noteimport.text_note("a.md", "# " + spaces + " #"),
         "what the AI asks to read": lambda: (libctx.READ_RE.search("[[read: " + spaces), libctx.MORE_RE.search("[[search: " + spaces),
                                              pdfvision.SHOW_RE.search("[[show: " + spaces)),
+        "an HTML note's title": lambda: noteimport._html_title("<title" * (BIG // 6)),
+        "a page's tags": lambda: paperlink.from_page("<meta " * (BIG // 6)),
+        "an arXiv id": lambda: cite._ARXIV_IN_TEXT.search("arxiv" * (BIG // 5)),
+        "a citation's text": lambda: cite.html_to_text(tags),
+        "an author": lambda: metadata.clean_markup("[" * BIG),
+        "a reference's title": lambda: bibexport._title_protector("A " + ")" * BIG + "a")(")" * BIG + "a"),
+        "a line of a web answer": lambda: finder._clean_line("[" * BIG),
+        "a quote's numbers": lambda: cards.numbers_in("1" + spaces),
+        "a reply in a fence": lambda: (cards._FENCE.search("```" + spaces), research._FENCE.search("```" + spaces)),
+        "code in an answer": lambda: citecheck._blank_code("`" * BIG),
+        "a table in an answer": lambda: intent.TABLE_LINE.search(lines),
+        "tables for a slide": lambda: slides_convert._TABLE.search("|a|\n" + spaces),
+        "figure blocks": lambda: formats._FENCE.sub("", "```" + spaces),
+        "captions of figures": lambda: (figcaptions.number("```" + spaces), figcaptions.caption_of("svg", "<!-- caption" + spaces),
+                                        figcaptions.caption_of("mermaid", "%% caption: a" + spaces)),
+        "a chart's values": lambda: slides_chart._NUM and slides_chart._seq_key("." * BIG + "a"),
+        "a slide's title": lambda: slides_lint._key(spaces),
+        "a style in words": lambda: slidetype._clauses(spaces),
+        "a drawing's numbers": lambda: (figpdf._length("1" * BIG + "x"), figpdf._transform("scale(" * (BIG // 6))),
+        "a JSON answer": lambda: textscan.json_object("{" * BIG),
     }
 
 
@@ -329,6 +353,14 @@ def test_a_wall_of_one_thing_does_not_hold_the_app(what):
     t = time.perf_counter()
     _walls()[what]()
     assert time.perf_counter() - t < 5
+
+
+def test_a_notes_title_is_its_first_heading():
+    from research_brain import noteimport
+    for text, title, body in (("# Runs ##\n\n\n    code\n", "Runs", "    code\n"), ("#\n\nLate\n\nx", "Late", "x\n"), ("# C#\nx", "C", "x\n"),
+                              ("# a # b #\n", "a # b", ""), ("# ##\nx", "##", "x\n"), ("# One\n \n# Two", "One", "# Two\n")):
+        got = noteimport.text_note("f.md", text)
+        assert (got["title"], got["body"]) == (title, body), text
 
 
 def test_the_maths_in_a_text_is_found_the_same():

@@ -55,6 +55,7 @@ from urllib.parse import quote, urlencode, urlsplit, unquote
 from . import applog, fsio
 from . import urlfetch
 from .htmltext import words
+from .textscan import no_tags
 
 # ---------------------------------------------------------------------------------------------- settings
 CACHE_DAYS = float(os.environ.get("RB_METADATA_CACHE_DAYS", "30"))
@@ -292,7 +293,7 @@ def clean_markup(s: str, keep_paragraphs: bool = False) -> str:
             p.close()
             s = "".join(p.out)
         except Exception:
-            s = html.unescape(re.sub(r"<[^>]+>", " ", s))
+            s = html.unescape(no_tags(s, " "))
     s = s.replace(" ", " ").replace(" ", " ")
     if keep_paragraphs:
         paras = [" ".join(x.split()) for x in re.split(r"\n\s*\n", s)]
@@ -383,7 +384,7 @@ def norm_name(a) -> dict | None:
         if suffix:
             out["suffix"] = suffix
         return out if family else None
-    s = clean_markup(str(a or ""))
+    s = clean_markup(str(a or "")[:2000])  # (one person's name)
     s = re.sub(r"\s*\[[^\]]*\]\s*", " ", s).strip()  # OSTI: "Last, First [Affiliation]" / "[ORCID]"
     s = re.sub(r"\s*\(\s*ORCID[^)]*\)", "", s).strip()
     if not s:

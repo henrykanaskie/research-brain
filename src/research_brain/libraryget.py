@@ -38,7 +38,7 @@ def clean_proxy(p: str) -> str:
     p = (p or "").strip()
     if not p:
         return ""
-    if not re.match(r"(?i)^https://[^\s/]+\.[^\s/]+/", p):
+    if len(p) > 2000 or not re.match(r"(?i)^https://[^\s/]+\.[^\s/]+/", p):
         raise LibraryError("Paste your library's sign-in link, starting with https://")
     if "{url}" not in p and not re.search(r"(?i)[?&](url|qurl)=$", p):
         raise LibraryError("The link should end in url= (or contain {url} where the paper's address goes)")

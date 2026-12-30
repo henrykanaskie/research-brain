@@ -58,7 +58,7 @@ _VER = re.compile(r"^v?(\d+)\.(\d+)\.(\d+)(?:[.-]?(?:post|rc|a|b|dev)?\d*)?\Z") 
 
 
 def parse(v: str) -> tuple[int, int, int] | None:
-    m = _VER.match(v or "")  # exactly a version: it goes into download URLs and the installer's job
+    m = _VER.match(v) if v and len(v) <= 64 else None  # exactly a version: it goes into download URLs and the installer's job
     return tuple(int(x) for x in m.groups()) if m else None
 
 

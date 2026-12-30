@@ -27,6 +27,7 @@ import yaml
 from . import privacy
 from .htmltext import closed
 from .store import load_frontmatter
+from .textscan import no_tags
 
 TEXT_EXT = {".md", ".markdown", ".mdown", ".txt", ".text"}
 HTML_EXT = {".html", ".htm"}
@@ -399,7 +400,7 @@ def html_to_markdown(src: str) -> str:
         p.feed(src)
         p.close()
     except Exception:
-        return re.sub(r"<[^>]+>", " ", html_mod.unescape(src)).strip()
+        return no_tags(html_mod.unescape(src), " ").strip()
     return tidy("".join(p.out))
 
 
@@ -653,10 +654,12 @@ def text_note(name: str, text: str) -> dict:
             tags = [str(x).strip().lstrip("#") for x in raw if isinstance(x, (str, int)) and str(x).strip()]
     body = text.strip("\n")
     if not title:
-        h = re.match(r"#\s+(.+?)\s*#*\s*(?:\n|$)", body)
+        h = re.match(r"#\s+(.+)", body)
         if h:
-            title = h.group(1).strip()
-            body = body[h.end():].lstrip("\n")
+            title = h.group(1).strip()   # (without the #s that may close a heading)
+            title = title.rstrip("#").rstrip() or title
+            rest = body[h.end():]        # from the first line with something on it, its indent kept
+            body = rest[len(rest[:len(rest) - len(rest.lstrip())].rpartition("\n")[0]):].lstrip("\n") if rest.strip() else ""
     if not title:
         title = clean_title(name)
     return {"title": title[:300], "body": body.rstrip() + ("\n" if body.strip() else ""), "tags": tags[:30],
@@ -673,8 +676,12 @@ def _decode(data: bytes) -> str:
 
 
 def _html_title(src: str) -> str:
-    m = re.search(r"<title[^>]*>(.*?)</title>", src, re.S | re.I) or re.search(r"<h1[^>]*>(.*?)</h1>", src, re.S | re.I)
-    return re.sub(r"\s+", " ", html_mod.unescape(re.sub(r"<[^>]+>", "", m.group(1)))).strip() if m else ""
+    for tag in ("title", "h1"):
+        a = re.search(rf"<{tag}[^<>]*>", src, re.I)
+        b = re.compile(rf"</{tag}>", re.I).search(src, a.end()) if a else None
+        if b:
+            return re.sub(r"\s+", " ", html_mod.unescape(no_tags(src[a.end():b.start()]))).strip()
+    return ""
 
 
 def one_note(name: str, data: bytes) -> dict:
@@ -829,5 +836,8 @@ def transcribe(backend, pngs: list[bytes], hint: str = "", note_id: str = "") ->
     (prompt,) = agents.guard_send(backend, "transcribe", prompt, sources=[note_id] if note_id else None,
                                   pictures=len(images))
     md = backend.ask_images(prompt, images, system=TRANSCRIBE_SYSTEM)
-    md = re.sub(r"\A```(?:markdown|md)?\s*\n(.*)\n```\s*\Z", r"\1", (md or "").strip(), flags=re.S)
+    md = (md or "").strip()
+    m = re.match(r"```(?:markdown|md)?[^\S\n]*\n", md)
+    if m and md.endswith("\n```") and len(md) - 4 >= m.end():  # all of it in a fence
+        md = md[m.end():-4]
     return tidy(md)

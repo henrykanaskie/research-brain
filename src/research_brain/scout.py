@@ -64,7 +64,7 @@ def query_for(q: dict) -> str:
     its body, at most ~16 words. Never the user's answer or notes."""
     title = re.sub(r"\$[^$]*\$", " ", q.get("title") or "")
     words = [w for w in re.findall(r"[A-Za-z][A-Za-z0-9\-]+", title) if w.lower() not in _STOP]
-    body = re.sub(r"\$[^$]*\$|\[\[[^\]]*\]\]|https?://\S+", " ", q.get("body") or "")
+    body = re.sub(r"\$[^$]*\$|\[\[[^\]]*\]\]|https?://\S+", " ", (q.get("body") or "")[:10000])
     counts: dict[str, int] = {}
     for w in re.findall(r"[A-Za-z][A-Za-z0-9\-]{3,}", body):
         lw = w.lower()

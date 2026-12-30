@@ -353,7 +353,7 @@ def plan(outline: dict, cite_label=None, auto_structure: bool = True) -> list[di
             m = re.search(r"\[\[([^\]|]+)", str(c))
             lab = full.get(f"[[{m.group(1).strip()}]]") if m else None
             if not lab:
-                lab = label(c)
+                lab = str(label(c))[:1000]
                 lab = re.sub(r",?\s*(p\.|pp\.|§)\s*[\w.–-]+$", "", lab).strip()
             if lab and lab not in cites:
                 cites.append(lab)
@@ -1651,7 +1651,7 @@ def numeric_columns(rows: list, n: int) -> list[bool]:
     out = []
     for c in range(n):
         cells = [str(r[c]).strip() if c < len(r) else "" for r in rows]
-        nums = sum(1 for x in cells if _CELL_NUM.match(x))
+        nums = sum(1 for x in cells if len(x) <= 100 and _CELL_NUM.match(x))
         blanks = sum(1 for x in cells if x.lower() in _CELL_NONE)
         out.append(nums >= 1 and nums + blanks == len(cells))
     return out

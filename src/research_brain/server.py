@@ -70,6 +70,7 @@ from . import regions as regions_mod  # noqa: E402  (region names: yours, else t
 from . import privacy  # noqa: E402  (what may be sent to AI agents or exported; see app/privacy.py)
 from . import questions as questions_mod, questions_api  # noqa: E402  (open questions; installed near the end)
 from . import ownweb  # noqa: E402  (an AI's own web search where the mode allows it: app/agents/policy.py)
+from .textscan import json_object
 privacy.configure(store)
 embedder = Embedder(store.index_dir)
 # No Swagger page: FastAPI's loads its scripts from a CDN (a request off this machine, and blocked by our CSP).
@@ -175,7 +176,6 @@ app.add_middleware(CORSMiddleware, allow_origin_regex=ALLOWED_ORIGIN_RE.pattern,
                    allow_methods=["*"], allow_headers=["*"])
 
 
-@app.exception_handler(FrontmatterError)
 async def _json_body(self: Request):
     """What FastAPI reads every route's JSON body with (Request.json), with the numbers that are none refused (422)."""
     if not hasattr(self, "_json"):
@@ -184,6 +184,7 @@ async def _json_body(self: Request):
 Request.json = _json_body
 
 
+@app.exception_handler(FrontmatterError)
 async def _frontmatter_error(request: Request, exc: FrontmatterError):
     # a hand-edited note whose YAML doesn't parse: refuse to overwrite it (that would erase its properties)
     return JSONResponse({"detail": str(exc)}, status_code=409)
@@ -1436,8 +1437,7 @@ class _RegionNamer:
                 self.tried.add(key)
             text = agents.ask_parts(self.INSTRUCTION, "\n\n".join(blocks), SYSTEM, purpose="region names", sources=sources)
             self._remember(key for key, _ids in todo)  # answered: never asked about again
-            m = re.search(r"\{.*\}", text or "", re.S)
-            got = json.loads(m.group(0)) if m else {}
+            got = json.loads(json_object(text or "") or "{}")
             named = []
             for k, (key, ids) in enumerate(todo, 1):
                 self.tried.add(key)
@@ -6524,11 +6524,8 @@ def _sort_failure(e: Exception) -> str:
 
 
 def _parse_sort(text: str, allowed: set) -> list[tuple[str, list[str]]]:
-    m = re.search(r"\{.*\}", text or "", re.S)
-    if not m:
-        return []
     try:
-        data = json.loads(m.group(0))
+        data = json.loads(json_object(text or ""))
     except ValueError:
         return []
     out, seen = [], set()

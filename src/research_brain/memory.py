@@ -181,7 +181,7 @@ def parse_sources(sources) -> list[dict]:
         if isinstance(s, dict):
             nid, page = str(s.get("id") or "").strip(), s.get("page")
         else:
-            m = _SRC_RE.match(str(s))
+            m = _SRC_RE.match(str(s)[:300])
             if not m:
                 raise MemoryError(f"couldn't read source {str(s)[:60]!r}; use a note id, optionally with a page")
             nid, page = m.group(1).lower(), m.group(2)

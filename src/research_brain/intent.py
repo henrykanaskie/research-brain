@@ -673,8 +673,8 @@ SPAN_WORDS = re.compile(r"\b((?:all|every|each) (?:of )?(?:my|our|the) \w+|all m
 OWN_WORK = re.compile(r"\b(?:my|our) (?:own )?(?:project|notes?|report|thesis|results?|data|experiments?|work|draft)\b",
                       re.I)
 NAMES_PAPER = re.compile(r"\b(?:the|this|that|their|his|her) (?:[\w-]+ ){0,4}(?:paper|article|preprint|study)\b|"
-                         r"\bet al\b|\[\[[^\]\n]+\]\]|\b(?:the|this|that|my|our) (?:[\w-]+ ){0,3}region\b", re.I)
-TABLE_LINE = re.compile(r"^\s*\|.*\|\s*$\n^\s*\|[\s:|-]+\|\s*$", re.M)
+                         r"\bet al\b|\[\[[^\]\n]{1,300}\]\]|\b(?:the|this|that|my|our) (?:[\w-]+ ){0,3}region\b", re.I)
+TABLE_LINE = re.compile(r"^[ \t]*\|.*\|[ \t]*\n[ \t]*\|[ \t:|-]+\|[ \t]*$", re.M)
 RESEARCH_MODES = ("research", "novelty", "deep")
 DEFAULT_READING = ("page", "slides")  # a page or a deck is built from the library by default; the rest quick
 

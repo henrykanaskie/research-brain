@@ -126,14 +126,18 @@ def _rich(s: str, ascii_only: bool, protect) -> str:
     return "".join(out)
 
 
+_BEFORE, _AFTER = "\"'([“‘", "\"').,:;!?]”’"  # what may stand around a word
+
+
 def _words(s: str, ascii_only: bool, protect) -> str:
     if not protect:
         return _plain_escape(s, ascii_only)
     out = []
     for tok in re.split(r"(\s+)", s):
         if tok and not tok.isspace() and protect(tok):
-            m = re.match(r"^([\"'(\[“‘]*)(.*?)([\"').,:;!?\]”’]*)$", tok)
-            lead, core, trail = m.groups() if m else ("", tok, "")
+            rest = tok.lstrip(_BEFORE)
+            core = rest.rstrip(_AFTER)
+            lead, trail = tok[:len(tok) - len(rest)], rest[len(core):]
             out.append(_plain_escape(lead, ascii_only) + "{" + _plain_escape(core, ascii_only) + "}"
                        + _plain_escape(trail, ascii_only))
         else:
@@ -155,7 +159,7 @@ def _title_protector(title: str):
     seen_first = [False]
 
     def protect(tok: str) -> bool:
-        core = re.sub(r"^[\"'(\[“‘]+|[\"').,:;!?\]”’]+$", "", tok)
+        core = tok.lstrip(_BEFORE).rstrip(_AFTER)
         letters = re.sub(r"[^A-Za-z]", "", core)
         if not letters:
             return False
@@ -442,7 +446,7 @@ def to_ris(entries: list[tuple[str, dict]]) -> str:
                 lines.append((tag, it[var]))
         page = str(it.get("page") or "")
         if page:
-            parts = re.split(r"\s*[-–—]+\s*", page, maxsplit=1)
+            parts = re.split(r"(?:(?<!\s)\s+)?[-–—]+\s*", page, maxsplit=1)
             lines.append(("SP", parts[0]))
             if len(parts) > 1:
                 lines.append(("EP", parts[1]))

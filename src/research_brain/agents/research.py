@@ -85,7 +85,7 @@ RETRY = ("Your last reply wasn't one valid JSON action. Reply again with exactly
 
 
 # ---------------------------------------------------------------- parsing
-_FENCE = re.compile(r"```(?:json|JSON)?\s*\n?(.*?)```", re.S)
+_FENCE = re.compile(r"```(?:json|JSON)?\s*(?!\s)(.*?)```", re.S)
 
 
 # LaTeX commands that start like a JSON escape (\\n, \\r, \\t): written with one backslash inside a JSON

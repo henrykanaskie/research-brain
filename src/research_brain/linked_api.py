@@ -21,6 +21,7 @@ from fastapi import HTTPException
 from pydantic import BaseModel
 
 from . import agents, applog, diskspace, fsio, linked, privacy, topics as topics_mod
+from .textscan import json_object
 
 CHECK_EVERY = 600   # seconds between checks of every folder while the app runs
 FIRST_CHECK = 20    # seconds after the app starts before the first of them
@@ -106,9 +107,8 @@ def install(app, *, store, import_one, file_in_topic, ask, publish, read_later=N
             sample = "; ".join(re.sub(r"[_\s]+", " ", s)[:120] for s in stems[:15])
             rows.append(f'FOLDER "{label}" ({len(stems)} PDFs): {sample}')
         text = ctx.ask(SUGGEST_INSTRUCTION, "FOLDERS:\n\n" + "\n".join(rows)[:60000], "topic names for folders")
-        m = re.search(r"\{.*\}", text or "", re.S)
         try:
-            got = (json.loads(m.group(0)).get("names") or {}) if m else {}
+            got = json.loads(json_object(text or "") or "{}").get("names") or {}
         except (ValueError, AttributeError):
             got = {}
         labels = {(d or root.name).casefold(): d for d in by_dir}

@@ -91,7 +91,7 @@ def _num(v):
     s = v.strip().replace("\u2212", "-").replace("\u2013", "-")  # a minus sign or a dash written for one
     if not s:
         return None
-    m = _NUM.match(s)
+    m = _NUM.match(s) if len(s) <= 100 else None
     if not m or ("," in m.group(2) and not re.match(r"^\d{1,3}(,\d{3})+(\.\d*)?$", m.group(2))):
         return None
     try:
@@ -134,7 +134,7 @@ def _clean(rows: list) -> tuple[list[dict], set, dict]:
         for k, v in r.items():
             k = str(k)
             if isinstance(v, str):
-                pm = _PM.match(v)
+                pm = _PM.match(v) if len(v) <= 100 else None
                 if pm:
                     o[k] = float(pm.group(1).replace(",", ""))
                     o[k + "__err"] = float(pm.group(2).replace(",", ""))
@@ -176,7 +176,7 @@ def _kind_of(rows: list[dict], f: str) -> str:
 
 
 def _seq_key(v) -> str:
-    return re.sub(r"[.\s]+$", "", str(v).strip().lower())
+    return re.sub(r"(?<![.\s])[.\s]+$", "", str(v).strip().lower())
 
 
 def cat_order(values: list) -> list:
@@ -262,7 +262,7 @@ _PLACEHOLDER = re.compile("^(" + "|".join([
 
 
 def is_placeholder(t) -> bool:
-    return bool(_PLACEHOLDER.match(re.sub(r"\s+", " ", re.sub(r"[.:!]+$", "", str(t or "").strip()))))
+    return bool(_PLACEHOLDER.match(re.sub(r"\s+", " ", re.sub(r"(?<![.:!])[.:!]+$", "", str(t or "").strip()))))
 
 
 def excel_format(fmt) -> str:
