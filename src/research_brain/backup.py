@@ -100,7 +100,8 @@ def schedule(enable: bool = True) -> str:
                            capture_output=True, text=True, errors="replace")
         if r.returncode != 0:
             raise BackupError(f"Task Scheduler refused: {(r.stderr or r.stdout).strip()}")
-        return f"Added the scheduled task “{TASK}”: a snapshot every night at 02:30 (Task Scheduler)."
+        return (f"Added the scheduled task “{TASK}”: a snapshot at 02:30 on nights when this PC is on and plugged in (Task "
+                "Scheduler). It does not make up for a missed night; the backup under Settings, Library, Backup does.")
     if sys.platform == "darwin":
         from . import paths
         script = paths.app_root() / "scripts" / "install_launchd.sh"  # the checkout's or, installed, the package's copy

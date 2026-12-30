@@ -79,7 +79,8 @@ the token keeps out everything on the computer that isn't yours.
 - **The token** is 256 random bits, made the first time research brain runs and kept in `local-token` in the
   per-user data folder, beside `settings.json` and outside every library, so no export or backup carries it.
   The file is created readable by you alone (`0600` in a `0700` folder; on Windows the folder is inside your
-  user profile, which other standard accounts can't read).
+  user profile, which other standard accounts can't read; a library, documents or data folder you put elsewhere, such as
+  on `D:\`, has the rights of that drive, where other accounts on the PC can often read).
 - **Every request from this computer must carry it**, reads and writes alike, the event stream, PDFs, attachments
   and the app's page included, or it gets `401`: JSON for the API, and for a browser a short page that says how to
   open the app. It comes in one of three forms, each compared in constant time:
