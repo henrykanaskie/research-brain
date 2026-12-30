@@ -488,6 +488,23 @@ def test_a_stored_file_gone_bad_is_found_and_made_again_from_the_library(lib, tm
     assert "paper-a.pdf" in S.fsio.NOTICES[-1] and "may be failing" in S.fsio.NOTICES[-1]
 
 
+def test_the_good_copy_stays_when_the_bad_one_cannot_be_deleted(lib, tmp_path, monkeypatch):
+    first = S.run(lib, _dest(tmp_path))
+    store = Path(first["store"])
+    sha = next(f["sha256"] for f in S.read_manifest(store, first["id"])["files"] if f["path"] == "PDFs/paper-a.pdf")
+    p, unlink = _spoil(store, sha), Path.unlink
+
+    def held(self, *a, **k):
+        if self.name.endswith(".bad"):
+            raise PermissionError(13, "held by another program", str(self))
+        return unlink(self, *a, **k)
+    monkeypatch.setattr(Path, "unlink", held)
+    r = S.run(lib, _dest(tmp_path), now=S._now() + S.dt.timedelta(days=1))
+    assert hashlib.sha256(p.read_bytes()).hexdigest() == sha
+    assert r["mended"] == ["documents/PDFs/paper-a.pdf"] and r["damaged"] == []
+    assert S.verify(store, r["id"])["ok"]
+
+
 def test_a_stored_file_gone_bad_that_the_library_no_longer_has_is_said(lib, tmp_path):
     first = S.run(lib, _dest(tmp_path))
     store = Path(first["store"])

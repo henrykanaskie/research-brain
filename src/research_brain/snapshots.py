@@ -875,11 +875,15 @@ def _mend(lib: Library, store: Path, bad: Path, sha: str, files: list[dict]) -> 
         return False
     for f in files:
         try:
-            if _copy_in(store, fsio.long(lib.roots[f["root"]] / f["path"]))[0] == sha:
-                aside.unlink()
-                return True
+            good = _copy_in(store, fsio.long(lib.roots[f["root"]] / f["path"]))[0] == sha
         except OSError:
             continue
+        if good:
+            try:
+                aside.unlink()
+            except OSError:
+                pass  # held just now: the good copy has its place, whatever becomes of this one
+            return True
     fsio.replace(aside, bad)
     return False
 
