@@ -108,9 +108,10 @@ def schedule(enable: bool = True) -> str:
         return (f"On macOS run {script}{' --uninstall' if not enable else ''}: it sets up the nightly snapshot "
                 "(and starting at login).")
     units = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "systemd" / "user"
-    if shutil.which("systemctl"):
+    if (there := shutil.which("systemctl")) or not enable and (units / "research-brain-backup.timer").exists():
         if not enable:
-            subprocess.run(["systemctl", "--user", "disable", "--now", "research-brain-backup.timer"], capture_output=True)
+            if there:
+                subprocess.run(["systemctl", "--user", "disable", "--now", "research-brain-backup.timer"], capture_output=True)
             for f in ("research-brain-backup.service", "research-brain-backup.timer"):
                 (units / f).unlink(missing_ok=True)
             return "Removed the nightly snapshot timer."
