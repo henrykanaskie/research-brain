@@ -82,6 +82,7 @@ class MetaIndex:
         # many notes missing from one scan: held until a later scan confirms it (iCloud Drive, a folder being
         # moved or backed up can make files vanish for a moment; dropping them emptied the whole graph)
         self._missing: tuple[frozenset, float] | None = None
+        self._pdfs_held: bool | None = None  # what was last noted of the papers folder (_note_pdfs)
         self.rebuilds = 0
         self._no_room = False                # the disk is full: kept in memory until the next start
         self._fields_sig = hashlib.sha1(",".join(sorted(store_fields(store))).encode()).hexdigest()[:12]
@@ -265,6 +266,17 @@ class MetaIndex:
         """{id: (mtime_ns, size)} of every note file (app/layout.py: readable folders, ids from the files)."""
         return self.store.layout.scan()
 
+    def _note_pdfs(self, held: bool) -> None:
+        """Remember whether the papers folder has PDFs in it (Store._pdfs_away, paths.check). A folder you chose that is quite
+        empty now is not said to have none: a drive that is not connected leaves one."""
+        from . import papers, privacy
+        from .layout import PDFS_DIR
+        d = Path(self.store.pdf_dir)
+        if held == self._pdfs_held or (not held and not (papers.holds_any(d) or os.access(d, os.R_OK) and d == papers.default_folder(self.store.root))):
+            return
+        self._pdfs_held = held
+        privacy.note_folder(self.store.root, PDFS_DIR, held)
+
     def _asset_names(self) -> tuple[frozenset, frozenset | None]:
         """The ids that have a PDF, and those that have a text (None while the folder of texts can't be opened: as before)."""
         def names(d: Path, ext: str) -> frozenset | None:
@@ -274,6 +286,7 @@ class MetaIndex:
             except OSError as e:
                 return None if ext == ".txt" and not isinstance(e, FileNotFoundError) else frozenset()
         pdfs = names(self.store.pdf_dir, ".pdf")
+        self._note_pdfs(bool(pdfs))
         links = getattr(self.store, "links", None)
         if links is not None:  # PDFs in your own folders of papers (app/linked.py) that are there right now
             linked = links.linked_ids()
@@ -301,8 +314,8 @@ class MetaIndex:
                 # a file that can't be opened just now is of a note that stays as last read, with its lock, until it can
                 # (Store.get says so). When which note that is can't be told, all that are missing stay
                 lay = self.store.layout
-                if lay.gone:  # and so do those of a folder that is gone, until it is back or a new one is made (Layout.ensure)
-                    removed = [i for i in removed if i not in self.notes or lay.type_dir(self.notes[i]["type"]) not in lay.gone]
+                # and so do those of a folder that is gone, until it is back or a new one is made (Layout.ensure)
+                removed = [i for i in removed if not lay.went(i)]
                 removed = [] if lay.unsure else self._confirm_missing(removed, len(known))
                 puts = []
                 for nid in changed:

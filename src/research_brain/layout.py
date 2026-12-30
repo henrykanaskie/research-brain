@@ -119,23 +119,27 @@ class Layout:
         self.held: set[str] = set()  # the notes whose files are among them
         self.unsure = False  # whether something in unread may be any note: a folder, or a file of which that can't be told
         self.gone: list[Path] = []  # the type folders that held notes and are not there any more
-        self.had: set[str] = set()  # the type folders that hold notes
+        self.had: dict[str, set[str]] = {}  # the type folders that hold notes -> the ids of those
         self.last_names: dict[str, str] = {}  # file name (_file_name) -> id of the notes as the index last had them (app/store.py)
         self.copies: list[tuple[Path, Path]] = []  # (a file with the id of a note that has its own, that note's file)
 
     def type_dir(self, typ: str) -> Path:
         return self.docs / TYPE_DIRS.get(typ, TYPE_DIRS["note"])
 
-    def ensure(self, held: set[str] = frozenset()) -> None:
-        """Make the folders. held: the types that had notes when the library was last open. A folder of theirs that is not
-        there now is not made anew, which would hide that they are gone (gone) - unless there are no notes at all: then the
-        library starts afresh."""
-        away = {n for t, n in TYPE_DIRS.items() if t in held and not os.path.isdir(self.docs / n)}
-        if away and (any(os.path.islink(self.docs / n) for n in away)
-                     or any(next((self.docs / n).rglob("*.md*"), None) for n in set(TYPE_DIRS.values()) - away)):  # (or .Name.md.icloud)
-            self.had = {str(self.docs / n) for n in away}
-        else:
-            away = set()
+    def ensure(self, last: list[dict] = (), had=()) -> None:
+        """Make the folders. last: the notes of the library when it was last open. A folder of theirs that is not there now
+        is not made anew when some are not in the others either: that would hide that they are gone (gone). Nor are Topics
+        and PDFs when they held something (had). But when there are no notes at all, the library starts afresh."""
+        away = {n for n in had if not os.path.isdir(self.docs / n)}
+        for n in last:
+            self.had.setdefault(str(self.type_dir(n["type"])), set()).add(n["id"])
+        if away or not all(map(os.path.isdir, self.had)):
+            if (any(os.path.islink(d) and not os.path.isdir(d) for d in self.had)
+                    or any(next(d.rglob("*.md*"), None) for d in map(self.type_dir, TYPE_DIRS))):  # (or .Name.md.icloud)
+                self.scan()
+                away |= {d.name for d in self.gone}
+            else:
+                away = set()
         for name in DOC_DIRS:
             if name not in away and not os.path.islink(self.docs / name):  # (a link to a folder that is away)
                 (self.docs / name).mkdir(parents=True, exist_ok=True)
@@ -322,16 +326,24 @@ class Layout:
                 nid, i = f"{base}-{i}", i + 1
             found[nid] = (m, sz, p)
             info[str(p)] = (m, sz, nid, p)
+        top = len(str(self.docs)) + 1
+        had: dict[str, set[str]] = {}
+        for nid, v in found.items():
+            had.setdefault(str(self.docs / str(v[2])[top:].split(os.sep, 1)[0]), set()).add(nid)
         with self.lock:
+            for d in gone:  # (what was in it was moved to another folder, or deleted here, and then the empty folder)
+                if self.had.get(str(d), set()) <= found.keys():
+                    dirs.pop(str(d))
+            gone = [d for d in gone if str(d) in dirs]
+            for d in {str(self.docs / str(p)[top:].split(os.sep, 1)[0]) for p in (*unread, *gone)}:
+                had[d] = had.get(d, set()) | self.had.get(d, set())
+            self.had = had
             self._by_id = {nid: v[2] for nid, v in found.items()}
             self._info = info
             self._dirs = dirs
             self.unsure = unsure
             self.unread, self.gone = [*unread, *sorted(shut)], gone
             self.held = {nid for nid, v in found.items() if v[2] in shut} if shut else set()
-            files = [str(i[3]) for i in info.values()] + [str(p) for p in (*self.unread, *gone)]
-            top = len(str(self.docs)) + 1
-            self.had = {str(self.docs / name) for name in {f[top:].split(os.sep, 1)[0] for f in files}}
             self.copies = [(p, found[nid][2]) for nid, p in copies]
         return {nid: (v[0], v[1]) for nid, v in found.items()}
 
@@ -359,6 +371,11 @@ class Layout:
         with self.lock:
             return self._by_id.get(nid)
 
+    def went(self, nid: str) -> bool:
+        """Whether note `nid` was in a folder that is gone."""
+        with self.lock:
+            return any(nid in self.had.get(str(d), ()) for d in self.gone)
+
     def known(self, nid: str) -> bool:
         """Whether `nid` is taken, from the map alone (no disk access)."""
         with self.lock:
@@ -385,7 +402,7 @@ class Layout:
                 self._info.pop(str(old), None)
             self._by_id[nid] = path
             self._info[str(path)] = (*st, nid, path)
-            self.had.add(str(self.docs / str(path)[len(str(self.docs)) + 1:].split(os.sep, 1)[0]))  # (as scan does)
+            self.had.setdefault(str(self.docs / str(path)[len(str(self.docs)) + 1:].split(os.sep, 1)[0]), set()).add(nid)  # (as scan does)
             # our own write: the folders' new mtimes are known, not a sign of an outside change
             touched = [path.parent, path.parent.parent] + ([old.parent] if old is not None else [])
             for d in touched:
@@ -399,6 +416,8 @@ class Layout:
     def forget(self, nid: str) -> None:
         with self.lock:
             p = self._by_id.pop(nid, None)
+            for ids in self.had.values():
+                ids.discard(nid)
             if p is not None:
                 self._info.pop(str(p), None)
                 try:

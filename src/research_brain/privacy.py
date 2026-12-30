@@ -180,6 +180,19 @@ def note_had(state: Path, change) -> None:
         print(f"[research_brain] privacy: couldn't note in meta.json what the library has: {type(e).__name__}")
 
 
+def folder_had(root: Path, name: str) -> bool:
+    """Whether the library's folder `name` (Topics, PDFs) held something of yours when last looked at. (Not known: it did.)"""
+    try:
+        return _had(Path(root) / "state", name)
+    except OSError:
+        return True
+
+
+def note_folder(root: Path, name: str, held: bool) -> None:
+    """Remember that it does, or no more."""
+    note_had(Path(root) / "state", lambda had: had if (name in had) == held else [n for n in had if n != name] + [name] * held)
+
+
 def cards_had(root: Path) -> list[str]:
     """The papers whose files had private idea cards in them when last read (_private_cards)."""
     from . import paths
@@ -811,8 +824,8 @@ def _unknown_notes(layout, notes: list[dict]) -> str:
     if layout is None:
         return ""
     known = {layout.type_dir(n["type"]) for n in notes} if _store._meta_ok() else set()
-    for p in layout.gone:
-        return str(paths.FolderGone(p))
+    if layout.gone:
+        return str(_store.away()[0])
     for p in layout.unread:
         if not _store._meta_ok() or (p.suffix != ".md" and known.isdisjoint((p, *p.parents))):
             return (f"research brain can't open {p} just now, so which of your notes are private is not known. Another program may be "

@@ -73,8 +73,11 @@ the window says so.
 A folder one of these files names that is not there (its drive is not connected, it was moved or renamed), or that is empty
 where your papers and notes were, is not made anew and does not open as an empty library. research brain does not start,
 says which folder it misses and where to write its new place, and opens as before once the folder is back. That holds for
-the documents folder, a papers folder you chose and a profile in a folder of its own. While research brain runs, a note is
-not saved into a documents folder that went away: the window says so and keeps what you typed.
+the documents folder, a papers folder you chose (empty where it had PDFs: `state/meta.json` notes that it had) and a profile in
+a folder of its own. While research brain runs, a note is not saved into a documents folder that went away: the window says so
+and keeps what you typed. When only one folder in the documents folder is gone (Notes, say, or Topics, or PDFs) and it held
+something that is in no other folder either, research brain starts, says so, and does not make a new one in its place; you do that,
+to go on without what was in it. An empty folder that you removed is simply made again.
 
 **Updates never touch data.** The app is installed as a Python package (or a checkout). Your library
 is in the data folder. Reinstalling, updating or deleting the app leaves it alone.

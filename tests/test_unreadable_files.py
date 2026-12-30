@@ -1063,3 +1063,146 @@ def test_the_text_of_a_private_paper_that_cannot_be_opened_holds_what_goes_to_th
     srv.privacy.guard_prompt("What is a plasma?", None)
     with pytest.raises(srv.privacy.PrivacyError, match="includes private notes"):
         srv.privacy.guard_prompt(words, None)
+
+
+# ---------------------------------------------------------------- folders that are gone, or were tidied away
+@pytest.fixture()
+def tidied(tmp_path, monkeypatch):
+    """A library with something in every folder, whose documents and papers folders are beside it."""
+    from research_brain import migrate, papers, paths, privacy
+    from research_brain.store import Store
+    monkeypatch.setenv("RB_DATA_DIR", str(tmp_path / "data"))
+    lib, docs = tmp_path / "library", tmp_path / "Research"
+    paths.write_json_atomic(lib / "state" / "library.json", {"documents": str(docs)})
+    docs.mkdir()
+    paths.write_json_atomic(docs / paths.DOCS_MARKER, {"library": str(lib)})
+    migrate.run(lib, log=lambda m: None)
+    monkeypatch.setattr(privacy, "RECHECK_SECONDS", 0.0)
+
+    def start():
+        paths.check(lib)
+        s = Store(lib)
+        s.all()
+        privacy.configure(s)
+        return s
+
+    def pdf(s, nid):
+        src = tmp_path / "in.pdf"
+        src.write_bytes(b"%PDF-1.4 made up")
+        s.put_pdf(nid, src)
+        s.rev += 1
+        s.all()
+    s = start()
+    for t in ("paper", "note", "question"):
+        s.create({"type": t, "title": f"A {t}", "body": "made up"})
+    start.docs, start.pdf, start.papers = docs, pdf, papers
+    return start
+
+
+@pytest.mark.parametrize("running", [False, True])
+def test_an_empty_folder_you_removed_stops_nothing(tidied, running):
+    """Everything in Questions moved to Notes by hand, and the empty folder deleted: the AI was off until there was one again."""
+    from research_brain import privacy
+    s, q = tidied(), tidied.docs / "Questions"
+    for f in q.iterdir():
+        f.rename(tidied.docs / "Notes" / f.name)
+    q.rmdir()
+    s = s if running else tidied()
+    assert len(s.all()) == 3 and not s.away() and not s.layout.gone
+    privacy.guard_prompt("What is a plasma?", None)
+    s.create({"type": "question", "title": "Another", "body": "x"})
+    assert (q / "Another.md").exists()
+    s.delete("another")   # the last one in it, deleted here
+    q.rmdir()
+    s.all()
+    assert not s.away() and not tidied().away()
+
+
+@pytest.mark.parametrize("running", [False, True])
+@pytest.mark.parametrize("name", ["Topics", "PDFs"])
+def test_regions_and_pdfs_whose_folder_is_gone_are_not_made_anew(tidied, name, running):
+    from research_brain import paths, topics
+    s = tidied()
+    topics.create_topic(s, "Sheaths")
+    tidied.pdf(s, "a-paper")
+    assert topics.list_topics(s)
+    d = tidied.docs / name
+    if not running:
+        topics._names.clear(), topics._held.clear()
+    d.rename(d.with_name("away"))
+    for _ in range(2):  # however often it is started
+        s = s if running else tidied()
+        topics.list_topics(s)
+        said = [*map(str, s.away()), *topics.unread(s)]
+        assert len(said) == 1 and str(d) in said[0] and "make a new folder of that name" in said[0] and not d.exists()
+        with pytest.raises(paths.FolderGone):
+            topics.create_topic(s, "Nozzles") if name == "Topics" else tidied.pdf(s, "a-paper")
+        assert not d.exists()
+    d.mkdir()  # as it says, to go on without
+    for _ in range(2):
+        topics.list_topics(s), s.all()
+        assert not s.away() and not topics.unread(s)
+        s = s if running else tidied()
+    d.rmdir(), d.with_name("away").rename(d)
+    assert topics.list_topics(s) and next(n for n in s.all() if n["type"] == "paper")["has_pdf"]
+
+
+def test_a_papers_folder_of_yours_that_is_empty_where_your_pdfs_were_is_not_opened(tidied, tmp_path):
+    """What a drive that is not connected leaves behind. The papers just had no PDFs any more."""
+    from research_brain import paths
+    s, mine = tidied(), tmp_path / "My PDFs"
+    tidied.papers.move_folder(s, str(mine))
+    s = tidied()  # nothing was in it yet: it opens
+    tidied.pdf(s, "a-paper")
+    mine.rename(tmp_path / "away")
+    with pytest.raises(paths.Away):
+        tidied.pdf(s, "a-paper")
+    assert not mine.exists() and "PDFs" in str(s.away()[0])
+    mine.mkdir()
+    (mine / ".DS_Store").write_text("x")
+    s.all()
+    with pytest.raises(paths.Away, match="My PDFs") as e:
+        tidied()
+    assert "with a folder named Removed from library in it" in e.value.at_start()
+    (mine / tidied.papers.REMOVED).mkdir()  # as it says
+    tidied().all(), tidied()
+    (mine / tidied.papers.REMOVED).rmdir()
+    tidied()
+    s = tidied()
+    tidied.pdf(s, "a-paper")
+    s.delete("a-paper")  # the last PDF went with its paper
+    assert not any(mine.glob("*.pdf"))
+    tidied()
+
+
+def test_the_documents_folder_that_goes_away_while_the_app_runs_is_told_once(srv, tidied, monkeypatch):
+    """There was one notice for each folder in it, each with advice of its own, and a save blamed another program."""
+    from research_brain import diskspace, topics
+    s = tidied()
+    topics.create_topic(s, "Sheaths")
+    (tidied.docs / "Questions" / "A question.md").rename(tidied.docs / "Notes" / "A question.md")
+    assert len(s.all()) == 3
+    monkeypatch.setattr(srv, "store", s)
+    tidied.docs.rename(tidied.docs.with_name("away"))
+    assert len(s.all()) == 3 and topics.list_topics(s) == []
+    said = [n["text"] for n in srv._notices() if str(tidied.docs) in n["text"]]
+    assert len(said) == 1 and "The folder with your papers and notes is not where it was" in said[0] and "nothing goes to an AI" in said[0]
+    for do in (lambda: s.get("a-note"), lambda: s.update("a-note", {"body": "x"}), lambda: s.create({"type": "note", "title": "New"})):
+        with pytest.raises(OSError) as e:
+            do()
+        assert "is not where it was" in diskspace.not_saved(e.value) and not tidied.docs.exists()
+    tidied.docs.with_name("away").rename(tidied.docs)
+    s.all(), topics.list_topics(s)
+    assert not [n for n in srv._notices() if str(tidied.docs) in n["text"]] and s.update("a-note", {"body": "x"})["body"] == "x"
+
+
+def test_a_folder_that_holds_other_things_is_not_called_empty(tidied, tmp_path):
+    from research_brain import paths
+    tidied.docs.rename(tmp_path / "away")
+    tidied.docs.mkdir()
+    (tidied.docs / "my list.txt").write_text("x")
+    with pytest.raises(paths.Away, match="has no folder named Notes in it"):
+        tidied()
+    (tidied.docs / "my list.txt").unlink()
+    with pytest.raises(paths.Away, match="is empty"):
+        tidied()

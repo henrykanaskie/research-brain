@@ -262,18 +262,20 @@ class Store:
         self.layout = Layout(self.docs)
         self.index_dir = self.root / ".index"
         last = last_known(self.index_dir)
-        self.layout.ensure({n["type"] for n in last})
         names = {n["id"]: note_name(n) for n in last}
         for n in last:  # ("" for a name that two of them have)
             name = f"{names.get(n['parent'])}/{names[n['id']]}" if n["type"] == "fragment" else names[n["id"]]
             self.layout.last_names[name] = "" if name in self.layout.last_names else n["id"]
+        from . import privacy
+        from .layout import PDFS_DIR, TOPICS_DIR
+        self.layout.ensure(last, [n for n in (TOPICS_DIR, PDFS_DIR) if privacy.folder_had(self.root, n)])
         from .papers import folder_for  # <documents>/PDFs, or the papers folder chosen in settings (app/papers.py)
         self.pdf_dir = folder_for(self.root)
         from .linked import Links  # PDFs kept where they are, in your own folders of papers (app/linked.py)
         self.links = Links(self.root)
         self.text_dir = self.root / "text"
         self.trash_dir = self.root / ".trash"
-        for d in (self.pdf_dir, self.text_dir, self.index_dir, self.trash_dir):
+        for d in (self.text_dir, self.index_dir, self.trash_dir, *([] if self._pdfs_away() else [self.pdf_dir])):
             d.mkdir(parents=True, exist_ok=True)
         paths.keep_places(self.root)
         self.layout.scan()
@@ -294,6 +296,24 @@ class Store:
     def notes_dir(self) -> Path:
         """The Notes folder: where a note you write outside the app (in Obsidian, a text editor) goes."""
         return self.layout.type_dir("note")
+
+    def _pdfs_away(self) -> paths.Unreadable | None:
+        """The papers folder, when it held PDFs and is not there."""
+        from . import papers, privacy
+        from .layout import PDFS_DIR
+        if os.path.lexists(self.pdf_dir) or not privacy.folder_had(self.root, PDFS_DIR):
+            return None
+        if self.pdf_dir != papers.default_folder(self.root):
+            return paths.Away(self.pdf_dir, papers.WHAT, self.root / "state" / papers.CONFIG, '"folder"')
+        # (or there are no notes at all, and the library starts afresh: Layout.ensure)
+        return paths.FolderGone(self.pdf_dir) if self.docs.is_dir() and self.layout.had else None
+
+    def away(self) -> list[paths.Unreadable]:
+        """What is not where it was: the documents folder, or each folder in it that held notes or PDFs (of Topics, app/topics.py says it)."""
+        if not self.docs.is_dir():
+            return [paths.Away(self.docs, "The folder with your papers and notes", self.root / "state" / paths.LIBRARY_CONFIG, '"documents"')]
+        pdfs = self._pdfs_away()
+        return [*map(paths.FolderGone, self.layout.gone), *([pdfs] if pdfs else [])]
 
     def _meta_ok(self) -> bool:
         return self.meta is not None and self.meta.ok
@@ -335,6 +355,8 @@ class Store:
         from . import diskspace, papers
         if self.is_linked(nid):  # a new PDF for a paper whose linked file is gone: it goes in the papers folder,
             self.links.unlink(nid)  # never into your own folder
+        if away := self._pdfs_away():
+            raise away
         dest = self.pdf_path(nid)
         diskspace.put_file(Path(src), dest, online_only=papers.online_only(self.root), copy=copy)
         return dest
@@ -558,6 +580,8 @@ class Store:
                 return self.read_file(nid, path)
             except FileNotFoundError:
                 if (self.layout.unread or self.layout.gone) and (last := self._last_read(nid)):  # its file is one that can't be opened just now
+                    if self.layout.went(nid):
+                        raise self.away()[0] from None
                     raise OSError(errno.EBUSY, "it could not be read", str(self.docs / f"{last['title']}.md")) from None
                 raise KeyError(nid) from None
 
@@ -600,7 +624,7 @@ class Store:
             current = self.layout.current(note["id"])  # no disk walk for a brand-new note
             path = self.layout.target(note, current)  # its type's folder, named after its title
             if not self.docs.is_dir():  # its drive went away, or it was moved: not made anew, with only this note in it
-                raise paths.Away(self.docs, "The folder with your papers and notes", self.root / "state" / paths.LIBRARY_CONFIG, '"documents"')
+                raise self.away()[0]
             if gone := next((d for d in self.layout.gone if d in path.parents and not d.exists()), None):
                 raise paths.FolderGone(gone)
             fsio.long(path.parent).mkdir(parents=True, exist_ok=True)
@@ -775,6 +799,8 @@ class Store:
         works on a full disk too. What has to be written (the links other notes have to it) comes after; when that can't be,
         `job` (app/unfinished.py) says that it is still to do. info: what Undo has to know; it gets "children" (their
         folders and links) and is kept as restore.json in the note's folder."""
+        from . import privacy
+        from .layout import PDFS_DIR
         with self.lock:
             ids = [k["id"] for k in self.children(nid)] + [nid]
             notes = {i: self.get(i) for i in ids}
@@ -815,6 +841,8 @@ class Store:
                         p.rmdir()
                 except OSError:
                     pass
+            if any(p.suffix == ".pdf" for p, _ in moved) and not any(self.pdf_dir.glob("*.pdf")):
+                privacy.note_folder(self.root, PDFS_DIR, False)
             self.rev += 1
             try:
                 self.unlink_gone(ids, {x for n in notes.values() for x in n["links"]})

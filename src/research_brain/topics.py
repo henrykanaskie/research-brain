@@ -32,7 +32,7 @@ Functions other modules (the Research agent, the library map) can call without t
 """
 from __future__ import annotations
 
-from . import applog, fsio, paths
+from . import applog, fsio, paths, privacy
 
 import datetime as dt
 import hashlib
@@ -85,11 +85,16 @@ from .metadata import norm_title  # noqa: E402  (one rule for matching titles)
 
 
 # ---------------------------------------------------------------- files
+def _had(store, d: Path) -> bool:
+    """Whether there were regions, in a library that has notes (without any it starts afresh: Layout.ensure)."""
+    return any(p.parent == d for p in _names) or bool(getattr(store, "layout", None) and store.layout.had) and privacy.folder_had(store.root, d.name)
+
+
 def topics_dir(store) -> Path:
     """<documents>/Topics (app/layout.py), beside Papers/ and Notes/."""
     from .layout import TOPICS_DIR
     d = Path(getattr(store, "docs", store.root)) / TOPICS_DIR
-    if not os.path.lexists(d) and any(p.parent == d for p in _names):
+    if not os.path.lexists(d) and d.parent.is_dir() and _had(store, d):
         _unread[d] = str(paths.FolderGone(d))  # (it had regions: no empty one is made in its place)
     elif d.parent.is_dir() or not (Path(store.root) / "state" / paths.LIBRARY_CONFIG).exists():
         d.mkdir(parents=True, exist_ok=True)  # (else its drive went away: nothing is made in its place)
@@ -97,12 +102,15 @@ def topics_dir(store) -> Path:
 
 
 _names: dict[Path, str] = {}   # region file -> the name of the region when it was last read
+_held: dict[Path, bool] = {}   # the folder -> whether there are any, as last noted (privacy.note_folder)
 _unread: dict[Path, str] = {}  # region files, and the folder, that could not be read when last tried -> what to tell you
 
 
 def unread(store) -> list[str]:
     """What to tell you of regions that can't be read (as of the last look)."""
     d = topics_dir(store)
+    if not d.parent.is_dir():  # (Store.away says so, once for all that is in it)
+        return []
     return [said for p, said in list(_unread.items()) if (p == d and not (d.exists() and os.access(d, os.R_OK | os.X_OK)))
             or (p.parent == d and (os.path.lexists(p) or fsio.evicted(p)))]
 
@@ -215,7 +223,11 @@ def _all_slugs(store) -> list[str]:
             _unread[d] = f"The folder {d} can't be opened just now, so your regions are not shown. Another program may be using it."
         return []
     _unread.pop(d, None)
-    return sorted(m.group(1) for n in names if (m := re.fullmatch(r"([a-z0-9][a-z0-9-]*)\.md", fsio.real_name(n))))
+    slugs = sorted(m.group(1) for n in names if (m := re.fullmatch(r"([a-z0-9][a-z0-9-]*)\.md", fsio.real_name(n))))
+    if _held.get(d) != bool(slugs):
+        _held[d] = bool(slugs)
+        privacy.note_folder(store.root, d.name, _held[d])
+    return slugs
 
 
 def _taken(store, name: str, but: str = "") -> bool:

@@ -53,6 +53,17 @@ def default_folder(root: Path) -> Path:
     return paths.documents_dir(root) / PDFS_DIR
 
 
+WHAT = "The folder with your PDFs"
+
+
+def holds_any(folder: Path) -> bool:
+    """Whether anything is in it (not counting what is hidden, which a computer puts there by itself)."""
+    try:
+        return any(not n.startswith(".") for n in os.listdir(folder))
+    except OSError:
+        return False
+
+
 def _config(root: Path) -> dict:
     from .paths import read_known
     return read_known(Path(root) / "state" / CONFIG)
@@ -208,6 +219,9 @@ def _move_folder(store, dest: Path) -> dict:
             raise
         for p in twins:
             p.unlink()
+        from . import privacy
+        from .layout import PDFS_DIR
+        privacy.note_folder(store.root, PDFS_DIR, any(dest.glob("*.pdf")))
         moved = len(pdfs)
         store.pdf_dir = dest
         try:  # an emptied default folder can go; a chosen one stays

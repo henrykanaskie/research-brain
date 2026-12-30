@@ -156,19 +156,22 @@ class Away(Unreadable):
     """A folder of yours is not where `path` says it is: its drive is not connected, or it was moved. Nothing is made in its
     place: that would open as an empty library, and what you write next would go into it."""
 
-    def __init__(self, folder: Path, what: str, path: Path, entry: str, inside: str = ""):
+    def __init__(self, folder: Path, what: str, path: Path, entry: str, inside: str = "", also: str = ""):
         super().__init__(path, held=True)
-        self.folder, self.what, self.entry, self.inside = Path(folder), what, entry, inside
+        self.folder, self.what, self.entry, self.inside, self.also = Path(folder), what, entry, inside, also
 
     def __str__(self) -> str:
-        return (f"{self.what} is not where it was: {self.folder} "
-                + ("is empty." if self.inside and os.path.isdir(self.folder) else "can't be found.")
-                + " It may be on a drive that is not connected, or it was moved or renamed.")
+        try:
+            now = f"has no folder named {self.inside} in it" if any(self.folder.iterdir()) else "is empty"
+        except OSError:
+            now = "can't be found"
+        return (f"{self.what} is not where it was: {self.folder} {now}. It may be on a drive that is not connected, or it was moved "
+                "or renamed: put it back.")
 
     def at_start(self) -> str:
         return (f"{self} So research brain does not start, and nothing was changed. Connect the drive, or put the folder back, and "
                 f"open research brain again. If it is somewhere else now, write its full path, with / between its parts, "
-                f"in {self.path}, at {self.entry}. Only if you want to start there with nothing: make that folder"
+                f"in {self.path}, at {self.entry}.{self.also} Only if you want to start there with nothing: make that folder"
                 + (f", with a folder named {self.inside} in it." if self.inside else "."))
 
 
@@ -529,18 +532,22 @@ def put_back_places(vault: Path) -> None:
 def check(vault: Path) -> None:
     """Raises Unreadable when a file that says where the library's things are can't be read, or a folder it names is not
     there (before anything is opened, or made). A folder that was in use is never empty: the one a drive was mounted on is."""
-    from .layout import DOC_DIRS
+    from . import papers, privacy
+    from .layout import DOC_DIRS, PDFS_DIR
     vault = Path(vault)
     mine = (load_settings().get("profile_paths") or {}).items()
     name = next((n for n, p in mine if p and Path(p).expanduser() == vault), None)
     if name and not _holds(vault, ("state", "text", "notes")):
-        raise Away(vault, f"The library {name}", settings_path(), f'"profile_paths", "{name}"', "state")
-    known = {n: read_known(vault / "state" / n) for n in (LIBRARY_CONFIG, "papers.json", "linked.json")}
+        raise Away(vault, f"The library {name}", settings_path(), f'"profile_paths", "{name}"', "state",
+                   ' If state/library.json in it has the old place too, at "documents", write the new one there as well.')
+    known = {n: read_known(vault / "state" / n) for n in (LIBRARY_CONFIG, "papers.json", "linked.json", "meta.json")}
     docs, pdfs = known[LIBRARY_CONFIG].get("documents"), known["papers.json"].get("folder")
     if docs and Path(docs).expanduser() != vault and not _holds(Path(docs).expanduser(), (*DOC_DIRS, DOCS_MARKER)):
         raise Away(Path(docs).expanduser(), "The folder with your papers and notes", vault / "state" / LIBRARY_CONFIG, '"documents"', "Notes")
-    if pdfs and not os.path.isdir(Path(pdfs).expanduser()):
-        raise Away(Path(pdfs).expanduser(), "The folder with your PDFs", vault / "state" / "papers.json", '"folder"')
+    if pdfs:
+        folder, had = Path(pdfs).expanduser(), privacy.folder_had(vault, PDFS_DIR)
+        if not os.path.isdir(folder) or had and not papers.holds_any(folder):
+            raise Away(folder, papers.WHAT, vault / "state" / "papers.json", '"folder"', papers.REMOVED if had else "")
 
 
 def remember_documents_dir(vault: Path, docs: Path) -> None:
