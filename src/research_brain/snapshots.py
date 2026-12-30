@@ -1479,9 +1479,10 @@ def next_run(cfg: dict, now: dt.datetime | None = None) -> dt.datetime | None:
     """When the next scheduled backup is due (None: backups are not set up; `now` when there is none yet)."""
     if cfg.get("choice") != "set" or not cfg.get("destination"):
         return None
-    last = _when((cfg.get("last") or {}).get("at"))
-    due = last + dt.timedelta(seconds=EVERY) if last else (now or _now())
-    tried = _when(cfg.get("last_try"))
+    now = now or _now()
+    # (one dated in the future was made while the clock was wrong)
+    last, tried = (t if t and t <= now + dt.timedelta(hours=1) else None for t in (_when((cfg.get("last") or {}).get("at")), _when(cfg.get("last_try"))))
+    due = last + dt.timedelta(seconds=EVERY) if last else now
     if tried and (not last or tried > last):  # the last try didn't make a backup: not before RETRY has passed
         due = max(due, tried + dt.timedelta(seconds=RETRY))
     return due

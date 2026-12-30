@@ -733,3 +733,11 @@ def test_a_backup_with_names_windows_does_not_allow_is_restored_there(lib, tmp_p
         assert rep["renamed_count"] == 4 and {f["as"] for f in rep["renamed"]} == {
             f"documents/{n}" for n in ("Notes/Meeting 10-30 2.md", "Notes/_aux.md", "Notes/-..-..-out.md", "Notes/why-.md")}
         assert {p.read_text() for p in back.iterdir()} >= set(names)
+
+
+def test_a_backup_dated_in_the_future_does_not_hold_up_the_next_ones():
+    """Made while the clock was a year ahead: none was due for that year."""
+    cfg = {"choice": "set", "destination": "/drive", "last": {"at": S._iso(DAY0 + dt.timedelta(days=365))}, "last_try": S._iso(DAY0 + dt.timedelta(days=365))}
+    assert S.next_run(cfg, DAY0) == DAY0
+    cfg["last"]["at"] = cfg["last_try"] = S._iso(DAY0)
+    assert S.next_run(cfg, DAY0) == DAY0 + dt.timedelta(seconds=S.EVERY)
