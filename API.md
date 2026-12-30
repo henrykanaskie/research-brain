@@ -954,7 +954,8 @@ AI agent and are left out of exports by default; search and similarity are unaff
 - `POST /api/notes/{id}/privacy` `{"private": true|false|null}` → the note. `null` removes the property.
 - `/api/graph` nodes carry `"private": bool`.
 - `GET /api/privacy` → `{"settings": {"private_by_default": [...], "private_ok_for_local_ai": bool},
-  "kinds": ["note", "question", "paper", "fragment", ...], "counts": {"private", "total"}}`.
+  "kinds": ["note", "question", "paper", "fragment", ...], "counts": {"private", "total"},
+  "on_hold": why the settings can't be read just now (everything is private then and nothing is sent), or ""}`.
 - `PUT /api/privacy/settings` `{"private_by_default"?: [types], "private_ok_for_local_ai"?: bool}` → same shape.
   Stored in `vault/state/privacy.json`. `private_ok_for_local_ai` lets an agent of kind `local-server` read
   private items; cloud CLIs never can.

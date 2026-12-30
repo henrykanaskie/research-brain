@@ -75,12 +75,9 @@ def note_name(note: dict) -> str:
 
 
 def read_id(path: Path) -> str | None:
-    """The `id:` in a note file's frontmatter, reading only its start."""
-    try:
-        with open(path, "r", encoding="utf-8", errors="replace") as f:
-            head = f.read(65536)
-    except OSError:
-        return None
+    """The `id:` in a note file's frontmatter, reading only its start. Raises OSError when it can't be opened."""
+    with open(path, "r", encoding="utf-8", errors="replace") as f:
+        head = f.read(65536)
     head = head.replace("\r\n", "\n")
     if not head.startswith("---\n"):
         return None
@@ -106,6 +103,7 @@ class Layout:
         self._info: dict[str, tuple[int, int, str, Path]] = {}  # path -> (mtime_ns, size, id, Path): ids read once per change
         self._dirs: dict[str, int] = {}  # every folder scanned -> its mtime (a file added, removed or renamed changes it)
         self._listing: dict[str, tuple[int, list[str], list[str]]] = {}  # folder -> (mtime, .md files, subfolders)
+        self.unread: list[Path] = []  # files the last scan could not open
         self.copies: list[tuple[Path, Path]] = []  # (a file with the id of a note that has its own, that note's file)
 
     def type_dir(self, typ: str) -> Path:
@@ -217,20 +215,30 @@ class Layout:
         info: dict[str, tuple[int, int, str, Path]] = {}
         unnamed: list[tuple[Path, int, int]] = []
         copies: list[tuple[str, Path]] = []
+        unread: list[Path] = []
         with self.lock:
             old, known = dict(self._info), dict(self._by_id)
         dirs: dict[str, int] = {}
         for ps, s in self._walk(dirs):
             st = (s.st_mtime_ns, s.st_size)
             hit = old.get(ps)
+            seen = st
             p = hit[3] if hit else Path(ps)
-            nid = hit[2] if hit and hit[:2] == st else read_id(p)
-            if not nid and hit:  # changed but unreadable for now (iCloud downloading it, a save mid-way): same note
+            try:
+                nid = hit[2] if hit and hit[:2] == st else read_id(p)
+            except FileNotFoundError:
+                continue
+            except OSError:  # not for now (iCloud downloading it, a save mid-way): the same note as before
+                unread.append(p)
+                if not hit:
+                    continue  # which note it is is not known: it gets no id made up from its name
+                nid, seen = hit[2], hit[:2]  # (looked at again by the next scan)
+            if not nid and hit:
                 nid = hit[2]
             if not nid:
                 unnamed.append((p, *st))
                 continue
-            info[ps] = (*st, nid, p)
+            info[ps] = (*seen, nid, p)
             if nid in found:  # a sync tool's conflict copy, or one you made: the note stays the file it was
                 # until now, and at a start the one with the shorter name ("Plan.md", not "Plan 2.md" or "Plan
                 # (conflicted copy).md", which come first in the alphabet)
@@ -251,6 +259,7 @@ class Layout:
             self._by_id = {nid: v[2] for nid, v in found.items()}
             self._info = info
             self._dirs = dirs
+            self.unread = unread
             self.copies = [(p, found[nid][2]) for nid, p in copies]
         return {nid: (v[0], v[1]) for nid, v in found.items()}
 

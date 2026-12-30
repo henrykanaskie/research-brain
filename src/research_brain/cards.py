@@ -440,12 +440,12 @@ class CardStore:
     def load(self, pid: str) -> dict:
         p = self.path(pid)
         try:
-            data = json.loads(p.read_text(encoding="utf-8"))
+            data = json.loads(fsio.read_text(p))
         except FileNotFoundError:
             return {"paper": pid, "cards": [], "extractions": []}
         except (OSError, ValueError) as e:
             print(f"[research_brain] can't read {p.name}: {applog.why(e)}")
-            return {"paper": pid, "cards": [], "extractions": [], "_unreadable": True}
+            return {"paper": pid, "cards": [], "extractions": [], "_unreadable": "damaged" if isinstance(e, ValueError) else "held"}
         if not isinstance(data, dict):
             data = {"cards": data if isinstance(data, list) else []}
         cards = [c for c in data.get("cards") or [] if isinstance(c, dict) and ID_RE.fullmatch(str(c.get("id") or ""))

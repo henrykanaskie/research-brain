@@ -249,7 +249,14 @@ def chosen_id() -> str:
 
 def active() -> Backend:
     """The backend to use now: the chosen one if it is registered, else the first available in ORDER,
-    else Claude (whose errors explain how to install it), else whatever is registered."""
+    else Claude (whose errors explain how to install it), else whatever is registered. While the settings can't be read,
+    none: which one you chose is not known, and your text must not go to another."""
+    if not os.environ.get("RB_AGENT", "").strip():
+        from .. import paths
+        try:
+            paths.read_known(paths.settings_path())
+        except paths.Unreadable as e:
+            raise AgentError(f"Nothing was sent to an AI: {e}") from e
     want = chosen_id()
     b = get(want) if want else None
     if b is not None:

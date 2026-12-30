@@ -635,6 +635,12 @@ Three smaller ways are not the library itself, but can carry words of it:
   when they went along. To keep a thought here, lock the paper or write a separate note.
 - A fragment or note attached to a private parent is private too, whatever it says itself.
 - The check fails closed: if the library can't be read to tell what's private, every note counts as private and no prompt is sent.
+- The same while `state/privacy.json` is there and can't be opened (a cloud folder that has not downloaded it, another
+  program holding it): everything counts as private, papers too, nothing goes to an AI and web search is off. The app says so,
+  and your own settings hold again as soon as the file can be read. A damaged one is kept beside the new one, in which every
+  kind is private by default. A note whose own file can't be opened keeps the lock it had when it was last read.
+- While the app's own `settings.json` can't be read, Offline counts as on, and nothing is sent to an AI: which one you chose
+  is not known then.
 - A library saved with the first defaults (questions and standalone notes only) is upgraded to these.
 - Change the defaults in Library settings › Privacy. They are stored in the library (`state/privacy.json`), so they survive a
   browser change and move with the library.

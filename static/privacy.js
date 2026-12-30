@@ -139,7 +139,7 @@
         kindsBox.append(el('label', { class: 'ls-check' }, c, el('span', { text: KIND_LABEL[k] || k })));
       }
       local.checked = !!cur.settings.private_ok_for_local_ai;
-      counts.textContent = `${cur.counts.private} of ${cur.counts.total} items are private.`;
+      counts.textContent = cur.on_hold || `${cur.counts.private} of ${cur.counts.total} items are private.`;
     }
     local.addEventListener('change', () => save({ private_ok_for_local_ai: local.checked },
       local.checked ? 'Local model servers may read private items.' : 'No AI agent reads private items.'));

@@ -84,14 +84,28 @@ def settings_path() -> Path:
     return user_data_dir() / "settings.json"
 
 
-def load_settings(strict: bool = False) -> dict:
-    """settings.json ({} when it's missing or not JSON). Read with delete sharing and retried on Windows (fsio), so
-    a save in progress never makes it look empty. strict (what a save reads first): a file that can't be opened just
-    now raises instead of reading as {}, and one that isn't JSON is set aside (fsio.set_aside), so that a save never
-    writes {} plus its change over settings that are still there."""
-    if strict:
-        from . import fsio
-        return fsio.load_json(settings_path())
+# what each file that says where things are says, for what a person is told when it can't be read
+SAYS = {"settings.json": "which library is yours, which AI you chose and whether Offline is on"}
+
+
+class Unreadable(OSError):
+    """A file that says how things are is there and can't be read: nothing may be taken for what it says, and nothing may
+    be saved over it. held: it can't be opened just now; otherwise what is in it is damaged. str() is for a person."""
+
+    def __init__(self, path: Path, held: bool):
+        super().__init__(errno.EBUSY if held else errno.EILSEQ, "can't be read", str(path))
+        self.path, self.held = Path(path), held
+
+    def __str__(self) -> str:
+        said = SAYS.get(self.path.name)
+        return ((f"research brain can't open {self.path} just now. Another program may be using it, or your cloud folder "
+                 "has not downloaded it yet." if self.held else f"{self.path} is damaged: what is in it can't be read.")
+                + (f" It says {said}." if said else ""))
+
+
+def read_known(path: Path) -> dict:
+    """What a file that says how things are holds: {} only when there is none. Raises Unreadable when it is there and
+    can't be opened or is damaged, and changes nothing (fsio.load_json, before a save, sets a damaged one aside)."""
     try:
         from . import fsio  # (paths.py is also loaded on its own, outside the package: then a plain read)
         read = fsio.read_text
@@ -99,9 +113,37 @@ def load_settings(strict: bool = False) -> dict:
         def read(p):
             return p.read_text(encoding="utf-8")
     try:
-        data = json.loads(read(settings_path()))
-        return data if isinstance(data, dict) else {}
-    except (OSError, ValueError):
+        data = json.loads(read(path))
+    except FileNotFoundError:
+        return {}
+    except (ValueError, RecursionError):
+        data = None
+    except OSError as e:
+        raise Unreadable(path, held=True) from e
+    if not isinstance(data, dict):
+        raise Unreadable(path, held=False)
+    return data
+
+
+def load_settings(strict: bool = False) -> dict:
+    """settings.json ({} when it's missing or not JSON). Read with delete sharing and retried on Windows (fsio), so
+    a save in progress never makes it look empty. strict (what a save reads first): a file that can't be opened just
+    now raises instead of reading as {}, and one that isn't JSON is set aside (fsio.set_aside), so that a save never
+    writes {} plus its change over settings that are still there. Offline is on in what takes a damaged one's place: whether
+    you had it on is not known. (What must not take "can't be read" for "not set" asks read_known.)"""
+    if strict:
+        from . import fsio
+        p = settings_path()
+        there = p.exists()
+        data = fsio.load_json(p)
+        if there and not p.exists():
+            data["offline"] = True
+            fsio.NOTICES.append("Your settings were damaged, so you start with new ones. Offline is on until you turn it off "
+                                "in Settings, Permissions.")
+        return data
+    try:
+        return read_known(settings_path())
+    except Unreadable:
         return {}
 
 

@@ -174,6 +174,8 @@ async def _disk_full(request: Request, call_next):
             return JSONResponse({"detail": str(e), "disk_full": True}, status_code=507)
         if diskspace.is_disk_full(e):
             return JSONResponse({"detail": diskspace.FULL_MESSAGE, "disk_full": True}, status_code=507)
+        if isinstance(e, agents.AgentError):
+            return JSONResponse({"detail": str(e)}, status_code=503)
         if isinstance(e, OSError) and isinstance(e.filename, (str, bytes)):  # a read-only library, a file that is held
             print(f"[research_brain] {request.method} {request.url.path}: {applog.why(e)}")
             return JSONResponse({"detail": diskspace.not_saved(e)}, status_code=503)
@@ -1531,7 +1533,11 @@ def _notices() -> list[str]:
            "delete the line that starts with id: at its top." for copy, own in copies[:3]]
     if len(copies) > 3:
         out.append(f"{len(copies) - 3} more notes have a second copy: " + ", ".join(f"“{c.name}”" for c, _ in copies[3:10]))
-    return out + store.notices
+    if held := store.layout.unread:
+        names = ", ".join(f"“{p.name}”" for p in held[:5]) + (f" and {len(held) - 5} more" if len(held) > 5 else "")
+        out.append(f"{'A note' if len(held) == 1 else f'{len(held)} notes'} can't be opened just now: {names}. Another program may "
+                   "be using the file, or your cloud folder has not downloaded it yet. What you see of it is as it was last read.")
+    return out + [n for n in (privacy.on_hold(),) if n] + fsio.NOTICES + store.notices
 
 
 @app.get("/api/status")

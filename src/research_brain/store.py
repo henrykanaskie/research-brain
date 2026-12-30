@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import base64
 import datetime as dt
+import errno
 import json
 import math
 import os
@@ -495,7 +496,13 @@ class Store:
             try:
                 return self.read_file(nid, path)
             except FileNotFoundError:
+                if self.layout.unread and (last := self._last_read(nid)):  # its file is one that can't be opened just now
+                    raise OSError(errno.EBUSY, "it could not be read", str(self.docs / f"{last['title']}.md")) from None
                 raise KeyError(nid) from None
+
+    def _last_read(self, nid: str) -> dict | None:
+        """The note as the index has it, whether or not its file can be read now."""
+        return self.meta.notes.get(nid) if self._meta_ok() else None
 
     def exists(self, nid: str) -> bool:
         try:
@@ -597,7 +604,7 @@ class Store:
         nid, i = base, 2
         with self.lock:
             self.layout.scan()  # once; then the map answers (no disk walk per candidate)
-            while self.layout.known(nid):
+            while self.layout.known(nid) or self._last_read(nid):
                 nid = f"{base}-{i}"
                 i += 1
             return nid

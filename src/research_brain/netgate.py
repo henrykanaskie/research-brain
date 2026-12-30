@@ -57,7 +57,8 @@ _value = False
 
 
 def _setting() -> bool:
-    """settings.json "offline", read again only when the file changed (this is asked before every request)."""
+    """settings.json "offline", read again only when the file changed (this is asked before every request). On while the
+    settings can't be read: whether you turned it on is not known then."""
     global _seen, _value
     try:
         from . import paths
@@ -65,15 +66,15 @@ def _setting() -> bool:
         try:
             st = p.stat()
             key = (str(p), st.st_mtime_ns, st.st_size)
-        except OSError:
-            key = (str(p), 0, 0)
+        except FileNotFoundError:
+            return False
         with _lock:
             if key != _seen:
-                _value = bool((paths.load_settings() or {}).get("offline")) if key[1] else False
+                _value = bool(paths.read_known(p).get("offline"))
                 _seen = key
             return _value
     except Exception:
-        return False
+        return True
 
 
 def env_offline() -> bool:

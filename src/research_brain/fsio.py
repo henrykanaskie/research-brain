@@ -143,6 +143,7 @@ def _read_once(path, encoding: str = "utf-8") -> str:
 
 
 _ASIDE = threading.Lock()
+NOTICES: list[str] = []  # what was set aside since the start, for the window to tell (server.py _notices)
 
 
 def set_aside(path):
@@ -164,6 +165,7 @@ def set_aside(path):
     print(f"[research_brain] {msg}", file=sys.stderr)
     from . import paths
     paths.log(msg)
+    NOTICES.append(f"{msg}.")
     return kept
 
 

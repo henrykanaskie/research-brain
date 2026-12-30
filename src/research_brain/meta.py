@@ -281,10 +281,15 @@ class MetaIndex:
                     known = self.stat
                 changed = [nid for nid, st in disk.items() if known.get(nid) != st]
                 removed = [nid for nid in known if nid not in disk]
-                removed = self._confirm_missing(removed, len(known))
+                # a file that can't be opened just now may be any of the notes that are missing: they stay as last read, with
+                # their lock, until it can (Store.get says so)
+                removed = [] if self.store.layout.unread else self._confirm_missing(removed, len(known))
                 puts = []
                 for nid in changed:
-                    n = self._parse_file(nid)
+                    try:
+                        n = self._parse_file(nid)
+                    except OSError:  # as last read, and looked at again next time
+                        continue
                     if n is None:
                         removed.append(nid) if nid in self.stat else None
                         continue
@@ -349,8 +354,10 @@ class MetaIndex:
     def _parse_file(self, nid: str) -> dict | None:
         try:
             return self.store.read_file(nid, self.store.note_path(nid))
-        except (KeyError, OSError):
+        except (KeyError, FileNotFoundError):
             return None
+        except OSError:
+            raise
         except Exception as e:  # one unreadable hand-edited file must not take down the whole library
             print(f"[research_brain] skipping note {nid}: {applog.why(e)}")
             return None

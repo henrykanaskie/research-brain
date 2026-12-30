@@ -94,6 +94,8 @@ DEFAULTS = {"private_by_default": list(DEFAULT_PRIVATE), "private_ok_for_local_a
 # Kinds the settings page offers. "note" = a standalone note. Other agents may add types; any type in the
 # library is offered too (see kinds()).
 KNOWN_KINDS = ("note", "question", "paper", "fragment")
+# what holds while the settings can't be read, and after they were damaged: nothing that needs a permission
+CLOSED = {**DEFAULTS, "private_by_default": sorted(KNOWN_KINDS)}
 SHINGLE = 8
 MIN_MATCHES = 2
 MAX_EXPLAIN = 40            # shareable papers looked in for the words of one match, see _unpublished()
@@ -121,6 +123,7 @@ _lock = threading.RLock()
 _store = None
 _settings_cache: dict | None = None
 _settings_rev = 0
+_held_at: float | None = None  # when the settings could last not be read (tried again after RECHECK_SECONDS)
 _index: dict = {}           # see _rebuild()
 _item_cache: dict = {}      # id -> (key, frozenset of shingle hashes)
 _checked_at = 0.0
@@ -129,10 +132,10 @@ _log_lock = threading.Lock()
 
 def configure(store) -> None:
     """Point the module at the library being served (app/server.py does this at start-up)."""
-    global _store, _settings_cache, _index, _item_cache, _checked_at
+    global _store, _settings_cache, _held_at, _index, _item_cache, _checked_at
     with _lock:
         _store = store
-        _settings_cache = None
+        _settings_cache = _held_at = None
         _index = {}
         _item_cache = {}
         _checked_at = 0.0
@@ -151,22 +154,49 @@ def _state_dir() -> Path | None:
 
 
 def settings() -> dict:
-    """The library's privacy settings, defaults filled in."""
-    global _settings_cache
+    """The library's privacy settings, defaults filled in. While their file can't be read (on_hold), the closed ones: not
+    kept, so that yours hold again as soon as it can."""
+    global _settings_cache, _held_at, _checked_at
     with _lock:
-        if _settings_cache is not None:
-            return dict(_settings_cache, private_by_default=list(_settings_cache["private_by_default"]))
-        data: dict = {}
-        d = _state_dir()
-        if d is not None:
+        if _settings_cache is None and (_held_at is None or time.monotonic() - _held_at >= RECHECK_SECONDS):
             try:
-                from . import fsio
-                data = fsio.load_json(d / SETTINGS_FILE)
-            except OSError:
-                data = {}
-        out = _settings_from(data)
-        _settings_cache = out
+                _settings_cache, _held_at, _checked_at = _read_settings(), None, 0.0
+            except OSError as e:
+                print(f"[research_brain] privacy: {SETTINGS_FILE} can't be read: {applog.why(e)}")
+                _held_at = time.monotonic()
+        out = CLOSED if _settings_cache is None else _settings_cache
         return dict(out, private_by_default=list(out["private_by_default"]))
+
+
+def on_hold() -> str:
+    """What to tell you while the settings can't be read (then everything is private and nothing is sent), or ""."""
+    settings()
+    if _held_at is None:
+        return ""
+    return (f"Your permissions can't be read just now: research brain can't open {SETTINGS_FILE} in {Path(_store.root) / 'state'}. "
+            "Another program may be using it, or your cloud folder has not downloaded it yet. Until it can be opened, "
+            "everything counts as private: nothing goes to an AI and nothing is searched on the web. Then your own "
+            "settings hold again.")
+
+
+def _read_settings() -> dict:
+    """The settings as their file has them. Raises OSError when it is there and can't be opened. A damaged one is set
+    aside, and the closed settings take its place: what you had marked as private by default is not known any more."""
+    d = _state_dir()
+    if d is None:
+        return _settings_from({})
+    from . import fsio
+    p = d / SETTINGS_FILE
+    there = p.exists()
+    data = fsio.load_json(p)
+    if there and not p.exists():
+        data = dict(CLOSED, defaults=DEFAULTS_VERSION)
+        from .paths import write_json_atomic
+        write_json_atomic(p, data)
+        getattr(_store, "notices", []).append(
+            f"Your permissions ({SETTINGS_FILE}) were damaged. Until you choose them again in Settings, Permissions, every "
+            "kind of item is private by default, and the AI may not search the web.")
+    return _settings_from(data)
 
 
 def _settings_from(data: dict) -> dict:
@@ -192,22 +222,17 @@ def confirm_again(state: Path) -> None:
     """Takes "my own writing may go along with a web search" and "send my weeks to the AI without asking" out of a
     library that comes from a file: the app asks each person that once, and whoever said yes there may be someone else.
     The rest of its settings stay."""
+    from . import fsio
     for p, answer in ((state / SETTINGS_FILE, "web_with_attachments"), (state / "weeks" / "settings.json", "hosted_ok")):
-        try:
-            data = json.loads(p.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            continue
-        if isinstance(data, dict) and data.pop(answer, None):
-            p.write_text(json.dumps(data, indent=1), encoding="utf-8")
+        data = fsio.load_json(p)
+        if data.pop(answer, None):
+            fsio.write_atomic(p, json.dumps(data, indent=1))
 
 
 def settings_in(state: Path) -> dict:
     """The settings in a library's state folder, for one that is not the library in use."""
-    try:
-        data = json.loads((state / SETTINGS_FILE).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        data = {}
-    return _settings_from(data if isinstance(data, dict) else {})
+    from . import fsio
+    return _settings_from(fsio.load_json(state / SETTINGS_FILE))
 
 
 def more_open(state: Path) -> list[str]:
@@ -222,10 +247,11 @@ def more_open(state: Path) -> list[str]:
 
 
 def save_settings(private_by_default=None, private_ok_for_local_ai=None, web_search=None, web_with_attachments=None) -> dict:
-    """Change the settings (None keeps a value). Returns the new settings."""
-    global _settings_cache, _settings_rev
+    """Change the settings (None keeps a value). Returns the new settings. Raises OSError, with nothing changed, when the
+    ones you have can't be read: what is saved is those with the change."""
+    global _settings_cache, _settings_rev, _held_at
     with _lock:
-        cur = settings()
+        cur = _read_settings()
         if private_by_default is not None:
             if not isinstance(private_by_default, (list, tuple, set)):
                 raise ValueError("private_by_default must be a list of types")
@@ -244,7 +270,7 @@ def save_settings(private_by_default=None, private_ok_for_local_ai=None, web_sea
         if d is not None:
             from .paths import write_json_atomic
             write_json_atomic(d / SETTINGS_FILE, cur)
-        _settings_cache = cur
+        _settings_cache, _held_at = cur, None
         _settings_rev += 1
         _approved.clear()
         return settings()
@@ -317,6 +343,8 @@ def is_private(note_or_item: dict) -> bool:
     if not isinstance(note_or_item, dict):
         return False
     kinds_set = set(settings()["private_by_default"])
+    if _held_at is not None:
+        return True
     parent = str(note_or_item.get("parent") or "").strip()
     if parent:
         idx = _fresh_index()
@@ -333,10 +361,12 @@ def is_private(note_or_item: dict) -> bool:
 
 def is_private_id(nid: str) -> bool:
     idx = _fresh_index()
+    if str(nid or "") in (idx.get("private") or ()):
+        return True
     if idx.get("failed"):  # couldn't tell: everything but a paper counts as private
         n = (idx.get("by_id") or {}).get(str(nid or ""))
         return not (n and n.get("type") == "paper" and explicit_flag(n) is not True)
-    return str(nid or "") in (idx.get("private") or ())
+    return False
 
 
 def private_ids() -> frozenset:
@@ -623,7 +653,12 @@ def _private_cards(private_notes: set) -> list[dict] | None:
     if getattr(cards, "_cs", None) is None:  # no idea cards here (not set up): nothing to check
         return []
     try:
-        return [c for c in cards.card_store().all_cards()
+        cs = cards.card_store()
+        found = [cs.load(pid) for pid in cs.papers()]
+        if any(d.get("_unreadable") == "held" for d in found):
+            print("[research_brain] privacy: the idea cards of a paper can't be read just now")
+            return None
+        return [c for d in found for c in d["cards"]
                 if c.get("private") or str(c.get("paper") or "") in private_notes]
     except Exception as e:
         print(f"[research_brain] privacy: couldn't read the idea cards: {applog.why(e)}")
@@ -656,7 +691,8 @@ def _rebuild(key) -> None:
     except Exception as e:  # fail closed: with no way to tell what's private, nothing goes to an AI
         print(f"[research_brain] privacy index failed: {applog.why(e)}")
         notes, failed = [], True
-    kinds_set = set(settings()["private_by_default"])
+    kinds_set, held = set(settings()["private_by_default"]), _held_at is not None
+    failed = failed or held
     by_id = {n["id"]: n for n in notes if isinstance(n, dict) and n.get("id")}
     try:
         seen = _load_seen()
@@ -664,7 +700,7 @@ def _rebuild(key) -> None:
         print(f"[research_brain] privacy: couldn't read {SEEN_FILE}: {type(e).__name__}")
         seen, failed = {}, True
     gone = {i: {"id": i, "private": True} for i in seen if i not in by_id}  # what hangs on one of them stays private too
-    private = {i for i, n in by_id.items() if _compute(n, {**gone, **by_id}, kinds_set)}
+    private = {i for i, n in by_id.items() if held or _compute(n, {**gone, **by_id}, kinds_set)}
     shingles: dict[int, str | tuple] = {}  # hash -> the item's id, or a tuple of ids when several hold the words
 
     def index(h: int, owner: str) -> None:
@@ -678,7 +714,7 @@ def _rebuild(key) -> None:
     keep: dict = {}
     layout = getattr(_store, "layout", None)
     stems = layout.names() if layout is not None else {}
-    for nid in sorted(private):
+    for nid in () if held else sorted(private):  # (nothing is sent meanwhile, so there is nothing to compare)
         n = by_id[nid]
         parent_private = str(n.get("parent") or "") in private
         own, version = _fulltext_file(nid) if n.get("has_text") or n.get("type") == "paper" else (None, 0)
@@ -883,6 +919,8 @@ def guard_prompt(text: str, agent, *, sources=None) -> None:
     if local_exception(agent):
         return
     if _fresh_index().get("failed"):
+        if said := on_hold():
+            raise PrivacyError(f"Nothing was sent to {_agent_label(agent)}. {said}")
         raise PrivacyError(f"research brain couldn't check which of your notes are private just now, so nothing was "
                            f"sent to {_agent_label(agent)}. Try again in a moment; if it keeps happening, restart research brain.")
     leaks = find_leaks(text or "", sources=sources)

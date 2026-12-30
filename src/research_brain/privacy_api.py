@@ -1,6 +1,7 @@
 """HTTP endpoints for privacy (app/privacy.py). Installed by app/server.py.
 
-    GET  /api/privacy                  {settings, kinds, counts: {private, total}}
+    GET  /api/privacy                  {settings, kinds, counts: {private, total}, on_hold: why the settings can't be
+                                       read just now (everything is private then and nothing is sent), or ""}
     PUT  /api/privacy/settings         {private_by_default?: [types], private_ok_for_local_ai?: bool} -> settings
     GET  /api/privacy/log?limit=200    {entries: [...newest first], path}: what was sent to AI (ids, never content)
     POST /api/notes/{id}/privacy       {private: true|false|null} -> the note (null = back to its type's default)
@@ -47,7 +48,7 @@ def _summary() -> dict:
         ids = [n["id"] for n in ctx.store.all()]
     except Exception:
         ids = []
-    return {"settings": privacy.settings(), "kinds": privacy.kinds(),
+    return {"settings": privacy.settings(), "kinds": privacy.kinds(), "on_hold": privacy.on_hold(),
             "counts": {"private": sum(i in priv for i in ids), "total": len(ids)}}
 
 
