@@ -48,7 +48,7 @@
   $('#search-input').addEventListener('input', () => { resIdx = -1; });
   function step(d) {
     const r = S.ranked || [];
-    if (!r.length) { toast(S.search ? 'Nothing matches that search.' : 'Type in the search box first.'); return; }
+    if (!r.length) { toast(S.search ? rb.nothing('Nothing matches that search.') : 'Type in the search box first.'); return; }
     resIdx = (resIdx + d + r.length) % r.length;
     rb.openNote(r[resIdx].id, { center: true });
     const cnt = $('#search-count'); if (cnt) cnt.textContent = `${resIdx + 1} of ${r.length}`;

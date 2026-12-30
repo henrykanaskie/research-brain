@@ -318,8 +318,8 @@
     libCount.hidden = !q;
     if (!total) {
       libList.replaceChildren(h('div', { class: 'm-empty' },
-        h('p', { text: q ? 'Nothing matches that search.' : S.nodes.size ? 'Nothing here yet.' : 'Your library is empty.' }),
-        S.nodes.size && !q ? null : h('button', { type: 'button', class: 'btn btn-primary', text: 'Add a paper or note', onclick: () => setTab('add', { user: true }) })));
+        h('p', { text: rb.nothing(q ? 'Nothing matches that search.' : S.nodes.size ? 'Nothing here yet.' : 'Your library is empty.') }),
+        !S.loaded || (S.nodes.size && !q) ? null : h('button', { type: 'button', class: 'btn btn-primary', text: 'Add a paper or note', onclick: () => setTab('add', { user: true }) })));
       return;
     }
     const frag = document.createDocumentFragment();

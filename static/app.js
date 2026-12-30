@@ -5051,6 +5051,7 @@
       }
     }
     S.nodes = next;
+    S.loaded = true;
     S.clusters = Array.isArray(g.clusters) ? g.clusters : [];
     S.subsections = Array.isArray(g.subsections) ? g.subsections : [];
     const degs = [...next.values()].filter((n) => n.type !== 'fragment').map((n) => Number(n.degree) || 0).sort((a, b) => b - a);
@@ -6039,6 +6040,8 @@
     if ((n.authors || []).some((a) => String(a).toLowerCase().includes(q))) return 4;
     return 0;
   }
+  /** What an empty list is called: `none`, or that the library has not come in yet (a large one takes a while). */
+  const nothing = (none) => (S.loaded ? none : 'Your library is still loading. Try again in a moment.');
   function updateSearch(fromInput = true) {
     const q = S.search.trim().toLowerCase();
     S.matches = new Set();
@@ -6053,7 +6056,7 @@
       S.ranked = ranked.map((r) => r.n);
       for (const r of ranked) S.matches.add(hostOf(r.n.id));
     }
-    $('#search-count').textContent = q ? String(S.matches.size) : '';
+    $('#search-count').textContent = !q ? '' : S.loaded ? String(S.matches.size) : 'loading';
     kick(300);
     if (fromInput && fg && q && S.matches.size && S.matches.size <= 3) {
       /* gentle: don't move camera while typing */
@@ -10409,7 +10412,7 @@
       updateSearch();
       const first = (S.ranked || [])[0];
       if (first) openNote(first.id, { center: true });
-      else if (S.search.trim()) toast('Nothing matches that search.', 'info', { ms: 2000 });
+      else if (S.search.trim()) toast(nothing('Nothing matches that search.'), 'info', { ms: 2000 });
     } else if (e.key === 'Escape') {
       e.stopPropagation();
       if (searchInput.value) { searchInput.value = ''; S.search = ''; updateSearch(); }
@@ -10838,7 +10841,7 @@
     chooseSection, intoSection, renderChat, chatFollowing: () => chatFollow, usageHeld, usageNote, paintLive, paintLiveMD, chatKeep, chatSent, partialMD, streamRenderer, chatPassages, apiStream, openChat, sendChat,
     // where you're reading in the chat (static/mobile.js: kept when the window narrows into the phone layout)
     chatPlace: () => (!$('#chat').hidden && !chatFollow ? (chatLastPlace || chatAnchor()) : null),
-    chatDone, chatAboutPaper, chatAboutTopics, chatGeneral, setChatScope, nodeType, working, thinkMark, claudeBlocked, confirmDialog, saveNow, unsaved, askBeforeClose, errText,
+    chatDone, chatAboutPaper, chatAboutTopics, chatGeneral, setChatScope, nodeType, working, thinkMark, claudeBlocked, confirmDialog, nothing, saveNow, unsaved, askBeforeClose, errText,
     rerenderCritique() { const s = S.cur && $('#summary-sec', pbody); if (s && s.__refresh) s.__refresh(); },
     // static/topics.js: run fn(note, panelBody) after every panel render; queueSave patches the open note
     onPanelRender(fn) { (S.panelHooks || (S.panelHooks = [])).push(fn); if (S.cur && !panel.hidden) fn(S.cur, pbody); },
