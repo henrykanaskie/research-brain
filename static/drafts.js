@@ -48,8 +48,8 @@
       let names = of();
       if (!names.length) return [];
       let open = await isOpen();
-      if (names.some(open)) {  // one that closed just now can count as open for a moment
-        await new Promise((r) => setTimeout(r, 400));
+      for (let i = 0; i < 10 && names.some(open); i++) {  // one that closed just now can count as open for a moment
+        await new Promise((r) => setTimeout(r, 200));
         open = await isOpen(); names = of();
       }
       const out = [];

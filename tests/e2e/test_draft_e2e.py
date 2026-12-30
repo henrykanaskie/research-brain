@@ -74,6 +74,26 @@ def test_a_question_typed_about_a_paper_is_back_when_the_paper_is_opened_again(c
     expect(page.locator("#askInput")).to_have_value("")
 
 
+def test_a_question_of_a_window_that_takes_a_moment_to_go_is_back(ctx, server):
+    """Closed and opened again at once, on a busy computer: the box was empty until the next start."""
+    a = _chat(ctx, server)
+    a.locator("#chat-input").fill("typed just before closing")
+    win = a.evaluate("window.RBDrafts.win")
+    holder = ctx.new_page()
+    holder.goto(server["base"] + "/api/status")  # what is left of the window that goes: it holds its lock a little longer
+    holder.evaluate("name => { navigator.locks.request(name, () => new Promise((r) => { window.__let = r; })); }", "rb.window." + win)
+    a.close()
+    for _ in range(50):
+        if holder.evaluate("!!window.__let"):
+            break
+        holder.wait_for_timeout(100)
+    page = _chat(ctx, server)
+    page.wait_for_timeout(700)
+    holder.evaluate("window.__let()")
+    expect(page.locator("#chat-input")).to_have_value("typed just before closing", timeout=4000)
+    page.locator("#chat-input").fill("")
+
+
 def test_a_question_being_typed_outlives_one_sent_from_another_window(ctx, server, paper):
     a, b = _chat(ctx, server), _chat(ctx, server)
     a.locator("#chat-input").fill("a long question in the first window")
