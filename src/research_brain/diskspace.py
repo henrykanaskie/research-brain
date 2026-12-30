@@ -217,16 +217,15 @@ def put_file(src: Path, dest: Path, *, online_only: bool = False, copy: bool = F
         ensure_room(dest.parent, size)
     dest.parent.mkdir(parents=True, exist_ok=True)
     part = dest.with_name(f".{dest.name}.part")
+    from . import fsio as _fsio  # Windows: retried while a scanner or sync client holds the file
     try:
         if copy:
             shutil.copy2(src, part)
-            from . import fsio as _fsio  # Windows: retried while a scanner or sync client holds the file
             _fsio.replace(part, dest)
         elif same_disk:
-            shutil.move(str(src), dest)
+            _fsio.move(src, dest)
         else:
             shutil.copy2(src, part)
-            from . import fsio as _fsio  # Windows: retried while a scanner or sync client holds the file
             _fsio.replace(part, dest)
             try:
                 src.unlink()

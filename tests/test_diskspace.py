@@ -145,3 +145,23 @@ def test_keep_new_pdfs_online_only(client, monkeypatch):
     asked.clear()
     client.post("/api/import/pdf", files={"file": ("c.pdf", make_pdf("A kept paper", "Body two."), "application/pdf")})
     assert asked == []
+
+
+def test_a_pdf_another_program_holds_for_a_moment_is_still_added(tmp_path, monkeypatch):
+    """A virus scanner on Windows: the import failed, and left a second copy among the PDFs."""
+    from research_brain import diskspace, fsio
+    src, dest, left = tmp_path / "in.pdf", tmp_path / "PDFs" / "out.pdf", [2]
+    src.write_bytes(b"%PDF-1.4 x")
+
+    def held(real):
+        def f(a, *r, **k):
+            if str(a) == str(src) and left[0]:
+                left[0] -= 1
+                raise PermissionError(13, "The process cannot access the file", str(a))
+            return real(a, *r, **k)
+        return f
+    monkeypatch.setattr(fsio, "WINDOWS", True)
+    for name in ("rename", "replace", "unlink"):
+        monkeypatch.setattr(os, name, held(getattr(os, name)))
+    diskspace.put_file(src, dest)
+    assert dest.read_bytes() == b"%PDF-1.4 x" and not src.exists() and [p.name for p in dest.parent.iterdir()] == ["out.pdf"]
