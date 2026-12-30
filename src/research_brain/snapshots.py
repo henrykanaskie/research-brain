@@ -795,6 +795,13 @@ def prune(store: Path, now: dt.datetime | None = None) -> dict:
     gone = [s for s in whole if s not in keep]
     for sid in gone:
         _rmtree(store / "snapshots" / sid)
+    if gone:  # deleting them on Windows took "read-only" off (_rmtree), which all links of a file share
+        for f, st in _stored(store):
+            if f.parent.name != "tmp" and st.st_mode & 0o200:
+                try:
+                    os.chmod(f, 0o444)
+                except OSError:
+                    pass
     out = {"removed": gone, "freed": 0, "damaged_lists": damaged}
     if damaged:
         _tell("The list of files of an earlier backup is damaged, so research brain can't tell what belongs to it and deletes "

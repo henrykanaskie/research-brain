@@ -741,3 +741,21 @@ def test_a_backup_dated_in_the_future_does_not_hold_up_the_next_ones():
     assert S.next_run(cfg, DAY0) == DAY0
     cfg["last"]["at"] = cfg["last_try"] = S._iso(DAY0)
     assert S.next_run(cfg, DAY0) == DAY0 + dt.timedelta(seconds=S.EVERY)
+
+
+def test_what_stays_stored_stays_read_only_when_an_old_backup_is_deleted(lib, tmp_path, monkeypatch):
+    """Windows deletes no read-only file, and that mark is shared by all links of one: taken off to delete an old backup,
+    it was off the stored copy too, and an edit in a backup's folder could change every other backup."""
+    _run(lib, tmp_path)
+    store = next((tmp_path / "drive").rglob("objects")).parent
+    real = os.unlink
+
+    def as_windows(p, *a, **k):
+        if not os.stat(p, **k).st_mode & 0o200:
+            raise PermissionError(13, "Access is denied", str(p))
+        return real(p, *a, **k)
+    monkeypatch.setattr(S.os, "unlink", as_windows)
+    _run(lib, tmp_path, hours=2)  # one of a day is kept
+    assert len(list(S._lists(store))) == 1
+    left = [st.st_mode & 0o222 for f, st in S._stored(store) if f.parent.name != "tmp"]
+    assert left and not any(left)
