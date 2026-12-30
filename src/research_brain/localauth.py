@@ -144,8 +144,10 @@ def token() -> str:
                 else:
                     try:
                         os.link(tmp, p)          # fails if another process made it meanwhile: then theirs is the token
-                    except (AttributeError, NotImplementedError, PermissionError):
-                        os.rename(tmp, p)        # Windows without links: rename also fails when the file exists
+                    except FileExistsError:
+                        raise
+                    except (AttributeError, NotImplementedError, OSError):  # a drive without links (Windows says EINVAL on exFAT)
+                        os.rename(tmp, p)        # on Windows rename also fails when the file exists
             except FileExistsError:
                 pass
             finally:

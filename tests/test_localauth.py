@@ -7,6 +7,7 @@ the extension trades a one-time code for its own key. `stranger` is any other pr
 """
 from __future__ import annotations
 
+import errno
 import os
 import re
 import stat
@@ -624,3 +625,16 @@ def test_the_dock_applets_quit_never_shows_the_token_to_other_accounts(tmp_path,
     finally:
         srv.shutdown()
         purge_app()
+
+
+def test_the_token_is_made_on_a_drive_without_hard_links(tmp_path, monkeypatch):
+    """exFAT on Windows answers with "invalid function", not "not permitted": the app didn't start."""
+    monkeypatch.setenv("RB_DATA_DIR", str(tmp_path / "data"))
+    purge_app()
+    from research_brain import localauth
+
+    def no_links(*_a, **_k):
+        raise OSError(errno.EINVAL, "Incorrect function")
+    monkeypatch.setattr(localauth.os, "link", no_links)
+    tok = localauth.token()
+    assert len(tok) == 43 and localauth.token_path().read_text().strip() == tok
