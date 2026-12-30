@@ -495,3 +495,12 @@ def test_a_pdf_being_added_to_a_paper_that_is_here_is_said(lib):
             + pdf + f"\r\n--{cut}--\r\n".encode(), f"multipart/form-data; boundary={cut}")
     lib.at_each_step(lambda: lib.ask("POST", "/api/notes", {"type": "paper", "title": "Sheath physics"})["id"], STEP,
                      lambda nid: ("POST", f"/api/notes/{nid}/pdf", *form), check)
+
+
+def test_a_deleted_papers_pdf_you_keep_is_kept(lib):
+    """Stopped after the PDF had gone to the trash and before the note had, the PDF stayed in the trash."""
+    def check(nid):
+        assert lib.files("Papers") == []
+        assert lib.files("PDFs") == ["Removed from library/sheath-physics.pdf"], [str(p) for p in lib.vault.rglob("*.pdf")]
+    lib.at_each_step(lambda: lib.add_pdf(make_pdf("Sheath physics", "Ions enter the sheath at the Bohm speed.")), r"(rename|remove) .*/vault/(?!\.index|\.versions)(?!.*unfinished)",
+                     lambda nid: ("DELETE", f"/api/notes/{nid}?pdf=keep"), check)

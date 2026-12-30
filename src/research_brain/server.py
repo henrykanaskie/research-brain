@@ -7761,6 +7761,10 @@ STOPPED = "The last time, research brain did not get to the end of "
 
 def _finish_delete(nid: str, title: str, kids: list[str], pdf: str) -> str:
     if store.exists(nid):
+        for d in [] if store.is_linked(nid) else store.trash_dir.glob(f"{nid}-*"):  # its PDF had gone there already
+            had = d / f"{nid}.pdf"
+            if _trash_folder(d.name, nid) and had.is_file() and not (d / f"{nid}.md").exists() and not store.pdf_path(nid).exists():
+                fsio.move(had, store.pdf_path(nid))
         api_delete_note(nid, pdf)
     else:
         folders = [d for d in sorted(store.trash_dir.glob(f"{nid}-*")) if _trash_folder(d.name, nid)]
