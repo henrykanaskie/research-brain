@@ -272,4 +272,7 @@ def test_a_remembered_conversation_arriving_mid_send_does_not_take_over(srv, eng
         chat = page.evaluate("window.__rb.S.chat.map((m) => m.content)")
         b.close()
     assert chat[0] == "What is a Hall thruster?" and len(chat) == 2, chat
+    # nor is it written over: it is in Past chats
+    chats = [_json.loads(f.read_text(encoding="utf-8")) for f in (Path(srv.vault) / "state" / "chats").glob("general~*.json")]
+    assert [[m["content"] for m in c["messages"]] for c in chats] == [["An old question", "An old answer."]], chats
     assert not errors, errors

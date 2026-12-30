@@ -8397,7 +8397,14 @@
       // it stays as it is. A question: sendChat checks a few things before it shows it, and the remembered
       // conversation landing in that moment took its place (the question then went on with the old history).
       // New chat: the conversation it had just put away came back, and was saved again.
-      if (key !== chatKey() || S.chatBusy || (S.chatGen || 0) !== gen) return;
+      // What was remembered goes to Past chats then: saved in one place, the two would be one conversation.
+      if (key !== chatKey()) return;
+      if (S.chatBusy || (S.chatGen || 0) !== gen) {
+        if (d.messages && d.messages.length && !d.messages.some((m) => S.chat.some((x) => sameMsg(x, m)))) {
+          chatSaving = chatSaving.then(() => api('POST', `/api/chats/${encodeURIComponent(key)}/put-away`)).catch((e) => console.warn('could not put the conversation away', e));
+        }
+        return;
+      }
       S.chatSummarised = !!d.summary;
       chatSeen[key] = d.seen.filter((_, i) => !S.chat.length || S.chat.some((m) => sameMsg(m, d.messages[i])));
       if (d.messages && d.messages.length && !S.chat.length) { S.chat = tidyRounds(d.messages).map((m) => ({ ...m, passages: [] })); S.chatThreads[key] = S.chat; renderChat(); }
