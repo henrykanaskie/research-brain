@@ -367,7 +367,7 @@ def cleanup_old() -> None:
             if not entry.name.startswith("."):  # out of its name first: closed in the middle of this, the app would take
                 gone = entry.with_name(f".{entry.name}.gone")  # what is left for a whole one (extract_wheel, ensure_runtime)
                 try:
-                    os.replace(entry, gone)
+                    fsio.replace(entry, gone, attempts=3)
                 except OSError:  # in use (Windows): the next start tries again
                     continue
             shutil.rmtree(gone, ignore_errors=True)
