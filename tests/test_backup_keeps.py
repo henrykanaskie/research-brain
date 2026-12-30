@@ -239,3 +239,37 @@ def test_restoring_without_naming_a_backup_takes_the_newest_whole_one(lib, tmp_p
     assert cli.main(["restore", "--from", str(tmp_path / "drive"), "--into", str(tmp_path / "back")]) == 0
     said = capsys.readouterr()
     assert first["id"] in said.out and "damaged" in said.err
+
+
+# ---------------------------------------------------------------- what is said about damage
+def test_a_bad_earlier_version_is_not_called_the_loss_of_the_file(lib, tmp_path):
+    first = _run(lib, tmp_path)
+    (_docs(lib) / "Notes" / "n0.md").write_text("v2")
+    _spoil(first["store"], _sha("note 0 v1"))
+    r = _run(lib, tmp_path, 1)
+    assert r["damaged"] == [] and r["damaged_version"] == ["documents/Notes/n0.md"]
+    assert "No good copy" not in fsio.NOTICES[-1] and "one version" in fsio.NOTICES[-1].lower() and "n0.md" in fsio.NOTICES[-1]
+
+
+def test_a_stored_file_missing_from_an_older_backup_is_said(lib, tmp_path):
+    first = _run(lib, tmp_path)
+    (_docs(lib) / "Notes" / "n0.md").write_text("v2")
+    (_docs(lib) / "Notes" / "n1.md").unlink()
+    for i in (0, 1):
+        S._obj(Path(first["store"]), _sha(f"note {i} v1")).unlink()
+    r = _run(lib, tmp_path, 1)
+    assert r["damaged_version"] == ["documents/Notes/n0.md"] and r["damaged"] == ["documents/Notes/n1.md"]
+
+
+@pytest.mark.parametrize("missing", [False, True])
+def test_a_stored_file_made_good_again_is_good_in_the_older_backups_folder_too(lib, tmp_path, missing):
+    first = _run(lib, tmp_path)
+    if not first["browsable"]:
+        pytest.skip("no hard links here")
+    p = _spoil(first["store"], _sha("note 0 v1"))
+    if missing:
+        p.unlink()
+    r = _run(lib, tmp_path, 1)
+    assert r["mended"] == ["documents/Notes/n0.md"]
+    notes = Path(first["store"]) / "snapshots" / first["id"] / "files" / "documents" / "Notes"
+    assert (notes / "n0.md").read_text() == "note 0 v1" and len(list(notes.iterdir())) == 5

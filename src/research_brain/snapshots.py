@@ -781,7 +781,7 @@ def _run(lib: Library, dest: Path, started: dt.datetime, progress) -> dict:
         trusted = {f["sha256"] for f in prev.values()}   # bytes a checked snapshot lists
         counts = {"links": 0, "temporary": 0, "unreadable": 0, "online_only": 0, "changed_while_reading": 0, "kept": 0}
         from .acquire import cloud_only
-        entries, new, copied_files, copied_bytes, total = [], [], 0, 0, 0
+        entries, new, copied, copied_files, copied_bytes, total = [], [], set(), 0, 0, 0
 
         def keep(old: dict | None) -> None:
             """What is there and can't be read now: the copy the last backup made stays listed, so thinning the old
@@ -818,6 +818,7 @@ def _run(lib: Library, dest: Path, started: dt.datetime, progress) -> dict:
                             if not _have(store, sha, size):
                                 sha, size = _copy_in(store, e.path)     # (named by what was really written)
                                 new.append((sha, size))
+                                copied.add(sha)
                                 copied_files += 1
                                 copied_bytes += size
                             elif sha not in trusted:
@@ -870,7 +871,7 @@ def _run(lib: Library, dest: Path, started: dt.datetime, progress) -> dict:
                     pass
                 raise BackupError("A file read back from the backup folder was not what was written to it. The drive "
                                   "may be failing. This backup was not kept; the earlier ones are untouched.")
-        checked = _check_stored(lib, store, entries, {sha for sha, _ in new})
+        checked = _check_stored(lib, store, entries, dict(new), copied)
         missing = [f for f in entries if not _have(store, f["sha256"], f["size"])]
         if missing:
             raise BackupError(f"{len(missing)} file(s) are missing from the backup folder after writing. "
@@ -910,28 +911,33 @@ def _run(lib: Library, dest: Path, started: dt.datetime, progress) -> dict:
         }
 
 
-def _check_stored(lib: Library, store: Path, entries: list[dict], new: set[str]) -> dict:
+def _check_stored(lib: Library, store: Path, entries: list[dict], new: dict, copied: set[str]) -> dict:
     """Read some of what earlier backups stored again: {"checked_files", "checked_bytes", "verified", "mended": [files copied
-    again from the library], "damaged": [files that are bad in the backup and not in the library as they were]}."""
+    again from the library], "damaged": [files of which no good copy is left in any backup], "damaged_version": [files of
+    which one version is bad or missing and another is good]}. new: {SHA-256: size} of what this run read back; copied:
+    those of it that were not in the store."""
     names: dict[str, list] = {}
     for f in entries:
         names.setdefault(f["sha256"], []).append(f)
-    stored = []
+    stored, sizes = [], dict(new)
     for p in (store / "objects").glob("[0-9a-f][0-9a-f]/*"):
         try:
             if p.name not in new:
-                stored.append((p.stat().st_mtime_ns, p.name, p))
+                st = p.stat()
+                stored.append((st.st_mtime_ns, p.name, p))
+                sizes[p.name] = st.st_size
         except OSError:
             continue
-    out = {"checked_files": 0, "checked_bytes": 0, "verified": True, "mended": [], "damaged": []}
-    bad: list[str] = []
+    out = {"checked_files": 0, "checked_bytes": 0, "verified": True, "mended": [], "damaged": [], "damaged_version": []}
+    bad: set[str] = set()
+    again: dict[str, str] = {}   # what was gone bad or missing and is good again: {SHA-256: the file's name}
     for _at, sha, p in sorted(stored):
         if out["checked_bytes"] >= CHECK:
             if sha in names:
                 out["verified"] = False
             continue
         out["checked_files"] += 1
-        out["checked_bytes"] += p.stat().st_size
+        out["checked_bytes"] += sizes[sha]
         try:
             right = _hash_file(p) == sha
         except OSError:
@@ -942,24 +948,52 @@ def _check_stored(lib: Library, store: Path, entries: list[dict], new: set[str])
             except OSError:
                 pass  # (it is read again next time)
         elif sha in names and _mend(lib, store, p, sha, names[sha]):
-            out["mended"].append(f"{names[sha][0]['root']}/{names[sha][0]['path']}")
+            again[sha] = f"{names[sha][0]['root']}/{names[sha][0]['path']}"
         else:
-            bad.append(sha)
-    if bad:
-        out["verified"] = out["verified"] and not any(sha in names for sha in bad)
-        for _sid, m in _lists(store):   # what the older backups called them
-            for f in m["files"] if m else ():
-                names.setdefault(f["sha256"], []).append(f)
-        out["damaged"] = sorted({f"{f['root']}/{f['path']}" for sha in bad for f in names.get(sha, [])})
-    if out["mended"] or out["damaged"]:
+            bad.add(sha)
+    out["verified"] = out["verified"] and not any(sha in names for sha in bad)
+    lost, good = set(), set()
+    for sid, m in [(None, {"files": entries}), *_lists(store)]:
+        for f in m["files"] if m else ():
+            sha, name = f["sha256"], f"{f['root']}/{f['path']}"
+            (lost if sha in bad or sizes.get(sha) != f["size"] else good).add(name)
+            if sid and sha in copied:   # an earlier backup lists it, and it had to be copied: it was missing
+                again.setdefault(sha, name)
+            if sid and sha in again and m.get("browsable"):
+                _relink(store, sid, f)
+    out["mended"] = sorted(again.values())
+    out["damaged"], out["damaged_version"] = sorted(lost - good), sorted(lost & good)
+    if again or lost:
         def some(files):
             return ", ".join(f.split("/", 1)[1] for f in files[:5]) + (f" and {len(files) - 5} more" if len(files) > 5 else "")
-        fsio.NOTICES.append(fsio.Notice(
-            "The drive of your backup may be failing: some of what it held had gone bad."
-            + (f" Copied again from your library: {some(out['mended'])}." if out["mended"] else "")
-            + (f" No good copy is left in the backup of: {some(out['damaged'])}. Look whether your library still has them, and choose "
-               "another folder in Settings, Library, Backup." if out["damaged"] else ""), once=True))
+        _tell("The drive of your backup may be failing: some of what it held has gone bad or is missing."
+              + (f" Copied again from your library: {some(out['mended'])}." if again else "")
+              + (f" One version is lost, and another one is good, of: {some(out['damaged_version'])}." if out["damaged_version"] else "")
+              + (f" No good copy is left in the backup of: {some(out['damaged'])}. Look whether your library still has them, and choose "
+                 "another folder in Settings, Library, Backup." if out["damaged"] else ""))
     return out
+
+
+def _relink(store: Path, sid: str, f: dict) -> None:
+    """A file in the folder of an earlier snapshot, linked to the good copy: it was a link to the bad one."""
+    dst = fsio.long(store / "snapshots" / sid / "files" / f["root"] / f["path"])
+    tmp = dst.with_name(f".{f['sha256'][:16]}.partial")
+    try:
+        _link(_obj(store, f["sha256"]), tmp)
+    except OSError:
+        return
+    try:
+        try:
+            os.chmod(dst, 0o600)   # (Windows replaces no read-only file)
+        except OSError:
+            pass
+        fsio.replace(tmp, dst)
+    except OSError:
+        pass
+    try:
+        tmp.unlink()               # still there when it could not be replaced, or was the same file already
+    except OSError:
+        pass
 
 
 def _mend(lib: Library, store: Path, bad: Path, sha: str, files: list[dict]) -> bool:
