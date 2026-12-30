@@ -54,6 +54,11 @@
   .ls-ver .v { font-weight: 600; font-variant-numeric: tabular-nums; }
   .ls-ver .sys { color: var(--ink-3); font-size: 12px; }
   @media (max-width: 760px) { .up-pill .t { display: none; } .up-pill { padding: 0 8px; } }
+  /* the header at its fullest has no room for all of it (in its own window 72 or 138px less): Settings stays in the window */
+  @media (max-width: 1400px) { .up-pill .more { display: none; } }
+  @media (max-width: 1540px) { html:is(.win-window, .mac-window) .up-pill .more { display: none; } }
+  @media (max-width: 1280px) { .up-pill.err .t { display: none; } .up-pill.err { padding: 0 8px; } }
+  @media (max-width: 1420px) { html:is(.win-window, .mac-window) .up-pill.err .t { display: none; } html:is(.win-window, .mac-window) .up-pill.err { padding: 0 8px; } }
   `;
   const style = document.createElement('style');
   style.textContent = CSS;
@@ -141,7 +146,8 @@
     wrap.hidden = !show;
     if (!show) { togglePop(false); return; }
     pill.classList.toggle('err', !!failed);
-    pill.innerHTML = ICON + `<span class="t">${failed ? 'Update didn’t finish' : 'Update'}</span>`;
+    pill.innerHTML = ICON + `<span class="t">${failed ? 'Update<span class="more"> didn’t finish</span>' : 'Update'}</span>`;
+    pill.setAttribute('aria-label', failed ? 'Update didn’t finish' : 'Update');
     pill.title = failed ? 'The last update didn’t finish. Click for what happened.' : `research brain ${i.latest} is ready (you have ${i.current})`;
     if (!pop.hidden) renderPop();
   }

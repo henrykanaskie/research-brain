@@ -2357,3 +2357,19 @@ body.focus-mode.panel-open:not(.chat-open) #panel:not([hidden]) {
 .rb-fig-src-name { font-weight: 500; color: var(--ink); }
 .msg-graded { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--rule); }
 .msg-graded .lbl { font: 600 11px var(--sans); letter-spacing: .04em; text-transform: uppercase; color: var(--ink-3); margin-right: 4px; }
+/* the header at its fullest in a browser and in the Mac window (90px of it are the window buttons'): papers to review, or an
+   update to tell of. The name and the rules go earlier and the groups sit closer, so Settings stays in the window
+   (tests/e2e/test_update_cover_e2e.py checks the widths, also of the Windows window) */
+@media (max-width: 1250px) { html #topbar:has(.up-wrap:not([hidden]), #btn-review:not([hidden])) :is(.brand-name, .tb-sep) { display: none; } }
+@media (max-width: 1322px) { html.mac-window #topbar:has(.up-wrap:not([hidden]), #btn-review:not([hidden])) :is(.brand-name, .tb-sep) { display: none; } }
+@media (max-width: 1390px) { html.win-window #topbar:has(.up-wrap:not([hidden]), #btn-review:not([hidden])) :is(.brand-name, .tb-sep) { display: none; } }
+@media (max-width: 1130px) { html:not(.win-window) #topbar:has(.up-wrap:not([hidden]), #btn-review:not([hidden])) { gap: 10px; } html:not(.win-window) #topbar:has(.up-wrap:not([hidden]), #btn-review:not([hidden])) .tb-group.grow { min-width: 80px; } }
+@media (max-width: 1202px) { html.mac-window #topbar:has(.up-wrap:not([hidden]), #btn-review:not([hidden])) { gap: 10px; } html.mac-window #topbar:has(.up-wrap:not([hidden]), #btn-review:not([hidden])) .tb-group.grow { min-width: 80px; } }
+@media (max-width: 1010px) { html:not(.win-window) #topbar:has(.up-wrap:not([hidden]), #btn-review:not([hidden])) { gap: 5px; } html:not(.win-window) #topbar:has(.up-wrap:not([hidden]), #btn-review:not([hidden])) .tb-group.grow { min-width: 48px; } }
+@media (max-width: 1082px) {
+  html.mac-window #topbar:has(.up-wrap:not([hidden]), #btn-review:not([hidden])) { gap: 5px; }
+  html.mac-window #topbar:has(.up-wrap:not([hidden]), #btn-review:not([hidden])) .tb-group { gap: 3px; }
+  html.mac-window #topbar:has(.up-wrap:not([hidden]), #btn-review:not([hidden])) .tb-group.grow { min-width: 48px; }
+  html.mac-window #topbar:has(.up-wrap:not([hidden]), #btn-review:not([hidden])) .btn { padding-left: 6px; padding-right: 6px; font-size: 12px; }
+}
+@media (max-width: 930px) { html.win-window #topbar:has(.up-wrap:not([hidden])) .status { display: none; } }  /* (Settings says it too) */

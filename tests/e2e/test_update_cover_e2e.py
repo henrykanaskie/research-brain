@@ -232,3 +232,34 @@ def test_a_download_that_hangs_says_so_and_can_be_cancelled(ctx, server):
     assert hang["installs"] == 2
     cover.get_by_role("button", name="Cancel").click()
     expect(cover).to_have_count(0, timeout=10_000)
+
+
+def test_an_update_that_did_not_finish_leaves_settings_in_the_header(ctx, server):
+    """The button that says so was cut off at 1280 px, and Settings was pushed off the screen by it."""
+    result = {"ok": False, "from": OLD, "to": NEW, "version": OLD, "error": f"{NEW} didn't start, so research brain stayed on {OLD}.", "log": "x"}
+    info = {"current": OLD, "installing": False, "result": result, "latest": NEW, "newer": True, "notes": "", "enabled": True,
+            "failed": False, "checked": None, "can_install": True, "reason": "", "system": "test"}
+    for q in ("", "?app=win&titlebar=custom", "?app=mac"):
+        page = ctx.new_page()
+        page.route(re.compile(r"/api/update(/state)?(\?.*)?$"), lambda r: r.fulfill(content_type="application/json", body=json.dumps(info)))
+        page.goto(server["base"] + "/" + q)
+        pill = page.locator(".up-pill.err")
+        expect(pill).to_be_visible()
+        page.evaluate("""() => {
+          const r = document.getElementById('btn-review'); r.hidden = false; r.querySelector('.review-n').textContent = '12';
+          const b = document.querySelector('#btn-questions .oq-badge'); if (b) { b.hidden = false; b.textContent = '3'; }
+        }""")
+        past = []
+        for width in (1680, 1500, 1440, 1360, 1322, 1280, 1240, 1183, 1122, 1100, 1062, 1024, 1012, 970, 940, 905):
+            page.set_viewport_size({"width": width, "height": 700})
+            right = page.evaluate("""() => {
+              const cap = document.querySelector('.win-caption'), end = cap ? cap.getBoundingClientRect().left : innerWidth;
+              return [...document.querySelectorAll('#topbar *')].filter((e) => {
+                const r = e.getBoundingClientRect();
+                return r.width && r.height && !e.closest('.menu, [hidden]') && r.right > end + 1 && (!cap || r.left < end + 138);
+              }).map((e) => (e.id || e.className || e.tagName) + ' ' + Math.round(e.getBoundingClientRect().right - end));
+            }""")
+            past += [f"{width}px{q}: {right}"] if right else []
+        assert past == [], "past the end of the header at " + "; ".join(past)
+        assert "didn’t finish" in pill.get_attribute("aria-label")
+        page.close()
