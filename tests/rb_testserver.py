@@ -201,6 +201,9 @@ def run_server(vault, *, env: dict | None = None, app: str = "research_brain.ser
     # parent folder, so one "rb-data" beside them let a template uploaded in one test module change another's
     full_env.update({"RB_VAULT": str(vault), "RB_FAKE_CLAUDE": "1", "RB_EMBEDDER": "tfidf", "RB_PORT": str(port),
                      "RB_UI_RESTORE": "0", "RB_DATA_DIR": str(vault.parent / f"rb-data-{vault.name}")})
+    # the AI's work folders, which the app sweeps as it starts: never the ones of whoever runs this (a script, too, that
+    # has no conftest.py)
+    full_env.setdefault("RB_CLAUDE_WORKDIR", str(vault.parent / f"rb-data-{vault.name}" / "work"))
     full_env["RB_BACKUP_ASK"] = "0"  # the first-run backup question stays out of every test that doesn't ask for it
     # no text recogniser (app/ocr.py) unless a test names one: whether this computer has one must not change what
     # a page shows after a scanned PDF is added

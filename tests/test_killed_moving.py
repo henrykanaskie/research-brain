@@ -48,6 +48,7 @@ class Program:
             self.write(self.arm, json.dumps({"at": kill[0], "nth": kill[1], "half": half}))
         full = {k: v for k, v in os.environ.items() if not k.startswith("RB_") or k == "RB_IMPACT_HOOK"}
         full.update(RB_DATA_DIR=str(self.data), RB_LEGACY_VAULT=str(self.tmp / "none"), RB_CRASH_ARM=str(self.arm), RB_FAKE_CLAUDE="1",
+                    RB_CLAUDE_WORKDIR=str(self.data / "work"),
                     TMPDIR=str(self.temp), TEMP=str(self.temp), TMP=str(self.temp),
                     PYTHONPATH=os.pathsep.join([str(HERE), os.environ.get("PYTHONPATH") or str(HERE.parent / "src")]), **env)
         r = subprocess.run([sys.executable, "-c", "import sys, crash_hook; " + code, *map(str, args)], env=full, cwd=self.tmp,
