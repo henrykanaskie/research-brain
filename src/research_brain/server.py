@@ -1619,6 +1619,7 @@ def _notices() -> list[dict]:
     now += [fsio.Notice(f"“{n['title']}” can't be read: {n['_yaml_error']}. You see it as it was last read. It counts as private, and "
                         f"nothing is saved over it. Put back an earlier copy of {store.note_path(n['id'])}, from a backup or your "
                         "cloud service, or delete the note.", n["id"]) for n in store.torn()]
+    now += topics_mod.unread(store)
     if held := [p for p in store.layout.unread if p.suffix == ".md"]:
         names = ", ".join(f"“{p.name}”" for p in held[:5]) + (f" and {len(held) - 5} more" if len(held) > 5 else "")
         now.append(f"{'A note' if len(held) == 1 else f'{len(held)} notes'} can't be opened just now: {names}. Another program may "

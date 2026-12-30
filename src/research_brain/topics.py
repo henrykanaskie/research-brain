@@ -45,7 +45,7 @@ from pathlib import Path
 import numpy as np
 import yaml
 
-from .store import STATUSES, NoAliasDumper, load_frontmatter, now_iso, slugify, yaml_why
+from .store import STATUSES, NoAliasDumper, load_frontmatter, now_iso, slugify, torn, yaml_why
 
 STATUS_ORDER = ("to-read", "reading", "later", "read", "not-relevant", "")
 STATUS_LABEL = {"to-read": "To read", "reading": "Reading", "later": "Later", "read": "Read",
@@ -89,9 +89,22 @@ def topics_dir(store) -> Path:
     """<documents>/Topics (app/layout.py), beside Papers/ and Notes/."""
     from .layout import TOPICS_DIR
     d = Path(getattr(store, "docs", store.root)) / TOPICS_DIR
-    if d.parent.is_dir() or not (Path(store.root) / "state" / paths.LIBRARY_CONFIG).exists():
+    if not os.path.lexists(d) and any(p.parent == d for p in _names):
+        _unread[d] = str(paths.FolderGone(d))  # (it had regions: no empty one is made in its place)
+    elif d.parent.is_dir() or not (Path(store.root) / "state" / paths.LIBRARY_CONFIG).exists():
         d.mkdir(parents=True, exist_ok=True)  # (else its drive went away: nothing is made in its place)
     return d
+
+
+_names: dict[Path, str] = {}   # region file -> the name of the region when it was last read
+_unread: dict[Path, str] = {}  # region files, and the folder, that could not be read when last tried -> what to tell you
+
+
+def unread(store) -> list[str]:
+    """What to tell you of regions that can't be read (as of the last look)."""
+    d = topics_dir(store)
+    return [said for p, said in list(_unread.items()) if (p == d and not (d.exists() and os.access(d, os.R_OK | os.X_OK)))
+            or (p.parent == d and os.path.lexists(p))]
 
 
 def _path(store, slug: str) -> Path:
@@ -102,15 +115,35 @@ def _path(store, slug: str) -> Path:
 
 def _read(store, slug: str) -> dict:
     p = _path(store, slug)
-    if not p.exists():
-        raise KeyError(slug)
+    try:
+        t = _load(p, slug)
+    except FileNotFoundError:
+        _names.pop(p, None) if p.parent.exists() else None
+        raise KeyError(slug) from None
+    except OSError:
+        _unread[p] = (f"The region “{_names.get(p, slug)}” can't be opened just now, so it is not shown: {p}. Another program may be "
+                      "using it, or your cloud folder has not downloaded it yet.")
+        raise
+    if t["unreadable"]:
+        _unread[p] = (f"The region “{_names.get(p, slug)}” can't be read: {t['unreadable']}. Nothing is saved over it. Put back an "
+                      f"earlier copy of {p}, from a backup or your cloud service, or delete the region.")
+    else:
+        _unread.pop(p, None)
+        _names[p] = t["name"]
+    return t
+
+
+def _load(p: Path, slug: str) -> dict:
     unreadable = ""
     try:
-        raw = p.read_text(encoding="utf-8")
+        raw = fsio.read_text(p)
     except UnicodeDecodeError:
         from .noteimport import _decode
         raw, unreadable = _decode(p.read_bytes()), "not saved as UTF-8"
-    raw = raw.replace("\r\n", "\n")
+    raw = raw.replace("\r\n", "\n").removeprefix("\ufeff")
+    unreadable = unreadable or torn(raw, True)
+    if not unreadable and re.fullmatch(r"- ?(\[(\[[a-z0-9-]*\]?)?)?", raw.rsplit("\n", 1)[-1]):  # (each line is written whole)
+        unreadable = "its file ends in the middle of its list"
     meta, body = {}, raw
     if raw.startswith("---\n"):
         end = raw.find("\n---\n", 3)
@@ -135,7 +168,7 @@ def _read(store, slug: str) -> dict:
         "slug": slug,
         # why its properties can't be read: it is shown, never saved over (_write), and named to no AI (regions.name_for_ai)
         "unreadable": unreadable,
-        "name": str(meta.get("name") or slug),
+        "name": str(meta.get("name") or (unreadable and _names.get(p)) or slug),
         "description": str(meta.get("description") or ""),
         "created": created.isoformat() if isinstance(created, (dt.date, dt.datetime)) else str(created or ""),
         "members": members,
@@ -150,8 +183,10 @@ def _read(store, slug: str) -> dict:
 
 def _write(store, t: dict) -> None:
     if t.get("unreadable"):
-        raise TopicError(f"The region file {t['slug']}.md can't be read ({t['unreadable']}). Fix it in a text editor; "
-                         "saving now would erase what it says.")
+        raise TopicError(f"The region file {t['slug']}.md can't be read ({t['unreadable']}). Fix it in a text editor, or put back an "
+                         "earlier copy; saving now would erase what it says.")
+    if not topics_dir(store).exists():
+        raise paths.FolderGone(topics_dir(store))
     now = _now()
     snoozed = {k: v for k, v in (t.get("snoozed") or {}).items() if (_parse_time(v) or now) > now}
     meta = {"name": t["name"], "description": t.get("description") or "", "created": t.get("created") or now_iso()}
@@ -172,7 +207,30 @@ def _write(store, t: dict) -> None:
 
 
 def _all_slugs(store) -> list[str]:
-    return sorted(p.stem for p in topics_dir(store).glob("*.md") if re.fullmatch(r"[a-z0-9][a-z0-9-]*", p.stem))
+    d = topics_dir(store)
+    try:
+        names = os.listdir(d)
+    except OSError:
+        if d not in _unread or d.exists():
+            _unread[d] = f"The folder {d} can't be opened just now, so your regions are not shown. Another program may be using it."
+        return []
+    _unread.pop(d, None)
+    return sorted(m.group(1) for n in names if (m := re.fullmatch(r"([a-z0-9][a-z0-9-]*)\.md", n)))
+
+
+def _taken(store, name: str, but: str = "") -> bool:
+    """Whether a region other than `but` has this name. Raises OSError when one that can't be opened just now may have it."""
+    for slug in _all_slugs(store):
+        try:
+            if slug != but and _read(store, slug)["name"].casefold() == name.casefold():
+                return True
+        except KeyError:
+            continue
+        except OSError:
+            was = _names.get(_path(store, slug))
+            if was.casefold() == name.casefold() if was else re.fullmatch(re.escape(slugify(name, 50)) + r"(-\d+)?", slug):
+                raise
+    return False
 
 
 def _notes_by_id(store) -> dict[str, dict]:
@@ -244,7 +302,7 @@ def create_topic(store, name: str, description: str = "", members: list[str] | N
     if not name:
         raise TopicError("Give the region a name")
     with _lock:
-        if any(t["name"].casefold() == name.casefold() for t in list_topics(store, {})):
+        if _taken(store, name):
             raise TopicError(f"There is already a region called “{name}”")
         base = slugify(name, 50)
         slug, i = base, 2
@@ -266,7 +324,7 @@ def update_topic(store, slug: str, name: str | None = None, description: str | N
             name = " ".join(name.split())[:120]
             if not name:
                 raise TopicError("Give the region a name")
-            if any(x["slug"] != slug and x["name"].casefold() == name.casefold() for x in list_topics(store, {})):
+            if _taken(store, name, slug):
                 raise TopicError(f"There is already a region called “{name}”")
             t["name"], t["automatic"] = name, automatic
         if description is not None:
@@ -283,6 +341,7 @@ def delete_topic(store, slug: str) -> None:
         dest = Path(store.trash_dir) / f"topic-{slug}-{dt.datetime.now().strftime('%Y%m%d-%H%M%S')}"
         dest.mkdir(parents=True, exist_ok=True)
         fsio.move(p, dest / p.name)
+        _names.pop(p, None)
     _drop_recs(store, slug)
 
 

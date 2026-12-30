@@ -183,6 +183,53 @@ def test_damaged_idea_cards_are_said_to_be_so_and_hold_what_goes_to_the_ai(clien
     assert "idea cards" not in notices(client) and not client.get(f"/api/papers/{paper}/cards").json()["unreadable"]
 
 
+# ---------------------------------------------------------------- regions
+def _region(client, srv):
+    ids = [client.post("/api/notes", json={"type": "paper", "title": t}).json()["id"] for t in ("Sheaths", "Nozzles")]
+    slug = client.post("/api/topics", json={"name": "Plasma walls", "members": ids}).json()["slug"]
+    f = srv.store.docs / "Topics" / f"{slug}.md"
+    assert [t["count"] for t in client.get("/api/topics").json()] == [2] and "region" not in notices(client)
+    return slug, f
+
+
+def test_a_region_that_cannot_be_opened_is_said_to_be_so_and_no_second_one_of_its_name_is_made(client, srv, held):
+    slug, f = _region(client, srv)
+    held.add(f.name)
+    assert client.get("/api/topics").json() == []
+    assert "“Plasma walls” can't be opened just now" in notices(client)
+    r = client.post("/api/topics", json={"name": "plasma walls"})
+    assert r.status_code == 503 and [p.name for p in f.parent.glob("*.md")] == [f.name]
+    assert client.post("/api/topics", json={"name": "Another"}).status_code < 300
+    held.clear()
+    assert len(client.get("/api/topics").json()) == 2 and "region" not in notices(client)
+
+
+@pytest.mark.parametrize("left", [lambda b: b"", lambda b: b"\0" * len(b), lambda b: b[:20], lambda b: b[:-6], lambda b: b[:b.rfind(b"[")]],
+                         ids=["emptied", "zeros", "cut", "cut in its list", "cut at the start of a line"])
+def test_a_region_whose_file_was_wiped_or_cut_short_is_not_saved_over(client, srv, left):
+    """It showed fewer papers, or none, and the next change was saved over what was left."""
+    slug, f = _region(client, srv)
+    whole = f.read_bytes()
+    f.write_bytes(left(whole))
+    was = f.read_bytes()
+    assert client.get(f"/api/topics/{slug}").json()["unreadable"]
+    assert "“Plasma walls” can't be read" in notices(client)
+    assert client.patch(f"/api/topics/{slug}", json={"description": "d"}).status_code == 400 and f.read_bytes() == was
+    f.write_bytes(whole)
+    assert client.patch(f"/api/topics/{slug}", json={"description": "d"}).status_code == 200 and "region" not in notices(client)
+
+
+def test_a_folder_of_regions_that_is_gone_is_said_to_be_so_and_not_made_anew(client, srv):
+    slug, f = _region(client, srv)
+    away = f.parent.with_name("Topics.away")
+    f.parent.rename(away)
+    assert client.get("/api/topics").json() == [] and "Topics, where research brain had notes or regions of yours, is not there" in notices(client)
+    r = client.post("/api/topics", json={"name": "Another"})
+    assert r.status_code == 503 and "make a new folder of that name" in r.json()["detail"] and not f.parent.exists()
+    away.rename(f.parent)
+    assert [t["count"] for t in client.get("/api/topics").json()] == [2] and "region" not in notices(client)
+
+
 # ---------------------------------------------------------------- Offline and the AI you chose
 @pytest.mark.parametrize("damaged", [False, True])
 def test_offline_holds_while_the_settings_cannot_be_read(client, srv, held, damaged):
