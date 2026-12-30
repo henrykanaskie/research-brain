@@ -355,7 +355,7 @@ def test_a_window_left_open_does_not_save_its_conversation_into_another_library(
 
 def test_the_cover_over_a_window_goes_when_research_brain_is_there_again(ctx, server):
     page = _page(ctx, server)
-    page.wait_for_function("window.RBEvents.live")
+    page.wait_for_function("window.RBEvents.live && window.RBDrafts.lib")  # (it knows whose window it is)
     server.crash()
     page.evaluate("window.__rbStopped()")
     cover = page.locator("#rb-stopped")
