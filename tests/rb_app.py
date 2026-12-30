@@ -62,7 +62,13 @@ def load_server(monkeypatch, tmp_path, *, fake_claude: bool = True, vault=None, 
         else:
             monkeypatch.setenv(k, str(v))
     purge_app()
-    srv = importlib.import_module("research_brain.server")
+    try:
+        srv = importlib.import_module("research_brain.server")
+    except RuntimeError as e:  # a thread that the last app left was importing the same modules just then (_DeadlockError)
+        if "deadlock detected" not in str(e):
+            raise
+        purge_app()
+        srv = importlib.import_module("research_brain.server")
     if offline_scholar:
         monkeypatch.setattr(srv.scholar, "lookup", lambda q: None)
         monkeypatch.setattr(srv.scholar, "s2_paper", lambda pid: None)

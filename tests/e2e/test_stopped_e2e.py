@@ -21,7 +21,7 @@ def test_a_library_that_was_not_loaded_says_so_and_is_loaded_again(ctx, server, 
     page = ctx.new_page()
     page.goto(server["base"] + "/")
     if how == "stopped":
-        page.locator("#tasks .t-stop").first.click(timeout=20000)
+        page.get_by_role("button", name="Stop: Loading the map").click(timeout=20000)
     note = page.locator(".toast", has_text="Your library is not loaded")
     expect(note).to_be_visible(timeout=20000)
     if how == "stopped":
