@@ -32,7 +32,7 @@ from starlette.concurrency import run_in_threadpool
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, field_validator
 
-from . import access as access_mod, agents, applog, papers as papers_mod, pdfmerge, budget, citations, claude_cli, diskspace, metadata, openalex, scholar, security
+from . import access as access_mod, agents, applog, papers as papers_mod, pdfmerge, budget, citations, claude_cli, diskspace, fsio, metadata, openalex, scholar, security
 from .chunks import ChunkIndex, passage_where
 from .embed import Embedder, note_text
 from .meta import one_look
@@ -176,6 +176,14 @@ app.add_middleware(CORSMiddleware, allow_origin_regex=ALLOWED_ORIGIN_RE.pattern,
 
 
 @app.exception_handler(FrontmatterError)
+async def _json_body(self: Request):
+    """What FastAPI reads every route's JSON body with (Request.json), with the numbers that are none refused (422)."""
+    if not hasattr(self, "_json"):
+        self._json = fsio.strict_json(await self.body())
+    return self._json
+Request.json = _json_body
+
+
 async def _frontmatter_error(request: Request, exc: FrontmatterError):
     # a hand-edited note whose YAML doesn't parse: refuse to overwrite it (that would erase its properties)
     return JSONResponse({"detail": str(exc)}, status_code=409)

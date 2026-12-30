@@ -8,6 +8,7 @@ os.replace never waits.
 from __future__ import annotations
 
 import json
+import math
 import os
 import sys
 import threading
@@ -129,6 +130,22 @@ def set_aside(path):
     from . import paths
     paths.log(msg)
     return kept
+
+
+class NotFinite(json.JSONDecodeError):
+    pass
+
+
+def strict_json(text: str | bytes):
+    """json.loads for what came from outside: NaN, Infinity and 1e999, which are no JSON, are refused as a mistake in it
+    (json.loads reads them, and then no answer that repeats one can be sent)."""
+    def no(said):
+        raise NotFinite(f"{said} is no number", "", 0)
+
+    def number(said):
+        n = float(said)
+        return n if math.isfinite(n) else no(said)
+    return json.loads(text, parse_constant=no, parse_float=number)
 
 
 def load_json(path, kind=dict):

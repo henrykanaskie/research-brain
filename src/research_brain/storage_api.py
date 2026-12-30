@@ -165,7 +165,7 @@ async def put_ui_state(request: Request):
     if len(raw) > UI_STATE_MAX:
         raise HTTPException(413, "UI state is too large")
     try:
-        body = json.loads(raw or b"{}")
+        body = await request.json() if raw else {}
     except ValueError:
         raise HTTPException(400, "Expected JSON")
     upd = body.get("state") if isinstance(body, dict) else None

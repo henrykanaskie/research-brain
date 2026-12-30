@@ -191,6 +191,21 @@ def test_security_headers_csp_and_revalidation(live):
     assert f'src="/static/app.js?v={__version__}"' in body and f'href="/static/style.css?v={__version__}"' in body
 
 
+def test_a_number_that_is_none_is_refused_in_any_request(app_env):
+    """NaN and Infinity are read by Python's json, and no answer that repeats one can be sent: "Internal Server Error"."""
+    c, _server = app_env
+    from fastapi.testclient import TestClient
+    c = TestClient(_server.app, raise_server_exceptions=False)
+    head = {"Content-Type": "application/json"}
+    for bad in ("NaN", "Infinity", "-Infinity", "1e999", '{"a": [NaN]}'):
+        for method, path, body in (("POST", "/api/notes", '{"type": "note", "title": %s}'), ("POST", "/api/chat", '{"question": %s}'),
+                                   ("PUT", "/api/privacy/settings", '{"web_search": %s}'), ("PUT", "/api/ui-state", '{"state": {"rb.a": %s}}')):
+            r = c.request(method, path, content=body % bad, headers=head)
+            assert r.status_code in (400, 405, 422) and r.json()["detail"], (method, path, bad, r.status_code, r.text[:200])
+    assert c.get("/api/ui-state").status_code == 200
+    assert c.post("/api/notes", content='{"type": "note", "title": "1.5e3 NaN", "body": "x", "year": 2001}', headers=head).status_code == 201
+
+
 def test_body_size_limits(live):
     """JSON bodies over RB_MAX_JSON_MB are refused (also when streamed in chunks), uploads over RB_MAX_UPLOAD_MB
     too, and an upload that is not a PDF is a 400."""
