@@ -6229,6 +6229,7 @@
   }
   /** Save now (the Save button, Mod+S): true once everything is on disk. */
   async function saveNow() {
+    if (S.staleAsk && !$('.ns-card')) await S.staleAsk;  // answered, and your text is still being put under Versions: then ask again
     if (!S.cur) return true;
     S.saveErr = null; S.staleLater = 0;
     await flushSave();

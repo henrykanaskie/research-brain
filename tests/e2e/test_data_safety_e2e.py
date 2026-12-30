@@ -102,6 +102,28 @@ def test_offline_switch_in_settings(ctx, server):
     assert not page.errors, page.errors
 
 
+def test_try_again_right_after_decide_later_asks_again(ctx, server):
+    """While your text was still being put under Versions, the button did nothing."""
+    base = server["base"]
+    nid = _call(base, "POST", "/api/notes", {"type": "note", "title": "Slow disk", "body": "As first written."})[1]["id"]
+    page = _page(ctx, server)
+    page.evaluate("id => window.__rb.openNote(id)", nid)
+    expect(_body(page)).to_have_value("As first written.")
+    held = []
+    page.route("**/versions", lambda r: held.append(r) if r.request.method == "POST" else r.continue_())
+    assert _call(base, "PUT", f"/api/notes/{nid}", {"body": "Changed elsewhere."})[0] == 200
+    _body(page).fill("Still thinking.")
+    card = page.locator(".ns-card")
+    expect(card).to_be_visible()
+    card.get_by_role("button", name="Decide later").click()
+    expect(card).to_be_hidden()
+    page.locator("#btn-save").click()
+    page.wait_for_function("true")
+    assert held
+    held.pop(0).continue_()
+    expect(card).to_be_visible(timeout=4000)
+
+
 def test_a_note_changed_somewhere_else_asks_keep_mine_or_take_theirs(ctx, server):
     base = server["base"]
     nid = _call(base, "POST", "/api/notes", {"type": "note", "title": "Shared plan", "body": "The plan as first written."})[1]["id"]
