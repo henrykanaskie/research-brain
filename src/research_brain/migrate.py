@@ -20,6 +20,7 @@ idempotent, so a run interrupted halfway (power loss) can simply run again.
 from __future__ import annotations
 
 import datetime as dt
+import errno
 import json
 import os
 import zipfile
@@ -308,8 +309,17 @@ def _write_meta(vault: Path, meta: dict) -> None:
 
 def run(vault: Path, *, target: int = SCHEMA_VERSION, log: Callable[[str], None] | None = None) -> dict:
     """Bring `vault` to `target`. Returns {"from", "to", "backup", "applied"}. Raises SchemaError for a vault
-    newer than this app."""
-    vault = Path(vault)
+    newer than this app. A library of this version in a folder that can't be written (read-only) is opened as it is."""
+    try:
+        return _run(Path(vault), target, log)
+    except OSError as e:
+        meta = read_meta(Path(vault)) if e.errno in (errno.EROFS, errno.EACCES, errno.EPERM) else None
+        if not meta or meta["schema"] != target:
+            raise
+        return {"from": target, "to": target, "backup": None, "applied": []}
+
+
+def _run(vault: Path, target: int, log) -> dict:
     say = log or (lambda m: print(f"[research_brain] {m}"))
     vault.mkdir(parents=True, exist_ok=True)
     with _Lock(vault / "state" / ".migrate.lock"):

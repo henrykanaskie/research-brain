@@ -66,6 +66,9 @@ CLAUDE_CONTEXT_CHARS = int(os.environ.get("RB_CLAUDE_CONTEXT_CHARS", "180000"))
 security.harden_process(VAULT)  # umask 077, vault folder 0700 (app/security.py)
 _migrate.run(VAULT)  # schema version check + migrations, backup first (app/migrate.py)
 store = Store(VAULT)
+if not all(os.access(d, os.W_OK) for d in (VAULT, store.notes_dir)):
+    store.notices.append(f"This library is in a folder research brain may not write in ({store.notes_dir.parent}). You can read everything; "
+                         "nothing you change is saved until the folder is writable.")
 paperlink.use(store)
 from . import chats as chats_mod  # noqa: E402  (remembered conversations with the agent)
 from . import regions as regions_mod  # noqa: E402  (region names: yours, else the matching topic's)

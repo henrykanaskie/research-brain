@@ -75,7 +75,8 @@ class MetaIndex:
 
     # ------------------------------------------------------------ open / rebuild
     def _connect(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(self.path, check_same_thread=False, isolation_level=None, timeout=10)
+        # (a read-only library: made anew in memory at each start, so that searching it finds what is in the notes)
+        conn = sqlite3.connect(self.path if os.access(self.path.parent, os.W_OK) else ":memory:", check_same_thread=False, isolation_level=None, timeout=10)
         conn.execute("PRAGMA journal_mode=WAL")
         conn.execute("PRAGMA synchronous=NORMAL")
         return conn

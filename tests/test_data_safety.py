@@ -732,3 +732,15 @@ def test_what_is_in_a_file_that_cannot_be_read_just_now_is_not_replaced(client, 
     held.clear()
     save("third")
     assert b"third" in f.read_bytes()
+
+
+def test_a_library_that_is_read_only_can_be_read_and_says_so_when_something_is_saved(client, srv, monkeypatch):
+    """A read-only folder was "Internal Server Error"."""
+    n = client.post("/api/notes", json={"type": "note", "title": "Plan", "body": "old"}).json()
+
+    def refused(src, dst, *a, **kw):
+        raise PermissionError(errno.EROFS, "Read-only file system", str(dst))
+    monkeypatch.setattr(srv.fsio, "replace", refused)
+    r = client.put(f"/api/notes/{n['id']}", json={"body": "new"})
+    assert r.status_code == 503 and "may not write in" in r.json()["detail"] and "still in the window" in r.json()["detail"]
+    assert client.get(f"/api/notes/{n['id']}").json()["body"] == "old"
