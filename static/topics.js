@@ -473,13 +473,13 @@
     const saveName = async () => {
       const v = nameIn.value.trim();
       if (!v || v === d.name) { nameIn.value = d.name; return; }
-      try { const t = await api('PATCH', `/api/topics/${enc(slug)}`, { name: v }); d.name = t.name; loadTopics(); syncGraphLabel(); } catch (e) { nameIn.value = d.name; toastErr(e); }
+      try { const t = await api('PATCH', `/api/topics/${enc(slug)}`, { name: v, was: d.name }); d.name = t.name; loadTopics(); syncGraphLabel(); } catch (e) { if (e.status === 409) d.name = e.data.now; else nameIn.value = d.name; toastErr(e); }
     };
     nameIn.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); nameIn.blur(); } if (e.key === 'Escape') { nameIn.value = d.name; nameIn.blur(); } });
     nameIn.addEventListener('blur', saveName);
     const desc = h('input', { type: 'text', class: 'td-desc', placeholder: 'What this region is for', 'aria-label': 'Region description' });
     desc.value = d.description || '';
-    desc.addEventListener('blur', async () => { if (desc.value.trim() !== (d.description || '')) { try { await api('PATCH', `/api/topics/${enc(slug)}`, { description: desc.value }); d.description = desc.value.trim(); } catch (e) { toastErr(e); } } });
+    desc.addEventListener('blur', async () => { if (desc.value.trim() !== (d.description || '')) { try { await api('PATCH', `/api/topics/${enc(slug)}`, { description: desc.value, was: d.description || '' }); d.description = desc.value.trim(); } catch (e) { if (e.status === 409) d.description = e.data.now; toastErr(e); } } });
     desc.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); desc.blur(); } });
 
     const onGraph = graphTopic() === slug;

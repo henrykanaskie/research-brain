@@ -8,6 +8,7 @@ import uuid as _uuid
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
 from . import applog, placing, regions as regions_mod, scholar, subsections as subsections_mod, topics as topics_mod
@@ -16,6 +17,7 @@ from . import applog, placing, regions as regions_mod, scholar, subsections as s
 class TopicPatch(BaseModel):
     name: str | None = None
     description: str | None = None
+    was: str | None = None  # what the window showed for the one it changes
 
 
 class TopicNotesIn(BaseModel):
@@ -210,6 +212,12 @@ def install(app: FastAPI, *, store, index, embedder, graph_data, get_note, with_
 
     @app.patch("/api/topics/{slug}")
     def api_topic_patch(slug: str, body: TopicPatch):
+        if body.was is not None:  # changed in another window since: shown there, and not saved over
+            now = topic_call(topics_mod.get_topic, store, slug)
+            field, new = ("name", body.name) if body.name is not None else ("description", body.description or "")
+            if now[field] not in (body.was, " ".join(new.split())):
+                return JSONResponse({"now": now[field], "detail": f"This region's {field} was changed somewhere else to "
+                                     f"“{now[field]}”. Yours is still in the box and not saved: press Enter in it to save yours."}, status_code=409)
         topic_call(topics_mod.update_topic, store, slug, body.name, body.description)
         return topic_call(topics_mod.topic_detail, store, slug)
 

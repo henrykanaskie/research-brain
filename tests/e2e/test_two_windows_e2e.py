@@ -139,3 +139,23 @@ def test_a_highlight_s_note_in_two_windows(ctx, server):
     expect(a.locator("#toast")).to_contain_text("under Versions")
     expect(card.locator(".b")).to_have_text("half a thought")
     assert _call(base, "GET", f"/api/notes/{f1}/versions")[1]["versions"][0]["preview"] == "written in the other window"
+
+
+def test_a_region_s_description_in_two_windows(ctx, server):
+    slug = _call(server["base"], "POST", "/api/topics", {"name": "Sheaths", "description": "as made"})[1]["slug"]
+    page = _page(ctx, server)
+    page.locator("#btn-topics").click()
+    page.locator(".td-topic", has_text="Sheaths").click()
+    desc = page.get_by_label("Region description")
+    expect(desc).to_have_value("as made")
+    _call(server["base"], "PATCH", f"/api/topics/{slug}", {"description": "from the other window"})
+    desc.fill("typed here")
+    desc.press("Enter")
+    expect(page.locator(".toast", has_text="“from the other window”")).to_be_visible()
+    expect(desc).to_have_value("typed here")
+    assert _call(server["base"], "GET", f"/api/topics/{slug}")[1]["description"] == "from the other window"
+    desc.focus()
+    desc.press("Enter")
+    page.wait_for_timeout(500)
+    assert _call(server["base"], "GET", f"/api/topics/{slug}")[1]["description"] == "typed here"
+    assert not page.errors, page.errors

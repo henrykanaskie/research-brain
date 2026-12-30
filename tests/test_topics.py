@@ -408,3 +408,16 @@ def test_recommend_for_papers_request_shape(server, monkeypatch):
     assert seen["json"] == {"positivePaperIds": ["P1", "P2"], "negativePaperIds": ["N1"]}
     assert seen["params"]["limit"] == 10 and "abstract" in seen["params"]["fields"]
     assert out == [server.scholar._paper_from_s2(R().json()["recommendedPapers"][0])]
+
+
+def test_a_region_changed_in_another_window_is_not_saved_over(client):
+    slug = client.post("/api/topics", json={"name": "Sheaths", "description": "as made"}).json()["slug"]
+    patch = lambda **kw: client.patch(f"/api/topics/{slug}", json=kw)
+    assert patch(description="from window A", was="as made").status_code == 200
+    r = patch(description="from window B", was="as made")
+    assert r.status_code == 409 and r.json()["now"] == "from window A" and "“from window A”" in r.json()["detail"]
+    assert patch(name="Presheaths", was="Sheaths").status_code == 200
+    assert patch(name="Plasma edge", was="Sheaths").status_code == 409
+    d = client.get(f"/api/topics/{slug}").json()
+    assert (d["name"], d["description"]) == ("Presheaths", "from window A")
+    assert patch(description="from window B", was="from window A").status_code == 200
