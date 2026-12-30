@@ -132,8 +132,8 @@ def test_what_is_in_a_folder_that_cannot_be_listed_stays_in_the_backup(lib, tmp_
 
 def test_a_pdf_that_became_online_only_stays_in_the_backup(lib, tmp_path, monkeypatch):
     first = _run(lib, tmp_path)
-    inode = (_docs(lib) / "PDFs" / "p0.pdf").stat().st_ino
-    monkeypatch.setattr(acquire, "cloud_only", lambda st: st.st_ino == inode)
+    os.utime(_docs(lib) / "PDFs" / "p0.pdf", ns=(10**18, 10**18))  # (Windows lists files without their number)
+    monkeypatch.setattr(acquire, "cloud_only", lambda st: st.st_mtime_ns == 10**18)
     for days in (1, 9, 40, 70):
         r = _run(lib, tmp_path, days)
     assert _listed(r["store"], r["id"])["documents/PDFs/p0.pdf"]["kept_from"] == first["id"]
@@ -191,7 +191,7 @@ def test_a_wrong_hash_in_an_older_list_deletes_nothing_and_is_said(lib, tmp_path
     _run(lib, tmp_path, 2)
     said = [n for n in fsio.NOTICES if "list of files" in n]
     assert len(said) == 1 and str(store / "snapshots" / first["id"]) in said[0]
-    shutil.rmtree(store / "snapshots" / first["id"])          # what it says to do: then the thinning goes on
+    S._rmtree(store / "snapshots" / first["id"])              # what it says to do: then the thinning goes on
     r = _run(lib, tmp_path, 3)
     assert r["damaged_lists"] == [] and not S._obj(store, old).exists()
 
@@ -256,7 +256,9 @@ def test_a_stored_file_missing_from_an_older_backup_is_said(lib, tmp_path):
     (_docs(lib) / "Notes" / "n0.md").write_text("v2")
     (_docs(lib) / "Notes" / "n1.md").unlink()
     for i in (0, 1):
-        S._obj(Path(first["store"]), _sha(f"note {i} v1")).unlink()
+        stored = S._obj(Path(first["store"]), _sha(f"note {i} v1"))
+        os.chmod(stored, 0o600)  # (Windows deletes no read-only file)
+        stored.unlink()
     r = _run(lib, tmp_path, 1)
     assert r["damaged_version"] == ["documents/Notes/n0.md"] and r["damaged"] == ["documents/Notes/n1.md"]
 
