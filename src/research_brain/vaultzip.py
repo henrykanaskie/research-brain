@@ -38,7 +38,7 @@ import unicodedata
 import zipfile
 from pathlib import Path, PurePosixPath
 
-from . import __version__, diskspace, stateshape, vaultcrypt
+from . import __version__, diskspace, migrate, stateshape, vaultcrypt
 from .layout import DOC_DIRS, PDFS_DIR, TYPE_DIRS
 
 MANIFEST = "research_brain-export.json"
@@ -419,11 +419,13 @@ def import_zip(src: Path, target: Path) -> dict:
             if target.exists():
                 target.rmdir()
             from . import fsio as _fsio  # Windows: retried while a scanner or sync client holds the file
+            (tmp / "state").mkdir(exist_ok=True)
+            _fsio.write_atomic(tmp / "state" / migrate.ARRIVING, "")
             _fsio.replace(tmp, target)
         except BaseException:
             shutil.rmtree(tmp, ignore_errors=True)
             raise
-    _documents_out(target)
+    migrate.documents_out(target)
     from .profiles import _count_notes
     notes = _count_notes(target)
     return {"files": written, "notes": notes, "skipped": skipped[:50], "skipped_count": len(skipped),
@@ -478,29 +480,3 @@ def _searches(target: Path) -> list[str]:
     return [(f"{n} questions look for published papers by themselves" if n > 1 else "1 question looks for published papers by itself")
             + (f", {ai} of them with your AI" if ai and n > 1 else ", with your AI" if ai else "")
             + (" (each question's reach says so)" if n > 1 else " (its reach says so)")]
-
-
-def _documents_out(target: Path) -> None:
-    """Move an imported library's documents (Papers/, Notes/, ...) to its documents folder, when that is
-    somewhere else (~/Documents/research brain (<profile>); app/paths.py)."""
-    from . import paths
-    docs = paths.documents_dir(target)
-    if docs.resolve() == target.resolve() or not any((target / d).is_dir() for d in DOC_DIRS):
-        return
-    paths.remember_documents_dir(target, docs)
-    for d in DOC_DIRS:
-        src = target / d
-        if not src.is_dir():
-            continue
-        dst = docs / d
-        if not dst.exists():
-            dst.parent.mkdir(parents=True, exist_ok=True)
-            shutil.move(str(src), dst)
-            continue
-        for p in sorted(src.rglob("*")):  # merge, never overwriting
-            if p.is_file():
-                t = dst / p.relative_to(src)
-                t.parent.mkdir(parents=True, exist_ok=True)
-                if not t.exists():
-                    shutil.move(str(p), t)
-        shutil.rmtree(src, ignore_errors=True)

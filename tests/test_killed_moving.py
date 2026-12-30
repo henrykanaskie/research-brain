@@ -124,6 +124,34 @@ def test_an_export_cut_off_leaves_no_file_of_that_name(prog, name, more):
 
 
 @pytest.mark.parametrize("disk", [False, True])
+def test_an_import_cut_off_is_there_whole_or_not_at_all(prog, disk):
+    """Also when the documents belong in another folder, or on another disk: stopped in between, the library was there and
+    empty, and its papers and notes lay where nothing looks for them."""
+    prog.run("export", prog.tmp / "l.zip")
+    new, seen = prog.data / "profiles" / "new", []
+    env = {"RB_DOCUMENTS_DIR": str(prog.docs), **({"RB_CRASH_DISK": "/documents/"} if disk else {})}
+
+    def fresh():
+        for d in (new, prog.docs):
+            shutil.rmtree(d, ignore_errors=True)
+
+    def after(n):
+        if new.exists():
+            seen.append(n)
+            assert prog.notes(new, prog.docs) == WHOLE
+        else:  # nothing of it is there, and it can be imported again
+            assert not prog.docs.exists() or not [p for p in prog.docs.rglob("*") if p.is_file()]
+            prog.run("import", prog.tmp / "l.zip", "--profile", "new", **env)
+            assert prog.notes(new, prog.docs) == WHOLE
+        assert not [p.name for p in new.parent.iterdir() if p.name.startswith(".")]
+    prog.at_each_step(r"^(write|rename|remove) .*(profiles/\.?new|/documents/)", "import", prog.tmp / "l.zip", "--profile", "new",
+                      before=fresh, after=after, **env)
+    assert seen
+    prog.at_each_step(r"^write .*/documents/(Papers|Notes|PDFs)/", "import", prog.tmp / "l.zip", "--profile", "new", before=fresh, after=after,
+                      half=True, **env) if disk else None
+
+
+@pytest.mark.parametrize("disk", [False, True])
 def test_an_upgrade_of_the_library_cut_off_is_finished_at_the_next_start(prog, disk):
     """Every note and PDF is there once, whole, and the zip made before the upgrade opens."""
     old = prog.tmp / "old"

@@ -32,6 +32,7 @@ from . import paths
 
 SCHEMA_VERSION = 2
 META = "meta.json"
+ARRIVING = "arriving"  # state/arriving: a library zip was unpacked here, and its documents may not be in their folder yet
 # Never copied into a pre-migration backup: big and untouched by migrations (pdfs/: a migration may move a PDF,
 # never rewrites or overwrites one: _move_tree gives a taken name " (2)", drops a source only when the same bytes
 # are already there, and a move that fails leaves the original; tests/test_layout.py holds it to that), derived
@@ -320,10 +321,27 @@ def run(vault: Path, *, target: int = SCHEMA_VERSION, log: Callable[[str], None]
         return {"from": target, "to": target, "backup": None, "applied": []}
 
 
+def documents_out(vault: Path) -> None:
+    """Move the documents (Papers/, Notes/, ...) of a library that just arrived (vaultzip.import_zip) to its documents
+    folder, when that is somewhere else (~/Documents/research brain (<profile>); app/paths.py). Stopped in between, the
+    next start goes on here: the library was empty then, and its papers and notes were where nothing looks for them."""
+    mark = vault / "state" / ARRIVING
+    if not mark.exists():
+        return
+    from .layout import DOC_DIRS
+    docs = paths.documents_dir(vault)
+    if docs.resolve() != vault.resolve():
+        paths.remember_documents_dir(vault, docs)
+        for d in DOC_DIRS:
+            _move_tree(vault / d, docs / d)
+    mark.unlink()
+
+
 def _run(vault: Path, target: int, log) -> dict:
     say = log or (lambda m: print(f"[research_brain] {m}"))
     vault.mkdir(parents=True, exist_ok=True)
     with _Lock(vault / "state" / ".migrate.lock"):
+        documents_out(vault)
         meta = read_meta(vault)
         have = meta["schema"] if meta else (0 if _has_content(vault) else None)
         if have is None:  # new, empty vault
