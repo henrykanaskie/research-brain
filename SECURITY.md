@@ -828,7 +828,8 @@ Context builders filter first, but the guarantee is one check in the agents laye
     folder holds `RESTORE NOT FINISHED.txt`.
   - It deletes earlier backups only by their age, and stored files only when no backup lists them any more. While
     the documents or papers folder is away no backup is made, and none is deleted. What was in a folder of notes that is gone,
-    and a note whose file was wiped or cut short, stay in the new backup as they were last copied. No stored file is deleted
+    a note whose file was wiped or cut short, and a PDF or a file of the app's that was wiped, stay in the new backup as they
+    were last copied. Two computers with a copy of one library, and one drive for both, have histories of their own. No stored file is deleted
     while the list of any backup does not match its checksum.
 
 ### What a library export holds, and the optional passphrase

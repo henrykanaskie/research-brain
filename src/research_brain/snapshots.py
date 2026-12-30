@@ -60,6 +60,7 @@ import errno
 import hashlib
 import json
 import os
+import platform
 import re
 import secrets
 import shutil
@@ -330,6 +331,19 @@ def _newest(store: Path) -> dict:
     return next((m for _sid, m in _lists(store) if m), {})
 
 
+def _me(lib: Library) -> str:
+    """Which copy of a library makes the backups: the one in this folder of this computer."""
+    return f"{platform.node()}:{fsio.plain(lib.vault)}"
+
+
+def _part_ways(lib: Library, dest) -> None:
+    """A library restored on another computer goes on with the backups it came from. When this one, which made them before,
+    is still in use too, it gets a history of its own: in one, the thinning of each would delete the other's."""
+    by = _newest(store_dir(lib, dest)).get("by")
+    if by and by != _me(lib) == load_config(lib.vault).get("by"):
+        save_config(lib.vault, {"id": secrets.token_hex(4)})
+
+
 def _settle_id(lib: Library, dest) -> None:
     """When a folder for the backups is chosen: which of the histories there this library goes on with."""
     vid, state = load_config(lib.vault).get("id"), Path(lib.vault) / "state"
@@ -489,6 +503,12 @@ def _hash_file(path) -> str:
 def _link(src, dst) -> None:
     """os.link, as its own function so a drive without hard links can be simulated."""
     os.link(src, dst)
+
+
+def _wiped(p: Path) -> bool:
+    """Whether a file holds nothing, or zeros alone (a full disk, a sync program, a disk fault)."""
+    with open(p, "rb") as f:
+        return not any(block.strip(b"\0") for block in iter(lambda: f.read(1 << 20), b""))
 
 
 def _torn(store: Path, sha: str, was: str) -> str | None:
@@ -865,6 +885,7 @@ def run(lib: Library, dest=None, *, now: dt.datetime | None = None, progress=Non
                           "this computer's own drive. Nothing was backed up; research brain tries again later. To use that "
                           "folder all the same, choose it again in Settings, Library, Backup.")
         _there(lib)
+        _part_ways(lib, dest)
         report = _run(lib, Path(info["path"]), started, progress, info["same_volume"], copied)
         report["same_volume"] = info["same_volume"]
     except Busy:
@@ -895,6 +916,7 @@ def run(lib: Library, dest=None, *, now: dt.datetime | None = None, progress=Non
             why = {"at": _iso(started), "why": msg}
             save_config(lib.vault, {"skipped": why if gone else None, "error": None if gone else why, "last_try": _iso(started)})
         raise (Skipped(msg) if gone else BackupError(msg)) from e
+    save_config(lib.vault, {"by": _me(lib)})
     if remember:
         known = {"elsewhere": not info["same_volume"]} if str(dest) == cfg.get("destination") else {}
         save_config(lib.vault, {**known, "last": report, "last_try": _iso(started), "skipped": None, "error": None})
@@ -999,6 +1021,10 @@ def _run(lib: Library, dest: Path, started: dt.datetime, progress, same: bool, c
                     if (old and sha != old["sha256"] and rel.endswith(".md") and any(r == rname and rel.startswith(f"{at}/") for r, at in folders)
                             and (now := _torn(store, sha, old["sha256"])) is not None and keep(old)):
                         torn[key] = {"root": rname, "path": f"{rel}.cut-short", "size": size, "mtime_ns": st.st_mtime_ns, "sha256": sha} if now else None
+                        continue
+                    if (old and sha != old["sha256"] and rel.lower().endswith((".pdf", ".json")) and _wiped(_obj(store, sha))
+                            and not _wiped(_obj(store, old["sha256"])) and keep(old)):
+                        torn[key] = None
                         continue
                     entries.append({"root": rname, "path": rel, "size": size, "mtime_ns": st.st_mtime_ns, "sha256": sha})
                     total += size
@@ -1202,7 +1228,7 @@ def _finish(store: Path, work: Path, sid: str, started, lib, browsable: bool, en
     """Write the manifest and its checksum into the work folder, then give the folder its name: the one step
     that makes a snapshot exist. Before it there is no snapshot; after it there is a whole one."""
     manifest = {
-        "format": FORMAT, "id": sid, "at": _iso(started), "app_version": __version__, "library": lib.name,
+        "format": FORMAT, "id": sid, "at": _iso(started), "app_version": __version__, "library": lib.name, "by": _me(lib),
         "roots": {k: fsio.plain(v) for k, v in lib.roots.items()}, "browsable": browsable,
         "totals": {"files": len(entries), "bytes": total},
         "left_out": counts, "verified": checked["verified"], "files": entries,

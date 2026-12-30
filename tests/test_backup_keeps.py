@@ -566,6 +566,22 @@ def test_the_app_starts_while_the_folder_a_notes_folder_links_to_is_away(tmp_pat
     assert len(Store(s.root).all()) == 2
 
 
+@pytest.mark.parametrize("left", [b"", bytes(3_000_000)], ids=["empty", "zeros"])
+def test_a_pdf_or_a_chat_wiped_does_not_take_the_place_of_its_last_good_copy(lib, tmp_path, left):
+    pdf, chat = _docs(lib) / "PDFs" / "p.pdf", lib.vault / "state" / "chats" / "library.json"
+    chat.parent.mkdir(parents=True, exist_ok=True)
+    pdf.write_bytes(b"%PDF my paper")
+    chat.write_text('{"messages": []}')
+    _run(lib, tmp_path)
+    for f in (pdf, chat):
+        f.write_bytes(left)
+    for day in range(1, 40):
+        r = _run(lib, tmp_path, day)
+    kept = _listed(r["store"], r["id"])
+    assert kept["documents/PDFs/p.pdf"]["sha256"] == _sha(b"%PDF my paper") and kept["library/state/chats/library.json"]["sha256"] == _sha('{"messages": []}')
+    assert r["torn"] == ["PDFs/p.pdf", "state/chats/library.json"]
+
+
 # ---------------------------------------------------------------- which backups are whose
 def _restored(lib, tmp_path):
     S.set_destination(lib, tmp_path / "drive")
@@ -590,6 +606,24 @@ def test_a_restored_copy_beside_its_library_has_backups_of_its_own(lib, tmp_path
     again = S.run(back, now=DAY0 + dt.timedelta(days=2))
     assert again["store"] != r["store"] and S.store_dir(lib, tmp_path / "drive") == Path(r["store"])
     assert len(S.snapshot_ids(Path(r["store"]))) == 2
+
+
+def test_two_computers_with_the_same_library_do_not_thin_each_others_backups(lib, tmp_path, monkeypatch):
+    """Restored on a laptop, the old computer still in use, one drive for both: only the later one of each day was kept."""
+    r, laptop = _restored(lib, tmp_path)
+    lib.vault.rename(tmp_path / "on the other one")
+    monkeypatch.setattr("platform.node", lambda: "laptop")
+    S.set_destination(laptop, tmp_path / "drive")
+    (tmp_path / "on the other one").rename(lib.vault)
+    stores = {}
+    for day in range(2, 40):
+        for name, one in (("old", lib), ("laptop", laptop)):
+            monkeypatch.setattr("platform.node", lambda: name)
+            (_docs(one) / "Notes" / f"only on {name}.md").write_text(f"day {day}")
+            stores[name] = S.run(S.library_of(one.vault), now=DAY0 + dt.timedelta(days=day, hours=name == "laptop"))["store"]
+    assert stores["laptop"] == r["store"] != stores["old"]                    # the restored one went on with them
+    for name, store in stores.items():
+        assert all(f"documents/Notes/only on {name}.md" in _listed(store, sid) for sid in S.snapshot_ids(Path(store))[:5])
 
 
 def test_backups_are_found_again_after_their_settings_were_damaged(lib, tmp_path):
@@ -636,7 +670,8 @@ def test_a_backup_that_does_not_fit_leaves_nothing_of_itself(lib, tmp_path, monk
     damaged.mkdir()
     (damaged / "manifest.json").write_text("{")
     with monkeypatch.context() as mp:                        # the drive fills up while the list is written
-        mp.setattr(S.fsio, "write_atomic", _no_room)
+        write = S.fsio.write_atomic
+        mp.setattr(S.fsio, "write_atomic", lambda p, *a, **k: (_no_room if str(p).startswith(str(tmp_path / "drive")) else write)(p, *a, **k))
         with pytest.raises(S.BackupError, match="is full"):
             _run(lib, tmp_path, 1)
     assert S.store_bytes(Path(first["store"])) == before
