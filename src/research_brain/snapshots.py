@@ -194,15 +194,19 @@ def _doc_folders(lib: Library) -> dict:
 
 
 def folders_gone(vault) -> list[Path]:
-    """The folders that held notes or regions when the library was last looked at, and are not there (Layout.ensure,
-    topics.topics_dir). Emptied, or made again, they are no such thing."""
-    from . import topics
-    from .layout import TOPICS_DIR, TYPE_DIRS
+    """The folders that held notes or regions when the library was last looked at, and are not there (Layout.gone,
+    privacy.folder_had). Emptied, made again, or with their notes in another one, they are no such thing."""
+    from .layout import TOPICS_DIR, TYPE_DIRS, Layout
     from .meta import last_known
-    docs = paths.documents_dir(vault)
-    away = [n for n in (*TYPE_DIRS.values(), TOPICS_DIR) if not os.path.isdir(docs / n)]
-    held = {TYPE_DIRS.get(n["type"]) for n in last_known(Path(vault) / ".index")} if away else set()
-    return [docs / n for n in away if n in held or n == TOPICS_DIR and any(p.parent == docs / n for p in list(topics._names))]
+    from .privacy import folder_had
+    look, gone = Layout(paths.documents_dir(vault)), []
+    if not all(os.path.isdir(look.docs / n) for n in TYPE_DIRS.values()):
+        for n in last_known(Path(vault) / ".index"):
+            look.had.setdefault(str(look.type_dir(n["type"])), set()).add(n["id"])
+        look.scan()
+        gone = look.gone
+    topics = look.docs / TOPICS_DIR
+    return [*gone, *([topics] if not topics.is_dir() and folder_had(vault, TOPICS_DIR) else [])]
 
 
 YOURS = {"documents": "your documents folder (papers, notes, questions and highlights)", "papers": "the folder with your PDFs"}
@@ -1001,9 +1005,12 @@ def _run(lib: Library, dest: Path, started: dt.datetime, progress, same: bool, c
                     if progress and len(entries) % 50 == 0:
                         progress({"files": len(entries), "bytes": total, "copied_bytes": copied_bytes})
                 hidden += [(rname, u) for u in unseen]
-            # one of the app's own folders that is not there, though the last backup has files of it: they are away, not deleted
+            # one of the app's own folders that is not there, though the last backup has files of it: they are away, not
+            # deleted, unless they are in another folder now
+            names, shas = {path.rsplit("/", 1)[-1] for _r, path in here}, {f["sha256"] for f in entries}
             away = [k for k, p in folders.items() if not os.path.isdir(p)
-                    and any(r == k[0] and path.startswith(f"{k[1]}/") for r, path in prev)]
+                    and any(r == k[0] and path.startswith(f"{k[1]}/") and path.rsplit("/", 1)[-1] not in names and f["sha256"] not in shas
+                            for (r, path), f in prev.items())]
             hidden += away
             ever |= here
             if len(done) == before and not vanished:

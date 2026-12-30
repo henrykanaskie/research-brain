@@ -490,6 +490,22 @@ def test_a_folder_of_notes_that_is_a_link_is_backed_up(lib, tmp_path):
     assert r["away"] == [str(notes)] and "documents/Notes/n0.md" in _listed(r["store"], r["id"])
 
 
+def test_a_folder_whose_notes_were_moved_to_another_is_not_missed(tmp_path, monkeypatch):
+    """Tidied by hand, the empty folder deleted: a restored library had those notes twice."""
+    s, _ = _library(tmp_path, monkeypatch)
+    s.create({"type": "question", "title": "Why"})
+    lib = S.library_of(s.root)
+    S.set_destination(lib, tmp_path / "drive")
+    _run(lib, tmp_path)
+    folder = s.docs / "Questions"
+    for f in folder.glob("*.md"):
+        f.rename(s.docs / "Notes" / f.name)
+    folder.rmdir()
+    assert S.folders_gone(s.root) == []
+    r = _run(lib, tmp_path, 1)
+    assert r["away"] == [] and "Notes/Why.md" in str(_listed(r["store"], r["id"])) and "Questions/Why.md" not in str(_listed(r["store"], r["id"]))
+
+
 # ---------------------------------------------------------------- a note whose file was wiped or cut short
 NOTE = "---\nid: n0\ntitle: Sheaths\n---\nwhat I know of them\n"
 
