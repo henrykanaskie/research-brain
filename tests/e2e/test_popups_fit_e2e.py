@@ -297,12 +297,8 @@ def test_the_chat_shows_a_turning_mark_while_the_ai_reads_and_writes(browser, se
       op: [...document.querySelectorAll('#chat-log .think ellipse')].map((e) => +getComputedStyle(e).opacity),
     })""")
     assert snap1["d"] and all(v > 0.99 for v in snap1["op"]), snap1
-    page.wait_for_timeout(350)
-    snap2 = page.evaluate("""() => ({
-      d: document.querySelector('#chat-log .think path').getAttribute('d') || '',
-      tr: [...document.querySelectorAll('#chat-log .think ellipse')].map((e) => e.getAttribute('transform') || ''),
-    })""")
-    assert snap2["d"] != snap1["d"] and snap2["tr"] != snap1["tr"], (snap1, snap2)
+    page.wait_for_function("""(was) => document.querySelector('#chat-log .think path').getAttribute('d') !== was.d
+      && [...document.querySelectorAll('#chat-log .think ellipse')].some((e, i) => (e.getAttribute('transform') || '') !== was.tr[i])""", arg=snap1)
     page.evaluate("() => { const rb = window.__rb; const m = rb.S.chat[rb.S.chat.length - 1]; m.live = 'The sheath grows'; rb.renderChat(); }")
     expect(page.locator("#chat-log .machine.streaming .machine-head .think")).to_be_visible()
     w = page.evaluate("""() => { const u = [...document.querySelectorAll('#chat-log .msg.user')].map((e) => e.getBoundingClientRect().width), log = document.querySelector('#chat-log');

@@ -140,8 +140,9 @@ def test_a_slide_opens_even_when_the_strip_is_drawn_again_under_the_click(page):
         box.get_by_role("button", name="Text", exact=True).click()
         size = box.locator(".sl-textbox select").first
         size.select_option(index=2)   # the slides are planned again
-        slide.scroll_into_view_if_needed()
-        page.wait_for_timeout(700)    # (nothing moves any more: the pointer goes where the slide is)
+        page.wait_for_timeout(700)    # (the strip is drawn again meanwhile)
+        slide.evaluate("(e) => e.scrollIntoView({ block: 'center', behavior: 'instant' })")
+        page.wait_for_timeout(300)    # (nothing moves any more: the pointer goes where the slide is)
         assert waiting   # (the plan for the new size; any other is answered at once)
         old = slide.element_handle()
         at = slide.bounding_box()
