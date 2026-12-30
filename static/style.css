@@ -1185,6 +1185,7 @@ html .tp-add:focus { border-style: solid; border-color: var(--ink-2); background
 .region-focus .rf-label { color: var(--ink-3); }
 .region-focus .rf-name { font: italic 500 16px var(--display); color: var(--ink); }
 .region-focus .rf-edit { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.region-focus .changed-now { width: 0; min-width: 100%; white-space: normal; box-sizing: border-box; margin: 0; }  /* as wide as the bar, not wider */
 .region-focus .rf-input { width: min(260px, 50vw); font: italic 500 15px var(--display); }
 .region-focus .rf-keep { font: 12.5px var(--sans); color: var(--ink-2); display: inline-flex; align-items: center; gap: 4px; cursor: pointer; }
 .rf-chooser { position: fixed; z-index: 80; top: 90px; left: 50%; transform: translateX(-50%); width: min(360px, calc(100vw - 32px));
