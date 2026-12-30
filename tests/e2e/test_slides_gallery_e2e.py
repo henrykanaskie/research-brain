@@ -62,6 +62,7 @@ def _req(server, method, path, body=None):
 
 
 def _open(engine, server, outline=TALK, question="Make slides for my conference talk"):
+    _req(server, "DELETE", "/api/chats/library")  # what the test before left is joined with this one's when it is read late
     ctx = engine.new_context(viewport={"width": 1400, "height": 1000}, service_workers="block", accept_downloads=True,
                              bypass_csp=True)
     page = ctx.new_page()

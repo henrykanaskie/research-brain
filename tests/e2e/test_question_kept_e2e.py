@@ -6,6 +6,7 @@ Run:  python -m pytest -q tests/e2e/test_question_kept_e2e.py
 from __future__ import annotations
 
 import json
+import time
 
 import pytest
 
@@ -32,6 +33,14 @@ def _kept(server, key="library"):
 
 def _asked(server, key="library"):
     return [c for r, c in _kept(server, key) if r == "user"]
+
+
+def _until(so, page=None):
+    """On a slow computer it is saved a moment later still."""
+    end = time.monotonic() + 15
+    while not so() and time.monotonic() < end:
+        page.wait_for_timeout(100) if page else time.sleep(0.1)
+    assert so()
 
 
 def _answered(page, n):
@@ -62,7 +71,7 @@ def test_a_question_being_answered_is_there_when_the_window_was_closed(ctx, serv
     _answered(page, 2)
     expect(log.locator(".msg-unanswered")).to_have_count(0)
     page.wait_for_timeout(500)
-    assert [r for r, _ in _kept(server)] == ["user", "assistant"] * 2 and _asked(server) == ["Before it", Q]
+    _until(lambda: [r for r, _ in _kept(server)] == ["user", "assistant"] * 2 and _asked(server) == ["Before it", Q], page)
     expect(page.locator("#chat-input")).to_have_value(NEXT)
     page.reload()
     page.wait_for_function("window.__rb && window.__rb.S")
@@ -84,7 +93,7 @@ def test_a_question_without_an_answer_is_not_told_to_the_ai_with_the_next(ctx, s
     _answered(page, 1)
     expect(page.locator(".msg-unanswered")).to_have_count(1)
     page.wait_for_timeout(500)
-    assert _asked(server) == [Q, "Another one"]
+    _until(lambda: _asked(server) == [Q, "Another one"], page)
 
 
 def test_a_question_that_failed_is_kept_and_tried_again_once(ctx, server):
@@ -94,13 +103,13 @@ def test_a_question_that_failed_is_kept_and_tried_again_once(ctx, server):
     _ask(page, Q)
     expect(page.locator("#chat-log .msg.error")).to_contain_text("boom")
     page.wait_for_timeout(500)
-    assert _kept(server) == [("user", Q)]
+    _until(lambda: _kept(server) == [("user", Q)], page)
     page.unroute("**/api/chat/stream")
     page.unroute("**/api/chat")
     page.locator("#chat-log").get_by_role("button", name="Retry").click()
     _answered(page, 1)
     page.wait_for_timeout(500)
-    assert [r for r, _ in _kept(server)] == ["user", "assistant"]
+    _until(lambda: [r for r, _ in _kept(server)] == ["user", "assistant"], page)
 
 
 def test_a_question_in_general_and_new_chat_after_it(ctx, server):
@@ -111,14 +120,14 @@ def test_a_question_in_general_and_new_chat_after_it(ctx, server):
     _ask(page, Q)
     page.wait_for_timeout(700)
     page.close()
-    assert _asked(server, "general") == [Q]
+    _until(lambda: _asked(server, "general") == [Q])
     page = _chat(ctx, server)
     page.locator(".chat-modes button[data-mode=general]").evaluate("b => b.click()")
     expect(page.locator(".msg-unanswered")).to_be_visible()
     page.locator("#btn-chat-clear").click()
     expect(page.locator("#chat-log .msg.user")).to_have_count(0)
     page.wait_for_timeout(500)
-    assert _asked(server, "general") == []
+    _until(lambda: _asked(server, "general") == [], page)
     threads = _call(server["base"], "GET", "/api/chats")[1]
     assert [t["first"] for t in threads if t["key"].startswith("general~")] == [Q]
     expect(page.locator("#chat-input")).to_have_value("")
@@ -186,7 +195,7 @@ def test_a_question_being_answered_in_another_window_is_not_offered_again(ctx, s
     _answered(b, 1)  # drawn there as it is saved
     expect(said).to_have_count(0)
     a.wait_for_timeout(500)
-    assert [r for r, _ in _kept(server)] == ["user", "assistant"]
+    _until(lambda: [r for r, _ in _kept(server)] == ["user", "assistant"], a)
     _being_answered(a, server, "One more?")
     c = _chat(ctx, server)
     expect(c.locator(".msg-unanswered")).to_have_text("It is being answered in another window.")
@@ -195,7 +204,7 @@ def test_a_question_being_answered_in_another_window_is_not_offered_again(ctx, s
     c.get_by_role("button", name="Ask again").click()
     _answered(c, 2)
     c.wait_for_timeout(500)
-    assert _asked(server) == [Q, "One more?"]
+    _until(lambda: _asked(server) == [Q, "One more?"], c)
 
 
 def test_a_question_about_a_paper_is_answered_in_one_window(ctx, server, paper):
@@ -235,7 +244,7 @@ def test_an_answer_another_window_has_by_now_is_not_asked_for_again(ctx, server)
     c.get_by_role("button", name="Ask again").click()
     _answered(c, 1)
     c.wait_for_timeout(500)
-    assert [r for r, _ in _kept(server)] == ["user", "assistant"]
+    _until(lambda: [r for r, _ in _kept(server)] == ["user", "assistant"], c)
 
 
 def test_questions_two_closed_windows_left_are_both_in_the_box(ctx, server):

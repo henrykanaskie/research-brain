@@ -1348,6 +1348,7 @@ def test_with_no_ai_set_up_the_top_bar_says_so(ctx, server):
     expect(page.locator("#chat")).to_contain_text("Your AI answers from your papers and notes")
     assert "your AI answers" not in page.locator("#chat").inner_text()
     assert not page.errors
+    page.unroute_all(behavior="ignoreErrors")  # (the status is asked for again and again: one under way as the page goes broke the next test)
 
 
 
