@@ -666,6 +666,12 @@ body.panel-open .chat { right: var(--panel-w); }
 .toast.error { border-left-color: var(--red); }
 .toast .t-msg { white-space: pre-wrap; overflow-wrap: anywhere; }
 .toast.error .t-msg::before { content: "Error. "; color: var(--red); font-weight: 600; }
+.toast.notice { flex-direction: column; align-items: stretch; gap: 6px; border-left: 3px solid var(--red); cursor: default; }
+.notice .n-head { font-weight: 600; }
+.notice .n-more { font-weight: 400; color: var(--ink-2); }
+.notice .t-msg { overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }
+.notice.open .t-msg { display: block; max-height: 30vh; overflow-y: auto; }
+.notice .n-acts { display: flex; gap: 8px; align-items: center; }
 @keyframes toastIn { from { opacity: 0; transform: translateY(4px); } }
 
 /* LaTeX tools placement */
@@ -788,6 +794,7 @@ html .td-sec > .sec-head { border-bottom: 1px solid var(--rule); padding-bottom:
 html .td-topic .t-name { font: 16px/1.3 var(--display); font-variation-settings: "opsz" 18; }
 html .td-tools .btn-text { margin-left: -8px; }
 html body.topics-open .gv, html body.topics-open .legend { left: 396px; }
+@media (min-width: 761px) { body.topics-open .toasts { left: 396px; } }  /* a notice stays, and would cover the drawer's buttons */
 
 /* =====================================================================
    Colour and personality: a few named inks, each with one job.
@@ -1135,6 +1142,7 @@ html .ls-card .modal-actions { position: static; flex: none; background: var(--s
   .toasts { left: 12px; right: 12px; bottom: calc(var(--tabbar-h) + var(--safe-b) + 12px); max-width: none; align-items: stretch; }
   .tasks { left: 12px; right: 12px; transform: none; top: calc(var(--topbar-h) + 8px); }
   .task { min-width: 0; width: 100%; }
+  body[data-mtab="ask"] .notice { display: none; }  /* it would lie on the question box: it is there on the other tabs */
   body[data-mtab="graph"] .toasts { bottom: calc(var(--tabbar-h) + var(--safe-b) + 64px); }
 
   /* ---- empty library ---- */

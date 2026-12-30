@@ -771,7 +771,7 @@
     const kill = () => { el.style.opacity = '0'; el.style.transition = 'opacity .2s'; setTimeout(() => el.remove(), 200); };
     el.addEventListener('click', kill);
     box.appendChild(el);
-    while (box.children.length > 5) box.firstChild.remove();
+    for (const old of $$('.toast:not(.notice)', box).slice(0, -5)) old.remove();
     // long enough to read: a floor per kind, more for a longer message (about 15 characters a second), and the clock
     // stops while the pointer rests on it or the window is in the background
     const life = Math.min(30000, Math.max(opts.ms || (kind === 'error' ? 10000 : 6000), 3000 + 70 * String(msg || '').length));
@@ -781,6 +781,33 @@
     el.addEventListener('mouseleave', arm);
     arm();
     return el;
+  }
+  /** What you have to know of your library (loadStatus): one card with one message at a time, which stays until you close
+   *  it. It counts as told once it is the one that shows. */
+  const notices = [];
+  function addNotice(n) {
+    if (notices.some((x) => x.id === n.id || x.text === n.text)) return;
+    notices.push(n);
+    showNotice();
+  }
+  function showNotice() {
+    const n = notices[0], left = notices.length;
+    let el = $('#notice');
+    if (!n) { if (el) el.remove(); return; }
+    if (!el) { el = h('div', { class: 'toast notice', id: 'notice', role: 'status' }); $('#toasts').appendChild(el); }
+    const more = left > 1 ? `, ${left - 1} more after this` : '';
+    if (el.dataset.id === n.id) { $('.n-more', el).textContent = more; $('.n-next', el).textContent = more ? 'Next' : 'Close'; return; }
+    el.dataset.id = n.id;
+    LS.set('told', [...LS.get('told', []).filter((id) => id !== n.id), n.id].slice(-100));
+    const next = () => { notices.shift(); showNotice(); };
+    const text = h('div', { class: 't-msg', text: n.text });
+    const all = h('button', { class: 'btn btn-text btn-sm', type: 'button', text: 'Show all of it', onclick: () => { el.classList.add('open'); all.hidden = true; } });
+    el.classList.remove('open');
+    el.replaceChildren(h('div', { class: 'n-head' }, 'About your library', h('span', { class: 'n-more', text: more })), text,
+      h('div', { class: 'n-acts' }, all, h('div', { class: 'spacer' }),
+        n.note ? h('button', { class: 'btn btn-sm', type: 'button', text: 'Open the note', onclick: () => { next(); openNote(n.note, { center: true }); } }) : null,
+        h('button', { class: 'btn btn-sm n-next', type: 'button', text: more ? 'Next' : 'Close', onclick: next })));
+    all.hidden = text.scrollHeight <= text.clientHeight + 1;
   }
   /** An AI request research brain held back because your plan is nearly used (you chose Stop, static/usagegate.js,
    *  or the limit is reached): not an error, the request simply wasn't sent. */
@@ -1209,11 +1236,7 @@
       }
       // each once in this browser: a copy of a note made by a sync program, work that a crash interrupted
       const told = LS.get('told', []);
-      const news = (st.told || []).filter((n) => !told.includes(n.id)).slice(0, 4);  // no more than there is room for: the rest next time
-      for (const n of news) {
-        toast(n.text, 'info', { ms: 30000, action: n.note && S.nodes.has(n.note) ? { label: 'Open the note', fn: () => openNote(n.note, { center: true }) } : null });
-      }
-      if (news.length) LS.set('told', [...told, ...news.map((n) => n.id)].slice(-100));
+      for (const n of st.told || []) if (!told.includes(n.id)) addNotice(n);
       const c = st.claude || {};
       S.claudeOK = !!c.available;
       const noAI = !st.agent || !!st.agent.none;  // nothing chosen and nothing installed: don't name an AI they don't have
