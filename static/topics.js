@@ -123,13 +123,9 @@
   async function loadTopics() {
     try {
       T.list = await api('GET', '/api/topics');
+      for (const t of T.list) T.sets.set(t.slug, new Set(t.members));  // which papers each holds, for the graph filter
     } catch (e) { T.list = T.list || []; }
     return T.list;
-  }
-  async function loadSet(slug) {
-    const d = await api('GET', `/api/topics/${enc(slug)}`);
-    T.sets.set(slug, new Set(d.members));
-    return d;
   }
 
   // ====================================================================== panel: status, saved because, topics
@@ -288,9 +284,7 @@
   let refreshT = null;
   function scheduleDrawerRefresh() { clearTimeout(refreshT); refreshT = setTimeout(() => { if (T.open) render({ keepScroll: true }); }, 900); }
   // a region renamed together with its topic (app.js renameRegion)
-  window.addEventListener('rb:topics-changed', (e) => {
-    const slug = e && e.detail && e.detail.slug;
-    if (slug && T.sets.has(slug)) loadSet(slug).catch(() => {});  // keep "Show on graph" in step
+  window.addEventListener('rb:topics-changed', () => {
     loadTopics().then(() => { if (T.open) render({ keepScroll: true }); });
   });
 
@@ -464,7 +458,7 @@
 
   // ---------- one topic ----------
   async function renderTopic(slug) {
-    const d = await loadSet(slug);
+    const d = await api('GET', `/api/topics/${enc(slug)}`);
     dHead.replaceChildren(h('button', { class: 'td-crumb', text: 'Regions', title: 'Back to all regions', onclick: () => { T.view = null; render(); } }),
       h('span', { class: 'td-here', text: '/' }), h('div', { class: 'spacer' }), closeBtn());
     const broken = !!d.unreadable;  // its file can't be read, so nothing of it can be saved (app/topics.py _write)
@@ -602,12 +596,7 @@
     if (c && (!c.when || c.when())) { e.preventDefault(); c.run(); }
   });
 
-  // keep topic membership sets fresh for the graph filter
-  (async () => {
-    const list = await loadTopics();
-    await Promise.all(list.map((t) => loadSet(t.slug).catch(() => {})));
-    if (graphTopic()) rb.views.setFilter(rb.views.filter);
-  })();
+  loadTopics().then(() => { if (graphTopic()) rb.views.setFilter(rb.views.filter); });
 
   rb.topics = { open: openDrawer, close: closeDrawer, park: parkForLater, setStatus, showOnGraph, reload: () => (T.open ? render({ keepScroll: true }) : null), commands: COMMANDS };
 })();

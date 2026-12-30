@@ -23,7 +23,7 @@ to delete). Derived caches live in .index: refs-cache.json (Semantic Scholar ref
 with a TTL) and topic-recs.json (each topic's last computed recommendations).
 
 Functions other modules (the Research agent, the library map) can call without the HTTP layer:
-    list_topics(store)                 -> [{slug, name, description, created, count, counts}]
+    list_topics(store)                 -> [{slug, name, description, created, count, counts, members}]
     topic_detail(store, slug)          -> one topic with members grouped by status
     topics_for(store, note_id)         -> [{slug, name}] topics a note belongs to
     papers_by_status(store, status, topic=None) -> [{id, title, year, status, saved_because}]
@@ -203,7 +203,7 @@ def list_topics(store, by_id: dict | None = None) -> list[dict]:
             continue
         live = [m for m in t["members"] if m in by_id]
         out.append({"slug": slug, "name": t["name"], "description": t["description"], "created": t["created"],
-                    "automatic": t["automatic"], "count": len(live), "counts": _counts(live, by_id)})
+                    "automatic": t["automatic"], "count": len(live), "counts": _counts(live, by_id), "members": live})
     out.sort(key=lambda t: t["name"].casefold())
     return out
 

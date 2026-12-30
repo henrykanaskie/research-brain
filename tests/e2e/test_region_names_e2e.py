@@ -104,3 +104,22 @@ def test_a_name_made_from_private_titles_says_so_and_can_be_let_out(ctx, server)
     said.get_by_role("button", name="Let AI use this name").click()
     expect(said).to_have_count(0)
     assert api(server, "GET", f"/api/topics/{slug}")["name_hidden"] is False
+
+
+def test_the_page_opens_without_asking_for_each_region(ctx, server):
+    """The page asked for every region by itself as it opened, and nothing else was answered meanwhile: seven seconds
+    with sixty regions of 5,000 papers. Which papers a region holds comes with the list, and the graph's filter works."""
+    clear_vault(server)
+    slugs = {}
+    for name in ("Probes", "Stars", "Cells"):
+        ids = _papers(server, name, f"{name.lower()} measured", 2)
+        slugs[api(server, "POST", "/api/topics", {"name": f"About {name}", "members": ids})["slug"]] = ids
+    asked = []
+    ctx.on("request", lambda r: asked.append(r.url.split("/api/topics/")[1]) if "/api/topics/" in r.url else None)
+    page = open_app(ctx, server)
+    page.wait_for_function("(n) => window.__rb.topicSets && window.__rb.topicSets.size >= n", arg=len(slugs))
+    page.wait_for_load_state("networkidle")
+    assert [a for a in asked if a.split("?")[0] in slugs] == []
+    held = page.evaluate("() => Object.fromEntries([...window.__rb.topicSets].map(([k, v]) => [k, [...v].sort()]))")
+    assert {k: held[k] for k in slugs} == {k: sorted(v) for k, v in slugs.items()}
+    assert not page.errors

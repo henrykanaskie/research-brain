@@ -531,7 +531,7 @@ status is a 400. `saved_because` is collapsed to one line (max 300 chars). `GET 
 
 Topics are files, `vault/topics/<slug>.md`: frontmatter `{name, description, created, dismissed?, snoozed?}`
 and a body of `- [[note-id]]` lines (the ordered members). Dismissals and snoozes live there, not in `.index`.
-- `GET /api/topics` → `[{"slug","name","description","created","count","counts": {status: n}}]` (counts key `""` = no status).
+- `GET /api/topics` → `[{"slug","name","description","created","count","counts": {status: n},"members": [id]}]` (counts key `""` = no status).
 - `POST /api/topics` body `{"name", "description"?, "members"?: [id]}` → Topic (201). 400 on an empty or duplicate name.
 - `GET /api/topics/{slug}` → `{"slug","name","description","created","count","counts","members": [id],
   "groups": [{"status","label","count","items": [{"id","title","type","year","authors","status","saved_because","s2_id"}]}],
