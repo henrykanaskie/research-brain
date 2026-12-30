@@ -141,8 +141,8 @@ install_token_opener()
 
 
 class Server:
-    def __init__(self, proc, port, log_path, data_dir=None):
-        self.proc, self.port, self.log_path, self.data_dir = proc, port, log_path, data_dir
+    def __init__(self, proc, port, log_path, data_dir=None, vault=None):
+        self.proc, self.port, self.log_path, self.data_dir, self.vault = proc, port, log_path, data_dir, vault
         self.base = f"http://127.0.0.1:{port}"
 
     @property
@@ -230,7 +230,7 @@ def run_server(vault, *, env: dict | None = None, app: str = "research_brain.ser
             **({"pass_fds": (sock.fileno(),), "preexec_fn": _die_with_parent} if os.name == "posix" else {}))
     finally:
         sock.close()  # the child holds its own copy of the listening socket
-    srv = Server(proc, port, log_path, full_env["RB_DATA_DIR"])
+    srv = Server(proc, port, log_path, full_env["RB_DATA_DIR"], vault)
     LIVE[port] = srv
     try:
         deadline = time.monotonic() + startup_timeout

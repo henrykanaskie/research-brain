@@ -59,9 +59,6 @@ def _open(engine, server, answer, question="Plot it"):
     page.on("request", lambda r: asked.append(r.url) if "/stream" in r.url or "/api/chat" == r.url[-9:] else None)
     page.goto(server["base"] + "/")
     page.wait_for_function("window.__rb && window.__rb.S && window.RBBlocks && window.RBBlocks.get('slides') && window.RBSlideText")
-    # the test before left its conversation with the library, and one that is there is never written over: start on none
-    page.evaluate("""fetch('/api/chats/library', { method: 'PUT', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ messages: [] }) })""")
     page.evaluate("document.querySelector('#btn-chat').click()")
     page.evaluate("""([a, q]) => { const rb = window.__rb;
       rb.S.chat = [{ role: 'user', content: q }, { role: 'assistant', content: a, sources: [], passages: [] }];

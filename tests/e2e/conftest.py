@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pytest
 
-from rb_testserver import run_server
+from rb_testserver import LIVE, run_server
 
 TIMEOUT = 15_000  # ms, the default wait for every Playwright action (test_e2e.TIMEOUT is the same)
 if os.environ.get("PYTEST_XDIST_WORKER"):
@@ -25,6 +25,15 @@ if os.environ.get("PYTEST_XDIST_WORKER"):
         _expect.set_options(timeout=15_000)
     except ImportError:  # pragma: no cover
         pass
+
+
+@pytest.fixture(autouse=True)
+def _an_empty_conversation():
+    """The tests of a file share a server, and what one asked is kept with the library: to the next one that is another
+    window's conversation, which the app joins to its own and never writes over (app/chats.py merge)."""
+    for srv in [s for s in LIVE.values() if s.vault]:
+        for f in (Path(srv.vault) / "state" / "chats").glob("*.json"):
+            f.unlink(missing_ok=True)
 
 
 @pytest.fixture(scope="module")

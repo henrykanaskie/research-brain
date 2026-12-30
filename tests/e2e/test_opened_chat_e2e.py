@@ -50,9 +50,6 @@ def engine(request):
 def page(engine, srv):
     ctx = engine.new_context(viewport={"width": 1300, "height": 900}, service_workers="block", bypass_csp=True)
     ctx.set_default_timeout(20_000)
-    # (every test here has the same server, which would give a new window the chat of the test before)
-    urllib.request.urlopen(urllib.request.Request(srv.base + "/api/chats/library", method="PUT", headers={"Content-Type": "application/json"},
-                                                  data=b'{"messages": []}'), timeout=30).close()
     p = ctx.new_page()
     p.asked = []
 
