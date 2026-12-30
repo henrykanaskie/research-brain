@@ -53,6 +53,18 @@ def one_look():
         _look.reset(token)
 
 
+def last_known(index_dir: Path) -> list[dict]:
+    """{id, type, title, year} of the notes as the index on the disk last had them, before it is brought up to date."""
+    p = Path(index_dir) / "meta.sqlite"
+    if not p.is_file():
+        return []
+    try:
+        with contextlib.closing(sqlite3.connect(p, timeout=10)) as conn:
+            return [dict(zip(("id", "type", "title", "year"), r)) for r in conn.execute("SELECT id, type, title, year FROM notes")]
+    except sqlite3.Error:
+        return []
+
+
 class MetaIndex:
     def __init__(self, store):
         self.store = store
@@ -356,7 +368,7 @@ class MetaIndex:
 
     def _parse_file(self, nid: str) -> dict | None:
         try:
-            return self.store.read_file(nid, self.store.note_path(nid))
+            return self.store.read_file(nid, self.store.note_path(nid), self.notes.get(nid))
         except (KeyError, FileNotFoundError):
             return None
         except OSError:

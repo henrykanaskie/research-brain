@@ -170,6 +170,17 @@ def _wrong(name: str, d: dict) -> str:
     return ""
 
 
+class FolderGone(Unreadable):
+    """A folder that held your notes is not there: nothing is put in a new one of its name, which would hide that."""
+
+    def __init__(self, path: Path):
+        super().__init__(path, held=True)
+
+    def __str__(self) -> str:
+        return (f"The folder {self.path}, where research brain had notes of yours, is not there. A cloud folder or a disk may "
+                "not be connected: put it back. To go on without what was in it, make a new folder of that name there.")
+
+
 def read_known(path: Path) -> dict:
     """What a file that says how things are holds: {} only when there is none. Raises Unreadable when it is there and
     can't be opened, is damaged or says no such thing (_wrong), and changes nothing (fsio.load_json, before a save, sets a damaged one aside)."""

@@ -642,6 +642,13 @@ Three smaller ways are not the library itself, but can carry words of it:
   program holding it): everything counts as private, papers too, nothing goes to an AI and web search is off. The app says so,
   and your own settings hold again as soon as the file can be read. A damaged one is kept beside the new one, in which every
   kind is private by default. A note whose own file can't be opened keeps the lock it had when it was last read.
+- The same holds for all notes in a folder that can't be opened. When a folder that held notes disappears while the app
+  runs (a cloud folder that is not connected any more), nothing goes to an AI until it is back or you make a new one.
+  The app says which folder it is.
+- A note file that was wiped or cut short inside its properties (a full disk, a sync program) counts as private. The app
+  shows the note as it was last read, says so, and saves nothing over the file. An empty file, or one without properties,
+  that you put in the folder yourself is an ordinary note. A locked note that loses all its properties stays locked until
+  you unlock it.
 - While the app's own `settings.json` can't be read, Offline counts as on, and nothing is sent to an AI: which one you chose
   is not known then.
 - A library saved with the first defaults (questions and standalone notes only) is upgraded to these.

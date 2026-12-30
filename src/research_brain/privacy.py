@@ -338,6 +338,24 @@ def _compute(item: dict, by_id: dict, kinds_set: set, depth: int = 0) -> bool:
     return _own(item, kinds_set)
 
 
+def alone(root: Path, item: dict) -> bool:
+    """Private by what the item itself says and is in the library at `root`, whatever it hangs on. When that can't be told: yes."""
+    from . import paths
+    try:
+        return _own(item, set(_settings_from(paths.read_known(Path(root) / "state" / SETTINGS_FILE))["private_by_default"]))
+    except OSError:
+        return True
+
+
+def seen(root: Path, nid: str) -> bool:
+    """Whether this id was private when the library was last looked at (see _rebuild). When that can't be told: yes."""
+    from . import paths
+    try:
+        return nid in paths.read_known(Path(root) / "state" / SEEN_FILE)
+    except OSError:
+        return True
+
+
 def is_private(note_or_item: dict) -> bool:
     """True if the item must not be sent to an AI agent or exported by default (see the module docstring)."""
     if not isinstance(note_or_item, dict):
@@ -680,6 +698,23 @@ def _save_seen(seen: dict) -> None:
         print(f"[research_brain] privacy: couldn't write {SEEN_FILE}: {type(e).__name__}")
 
 
+def _unknown_notes(layout, notes: list[dict]) -> str:
+    """Why there may be notes of which nothing is known, for a person, or "": a folder that held notes and is not there, one
+    that can't be opened with none of its notes in the index, or any note file when there is no index. (Of the others the
+    index has the lock and the words.)"""
+    from . import paths
+    if layout is None:
+        return ""
+    known = {layout.type_dir(n["type"]) for n in notes} if _store._meta_ok() else set()
+    for p in layout.gone:
+        return str(paths.FolderGone(p))
+    for p in layout.unread:
+        if not _store._meta_ok() or (p.suffix != ".md" and known.isdisjoint((p, *p.parents))):
+            return (f"research brain can't open {p} just now, so which of your notes are private is not known. Another program may be "
+                    "using it, or your computer does not let research brain in.")
+    return ""
+
+
 def _rebuild(key) -> None:
     """What is private now, and what was when it was last seen and is in the library no more (deleted here, or its file
     moved away, also while the app was closed): earlier answers, findings and links about it are still there. It stops
@@ -692,7 +727,9 @@ def _rebuild(key) -> None:
         print(f"[research_brain] privacy index failed: {applog.why(e)}")
         notes, failed = [], True
     kinds_set, held = set(settings()["private_by_default"]), _held_at is not None
-    failed = failed or held
+    layout = getattr(_store, "layout", None)
+    why = _unknown_notes(layout, notes)
+    failed = failed or held or bool(why)
     by_id = {n["id"]: n for n in notes if isinstance(n, dict) and n.get("id")}
     try:
         seen = _load_seen()
@@ -713,7 +750,6 @@ def _rebuild(key) -> None:
     links: dict[str, str] = {}  # titles, and every other name a link can use
     names: dict[str, list[str]] = {}  # to be remembered, see _load_seen
     keep: dict = {}
-    layout = getattr(_store, "layout", None)
     stems = layout.names() if layout is not None else {}
     for nid in () if held else sorted(private):  # (nothing is sent meanwhile, so there is nothing to compare)
         n = by_id[nid]
@@ -802,7 +838,7 @@ def _rebuild(key) -> None:
     _index = {"key": key, "cheap": _cheap_key(), "private": frozenset(private), "shingles": shingles,
               "bare": frozenset(bare), "titles": titles, "links": links, "all_links": all_links, "all_ids": frozenset(by_id), "by_id": by_id,
               "cards": {str(c.get("id") or ""): c for c in cards_found}, "documents": {},
-              "types": {str(n.get("type") or "note") for n in by_id.values()}, "failed": failed}
+              "types": {str(n.get("type") or "note") for n in by_id.values()}, "failed": failed, "why": why}
 
 
 # ---------------------------------------------------------------- the check
@@ -920,7 +956,7 @@ def guard_prompt(text: str, agent, *, sources=None) -> None:
     if local_exception(agent):
         return
     if _fresh_index().get("failed"):
-        if said := on_hold():
+        if said := on_hold() or _index.get("why"):
             raise PrivacyError(f"Nothing was sent to {_agent_label(agent)}. {said}")
         raise PrivacyError(f"research brain couldn't check which of your notes are private just now, so nothing was "
                            f"sent to {_agent_label(agent)}. Try again in a moment; if it keeps happening, restart research brain.")

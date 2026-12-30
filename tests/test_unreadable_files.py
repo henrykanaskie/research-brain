@@ -546,3 +546,124 @@ def test_a_relative_folder_given_at_the_start_is_kept_whole(tmp_path, monkeypatc
     assert cli.main(["where"]) == 0
     assert os.environ["RB_VAULT"] == str(tmp_path / "mine") and paths.user_data_dir() == tmp_path / "data"
     assert paths.documents_dir(tmp_path / "mine") == tmp_path / "notes"
+
+
+# ---------------------------------------------------------------- a note's file wiped or cut short, a folder that is away
+WHOLE = "Cobalt lanthanide zirconium emitters quench whenever magnetron sidebands resonate near ninety kelvin inside annular discharge chambers"
+
+
+def _locked_paper(client, srv, monkeypatch):
+    monkeypatch.setattr(srv.privacy, "RECHECK_SECONDS", 0.0)
+    client.put("/api/privacy/settings", json={"private_by_default": ["question"]})
+    nid = client.post("/api/notes", json={"type": "paper", "title": "Emitter quenching", "year": 1996, "body": WHOLE, "private": True}).json()["id"]
+    srv.store.text_path(nid).write_text(f"[[page 1]]\n{WHOLE}\n", encoding="utf-8")
+    return nid, srv.store.note_path(nid)
+
+
+WIPED = {"emptied": lambda b: b"", "zeros": lambda b: b"\0" * len(b), "cut": lambda b: b[:60], "dashes": lambda b: b[:4]}
+
+
+@pytest.mark.parametrize("how", WIPED)
+def test_a_note_whose_file_was_wiped_or_cut_short_stays_private_and_is_not_saved_over(client, srv, monkeypatch, how):
+    """It was read as an ordinary note of yours without a lock: its whole text went to the AI, and a save replaced it."""
+    nid, f = _locked_paper(client, srv, monkeypatch)
+    whole = f.read_bytes()
+    f.write_bytes(WIPED[how](whole))
+    left = f.read_bytes()
+
+    def held():
+        n = client.get(f"/api/notes/{nid}").json()
+        assert n["private"] and n["type"] == "paper" and n["title"] == "Emitter quenching" and n["body"] == WHOLE
+        assert srv.privacy.is_private_id(nid)
+        with pytest.raises(srv.privacy.PrivacyError):
+            srv.privacy.guard_prompt(f"What about this: {WHOLE}", None)
+        assert "Emitter quenching" in notices(client) and "nothing is saved over it" in notices(client)
+        r = client.put(f"/api/notes/{nid}", json={"summary": "x"})
+        assert r.status_code == 409 and "Put back an earlier copy" in r.json()["detail"]
+        assert f.read_bytes() == left
+    held()
+    fresh = type(srv.store)(srv.store.root)  # and after a new start, when the file's name is all there is to go by
+    assert [(n["id"], bool(n.get("_yaml_error")), n["body"]) for n in fresh.all()] == [(nid, True, WHOLE)]
+    f.write_bytes(whole)
+    assert not client.get(f"/api/notes/{nid}").json().get("_yaml_error") and "Emitter" not in notices(client)
+    assert client.put(f"/api/notes/{nid}", json={"summary": "x"}).status_code == 200
+
+
+def test_a_wiped_note_can_be_deleted(client, srv, monkeypatch):
+    nid, f = _locked_paper(client, srv, monkeypatch)
+    f.write_bytes(b"")
+    assert client.get(f"/api/notes/{nid}").json()["_yaml_error"]
+    assert client.delete(f"/api/notes/{nid}").status_code == 200 and "Emitter" not in notices(client)
+
+
+def test_a_file_you_put_in_the_notes_folder_without_properties_is_an_ordinary_note(client, srv, monkeypatch):
+    monkeypatch.setattr(srv.privacy, "RECHECK_SECONDS", 0.0)
+    client.put("/api/privacy/settings", json={"private_by_default": ["question"]})
+    texts = {"plain": "Words of mine\n", "blank": "", "rule": "---\nWords under a line\n", "two": "---\nWords\n---\nmore\n"}
+    for name, text in texts.items():
+        (srv.store.notes_dir / f"{name}.md").write_text(text, encoding="utf-8")
+    for again in (False, True):
+        for name in texts:
+            n = client.get(f"/api/notes/{name}").json()
+            assert not n["private"] and not n.get("_yaml_error"), (name, again)
+        (srv.store.notes_dir / "plain.md").write_text("", encoding="utf-8")
+    for name in texts:
+        assert client.put(f"/api/notes/{name}", json={"body": "new"}).status_code == 200
+    assert not [n for n in client.get("/api/status").json()["notices"] if "can't be read" in n]
+
+
+def test_a_locked_note_that_lost_its_properties_or_was_saved_with_a_byte_order_mark_stays_locked(client, srv, monkeypatch):
+    nid, f = _locked_paper(client, srv, monkeypatch)
+    f.write_bytes(b"\xef\xbb\xbf" + f.read_bytes())  # (what some Windows editors put first)
+    n = client.get(f"/api/notes/{nid}").json()
+    assert n["private"] and n["type"] == "paper" and n["title"] == "Emitter quenching"
+    f.write_text("Only words now\n", encoding="utf-8")
+    assert client.get(f"/api/notes/{nid}").json()["private"]
+    f.write_text("Only words, changed again\n", encoding="utf-8")
+    n = client.get(f"/api/notes/{nid}").json()
+    assert n["private"] and not n.get("_yaml_error") and srv.privacy.is_private_id(nid)
+    assert client.post(f"/api/notes/{nid}/privacy", json={"private": False}).status_code == 200  # yours to unlock
+    assert not client.get(f"/api/notes/{nid}").json()["private"]
+
+
+@pytest.mark.parametrize("how", ["closed", "gone"])
+def test_while_a_folder_of_notes_cannot_be_seen_its_private_ones_go_to_no_ai(client, srv, monkeypatch, how):
+    """They were no longer known: neither shown, nor looked for in what is sent."""
+    nid, f = _locked_paper(client, srv, monkeypatch)
+    folder, away = f.parent, f.parent.with_name("Papers.away")
+    real = {k: getattr(__import__("os"), k) for k in ("stat", "scandir")}
+    if how == "gone":
+        folder.rename(away)
+    else:
+        def refuse(call):
+            def look(path=".", *a, **k):
+                if Path(path) == folder or folder in Path(path).parents:
+                    raise PermissionError(errno.EACCES, "Permission denied", str(path))
+                return real[call](path, *a, **k)
+            return look
+        for k in real:
+            monkeypatch.setattr(f"os.{k}", refuse(k))
+    with pytest.raises(srv.privacy.PrivacyError):
+        srv.privacy.guard_prompt(f"What about this: {WHOLE}", None)
+    if how == "closed":
+        assert [n["id"] for n in srv.store.all()] == [nid] and srv.store.exists(nid)
+        assert client.get(f"/api/notes/{nid}").status_code == 503
+    assert str(folder) in notices(client) and ("as it was last read" if how == "closed" else "is not there") in notices(client)
+    r = client.post("/api/notes", json={"type": "paper", "title": "New"})
+    if how == "gone":  # a new folder of that name would hide that yours is away
+        assert r.status_code == 503 and "make a new folder of that name" in r.json()["detail"] and not folder.exists()
+        away.rename(folder)
+    else:
+        for k in real:
+            monkeypatch.setattr(f"os.{k}", real[k])
+    assert client.get(f"/api/notes/{nid}").status_code == 200 and str(folder) not in notices(client)
+    assert client.post("/api/notes", json={"type": "paper", "title": "New"}).status_code == 201
+
+
+def test_a_folder_that_cannot_be_opened_and_of_which_nothing_is_known_holds_what_goes_to_the_ai(client, srv, monkeypatch):
+    monkeypatch.setattr(srv.privacy, "RECHECK_SECONDS", 0.0)
+    s = srv.store
+    monkeypatch.setattr(s.layout, "scan", lambda: setattr(s.layout, "unread", [s.layout.type_dir("note")]) or {})
+    s.meta.gen += 1
+    with pytest.raises(srv.privacy.PrivacyError, match="which of your notes are private is not known"):
+        srv.privacy.guard_prompt("What is a plasma?", None)

@@ -6502,10 +6502,11 @@
 
   /** The line at the top of a note, paper or region whose file has properties that can't be read (app/store.py
    *  _yaml_error, app/topics.py unreadable): saving it would erase them, so it is shown and not edited here. */
-  const unreadableNote = (why, file) => h('div', { class: 'dup-box unreadable', role: 'note' },
+  const unreadableNote = (why, file, torn) => torn ? h('div', { class: 'dup-box unreadable', role: 'note' },
+    `This note can’t be read: ${why}. You see it as it was last read. It counts as private, and nothing is saved over it. Put back an earlier copy of the file, from a backup or your cloud service, or delete the note: `, h('span', { class: 'file', text: file })) : h('div', { class: 'dup-box unreadable', role: 'note' },
     `Its properties can’t be read (${why}), so it can’t be changed here. To mend it, open its file in a text editor: `, h('span', { class: 'file', text: file }));
   function renderUnreadable(n) {
-    return [unreadableNote(n._yaml_error, n.file),
+    return [unreadableNote(n._yaml_error, n.file, n._torn),
       h('div', { class: 'title-wrap' }, h('div', { class: 'title-view', text: n.title })),
       n.has_pdf ? h('div', { class: 'actions' }, h('a', { class: 'btn', href: `/viewer/${encodeURIComponent(n.id)}`, target: '_blank', rel: 'noopener' }, 'Open in viewer')) : null,
       section('Notes', null, n.body ? mdEl(n.body) : h('div', { class: 'empty-list', text: 'Nothing is written in it.' })),

@@ -78,12 +78,22 @@ def read_id(path: Path) -> str | None:
     """The `id:` in a note file's frontmatter, reading only its start. Raises OSError when it can't be opened."""
     with open(path, "r", encoding="utf-8", errors="replace") as f:
         head = f.read(65536)
-    head = head.replace("\r\n", "\n")
+    head = head.replace("\r\n", "\n").removeprefix("\ufeff")
     if not head.startswith("---\n"):
         return None
     end = head.find("\n---", 3)
     m = _ID_RE.search(head[4:end] if end != -1 else head[4:])
     return m.group(1) if m else None
+
+
+def _wiped(p: Path) -> bool:
+    """Whether a file without an id holds nothing, only zeros, or the start of properties: what is left of a note."""
+    try:
+        with open(p, encoding="utf-8", errors="replace") as f:
+            head = f.read(4096)
+    except OSError:
+        return False
+    return head.startswith("---") or not head.strip("\ufeff\0 \t\r\n-")
 
 
 def _same(a: Path, b: Path) -> bool:
@@ -103,7 +113,10 @@ class Layout:
         self._info: dict[str, tuple[int, int, str, Path]] = {}  # path -> (mtime_ns, size, id, Path): ids read once per change
         self._dirs: dict[str, int] = {}  # every folder scanned -> its mtime (a file added, removed or renamed changes it)
         self._listing: dict[str, tuple[int, list[str], list[str]]] = {}  # folder -> (mtime, .md files, subfolders)
-        self.unread: list[Path] = []  # files the last scan could not open
+        self.unread: list[Path] = []  # files, and folders, the last scan could not open
+        self.gone: list[Path] = []  # the type folders that held notes and are not there any more
+        self.had: set[str] = set()  # the type folders that hold notes
+        self.last_names: dict[str, str] = {}  # file name -> id of the notes as the index last had them (app/store.py)
         self.copies: list[tuple[Path, Path]] = []  # (a file with the id of a note that has its own, that note's file)
 
     def type_dir(self, typ: str) -> Path:
@@ -114,26 +127,39 @@ class Layout:
             (self.docs / name).mkdir(parents=True, exist_ok=True)
 
     # ---------------------------------------------------------------- reading the disk
-    def _walk(self, dirs: dict[str, int]):
-        """(path, stat) of every note file under the type folders; records each folder's mtime in `dirs`.
+    def _walk(self, dirs: dict[str, int], unread: list[Path], gone: list[Path]):
+        """(path, stat) of every note file under the type folders; records each folder's mtime in `dirs`, what can't be opened
+        in `unread` (which notes are in it is not known then), and a type folder that held notes and is not there in `gone`.
         A folder whose mtime hasn't moved isn't listed again: its files (and subfolders) are as last time,
         and only their stat is taken, to see edits."""
         with self.lock:
             listing = self._listing
         new_listing: dict[str, tuple[int, list[str], list[str]]] = {}
         stack = [str(self.docs / name) for name in reversed(TYPE_DIRS.values())]
+
+        def closed(at: str, e: OSError) -> None:
+            if isinstance(e, FileNotFoundError):
+                if at not in self.had:
+                    return
+                gone.append(Path(at))
+            else:
+                unread.append(Path(at))
+            dirs[at] = -1  # (no folder's time: the next one who asks looks again, _dirs_changed)
         while stack:
             d = stack.pop()
             try:
                 m = os.stat(d).st_mtime_ns
-            except OSError:
+            except OSError as e:
+                closed(d, e)
                 continue
             dirs[d] = m
             if os.name == "nt":
                 # a listing on Windows comes with every file's time and size; asking file by file is many times slower
                 # (each is also looked at by the antivirus)
-                got = self._list_windows(d)
-                if got is None:
+                try:
+                    got = self._list_windows(d)
+                except OSError as e:
+                    closed(d, e)
                     continue
                 new_listing[d] = (m, [f for f, _ in got[0]], got[1])
                 yield from got[0]
@@ -149,7 +175,8 @@ class Layout:
                 try:
                     with os.scandir(d) as it:
                         entries = sorted(it, key=lambda e: e.name)
-                except OSError:
+                except OSError as e:
+                    closed(d, e)
                     continue
                 files, subs = [], []
                 for e in entries:
@@ -165,9 +192,16 @@ class Layout:
             new_listing[d] = (m, files, subs)
             for f in files:
                 try:
-                    yield f, os.stat(f)
-                except OSError:
+                    st = os.stat(f)
+                except FileNotFoundError:
                     continue
+                except PermissionError as e:  # (asking about a file takes leave to enter its folder, no more)
+                    closed(d, e)
+                    break
+                except OSError:
+                    unread.append(Path(f))
+                    continue
+                yield f, st
             stack.extend(reversed(subs))
         with self.lock:
             self._listing = new_listing
@@ -175,11 +209,8 @@ class Layout:
     @staticmethod
     def _list_windows(d: str):
         """([(note file, its stat)], [subfolders]) of one folder, from one listing."""
-        try:
-            with os.scandir(d) as it:
-                entries = sorted(it, key=lambda e: e.name)
-        except OSError:
-            return None
+        with os.scandir(d) as it:
+            entries = sorted(it, key=lambda e: e.name)
         files, subs = [], []
         for e in entries:
             if e.name.startswith("."):
@@ -216,10 +247,11 @@ class Layout:
         unnamed: list[tuple[Path, int, int]] = []
         copies: list[tuple[str, Path]] = []
         unread: list[Path] = []
+        gone: list[Path] = []
         with self.lock:
             old, known = dict(self._info), dict(self._by_id)
         dirs: dict[str, int] = {}
-        for ps, s in self._walk(dirs):
+        for ps, s in self._walk(dirs, unread, gone):
             st = (s.st_mtime_ns, s.st_size)
             hit = old.get(ps)
             seen = st
@@ -251,6 +283,8 @@ class Layout:
         for p, m, sz in unnamed:  # made outside the app: an id from the file name
             base = slugify(p.stem)
             nid, i = base, 2
+            if (was := self.last_names.get(p.stem)) and was not in found and _wiped(p):  # the note it was (Store.read_file)
+                nid = was
             while nid in found:
                 nid, i = f"{base}-{i}", i + 1
             found[nid] = (m, sz, p)
@@ -259,7 +293,10 @@ class Layout:
             self._by_id = {nid: v[2] for nid, v in found.items()}
             self._info = info
             self._dirs = dirs
-            self.unread = unread
+            self.unread, self.gone = unread, gone
+            files = [str(i[3]) for i in info.values()] + [str(p) for p in (*unread, *gone)]
+            top = len(str(self.docs)) + 1
+            self.had = {str(self.docs / name) for name in {f[top:].split(os.sep, 1)[0] for f in files}}
             self.copies = [(p, found[nid][2]) for nid, p in copies]
         return {nid: (v[0], v[1]) for nid, v in found.items()}
 
@@ -268,7 +305,7 @@ class Layout:
         app) looks at the disk again."""
         with self.lock:
             p = self._by_id.get(nid)
-        if p is not None and p.exists():
+        if p is not None and os.path.exists(p):  # (Path.exists raises for a file in a folder that can't be opened)
             return p
         if p is not None or self._dirs_changed():  # moved, or something was added: look again
             self.scan()
@@ -281,7 +318,7 @@ class Layout:
         saving, which then knows where the file is or that it's a new note."""
         with self.lock:
             p = self._by_id.get(nid)
-        if p is None or p.exists():
+        if p is None or os.path.exists(p):
             return p
         self.scan()  # moved or renamed outside the app since
         with self.lock:

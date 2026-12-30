@@ -44,7 +44,7 @@ class DiskFull(OSError):
 
 def _existing(path: Path) -> Path:
     p = Path(path)
-    while not p.exists() and p != p.parent:
+    while not os.path.exists(p) and p != p.parent:  # (Path.exists raises for one in a folder that can't be opened)
         p = p.parent
     return p
 
@@ -81,7 +81,7 @@ def not_saved(e: OSError, typed: bool = True) -> str:
     if isinstance(e, paths.Unreadable):
         return f"This was not done: {e}"
     p = Path(fsio.plain(os.fsdecode(e.filename)))
-    folder = _existing(p if p.is_dir() else p.parent)
+    folder = _existing(p if os.path.isdir(p) else p.parent)
     if e.errno in (errno.EACCES, errno.EPERM, errno.EROFS) and not (os.access(folder, os.W_OK) and e.errno != errno.EROFS):
         return (f"This was not {'saved' if typed else 'done'}: research brain may not write in {folder}. It is read-only, or it "
                 "belongs to someone else. " + ("What you typed is still in the window: make the folder writable and save again, "

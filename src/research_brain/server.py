@@ -1612,7 +1612,14 @@ def _notices() -> list[dict]:
         lasting.append((" ".join(str(since[str(c)]) for c, _ in copies[3:]), f"{len(copies) - 3} more files have a second copy: "
                         + ", ".join(f"“{c.name}”" for c, _ in copies[3:10])))
     now = [n for n in (privacy.on_hold(),) if n]
-    if held := store.layout.unread:
+    now += [f"{_paths.FolderGone(d)} Until then nothing goes to an AI: some of them may be private." for d in store.layout.gone]
+    now += [f"The folder {d} can't be opened just now. Another program may be using it, or your computer does not let research "
+            "brain in. What you see of the notes in it is as it was last read."
+            for d in store.layout.unread if d.suffix != ".md"]
+    now += [fsio.Notice(f"“{n['title']}” can't be read: {n['_yaml_error']}. You see it as it was last read. It counts as private, and "
+                        f"nothing is saved over it. Put back an earlier copy of {store.note_path(n['id'])}, from a backup or your "
+                        "cloud service, or delete the note.", n["id"]) for n in store.torn()]
+    if held := [p for p in store.layout.unread if p.suffix == ".md"]:
         names = ", ".join(f"“{p.name}”" for p in held[:5]) + (f" and {len(held) - 5} more" if len(held) > 5 else "")
         now.append(f"{'A note' if len(held) == 1 else f'{len(held)} notes'} can't be opened just now: {names}. Another program may "
                    "be using the file, or your cloud folder has not downloaded it yet. What you see of it is as it was last read.")

@@ -21,6 +21,7 @@ import datetime as dt
 import errno
 import json
 import math
+import os
 import re
 import threading
 import unicodedata
@@ -180,6 +181,28 @@ def load_frontmatter(text: str):
         raise yaml.YAMLError(str(e)) from None
 
 
+_PROPERTY = re.compile(r"[A-Za-z_][\w -]*:(\s|$)")
+
+
+def torn(raw: str, had: bool) -> str:
+    """What happened to a note file that was wiped or cut short (a full disk, a sync program, a disk fault), "" when
+    nothing did. had: the note had properties when it was last read. An empty file, or one with a line of dashes at its top,
+    is otherwise a person's own."""
+    if raw.startswith("\0"):
+        return "its file holds zeros where it was"
+    if had and not raw.strip("\0 \t\n-"):
+        return "its file is empty"
+    if raw.startswith("---\n") and "\n---\n" not in raw[3:] and not raw.rstrip().endswith("\n---") and (had or _PROPERTY.match(raw[4:])):
+        return "its file ends before its properties do"
+    return ""
+
+
+def _had_properties(last: dict | None) -> bool:
+    """Whether a note as it was last read had any (one dropped into the folder without them has only its file's name)."""
+    return bool(last) and (last["type"] != "note" or last["title"] != last["id"] or bool(last.get("_extra")) or any(
+        last.get(k) not in (None, "", []) for k in FIELDS_DEFAULTS if k not in ("type", "title", "source")))
+
+
 def yaml_why(e: yaml.YAMLError) -> str:
     """What is wrong with the properties of a note or region file and, where it is known, on which line of the file."""
     at, what = getattr(e, "problem_mark", None), getattr(e, "problem", None)
@@ -231,18 +254,20 @@ def _plain(v):
 
 class Store:
     def __init__(self, root: Path):
-        from .layout import Layout
+        from .layout import Layout, note_name
+        from .meta import last_known
         self.root = Path(root)
         self.docs = paths.documents_dir(self.root)  # Papers/, Notes/, Questions/, ... (app/layout.py)
         paths.remember_documents_dir(self.root, self.docs)
         self.layout = Layout(self.docs)
         self.layout.ensure()
+        self.index_dir = self.root / ".index"
+        self.layout.last_names = {note_name(n): n["id"] for n in last_known(self.index_dir) if n["type"] != "fragment"}
         from .papers import folder_for  # <documents>/PDFs, or the papers folder chosen in settings (app/papers.py)
         self.pdf_dir = folder_for(self.root)
         from .linked import Links  # PDFs kept where they are, in your own folders of papers (app/linked.py)
         self.links = Links(self.root)
         self.text_dir = self.root / "text"
-        self.index_dir = self.root / ".index"
         self.trash_dir = self.root / ".trash"
         for d in (self.pdf_dir, self.text_dir, self.index_dir, self.trash_dir):
             d.mkdir(parents=True, exist_ok=True)
@@ -377,19 +402,35 @@ class Store:
         return True
 
     # ---------- read/write ----------
-    def read_file(self, nid: str, path: Path) -> dict:
+    def read_file(self, nid: str, path: Path, last: dict | None = None) -> dict:
         """The note in the file at `path`. One that isn't UTF-8 (an old Windows editor, another program) is shown as
-        well as it can be read and never saved over, like one whose properties can't be read."""
+        well as it can be read and never saved over, like one whose properties can't be read. Of a file that was wiped or
+        cut short (torn) you get the note as it was last read (`last`, else what the index has): private, and not saved
+        over. A note that was private and has lost all its properties stays so until you say otherwise."""
+        from . import privacy
+        from .meta import _copy
         try:
-            return self._parse(nid, fsio.read_text(path))  # retries a Windows sharing violation (a save swapping it in)
+            raw, why = fsio.read_text(path), ""  # retries a Windows sharing violation (a save swapping it in)
         except UnicodeDecodeError:
             from .noteimport import _decode
-            return self._parse(nid, _decode(fsio.read_bytes(path)), "not saved as UTF-8")
+            raw, why = _decode(fsio.read_bytes(path)), "not saved as UTF-8"
+        raw = raw.replace("\r\n", "\n").removeprefix("\ufeff")
+        last = last or self._last_read(nid)
+        if cut := torn(raw, _had_properties(last)):
+            note = self._parse(nid, "")
+            if last:
+                note = {**_copy(last), "has_pdf": note["has_pdf"], "has_text": note["has_text"]}
+            return {**note, "_yaml_error": cut, "_torn": True}
+        note = self._parse(nid, raw, why)
+        if not raw.startswith("---\n") and (
+                _had_properties(last) and privacy.alone(self.root, last) if last else note["has_text"] and privacy.seen(self.root, nid)):
+            set_private(note, True)
+        return note
 
     def _parse(self, nid: str, raw: str, yaml_error: str = "") -> dict:
         meta: dict = {}
         body = raw
-        raw = raw.replace("\r\n", "\n")
+        raw = raw.replace("\r\n", "\n").removeprefix("\ufeff")
         if raw.startswith("---\n"):
             end = raw.find("\n---\n", 3)
             if end == -1 and raw.rstrip().endswith("\n---"):
@@ -511,7 +552,7 @@ class Store:
             try:
                 return self.read_file(nid, path)
             except FileNotFoundError:
-                if self.layout.unread and (last := self._last_read(nid)):  # its file is one that can't be opened just now
+                if (self.layout.unread or self.layout.gone) and (last := self._last_read(nid)):  # its file is one that can't be opened just now
                     raise OSError(errno.EBUSY, "it could not be read", str(self.docs / f"{last['title']}.md")) from None
                 raise KeyError(nid) from None
 
@@ -519,11 +560,17 @@ class Store:
         """The note as the index has it, whether or not its file can be read now."""
         return self.meta.notes.get(nid) if self._meta_ok() else None
 
+    def torn(self) -> list[dict]:
+        """The notes whose files were wiped or cut short (read_file), for the window to tell."""
+        return [n for n in list(self.meta.notes.values()) if n.get("_torn")] if self._meta_ok() else []
+
     def exists(self, nid: str) -> bool:
+        """Whether the note is there, also while its file, or the folder it is in, can't be opened."""
         try:
-            return self.note_path(nid).exists()
+            p = self.note_path(nid)
         except KeyError:
             return False
+        return os.path.exists(p) or bool((self.layout.unread or self.layout.gone) and self._last_read(nid))
 
     def _seen(self, nid: str) -> tuple | None:
         try:
@@ -536,6 +583,9 @@ class Store:
         """Write the note. touch=False keeps its `updated` time (bookkeeping such as a citation key). seen: the time and
         size of its file as `note` was read from it (_seen): when a sync program has written it since, that is kept."""
         with self.lock:
+            if note.get("_torn"):
+                raise FrontmatterError(f"“{note['title']}” can't be changed: {note['_yaml_error']}. Put back an earlier copy of "
+                                       f"{self.note_path(note['id'])}, from a backup or your cloud service, or delete the note.")
             if note.get("_yaml_error"):
                 raise FrontmatterError(f"{self.note_path(note['id']).name} has invalid frontmatter ({note['_yaml_error']}). "
                                        "Fix the file in a text editor; saving now would erase its properties.")
@@ -546,6 +596,8 @@ class Store:
             path = self.layout.target(note, current)  # its type's folder, named after its title
             if not self.docs.is_dir():  # its drive went away, or it was moved: not made anew, with only this note in it
                 raise paths.Away(self.docs, "The folder with your papers and notes", self.root / "state" / paths.LIBRARY_CONFIG, '"documents"')
+            if gone := next((d for d in self.layout.gone if d in path.parents and not d.exists()), None):
+                raise paths.FolderGone(gone)
             fsio.long(path.parent).mkdir(parents=True, exist_ok=True)
             at = current or path
             tmp = fsio.long(at.with_name(f".{at.name}.tmp"))  # hidden, so watchers and Obsidian ignore it
