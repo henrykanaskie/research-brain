@@ -94,6 +94,19 @@ def test_backup_holds_pdfs_versions_and_state_and_leaves_links_and_derived_data_
     assert S.load_config(lib.vault)["last"]["id"] == r["id"]
 
 
+def test_research_directions_and_ai_links_are_in_the_backup(lib, tmp_path):
+    """They are kept in .index/, which a backup left out as something the app makes again: these two it can't."""
+    index = lib.vault / ".index"
+    made = {n: json.dumps({"n": n}) for n in ("directions.json", "ai-links.json")}
+    for n, text in made.items():
+        (index / n).write_text(text)
+    (index / "deep").mkdir()
+    (index / "deep" / "directions.json").write_text("{}")
+    r = S.run(lib, _dest(tmp_path))
+    S.restore(Path(r["store"]), r["id"], tmp_path / "back")
+    assert {p.name: p.read_text() for p in (tmp_path / "back" / "library" / ".index").iterdir()} == made
+
+
 def test_second_backup_copies_nothing_unchanged_and_only_what_changed(lib, tmp_path, monkeypatch):
     dest = _dest(tmp_path)
     t0 = dt.datetime(2026, 12, 1, 9, 0, 0).astimezone()

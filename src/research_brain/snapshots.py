@@ -3,7 +3,7 @@
 What is copied. The library folder (state, settings that belong to the library, memory, extracted text, trash,
 note versions), the documents folder when it is elsewhere (papers, notes, questions, highlights, regions) and the
 papers folder when it is elsewhere (the PDFs). Left out: what the app can make again or what is not the library
-(.index, exports, backups, a .git folder, temporary and lock files), links (a symbolic link or a junction is never
+(.index but for the two files stateshape.IN_INDEX names, exports, backups, a .git folder, temporary and lock files), links (a symbolic link or a junction is never
 followed, so nothing outside the library is ever read), files that are only in the cloud (reading one would
 download it; they are counted), and PDFs in your own folders of papers (app/linked.py: research brain keeps no copy
 of those, and the backup records where they are).
@@ -62,7 +62,7 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import __version__, fsio, paths
+from . import __version__, fsio, paths, stateshape
 
 FORMAT = 1
 FOLDER = "research brain backups"
@@ -72,7 +72,7 @@ RETRY = 3600                      # after a skipped or failed one, try again thi
 ASK_AGAIN = 7 * 24 * 3600         # "not now": ask again after a week
 BIG = 1 << 20                     # files this large are not read again when their size and time are unchanged
 LOCK_STALE = 6 * 3600
-SKIP_TOP = {".index", ".git", "exports", "backups", "__pycache__"}  # at the top of the library folder (the app's own)
+SKIP_TOP = {".git", "exports", "backups", "__pycache__"}  # at the top of the library folder (the app's own)
 SKIP_TOP_OTHER = {".git"}         # at the top of a documents or papers folder that is elsewhere: a folder of
                                   # yours called "exports" or "backups" there is yours, and is copied
 SKIP_NAMES = {".DS_Store", "Thumbs.db", "desktop.ini", ".migrate.lock"}
@@ -300,7 +300,7 @@ def _same(a, b) -> bool:
 
 def _walk(root: Path, others: list[Path], counts: dict, skip_top=SKIP_TOP):
     """Every regular file under `root` as (relative path with "/", os.DirEntry), never through a link and never
-    into another backed-up folder (it has its own turn)."""
+    into another backed-up folder (it has its own turn). Of the library's .index only stateshape.IN_INDEX."""
     base = fsio.long(root, always=True)
     stack = [("", base)]
     while stack:
@@ -312,6 +312,8 @@ def _walk(root: Path, others: list[Path], counts: dict, skip_top=SKIP_TOP):
             continue
         for e in entries:
             name = e.name
+            if rel == ".index" and skip_top is SKIP_TOP and name not in stateshape.IN_INDEX:
+                continue
             sub = f"{rel}/{name}" if rel else name
             if _is_link(e):
                 counts["links"] += 1

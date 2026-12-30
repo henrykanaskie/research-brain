@@ -57,6 +57,12 @@ SHAPES = {
     "weeks/": {"entries": [{}], "edited": each(TEXT)},
     "ai_log.jsonl": {"items": [TEXT]}, "ai_log.1.jsonl": {"items": [TEXT]},   # (each line; one that is no JSON is read past)
 }
+# What was made for you and is kept in .index/, among all that the app makes again by itself: research directions and the
+# connections an AI found, with those you took away. A backup and a library zip take these two along.
+IN_INDEX = {
+    "directions.json": each([{"at": TEXT, "text": TEXT, "used": NUMBER, "left_out": NUMBER, "focus": TEXT}]),
+    "ai-links.json": each({"v!!": NUMBER, "at": NUMBER, "why": TEXT}),
+}
 
 
 def _is(value, shape) -> bool:
