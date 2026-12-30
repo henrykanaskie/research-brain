@@ -338,3 +338,20 @@ def test_a_comment_on_a_highlight_that_was_deleted_is_kept_with_its_quote(ctx, s
         n = _call(server.base, "GET", f"/api/notes/{new[0]}")[1]
         assert (n["type"], n["quote"], n["locator"], n["body"].strip()) == ("fragment", "the marked words", "p. 3", "my comment on it") \
             if gone == "fragment" else (n["type"], n["body"].strip()) == ("note", "> the marked words\n\nmy comment on it"), n
+
+
+def test_choosing_to_stay_is_not_told_as_a_window_that_was_closed(ctx, server):
+    nid = _note(server)
+    page = _page(ctx, server)
+    page.evaluate("(id) => window.__rb.openNote(id)", nid)
+    ta = _body(page)
+    _call(server.base, "PUT", f"/api/notes/{nid}", {"body": "theirs"})
+    ta.fill("mine")
+    page.locator("#ns-later").click()
+    page.on("dialog", lambda d: d.dismiss())
+    page.close(run_before_unload=True)
+    page.wait_for_timeout(1000)
+    page.evaluate("window.__rb.loadStatus()")
+    told = page.locator(".toast", has_text="was changed somewhere else")
+    expect(told).to_contain_text("A copy of that text is under Versions")
+    assert "closed" not in told.inner_text()

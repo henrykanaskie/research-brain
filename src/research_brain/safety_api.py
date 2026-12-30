@@ -102,9 +102,8 @@ def guard_save(old: dict, body: dict):
         fields = [k for k in fields if k not in leaving or versions.rev(leaving[k]) != versions.rev(old.get(k))]
         if fields:
             versions.keep_text(ctx.store, old["id"], body)
-            ctx.store.notices.append(fsio.Notice(f"“{old['title']}” was changed somewhere else while a window with text of yours was "
-                                                 "closed. That text was not saved over it: it is under Versions, at the foot of the "
-                                                 "note.", old["id"]))
+            ctx.store.notices.append(fsio.Notice(f"“{old['title']}” was changed somewhere else, and a window had text of yours in it "
+                                                 "that was not saved. A copy of that text is under Versions, at the foot of the note.", old["id"]))
     if not fields:
         return None
     if force:  # "keep mine": what is on disk now is kept as a version, then overwritten

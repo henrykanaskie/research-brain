@@ -1981,8 +1981,8 @@ def _left_behind(nid: str, body: dict) -> dict:
     if new.get("type") == "fragment" and not store.exists(new.get("parent") or ""):  # its paper is gone too
         new = {**new, "type": "note", "parent": "", "body": f"> {new.get('quote') or ''}\n\n{new.get('body') or ''}"}
     note = api_create_note(NoteIn(**new))
-    store.notices.append(fsio.Notice(f"“{note['title']}” was not in the library any more (its file was moved or deleted) when a "
-                                     "window with text of yours in it was closed. That text is kept: it is a new note now.", note["id"]))
+    store.notices.append(fsio.Notice(f"“{note['title']}” was not in the library any more (its file was moved or deleted), and a "
+                                     "window had text of yours in it that was not saved. That text is kept: it is a new note now.", note["id"]))
     return {"new_note": note["id"]}
 
 
