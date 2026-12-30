@@ -182,3 +182,25 @@ def test_corrupt_db_is_rebuilt(tmp_path, monkeypatch):
     server.store.meta.conn.close()
     server.store.meta.conn = sqlite3.connect(":memory:", check_same_thread=False)  # tables gone
     assert len(client.get("/api/search", params={"q": "study"}).json()) > 0
+
+
+def test_the_map_of_a_library_with_many_words_takes_little_memory(tmp_path, monkeypatch):
+    """Every note's words were written out as one full table, notes by terms: at 5,000 papers that is some 40 GB, and the
+    map never came. The memory it takes goes with the words that are there."""
+    import random
+    import tracemalloc
+    from scale_data import _write
+    rng = random.Random(1)
+    vault = tmp_path / "vault"
+    (vault / "notes").mkdir(parents=True)
+    for i in range(400):
+        words = " ".join(["plasma"] + [f"w{rng.randrange(60)}x" for _ in range(8)] + [f"q{rng.randrange(10 ** 7)}" for _ in range(100)])
+        _write(vault / "notes" / f"p{i}.md", {"type": "paper", "title": f"Paper {i} {words[:20]}", "abstract": words}, "")
+    client, server = _load(vault, monkeypatch)
+    tracemalloc.start()
+    try:
+        graph = client.get("/api/graph").json()
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    assert len(graph["nodes"]) == 400 and peak < 100e6, f"{peak / 1e6:.0f} MB"

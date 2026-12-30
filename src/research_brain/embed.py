@@ -19,6 +19,8 @@ from pathlib import Path
 
 import numpy as np
 
+from .textvec import Rows, TfidfVectorizer
+
 MODEL_NAME = os.environ.get("RB_EMBED_MODEL", "sentence-transformers/all-MiniLM-L6-v2")
 CHUNK_CHARS = 900       # MiniLM truncates at 256 tokens (~1000 chars); embed chunks and mean-pool
 MAX_CHUNKS = 8
@@ -121,8 +123,8 @@ class Embedder:
         fsio.replace(tmp, self._cache_file)
 
     # ---- public ----
-    def matrix(self, docs: dict[str, str]) -> tuple[list[str], np.ndarray | None]:
-        """docs: id -> text. Returns (ids, L2-normalised matrix)."""
+    def matrix(self, docs: dict[str, str]) -> tuple[list[str], np.ndarray | Rows | None]:
+        """docs: id -> text. Returns (ids, L2-normalised matrix): plain from a model, sparse from TF-IDF (textvec.Rows)."""
         try:
             return self._matrix(docs)
         except Exception as e:  # e.g. model download failed offline: degrade instead of breaking the app
@@ -132,13 +134,12 @@ class Embedder:
             self.kind = "tfidf"
             return self._matrix(docs)
 
-    def _matrix(self, docs: dict[str, str]) -> tuple[list[str], np.ndarray | None]:
+    def _matrix(self, docs: dict[str, str]) -> tuple[list[str], np.ndarray | Rows | None]:
         ids = sorted(docs)
         if not ids:
             return [], None
         with self.lock:
             if self.kind == "tfidf":
-                from .textvec import TfidfVectorizer
                 texts = [docs[i] or i for i in ids]
                 vec = TfidfVectorizer(stop_words="english", sublinear_tf=True, ngram_range=(1, 2),
                                       min_df=1, max_df=0.9 if len(ids) > 5 else 1.0)
@@ -151,7 +152,7 @@ class Embedder:
                     return ids, np.zeros((len(ids), 1), dtype=np.float32)
                 self._counts, vec.memo = vec.memo, None
                 self._tfidf = vec
-                return ids, m.toarray().astype(np.float32)  # rows already L2-normalised
+                return ids, m  # rows already L2-normalised
             changed = False
             rows = []
             for i in ids:

@@ -41,6 +41,7 @@ import numpy as np
 
 from . import applog, fsio
 from . import units
+from .textvec import dots
 
 KINDS = ("claim", "equation", "quantity", "method")
 STATUSES = ("suggested", "confirmed", "edited", "rejected")
@@ -1185,7 +1186,7 @@ def compute_links(cards: list[dict], index: CardIndex | None = None, top: int = 
         index = index or CardIndex(CardStore(Path(".")))
         m, mode = index.vectors(others)
         thr = LINK_ST if mode == "dense" else LINK_TFIDF
-        sims = (m @ m.T) if mode == "dense" else m.gram()
+        sims = dots(m, m)
         seen: set = set()
         for i, a in enumerate(others):
             cand = [(float(sims[i, j]), j) for j in range(len(others))

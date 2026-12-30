@@ -19,13 +19,12 @@ from pathlib import Path
 import numpy as np
 
 from . import fsio
+from .textvec import dots
 
 AUTO = 1.0      # as close as a typical member ...
 MARGIN = 0.5    # ... and clearly closer than to any other region: it's put there
 ASK = 0.4       # this close to one or more: you're asked
 TOP = 3
-CENTRE = False  # taking the library's average out: worse in a small library (a paper about two regions' subjects
-                # looked like neither), and no better in a bigger one
 WAIT_S = 600    # a paper with only a title is looked at once its abstract or text is in, or after this long
 _lock = threading.Lock()
 
@@ -48,10 +47,9 @@ def _save(store, data: dict) -> None:
     fsio.write_atomic(_file(store), json.dumps(data, ensure_ascii=False))
 
 
-def _close(M: np.ndarray, rows: list[int], v: np.ndarray) -> float:
-    s = M[rows] @ v
-    k = min(TOP, len(s))
-    return float(np.sort(s)[-k:].mean())
+def _close(sims: np.ndarray) -> float:
+    """How close a paper is to a region, from its similarity to each paper in it: the average of the closest few."""
+    return float(np.sort(sims)[-TOP:].mean())
 
 
 def scores(idx: dict, topics: list[dict], nid: str) -> list[dict]:
@@ -61,23 +59,21 @@ def scores(idx: dict, topics: list[dict], nid: str) -> list[dict]:
         return []
     pos = {i: k for k, i in enumerate(ids)}
     by_id = idx.get("by_id") or {}
-    M = m - m.mean(axis=0, keepdims=True) if CENTRE else m
-    M = M / np.maximum(np.linalg.norm(M, axis=1, keepdims=True), 1e-9)
     papers = [i for i in ids if i != nid and (by_id.get(i) or {}).get("type") in ("paper", "note")]
-    v = M[pos[nid]]
+    v = m[pos[nid]]
     out = []
     for t in topics:
         mem = [x for x in t.get("members") or [] if x in pos and x != nid]
         if len(mem) < 2:
             continue
-        rows = [pos[x] for x in mem]
-        own = float(np.median([_close(M, [r for r in rows if r != pos[x]], M[pos[x]]) for x in mem]))
+        region = m[[pos[x] for x in mem]]
+        own = float(np.median([_close(np.delete(s, k)) for k, s in enumerate(dots(region, region))]))
         inside = set(mem)
         outs = [i for i in papers if i not in inside][:400]
         # (never below 0, nothing in common: in a small library the papers outside it can be only another region's,
         # so unlike it that a paper about something else entirely would seem close)
-        away = max(0.0, float(np.median([_close(M, rows, M[pos[i]]) for i in outs])) if outs else 0.0)
-        s = _close(M, rows, v)
+        away = max(0.0, float(np.median([_close(s) for s in dots(m[[pos[i] for i in outs]], region)])) if outs else 0.0)
+        s = _close(region @ v)
         z = (s - away) / max(own - away, 1e-3)
         out.append({"slug": t["slug"], "name": t["name"], "score": round(s, 4), "z": round(z, 3)})
     out.sort(key=lambda r: -r["z"])

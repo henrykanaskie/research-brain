@@ -32,6 +32,7 @@ from fastapi import HTTPException
 from pydantic import BaseModel
 
 from . import applog
+from .textvec import dots
 
 PER_PAPER = 4        # candidate partners per paper
 BATCH = 60           # pairs per question to the agent
@@ -290,14 +291,16 @@ def _key(a: str, b: str) -> str:
 
 
 # ---------------------------------------------------------------- candidates
-def _distinct(sub: np.ndarray) -> np.ndarray:
-    """The papers' vectors minus what they all share, re-normalised: in a library from one field, plain neural
-    similarities are nearly all high, so "closest" picks almost at random; what sets each paper apart doesn't.
-    (Too few papers to average: the plain vectors.)"""
-    if len(sub) < 6:
-        return sub
-    c = sub - sub.mean(axis=0)
-    return c / (np.linalg.norm(c, axis=1, keepdims=True) + 1e-12)
+def _distinct(sims: np.ndarray) -> np.ndarray:
+    """How alike the papers are (their vectors' products) once what they all share is taken out of each: in a library
+    from one field, plain neural similarities are nearly all high, so "closest" picks almost at random; what sets each
+    paper apart doesn't. (Too few papers to average: the plain ones.)"""
+    if len(sims) < 6:
+        return sims
+    each = sims.mean(axis=0)
+    c = sims - each - each[:, None] + each.mean()
+    size = np.sqrt(np.maximum(np.diag(c), 0)) + 1e-12
+    return c / size / size[:, None]
 
 
 def candidates(idx: dict, ids: list[str], per: int = PER_PAPER,
@@ -312,8 +315,8 @@ def candidates(idx: dict, ids: list[str], per: int = PER_PAPER,
     ids = [i for i in ids if i in pos][:MAX_POOL]
     if len(ids) < 2:
         return []
-    sub = _distinct(np.asarray(m, dtype=float)[[pos[i] for i in ids]])
-    sims = sub @ sub.T
+    sub = m[[pos[i] for i in ids]]
+    sims = _distinct(dots(sub, sub))
     np.fill_diagonal(sims, -np.inf)
     k = min(per, len(ids) - 1)
     best: dict[tuple[str, str], float] = {}

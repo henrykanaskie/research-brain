@@ -36,6 +36,7 @@ from pydantic import BaseModel, field_validator
 from . import access as access_mod, agents, applog, papers as papers_mod, pdfmerge, budget, citations, claude_cli, diskspace, fsio, metadata, openalex, scholar, security
 from .chunks import ChunkIndex, passage_where
 from .embed import Embedder, note_text
+from .textvec import dot_blocks, dots
 from .meta import one_look
 from .pdftext import PdfLimit, extract, guess_title, why_unreadable
 from . import placing
@@ -449,18 +450,18 @@ def index() -> dict:
         ids, m = embedder.matrix(docs)
         neighbours: dict[str, list[tuple[str, float]]] = {i: [] for i in ids}
         if m is not None and len(ids) > 1:
-            sims = m @ m.T
             codes: dict[str, int] = {}
             roots = np.array([codes.setdefault(_root(by_id[i]), len(codes)) for i in ids])
-            sims = np.where(roots[:, None] == roots[None, :], -1.0, sims)  # a note's own family isn't "similar"
             k = min(8, len(ids) - 1)
-            top = np.argpartition(-sims, k - 1, axis=1)[:, :k] if k < len(ids) else np.tile(np.arange(len(ids)), (len(ids), 1))
-            best = np.take_along_axis(sims, top, axis=1)
-            order = np.argsort(-best, axis=1, kind="stable")[:, :8]
-            cols = np.take_along_axis(top, order, axis=1).tolist()
-            vals = np.minimum(1.0, np.take_along_axis(best, order, axis=1)).tolist()
-            for i, cs, vs in zip(ids, cols, vals):
-                neighbours[i] = [(ids[c], v) for c, v in zip(cs, vs) if v > 0.01]
+            for start, sims in dot_blocks(m, m):
+                sims[roots[start:start + len(sims), None] == roots[None, :]] = -1.0  # a note's own family isn't "similar"
+                top = np.argpartition(-sims, k - 1, axis=1)[:, :k]
+                best = np.take_along_axis(sims, top, axis=1)
+                order = np.argsort(-best, axis=1, kind="stable")
+                cols = np.take_along_axis(top, order, axis=1).tolist()
+                vals = np.minimum(1.0, np.take_along_axis(best, order, axis=1)).tolist()
+                for i, cs, vs in zip(ids[start:], cols, vals):
+                    neighbours[i] = [(ids[c], v) for c, v in zip(cs, vs) if v > 0.01]
         _index_cache.update(sig=sig, ids=ids, m=m, by_id=by_id, neighbours=neighbours)
         return _index_cache
 
@@ -1199,7 +1200,7 @@ def _question_ties(idx: dict, thr: float) -> dict[str, list[tuple[str, float]]]:
     ps = [k for k, i in enumerate(ids) if by_id.get(i, {}).get("type") == "paper"]
     if m is not None and qs and ps:
         try:
-            sims = np.asarray(m[qs] @ m[ps].T)
+            sims = dots(m[qs], m[ps])
         except Exception:
             sims = None
         if sims is not None:
@@ -1757,14 +1758,13 @@ def _similar_edges(idx: dict, cluster_of: dict[str, int]) -> list[dict]:
         for j, s in neigh[:5]:
             key = tuple(sorted((i, j)))
             best[key] = max(best.get(key, 0.0), s)
-    tree: set[tuple[str, str]] = set()
+    tree: dict[tuple[str, str], float] = {}  # -> how alike the two are, by what sets papers apart
     ids, m, by_id = idx.get("ids") or [], idx.get("m"), idx["by_id"]
     if m is not None and len(ids) > 1:
-        M = np.asarray(m, dtype=float)
         pos = {i: k for k, i in enumerate(ids)}
         tops = [i for i in ids if by_id.get(i, {}).get("type") != "fragment"]
         centred = _centred_neighbours(idx, tops)
-        D = centred[1] if centred is not None else M  # compare by what sets papers apart, like the regions do
+        D = centred[1] if centred is not None else m  # compare by what sets papers apart, like the regions do
         groups: dict[int, list[str]] = {}
         for i in tops:
             c = cluster_of.get(i, -1)
@@ -1774,8 +1774,9 @@ def _similar_edges(idx: dict, cluster_of: dict[str, int]) -> list[dict]:
             if len(mem) < 2:
                 continue
             rows = np.array([pos[i] for i in mem])
-            sub = D[rows]
-            # Prim's algorithm on similarity (largest first): O(n^2) time, O(n) memory, no n x n matrix
+            sims = dots(D[rows], D[rows])
+            plain = sims if D is m else dots(m[rows], m[rows])
+            # Prim's algorithm on similarity (largest first)
             n = len(mem)
             inside = np.zeros(n, dtype=bool)
             key = np.full(n, -np.inf)
@@ -1787,10 +1788,10 @@ def _similar_edges(idx: dict, cluster_of: dict[str, int]) -> list[dict]:
                 if parent[u] >= 0:
                     a, b = mem[u], mem[parent[u]]
                     pair = tuple(sorted((a, b)))
-                    tree.add(pair)
+                    tree[pair] = float(sims[u, parent[u]])
                     if pair not in best:
-                        best[pair] = float(max(0.0, min(1.0, M[pos[a]] @ M[pos[b]])))
-                s = sub @ sub[u]
+                        best[pair] = float(max(0.0, min(1.0, plain[u, parent[u]])))
+                s = sims[u]
                 better = (~inside) & (s > key)
                 key[better] = s[better]
                 parent[better] = u
@@ -1800,11 +1801,9 @@ def _similar_edges(idx: dict, cluster_of: dict[str, int]) -> list[dict]:
     across = [(a, b) for (a, b) in best if (a, b) not in tree and cluster_of.get(a, -1) >= 0
               and cluster_of.get(b, -1) >= 0 and cluster_of.get(a) != cluster_of.get(b)]
     if across and tree and m is not None:
-        def dsim(a, b):
-            return float(D[pos[a]] @ D[pos[b]]) if a in pos and b in pos else -1.0
-        bar = float(np.quantile([dsim(a, b) for a, b in tree], 0.9))
+        bar = float(np.quantile(list(tree.values()), 0.9))
         for a, b in across:
-            if dsim(a, b) < bar:
+            if (best[(a, b)] if D is m else float(D[pos[a]] @ D[pos[b]])) < bar:
                 del best[(a, b)]
     out = []
     for (a, b), s in best.items():

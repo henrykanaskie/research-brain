@@ -13,8 +13,9 @@ float a share of the documents), smoothed idf = ln((1 + n) / (1 + df)) + 1, subl
 L2-normalised; terms in index order = sorted. ValueError when nothing is left to count, as scikit-learn.
 
 Rows is a small compressed-row sparse matrix (data, indices, indptr) with what the callers need:
-toarray(), slicing rows (m[1:], m[0:1]), dot_row(q) = m @ q.T for a one-row q, gram() = m @ m.T,
-row_sums(), nnz and shape.
+toarray(), rows of it (m[1:], m[[4, 2]]; m[3] is that row as a plain vector), m @ v for a plain vector v,
+dot_row(q) = m @ q.T for a one-row q, mean(axis=0), row_sums(), nnz and shape. dots(a, b) = a @ b.T for two of them, or
+two plain matrices. It is never written out in full: thousands of notes have most of a million different terms.
 """
 from __future__ import annotations
 
@@ -69,9 +70,18 @@ class Rows:
     def nnz(self) -> int:
         return int(self.indptr[-1] - self.indptr[0])
 
-    def __getitem__(self, key: slice) -> "Rows":
+    def __len__(self) -> int:
+        return self.shape[0]
+
+    def __getitem__(self, key):
+        if isinstance(key, (int, np.integer)):
+            key = int(key) % self.shape[0]
+            return self[key:key + 1].toarray()[0]
         if not isinstance(key, slice):
-            raise TypeError("Rows only slices rows: m[a:b]")
+            rows = np.asarray(key, dtype=np.int64)
+            n = np.diff(self.indptr)[rows]
+            at = _runs(self.indptr[rows], n)
+            return Rows(self.data[at], self.indices[at], np.concatenate(([0], np.cumsum(n))), self.shape[1])
         a, b, _ = key.indices(self.shape[0])
         b = max(a, b)
         lo, hi = self.indptr[a], self.indptr[b]
@@ -95,13 +105,61 @@ class Rows:
         dense[q.indices[lo:hi]] = q.data[lo:hi]
         return np.bincount(self._row_ids(), weights=self.data * dense[self.indices], minlength=self.shape[0])
 
-    def gram(self) -> np.ndarray:
-        """self @ self.T, dense (n x n)."""
-        n, v = self.shape
-        if n * v <= 20_000_000:
-            d = self.toarray()
-            return d @ d.T
-        return np.vstack([self.dot_row(self[i:i + 1]) for i in range(n)])
+    def __matmul__(self, v: np.ndarray) -> np.ndarray:
+        """self @ v for a plain vector: one number per row of self."""
+        return np.bincount(self._row_ids(), weights=self.data * v[self.indices], minlength=self.shape[0])
+
+    def mean(self, axis: int = 0) -> np.ndarray:
+        """The average row."""
+        return np.bincount(self.indices, weights=self.data, minlength=self.shape[1]) / max(1, self.shape[0])
+
+
+def _runs(starts: np.ndarray, sizes: np.ndarray) -> np.ndarray:
+    """The numbers start, start + 1, ... of each run, one run after the other."""
+    ends = np.cumsum(sizes)
+    return np.arange(int(ends[-1]) if len(ends) else 0) + np.repeat(starts - (ends - sizes), sizes)
+
+
+def dots(a, b) -> np.ndarray:
+    """a @ b.T, plain (a's rows x b's rows), for two Rows or two plain matrices."""
+    return a @ b.T if isinstance(a, np.ndarray) else np.vstack([block for _, block in dot_blocks(a, b)])
+
+
+def dot_blocks(a, b, size: int = 512):
+    """(first row, those rows of a @ b.T) for a's rows, `size` at a time: so a big library's note by note table is never
+    in memory whole. The few terms that most rows have are multiplied as a plain matrix, the many others through the list
+    of the rows each one is in."""
+    if isinstance(a, np.ndarray):
+        for i in range(0, len(a), size):
+            yield i, a[i:i + size] @ b.T
+        return
+    n = len(b)
+    df = np.bincount(b.indices, minlength=b.shape[1])
+    common = np.flatnonzero(df > max(64, n // 20))
+    place = np.full(b.shape[1], -1)
+    place[common] = np.arange(len(common))
+
+    def plain(m, rows, cols, data):
+        out = np.zeros((m, len(common)))
+        out[rows, cols] = data
+        return out
+    rows, at = b._row_ids(), place[b.indices]
+    often = at >= 0
+    b_common = plain(n, rows[often], at[often], b.data[often]).T
+    order = np.argsort(b.indices[~often], kind="stable")
+    in_row, value = rows[~often][order], b.data[~often][order]       # each other term's rows, term by term
+    df[common] = 0
+    start = np.cumsum(df) - df
+    for i in range(0, max(1, len(a)), size):
+        part = a[i:i + size]
+        rows, at = part._row_ids(), place[part.indices]
+        often = at >= 0
+        out = plain(len(part), rows[often], at[often], part.data[often]) @ b_common
+        rows, terms, data = rows[~often], part.indices[~often], part.data[~often]
+        hits = _runs(start[terms], df[terms])
+        out += np.bincount(np.repeat(rows, df[terms]) * n + in_row[hits], minlength=len(part) * n,
+                           weights=np.repeat(data, df[terms]) * value[hits]).reshape(len(part), n)
+        yield i, out
 
 
 class CountVectorizer:

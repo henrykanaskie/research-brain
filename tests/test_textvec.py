@@ -56,7 +56,7 @@ def test_tfidf_and_counts_by_hand_and_row_operations():
     q = v.transform(["helium plasma"])
     assert np.allclose(m.dot_row(q), d @ q.toarray()[0])
     assert np.allclose(m[1:].dot_row(m[0:1]), d[1:] @ d[0])
-    assert np.allclose(m.gram(), d @ d.T) and np.allclose(np.diag(m.gram()), 1.0)
+    assert np.allclose(tv.dots(m, m), d @ d.T) and np.allclose(np.diag(tv.dots(m, m)), 1.0)
     assert np.allclose(m.row_sums(), d.sum(axis=1))
     assert m[2:3].shape == (1, d.shape[1]) and m.nnz == int((d != 0).sum())
     assert v.transform(["zzz unknown words"]).nnz == 0
@@ -117,3 +117,15 @@ def test_hybrid_search_finds_exact_terms_and_latex_and_ranks_diversely(tmp_path,
     scores = [h["score"] for h in hits]
     assert scores == sorted(scores, reverse=True)
     assert max(Counter(h["id"] for h in hits).values()) <= 2
+
+
+def test_a_sparse_matrix_answers_as_the_plain_one_does():
+    """Rare terms and ones that most rows have, more rows than a block, a row with nothing in it."""
+    rng = np.random.default_rng(3)
+    docs = [" ".join(["plasma"] * int(rng.random() < 0.8) + ["w" + str(int(300 * x ** 2)) for x in rng.random(rng.integers(0, 40))]) for _ in range(700)]
+    m = tv.TfidfVectorizer(ngram_range=(1, 2), sublinear_tf=True).fit_transform(docs)
+    d, some = m.toarray(), [650, 3, 3, 0]
+    assert np.allclose(tv.dots(m, m), d @ d.T) and np.allclose(tv.dots(m[some], m[5:9]), d[some] @ d[5:9].T)
+    assert np.allclose(m[some].toarray(), d[some]) and np.allclose(m[-1], d[-1]) and np.allclose(m @ d[7], d @ d[7])
+    assert np.allclose(m.mean(axis=0), d.mean(axis=0)) and len(m) == 700
+    assert tv.dots(m[[]], m).shape == (0, 700)
