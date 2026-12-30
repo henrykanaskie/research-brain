@@ -2022,26 +2022,31 @@
     };
     walk(spec, null, null, typeof spec.width === 'number' ? spec.width : room);
   }
-  const MOVES = new Set(['mousemove', 'pointermove', 'touchmove']);
-  function gateWindowMoves(container, make) {
+  const POINTER = /^(mouse|pointer|touch)/;
+  /** make() is Vega's View, which adds its listeners as it is made. Those for the pointer anywhere in the window are kept
+   *  out of the window until a press begins on the chart, and are taken away once it is released. */
+  function listensWhilePressed(container, make) {
     if (!container) return make();
-    let held = false;
-    for (const ev of ['mousedown', 'pointerdown', 'touchstart']) container.addEventListener(ev, () => { held = true; }, { capture: true, passive: true });
-    const add = window.addEventListener;
+    const wants = [], add = window.addEventListener;
     window.addEventListener = function (type, fn, opts) {
-      if (this === window && MOVES.has(type) && typeof fn === 'function') {
-        const gated = function (e) { if (held) return fn.call(this, e); };
-        return add.call(this, type, gated, opts);
-      }
+      if (this === window && POINTER.test(type)) { wants.push([type, fn, opts]); return undefined; }
       return add.call(this, type, fn, opts);
     };
-    try { return make(); } finally {
-      window.addEventListener = add;
-      // released after the chart has seen the release (its drag ends on window:mouseup)
-      for (const ev of ['mouseup', 'pointerup', 'pointercancel', 'touchend', 'touchcancel']) {
-        add.call(window, ev, () => { if (held) setTimeout(() => { held = false; }, 0); }, { passive: true });
-      }
-    }
+    let view;
+    try { view = make(); } finally { window.addEventListener = add; }
+    if (!wants.length) return view;
+    const ends = ['mouseup', 'pointerup', 'pointercancel', 'touchend', 'touchcancel'];
+    const off = () => {
+      for (const w of wants) window.removeEventListener(...w);
+      for (const ev of ends) window.removeEventListener(ev, ended);
+    };
+    const ended = () => setTimeout(off, 0);  // (after the chart has seen the release: its drag ends on window:mouseup)
+    const on = () => {
+      for (const w of wants) window.addEventListener(...w);
+      for (const ev of ends) window.addEventListener(ev, ended, { passive: true });
+    };
+    for (const ev of ['mousedown', 'pointerdown', 'touchstart']) container.addEventListener(ev, on, { capture: true, passive: true });
+    return view;
   }
   /** What a chart asks for by a number and not by its data is kept to what can be drawn: ticks (a hundred million of them never
    *  came to an end), and rows counted out by a sequence. */
@@ -2544,12 +2549,11 @@
       try { vg = window.vegaLite.compile(b.vl, { config: b.cfg }).spec; } catch (e) { throw new Error(`Vega-Lite can't read the chart: ${e.message}`); }
       if (minor) minorTicks(vg, b.cfg, t);
       const runtime = window.vega.parse(vg, null, { ast: true });
-      // A zoomable chart (an interval bound to its scales) listens to window:mousemove for its drag, and Vega
-      // works out where the pointer is on the chart (getScreenCTM, a layout) for every move anywhere in the app
-      // before it filters it out: with a dozen charts in a chat, dragging the chat's edge or just moving the mouse
-      // laid the page out a dozen times a move. Those window moves reach the chart only while a press that
-      // started on it is held (its drag, the only time it uses them). The View adds its listeners as it's made.
-      const view = gateWindowMoves(container, () => new window.vega.View(runtime, { expr: window.vegaInterpreter.expressionInterpreter,
+      // A zoomable chart (an interval bound to its scales) listens to the pointer in the whole window for its drag, and
+      // Vega works out where the pointer is on the chart (getScreenCTM, a layout) for every move and click anywhere in the
+      // app before it filters it out: a dozen charts in a chat laid the page out a dozen times for each. And the window
+      // held on to every chart that was ever drawn. The only time it needs them is while a press that began on it is held.
+      const view = listensWhilePressed(container, () => new window.vega.View(runtime, { expr: window.vegaInterpreter.expressionInterpreter,
         loader: sealedLoader(), renderer: renderer || 'none', ...(container ? { container, hover: true } : {}) }));
       view.logLevel(window.vega.Error);
       if (container) view.tooltip(tooltipHandler);

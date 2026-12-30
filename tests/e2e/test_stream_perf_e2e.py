@@ -362,3 +362,40 @@ def test_dragging_the_chat_wider_with_a_long_chat_stays_smooth(srv, engine):
         assert p95 < (60 if engine == "chromium" else 250) or p95 < whole, f"95th percentile step {p95:.0f} ms during the drag: {said}"
     # the frames at the start and the end do their work once: none costs more than laying the whole chat out three times
     assert once and max(once) < 3 * whole, f"a frame of {max(once):.0f} ms at the start or the end of the drag: {said}"
+
+
+@pytest.mark.parametrize("engine", ["chromium", "webkit"])
+def test_a_chart_that_is_gone_or_left_alone_listens_to_nothing(srv, engine):
+    """A chart listened to the whole window for as long as the app ran: each time a chat was drawn again its old charts
+    stayed in memory, and all of them answered every click. Now only while you press on it, for its zoom's drag."""
+    with sync_playwright() as pw:
+        try:
+            b = getattr(pw, engine).launch()
+        except Exception as e:  # noqa: BLE001
+            pytest.skip(f"no {engine} for Playwright: {str(e).splitlines()[0]}")
+        page = b.new_context(viewport={"width": 1500, "height": 900}, bypass_csp=True, service_workers="block").new_page()
+        # every listener for the pointer that stands on the window, by what added it
+        page.add_init_script("""(() => { const on = window.__on = new Map(), add = window.addEventListener, off = window.removeEventListener;
+          const key = (t, o) => t + (o && (o === true || o.capture) ? '!' : '');
+          window.addEventListener = function (t, f, o) { if (this === window && /^(mouse|pointer|touch)/.test(t)) { const s = on.get(key(t, o)) || new Set(); on.set(key(t, o), s.add(f)); } return add.call(this, t, f, o); };
+          window.removeEventListener = function (t, f, o) { const s = this === window && on.get(key(t, o)); if (s) s.delete(f); return off.call(this, t, f, o); }; })()""")
+        page.goto(srv.base + "/")
+        page.wait_for_function("window.__rb && window.__rb.S && window.katex")
+        page.locator("#btn-chat").click()
+        page.wait_for_timeout(300)
+        count = "[...window.__on.values()].reduce((n, s) => n + s.size, 0)"
+        before = page.evaluate(count)
+        for _ in range(2):
+            page.evaluate("(m) => { window.__rb.S.chat = m; window.__rb.renderChat(); }", _long_chat()[:6])
+            page.wait_for_function("document.querySelectorAll('#chat-log .rb-chart svg').length >= 3", timeout=30000)
+            page.wait_for_timeout(500)
+        assert page.evaluate(count) == before
+        # while it is pressed it follows the pointer over the whole window, and lets go of it again
+        page.evaluate("document.querySelector('#chat-log .rb-chart svg').scrollIntoView({ block: 'center' })")
+        box = page.locator("#chat-log .rb-chart svg").first.bounding_box()
+        page.mouse.move(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+        page.mouse.down()
+        assert page.evaluate(count) > before
+        page.mouse.up()
+        page.wait_for_function(f"{count} === {before}")
+        b.close()
