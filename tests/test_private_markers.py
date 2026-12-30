@@ -696,7 +696,7 @@ WHY_NOT_CALLED = {
         POST /api/linked-folders/jobs/{jid}/stop; DELETE /api/linked-folders/{fid}; POST /api/links/ai-connect/jobs/{jid}/stop
         POST /api/links/ai-connect/jobs/{jid}/undo; POST /api/links/ai/remove; DELETE /api/memory/about/{item_id}; DELETE /api/memory/findings/{entry_id}
         DELETE /api/memory/pending/{pid}; DELETE /api/notes/{nid}; POST /api/notes/restore; DELETE /api/notes/{nid}/ai-summary
-        DELETE /api/notes/{nid}/link/{target}; POST /api/notes/{nid}/versions/{vid}/restore; DELETE /api/novelty/runs/{rid}
+        DELETE /api/notes/{nid}/link/{target}; POST /api/notes/{nid}/versions/{vid}/restore; POST /api/notes/{nid}/put-back; DELETE /api/novelty/runs/{rid}
         POST /api/novelty/runs/{rid}/stop; POST /api/papers/trash-copies; POST /api/regions/changes/undo; DELETE /api/slides/style/logo
         DELETE /api/slides/templates/{tid}; POST /api/stream/cancel; DELETE /api/subsections/{sid}; POST /api/subsections/{sid}/remove
         POST /api/topics/reorganize/undo; DELETE /api/topics/{slug}; POST /api/topics/{slug}/queue/dismiss

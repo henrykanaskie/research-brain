@@ -650,7 +650,8 @@ Three smaller ways are not the library itself, but can carry words of it:
   runs (a cloud folder that is not connected any more), nothing goes to an AI until it is back or you make a new one.
   The app says which folder it is.
 - A note file that was wiped or cut short inside its properties (a full disk, a sync program) counts as private. The app
-  shows the note as it was last read, says so, and saves nothing over the file. An empty file, or one without properties,
+  shows the note as it was last read, says so, and saves nothing over the file until you click **Put this text back** or restore
+  one of its versions; what the file held is then kept in the library's `.trash/`. An empty file, or one without properties,
   that you put in the folder yourself is an ordinary note. A locked note that loses all its properties stays locked until
   you unlock it.
 - While the file with a paper's idea cards can't be opened, or is damaged, nothing goes to an AI: some may be private. The app

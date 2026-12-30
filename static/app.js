@@ -6544,13 +6544,24 @@
     for (const fn of S.panelHooks || []) { try { fn(n, pbody); } catch (e) { console.error(e); } } // static/topics.js etc.
   }
 
+  /** The same for one whose file was wiped or cut short (app/store.py _torn): the text shown can be put back in it. */
+  const tornNote = (why, file, n) => h('div', { class: 'dup-box unreadable', role: 'note' },
+    `This note can’t be read: ${why}. ${n._lost ? 'Not everything it said is known here' : 'You see it as it was last read'}. It counts as private, and nothing is saved over it. ${
+      n._lost ? 'An earlier text may be under Versions' : '“Put this text back” writes it to the file again; what the file holds now is kept in the library’s .trash folder'}. Or put back an earlier copy of the file, from a backup or your cloud service: `,
+    h('span', { class: 'file', text: file }),
+    h('div', { class: 'actions' }, n._lost ? null : h('button', { class: 'btn btn-primary put-back', type: 'button', text: 'Put this text back', onclick: async (e) => {
+      const b = e.currentTarget;
+      b.disabled = true;
+      try { await api('POST', `/api/notes/${encodeURIComponent(n.id)}/put-back`); await reloadCur(); toast('The text is back in its file.', 'ok'); }
+      catch (err) { b.disabled = false; toastErr(err, 'Couldn’t put it back'); }
+    } }), h('button', { class: 'btn', type: 'button', text: 'Versions', onclick: () => window.__rbSafety && window.__rbSafety.openVersions(n.id) })));
+
   /** The line at the top of a note, paper or region whose file has properties that can't be read (app/store.py
    *  _yaml_error, app/topics.py unreadable): saving it would erase them, so it is shown and not edited here. */
-  const unreadableNote = (why, file, torn) => torn ? h('div', { class: 'dup-box unreadable', role: 'note' },
-    `This note can’t be read: ${why}. You see it as it was last read. It counts as private, and nothing is saved over it. Put back an earlier copy of the file, from a backup or your cloud service, or delete the note: `, h('span', { class: 'file', text: file })) : h('div', { class: 'dup-box unreadable', role: 'note' },
+  const unreadableNote = (why, file, torn) => torn ? tornNote(why, file, torn) : h('div', { class: 'dup-box unreadable', role: 'note' },
     `Its properties can’t be read (${why}), so it can’t be changed here. To mend it, open its file in a text editor: `, h('span', { class: 'file', text: file }));
   function renderUnreadable(n) {
-    return [unreadableNote(n._yaml_error, n.file, n._torn),
+    return [unreadableNote(n._yaml_error, n.file, n._torn && n),
       h('div', { class: 'title-wrap' }, h('div', { class: 'title-view', text: n.title })),
       n.has_pdf ? h('div', { class: 'actions' }, h('a', { class: 'btn', href: `/viewer/${encodeURIComponent(n.id)}`, target: '_blank', rel: 'noopener' }, 'Open in viewer')) : null,
       section('Notes', null, n.body ? mdEl(n.body) : h('div', { class: 'empty-list', text: 'Nothing is written in it.' })),

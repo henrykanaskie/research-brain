@@ -151,6 +151,12 @@ def api_keep_version(nid: str, body: KeepIn):
     return {"id": versions.keep_text(ctx.store, nid, body.fields)}
 
 
+@router.post("/api/notes/{nid}/put-back")
+def api_put_back(nid: str):
+    _note(nid)
+    return ctx.with_extras(ctx.store.put_back(nid))
+
+
 @router.post("/api/notes/{nid}/versions/{vid}/restore")
 def api_restore_version(nid: str, vid: str):
     _note(nid)

@@ -779,11 +779,62 @@ def test_a_note_whose_file_was_wiped_or_cut_short_stays_private_and_is_not_saved
     assert client.put(f"/api/notes/{nid}", json={"summary": "x"}).status_code == 200
 
 
+@pytest.mark.parametrize("how", WIPED)
+def test_the_text_a_wiped_note_had_can_be_put_back(client, srv, monkeypatch, how):
+    """It was shown, and could only be copied out by hand; deleting the note and Undo gave the wiped file back."""
+    nid, f = _locked_paper(client, srv, monkeypatch)
+    client.put(f"/api/notes/{nid}", json={"summary": "My summary", "tags": ["laser"]})
+    part = client.post("/api/notes", json={"type": "fragment", "parent": nid, "title": "p. 1", "quote": "made up", "body": "On it"}).json()["id"]
+    before, kid = client.get(f"/api/notes/{nid}").json(), srv.store.note_path(part)
+    left = WIPED[how](f.read_bytes())
+    aside = lambda: [p.read_bytes() for p in srv.store.trash_dir.glob("*/*.damaged")]  # noqa: E731
+
+    def whole():
+        n = client.get(f"/api/notes/{nid}").json()
+        assert not n.get("_yaml_error") and {k: n[k] for k in ("title", "year", "body", "summary", "tags", "private", "updated")} == \
+            {k: before[k] for k in ("title", "year", "body", "summary", "tags", "private", "updated")}
+        assert "Emitter" not in notices(client) and WHOLE.encode() in srv.store.note_path(nid).read_bytes()
+    f.write_bytes(left)
+    client.get(f"/api/notes/{nid}")
+    if how == "zeros":  # also after a new start
+        srv.store.meta.sync()
+        monkeypatch.setattr(srv.safety_api.ctx, "store", type(srv.store)(srv.store.root))
+    assert client.post(f"/api/notes/{nid}/put-back").json()["body"] == WHOLE and aside() == [left]
+    whole()
+    assert client.post(f"/api/notes/{nid}/put-back").status_code == 200 and len(aside()) == 1  # an ordinary note stays as it is
+    f.write_bytes(left), kid.write_bytes(b"")
+    client.get(f"/api/notes/{nid}")
+    token = client.delete(f"/api/notes/{nid}").json()["restore"]["token"]
+    assert WHOLE in (srv.store.trash_dir / token / f"{nid}.md").read_text(encoding="utf-8") and "Emitter" not in notices(client)
+    assert client.post("/api/notes/restore", json={"token": token}).status_code == 201
+    whole()
+    assert client.get(f"/api/notes/{part}").json()["body"] == "On it"
+
+
 def test_a_wiped_note_can_be_deleted(client, srv, monkeypatch):
     nid, f = _locked_paper(client, srv, monkeypatch)
     f.write_bytes(b"")
     assert client.get(f"/api/notes/{nid}").json()["_yaml_error"]
     assert client.delete(f"/api/notes/{nid}").status_code == 200 and "Emitter" not in notices(client)
+
+
+def test_a_wiped_note_can_be_set_to_one_of_its_versions(client, srv, monkeypatch):
+    nid, f = _locked_paper(client, srv, monkeypatch)
+    url = f"/api/notes/{nid}"
+    client.put(url, json={"body": "The later text"})
+    old = client.get(url + "/versions").json()["versions"][0]["id"]
+    f.write_bytes(b"")
+    r = client.post(f"{url}/versions/{old}/restore")
+    assert r.status_code == 200 and r.json()["body"] == WHOLE and r.json()["private"] and not r.json().get("_yaml_error")
+    assert "The later text" in [client.get(f"{url}/versions/{v['id']}").json()["body"] for v in client.get(url + "/versions").json()["versions"]]
+    f.write_bytes(b"\0" * 40)  # and when the library's index is gone too, so that all that is known are its versions
+    s = srv.store
+    monkeypatch.setattr(s.meta, "notes", {}), monkeypatch.setattr(s.meta, "stat", {})
+    assert client.get(url).json()["_lost"] and "Versions" in notices(client)
+    r = client.post(url + "/put-back")
+    assert r.status_code == 409 and "Look under Versions" in r.json()["detail"] and f.read_bytes() == b"\0" * 40
+    r = client.post(f"{url}/versions/{old}/restore")
+    assert r.status_code == 200 and r.json()["body"] == WHOLE and r.json()["private"] and r.json()["year"] == 1996
 
 
 def test_a_file_you_put_in_the_notes_folder_without_properties_is_an_ordinary_note(client, srv, monkeypatch):

@@ -168,7 +168,14 @@ def get(store, nid: str, vid: str) -> dict:
 def restore(store, nid: str, vid: str) -> dict:
     v = get(store, nid, vid)
     with store.lock:
-        store.get(nid)  # KeyError when the note is gone
+        now = store.get(nid)  # KeyError when the note is gone
+        if now.get("_torn"):  # its file was wiped: a whole one first, and when that is not known, the version
+            note = None
+            if now.get("_lost"):
+                from .store import set_private
+                note = store._parse(nid, fsio.read_text(folder(store, nid) / f"{vid}.rbv"))
+                set_private(note, True)
+            store.put_back(nid, note)
         keep_current(store, nid, "restore")
         return store.update(nid, {"body": v["body"], "title": v["title"] or None, "tags": v["tags"], **v["other"]})
 

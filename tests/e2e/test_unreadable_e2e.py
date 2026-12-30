@@ -86,6 +86,35 @@ def test_a_wiped_note_and_damaged_idea_cards_say_so(page, srv):
     expect(page.locator("#panel-body .title-input")).to_have_value("Wiped paper")
 
 
+def test_the_text_of_a_wiped_note_is_put_back_with_one_click_or_from_its_versions_and_undo_brings_it_back(page, srv):
+    send = lambda m, url, data: getattr(page.request, m)(srv.base + url, data=data, headers={"Origin": srv.base}).json()  # noqa: E731
+    nid = send("post", "/api/notes", {"type": "note", "title": "Emptied note", "body": "The first text."})["id"]
+    send("put", f"/api/notes/{nid}", {"body": "The latest text."})
+    file, panel = srv.vault / "Notes" / "Emptied note.md", page.locator("#panel-body")
+
+    def wipe():
+        file.write_bytes(b"")
+        page.evaluate("window.__rb.reloadCur()")
+        expect(panel.locator(".unreadable")).to_contain_text("Put this text back")
+    page.goto(srv.base + f"/#note={nid}")
+    expect(panel.locator(".title-input")).to_have_value("Emptied note")
+    wipe()
+    panel.get_by_role("button", name="Put this text back").click()
+    expect(panel.locator(".title-input")).to_have_value("Emptied note")
+    assert "The latest text." in file.read_text(encoding="utf-8")
+    wipe()
+    panel.get_by_role("button", name="Versions").click()
+    page.locator(".ns-v", has_text="The first text.").locator(".ns-restore").click()
+    expect(panel.locator(".title-input")).to_have_value("Emptied note")
+    assert "The first text." in file.read_text(encoding="utf-8")
+    wipe()
+    panel.get_by_role("button", name="Delete").click()
+    page.locator("#confirm-ok, .confirm .btn-danger, [role=dialog] .btn-danger").first.click()
+    page.get_by_role("button", name="Undo").first.click()
+    expect(panel.locator(".title-input")).to_have_value("Emptied note")
+    assert "The first text." in file.read_text(encoding="utf-8")
+
+
 def test_a_region_whose_file_cant_be_read_says_so_and_takes_no_typing(page, srv):
     nid = page.request.post(srv.base + "/api/notes", data={"type": "note", "title": "In the region"},
                             headers={"Origin": srv.base}).json()["id"]

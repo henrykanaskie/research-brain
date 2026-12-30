@@ -1617,9 +1617,9 @@ def _notices() -> list[dict]:
     now += [f"The folder {d} can't be opened just now. Another program may be using it, or your computer does not let research "
             "brain in. What you see of the notes in it is as it was last read."
             for d in store.layout.unread if d.suffix != ".md"]
-    now += [fsio.Notice(f"“{n['title']}” can't be read: {n['_yaml_error']}. You see it as it was last read. It counts as private, and "
-                        f"nothing is saved over it. Put back an earlier copy of {store.note_path(n['id'])}, from a backup or your "
-                        "cloud service, or delete the note.", n["id"]) for n in store.torn()]
+    now += [fsio.Notice(f"“{n['title']}” can't be read: {n['_yaml_error']}. {'Not everything it said is known here' if n.get('_lost') else 'You see it as it was last read'}. "
+                        f"It counts as private, and nothing is saved over it. Open it to {'look at its Versions' if n.get('_lost') else 'put this text back in its file'}, "
+                        f"or put back an earlier copy of {store.note_path(n['id'])}, from a backup or your cloud service.", n["id"]) for n in store.torn()]
     now += topics_mod.unread(store)
     if held := [p for p in store.layout.unread if p.suffix == ".md"]:
         names = ", ".join(f"“{p.name}”" for p in held[:5]) + (f" and {len(held) - 5} more" if len(held) > 5 else "")

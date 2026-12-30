@@ -103,6 +103,9 @@ own origin, trades a one-time code from `POST /api/extension/code` for its key, 
   `POST /api/notes/{id}/versions/{vid}/restore` → Note (its title, text and tags from that version; what was
   there is kept as a version first); `POST /api/notes/{id}/versions` body `{fields: {body?, title?, ...}}` →
   `201 {id}` keeps text that was never saved as a version.
+- `POST /api/notes/{id}/put-back` → Note: a note whose file was wiped or cut short (`_torn` in what the API returns, with the
+  text as it was last read) gets that text back in its file; what the file held goes to the library's `.trash/`. `409` when
+  nothing of it is known (`_lost`). Restoring a version works for such a note too, and deleting it puts its last-read text in the trash.
 - `GET /api/offline` → `{offline, env, covers: [...], not_covered}`; `PUT /api/offline` body `{"on": bool}` → the
   same. With Offline on, the app sends no request to the internet (`src/research_brain/netgate.py`; the AI you chose is
   separate), and the endpoints that need one answer 503 or go on with what is on this computer.

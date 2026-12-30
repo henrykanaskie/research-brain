@@ -433,7 +433,7 @@ class Store:
         """The note in the file at `path`. One that isn't UTF-8 (an old Windows editor, another program) is shown as
         well as it can be read and never saved over, like one whose properties can't be read. Of a file that was wiped or
         cut short (torn) you get the note as it was last read (`last`, else what the index has): private, and not saved
-        over. A note that was private and has lost all its properties stays so until you say otherwise."""
+        over; put_back writes it to the file again, unless nothing of it is known (_lost). A note that was private and has lost all its properties stays so until you say otherwise."""
         from . import privacy
         from .meta import _copy
         try:
@@ -445,8 +445,10 @@ class Store:
         last = last or self._last_read(nid)
         if cut := torn(raw, _had_properties(last)):
             note = self._parse(nid, "")
-            if last:
+            if last and (last.get("_torn") or not last.get("_yaml_error")):
                 note = {**_copy(last), "has_pdf": note["has_pdf"], "has_text": note["has_text"]}
+            else:
+                note = {**note, **({"title": last["title"], "type": last["type"], "body": last["body"]} if last else {}), "_lost": True}
             return {**note, "_yaml_error": cut, "_torn": True}
         note = self._parse(nid, raw, why)
         if not raw.startswith("---\n") and (
@@ -593,6 +595,32 @@ class Store:
         """The notes whose files were wiped or cut short (read_file), for the window to tell."""
         return [n for n in list(self.meta.notes.values()) if n.get("_torn")] if self._meta_ok() else []
 
+    def put_back(self, nid: str, note: dict | None = None) -> dict:
+        """Write the note as it was last read (or `note`, from one of its versions) to its wiped or cut short file. What the
+        file holds is kept in the library's .trash."""
+        with self.lock:
+            now = self.get(nid)
+            if not now.get("_torn"):
+                return now
+            saved = self._put_back(now, note)
+        self._notify("saved", nid)
+        return saved
+
+    def _put_back(self, now: dict, note: dict | None = None) -> dict:
+        if note is None and now.get("_lost"):
+            raise FrontmatterError(f"Not everything “{now['title']}” said is known here, so it can't be put back. Look under Versions, or put "
+                                   f"back an earlier copy of {self.note_path(now['id'])}, from a backup or your cloud service.")
+        text = self._dump(note or now)
+        path = self.note_path(now["id"])
+        fsio.write_atomic(self._trash_folder(now["id"]) / f"{now['id']}.damaged", fsio.read_bytes(path))
+        fsio.write_atomic(path, text, fsio.long(path.with_name(f".{path.name}.tmp")))
+        self.layout.remember(now["id"], path)
+        self.rev += 1
+        saved = self._parse(now["id"], text)  # (not get: that goes by what it was)
+        if self.meta is not None:
+            self.meta.put(saved)
+        return saved
+
     def exists(self, nid: str) -> bool:
         """Whether the note is there, also while its file, or the folder it is in, can't be opened."""
         try:
@@ -614,7 +642,8 @@ class Store:
         with self.lock:
             if note.get("_torn"):
                 raise FrontmatterError(f"“{note['title']}” can't be changed: {note['_yaml_error']}. Put back an earlier copy of "
-                                       f"{self.note_path(note['id'])}, from a backup or your cloud service, or delete the note.")
+                                       f"{self.note_path(note['id'])}, from a backup or your cloud service, or open the note and click "
+                                       f"{'Versions' if note.get('_lost') else 'Put this text back'}.")
             if note.get("_yaml_error"):
                 raise FrontmatterError(f"{self.note_path(note['id']).name} has invalid frontmatter ({note['_yaml_error']}). "
                                        "Fix the file in a text editor; saving now would erase its properties.")
@@ -804,6 +833,9 @@ class Store:
         with self.lock:
             ids = [k["id"] for k in self.children(nid)] + [nid]
             notes = {i: self.get(i) for i in ids}
+            for i, n in notes.items():  # what goes to the trash, and comes back with Undo, is the note, not its wiped file
+                if n.get("_torn") and not n.get("_lost"):
+                    notes[i] = self._put_back(n)
             made, moved = {}, []
             try:
                 for i in ids:
