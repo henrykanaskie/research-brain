@@ -67,13 +67,13 @@ def test_status_defaults_validation_park_and_meta_index(client, server):
     n = client.post(f"/api/notes/{nid}/park").json()
     assert n["status"] == "later" and n["saved_because"].startswith("Needed when")
 
-    # FIELDS_DEFAULTS changed: a db built from older fields is rebuilt (fields signature)
+    # FIELDS_DEFAULTS changed: a db built from older fields is made new (fields signature)
     meta = server.store.meta
     assert meta.ok
     meta.conn.execute("UPDATE info SET v='old' WHERE k='fields'")
     from research_brain.meta import MetaIndex
     m2 = MetaIndex(server.store)
-    assert m2.ok and m2.rebuilds >= 1
+    assert m2.ok and m2.conn.execute("SELECT v FROM info WHERE k='fields'").fetchone()[0] != "old"
 
 
 # ---------------------------------------------------------------- topics CRUD + files
