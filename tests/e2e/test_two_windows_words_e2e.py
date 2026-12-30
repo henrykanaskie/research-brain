@@ -10,7 +10,7 @@ import pytest
 pw_api = pytest.importorskip("playwright.sync_api")
 from playwright.sync_api import expect  # noqa: E402
 
-from test_data_safety_e2e import _call, _page  # noqa: E402
+from test_data_safety_e2e import _body, _call, _page  # noqa: E402
 
 
 @pytest.fixture(scope="module", params=["chromium", "webkit"])
@@ -129,11 +129,6 @@ def test_an_idea_card_in_two_windows(ctx, server):
     assert not b.errors
 
 
-def _engine(ctx, title):
-    """(both engines share a server, and so its library)"""
-    return f"{title} in {ctx.browser.browser_type.name}"
-
-
 def test_a_notice_is_told_each_time_it_happens_and_opens_the_note(ctx, server):
     title = _engine(ctx, "Told twice")
     nid = _make(server, type="note", title=title, body="v0")
@@ -152,4 +147,46 @@ def test_a_notice_is_told_each_time_it_happens_and_opens_the_note(ctx, server):
         expect(toast).to_have_count(0)
         expect(page.locator("#panel .title-input")).to_have_value(title)
         page.evaluate("window.__rb.closePanel && window.__rb.closePanel()")
+    assert not page.errors
+
+
+def _engine(ctx, title):
+    """(both engines share a server, and so its library)"""
+    return f"{title} in {ctx.browser.browser_type.name}"
+
+
+def _gone(ctx, server, title, **kw):
+    """A note open in a window, whose file goes away while it is being written in."""
+    nid = _make(server, type="note", title=title, body="before", tags=["kept"], **kw)
+    page = _page(ctx, server)
+    page.evaluate("id => window.__rb.openNote(id)", nid)
+    _body(page).fill("an hour of work")
+    _saved(page)
+    next(server["vault"].rglob(f"{title}.md")).unlink()
+    _body(page).fill("an hour of work, and more")
+    expect(page.locator(".toast", has_text=f"“{title}” is not in the library any more")).to_be_visible()
+    expect(_body(page)).to_have_value("an hour of work, and more")
+    return page
+
+
+def test_a_note_whose_file_is_gone_is_saved_as_a_new_one(ctx, server):
+    title = _engine(ctx, "Taken away")
+    page = _gone(ctx, server, title, private=True)
+    page.locator(".toast", has_text=title).get_by_role("button", name="Save as a new note").click()
+    expect(page.locator(".toast", has_text="Saved as a new note")).to_be_visible()
+    expect(_body(page)).to_have_value("an hour of work, and more")
+    new = _get(server, "/api/notes/" + page.evaluate("window.__rb.S.cur.id"))
+    assert (new["title"], new["body"].strip(), new["tags"], new["private"]) == (title, "an hour of work, and more", ["kept"], True)
+    assert not page.errors
+
+
+def test_leaving_a_note_whose_file_is_gone_offers_the_same(ctx, server):
+    other = _make(server, type="note", title="Another", body="x")
+    title = _engine(ctx, "Taken too")
+    page = _gone(ctx, server, title)
+    page.evaluate("id => { window.__rb.openNote(id); }", other)
+    page.locator("#modal").get_by_role("button", name="Save as a new note").click()
+    expect(page.locator("#panel .title-input")).to_have_value("Another")
+    found = [n for n in _get(server, "/api/graph")["nodes"] if n["title"] == title]
+    assert len(found) == 1 and _get(server, f"/api/notes/{found[0]['id']}")["body"].strip() == "an hour of work, and more"
     assert not page.errors

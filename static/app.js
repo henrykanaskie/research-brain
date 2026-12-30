@@ -6182,6 +6182,7 @@
         if (S.forceSave) { send.force = true; S.forceSave = false; }
         const updated = await api('PUT', `/api/notes/${encodeURIComponent(id)}`, send);
         S.saveErr = null;
+        S.gone = null;
         S.inflight = null;
         if (S.cur && S.cur.id === id) {
           // what this save wrote is what the next one starts from. The rest isn't: another window's change to it isn't shown here yet
@@ -6204,6 +6205,13 @@
         S.saveErr = e.message;
         setSaveInd('err', 'Not saved');
         if (e.status === 409 && e.data && e.data.code === 'stale_note' && window.__rbSafety) { staleSave(id, e.data); throw e; }
+        if (e.status === 404 && S.cur && S.cur.id === id) {
+          S.gone = id;
+          if (S.goneToast) S.goneToast.remove();  // one, however often it is tried
+          S.goneToast = toast(`Save failed. “${truncate(S.cur.title || id, 50)}” is not in the library any more: its file was moved or deleted. What you wrote is still here.`, 'error',
+            { ms: 20000, action: { label: 'Save as a new note', fn: () => { if (S.cur && S.cur.id === id) saveAsNew(); } } });
+          throw e;
+        }
         toastErr(e, 'Save failed');
         throw e;
       }
@@ -6232,6 +6240,20 @@
       } else S.staleLater = Date.now() + 60000;  // Save (or leaving the note) asks again at once
     })().catch((e) => console.error(e)).finally(() => { S.staleAsk = null; });
   }
+  /** The note open here has no file any more (moved or deleted somewhere else): what is in the panel, with what
+   *  you typed, becomes a new note. True once it is on disk. */
+  async function saveAsNew(open = true) {
+    const cur = S.cur, note = {};
+    for (const k of ['type', 'title', 'body', 'summary', 'abstract', 'answer', 'quote', 'parent', 'locator', 'page', 'authors', 'year', 'venue', 'url',
+      'tags', 'status', 'saved_because', 'private', 'question_status']) if (cur[k] != null && cur[k] !== '') note[k] = cur[k];
+    let made;
+    try { made = await api('POST', '/api/notes', note); } catch (e) { toastErr(e, 'Couldn’t save it as a new note'); return false; }
+    clearTimeout(S.saveTimer); S.saveTimer = null; S.patch = {}; S.saveErr = null; S.gone = null; S.cur = null;
+    await refreshGraph();
+    if (open) await openNote(made.id, { center: true });
+    toast('Saved as a new note.', 'ok', open ? {} : { action: { label: 'Open', fn: () => openNote(made.id, { center: true }) } });
+    return true;
+  }
   async function flushSave() {
     if (S.saveTimer || Object.keys(S.patch).length) await doSave();
     else if (S.saving) await S.saving.catch(() => {});
@@ -6241,11 +6263,13 @@
     await flushSave();
     while (unsaved()) {
       const title = (S.cur && S.cur.title) || 'this note';
+      const gone = S.cur && S.gone === S.cur.id;
       const choice = await confirmDialog(`“${truncate(title, 50)}” isn’t saved`,
-        `The save didn’t go through${S.saveErr ? ` (${S.saveErr})` : ''}. Your changes are still here.`, 'Try again', 'Discard changes');
+        gone ? 'It is not in the library any more: its file was moved or deleted. What you wrote is still here.'
+          : `The save didn’t go through${S.saveErr ? ` (${S.saveErr})` : ''}. Your changes are still here.`, gone ? 'Save as a new note' : 'Try again', 'Discard changes');
       if (choice === 'alt') { S.patch = {}; S.saveErr = null; clearTimeout(S.saveTimer); S.saveTimer = null; setSaveInd('', ''); return true; }
       if (choice !== true) return false;  // stay on it
-      if (await saveNow()) return true;
+      if (await (gone ? saveAsNew(false) : saveNow())) return true;
     }
     return true;
   }
