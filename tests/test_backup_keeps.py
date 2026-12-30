@@ -772,3 +772,19 @@ def test_what_stays_stored_stays_read_only_when_an_old_backup_is_deleted(lib, tm
     assert len(list(S._lists(store))) == 1
     left = [st.st_mode & 0o222 for f, st in S._stored(store) if f.parent.name != "tmp"]
     assert left and not any(left)
+
+
+@pytest.mark.parametrize("name", ["cards", "state/chats", "state/questions"])
+def test_a_folder_of_the_apps_own_that_is_gone_stays_in_the_backup(lib, tmp_path, name):
+    f = lib.vault / name / "p1.json"
+    f.parent.mkdir(parents=True)
+    f.write_text('{"yours": 1}')
+    _run(lib, tmp_path)
+    shutil.move(f.parent, tmp_path / "away")
+    for days in (1, 9, 40, 60):
+        r = _run(lib, tmp_path, days)
+        assert r["away"] == [str(lib.vault / name)] and f"library/{name}/p1.json" in _listed(r["store"], r["id"])
+    shutil.move(tmp_path / "away", f.parent)
+    f.unlink()  # deleted by you: the folder is there
+    r = _run(lib, tmp_path, 61)
+    assert r["away"] == [] and f"library/{name}/p1.json" not in _listed(r["store"], r["id"])

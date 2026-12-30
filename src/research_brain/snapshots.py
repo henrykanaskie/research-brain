@@ -194,6 +194,10 @@ def _doc_folders(lib: Library) -> dict:
     return {(root, n if at in ("", ".") else f"{at}/{n}"): docs / n for n in own}
 
 
+# and the app's own folders in the library with something of yours, or of the AI's work for you
+APP_FOLDERS = ("cards", "memory", "text", "versions", "attachments", ".rb/manim", "state/chats", "state/questions", "state/weeks", "state/ai-summaries")
+
+
 def folders_gone(vault) -> list[Path]:
     """The folders that held notes or regions when the library was last looked at, and are not there (Layout.gone,
     privacy.folder_had). Emptied, made again, or with their notes in another one, they are no such thing."""
@@ -1039,10 +1043,11 @@ def _run(lib: Library, dest: Path, started: dt.datetime, progress, same: bool, c
                         progress({"files": len(entries), "bytes": total, "copied_bytes": copied_bytes})
                 hidden += [(rname, u) for u in unseen]
             # one of the app's own folders that is not there, though the last backup has files of it: they are away, not
-            # deleted, unless they are in another folder now
+            # deleted, unless they are in another folder now (what you moved: the app moves none of its own)
             names, shas = {path.rsplit("/", 1)[-1] for _r, path in here}, {f["sha256"] for f in entries}
-            away = [k for k, p in folders.items() if not os.path.isdir(p)
-                    and any(r == k[0] and path.startswith(f"{k[1]}/") and path.rsplit("/", 1)[-1] not in names and f["sha256"] not in shas
+            watched = {**{("library", n): lib.vault / n for n in APP_FOLDERS}, **folders}
+            away = [k for k, p in watched.items() if not os.path.isdir(p)
+                    and any(r == k[0] and path.startswith(f"{k[1]}/") and (k not in folders or path.rsplit("/", 1)[-1] not in names and f["sha256"] not in shas)
                             for (r, path), f in prev.items())]
             hidden += away
             ever |= here
@@ -1116,7 +1121,7 @@ def _run(lib: Library, dest: Path, started: dt.datetime, progress, same: bool, c
             "unchanged_files": len(entries) - copied_files, "left_out": counts, "browsable": browsable,
             **checked, "removed": pruned["removed"], "freed": pruned["freed"],
             "damaged_lists": pruned["damaged_lists"], "torn": sorted(rel for _r, rel in torn),
-            "away": sorted({fsio.plain(folders[k]) for k in away} | {fsio.plain(p) for p in folders_gone(lib.vault)}),
+            "away": sorted({fsio.plain(watched[k]) for k in away} | {fsio.plain(p) for p in folders_gone(lib.vault)}),
             "snapshots": len(snapshot_ids(store)), "store_bytes": store_bytes(store),
             "seconds": round(time.monotonic() - t0, 2),
         }
