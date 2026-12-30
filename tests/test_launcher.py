@@ -6,6 +6,7 @@ import sys
 import time
 import types
 import urllib.request
+from pathlib import Path
 
 import pytest
 
@@ -555,3 +556,18 @@ def test_window_header_drags_except_on_its_buttons(monkeypatch):
     assert press(150, 300) is not None                         # the map
     assert press(150, 26, w=window(full_screen=True)) is not None
     assert len(did) == n
+
+
+def test_the_nightly_backup_and_the_entry_start_the_command_that_is_not_in_the_path(monkeypatch, tmp_path):
+    """Just after installing its folder often isn't: they were given a program that can't start, and it was not said."""
+    from research_brain import backup, launcher
+    command = tmp_path / ".local" / "bin" / ("research-brain.cmd" if os.name == "nt" else "research-brain")
+    command.parent.mkdir(parents=True)
+    command.write_text("#!/bin/sh\n")
+    command.chmod(0o755)
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    monkeypatch.setenv("PATH", str(tmp_path / "none"))
+    monkeypatch.setenv("RB_SLOT_INSTALL", "1")
+    assert backup._command() == [str(command), "backup"] and launcher._command() == str(command.resolve())
+    monkeypatch.delenv("RB_SLOT_INSTALL")  # a copy that runs from its source is not that command
+    assert backup._command()[0] == sys.executable

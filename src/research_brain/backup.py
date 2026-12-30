@@ -85,7 +85,8 @@ def snapshot(vault: Path) -> str:
 
 
 def _command() -> list[str]:
-    exe = shutil.which("research-brain")
+    from . import slots
+    exe = slots.command()
     return [exe, "backup"] if exe else [sys.executable, "-m", (__package__ or "app") + ".cli", "backup"]
 
 

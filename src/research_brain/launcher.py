@@ -282,7 +282,8 @@ def _tell(title: str, msg: str) -> None:
 # ---------------------------------------------------------------- the dock / Start menu / app menu entry
 def _command() -> str:
     """The installed research-brain command (absolute), so the entry works without PATH."""
-    found = shutil.which("research-brain")
+    from . import slots
+    found = slots.command()
     if found:
         return str(Path(found).resolve())
     here = Path(sys.argv[0]).resolve()

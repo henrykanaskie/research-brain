@@ -123,6 +123,12 @@ def runtime_python(dhash: str, *, gui: bool = False) -> Path:
     return r / "bin" / "python"
 
 
+def command() -> str:
+    """The research-brain command, also when its folder is not in PATH (in a terminal opened before installing); "" for none."""
+    own = Path.home() / ".local" / "bin" / ("research-brain.cmd" if os.name == "nt" else "research-brain")
+    return shutil.which("research-brain") or (str(own) if is_slot_install() and own.is_file() else "")
+
+
 def is_slot_install() -> bool:
     """True when this process is running from `<data_dir>/app/versions/<ver>/`."""
     if os.environ.get("RB_SLOT_INSTALL") == "1":
