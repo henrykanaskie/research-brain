@@ -378,7 +378,12 @@ def test_a_note_on_evidence_that_was_not_saved_is_kept_when_its_window_closes(ct
     note.fill("typed, and closed at once")  # this one is saved as the window closes: not brought up again
     b.on("dialog", lambda d: d.accept())
     closed(b)
-    assert _get(server, f"/api/questions/{qid}/evidence")["items"][0]["user_note"] == "typed, and closed at once"
+    said = lambda: _get(server, f"/api/questions/{qid}/evidence")["items"][0]["user_note"]  # noqa: E731
+    for _ in range(100):
+        if said() == "typed, and closed at once":
+            break
+        a.wait_for_timeout(100)
+    assert said() == "typed, and closed at once"
     write("written later")
     b, note = opened()
     expect(note).to_have_value("written later")

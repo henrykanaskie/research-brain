@@ -90,7 +90,8 @@ def test_the_text_of_a_wiped_note_is_put_back_with_one_click_or_from_its_version
     send = lambda m, url, data: getattr(page.request, m)(srv.base + url, data=data, headers={"Origin": srv.base}).json()  # noqa: E731
     nid = send("post", "/api/notes", {"type": "note", "title": "Emptied note", "body": "The first text."})["id"]
     send("put", f"/api/notes/{nid}", {"body": "The latest text."})
-    file, panel = srv.vault / "Notes" / "Emptied note.md", page.locator("#panel-body")
+    file = next(f for f in (srv.vault / "Notes").glob("Emptied note*.md") if f"id: {nid}\n" in f.read_text(encoding="utf-8"))  # (one for each browser)
+    panel = page.locator("#panel-body")
 
     def wipe():
         file.write_bytes(b"")
@@ -148,6 +149,7 @@ def test_a_region_whose_file_was_wiped_is_not_said_to_be_empty(page, srv):
     expect(note).to_contain_text("or delete the region")
     expect(note).not_to_contain_text("text editor")
     page.get_by_role("button", name="Delete region").click()  # what it says can be done
-    page.locator("#modal-ok").click()
+    with page.expect_response(lambda r: r.request.method == "DELETE"):
+        page.locator("#modal-ok").click()
     expect(page.locator(".td .td-topic", has_text="wiped-region")).to_have_count(0)
     assert not file.exists()

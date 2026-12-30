@@ -237,6 +237,8 @@ class Layout:
         files, subs = [], []
         for e in entries:
             if e.name.startswith("."):
+                if (name := fsio.real_name(e.name)) != e.name and name.endswith(".md") and not any(o.name == name for o in entries):
+                    files.append((os.path.join(d, name), None))
                 continue
             try:
                 if e.is_dir(follow_symlinks=False):
