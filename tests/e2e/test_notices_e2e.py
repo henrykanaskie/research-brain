@@ -62,6 +62,20 @@ def test_notices_stay_until_closed_and_leave_the_page_free(ctx, server, width):
     assert not page.errors, page.errors
 
 
+def test_a_notice_goes_once_it_is_no_longer_so(ctx, server):
+    """"can't be read" stayed beside "The text is back in its file"."""
+    told = [{"id": "e", "text": "Something happened.", "note": "", "now": False}, {"id": "h", "text": "A folder is not there.", "note": "", "now": True}]
+    page = _told(ctx, server, told)
+    card = page.locator("#notice")
+    expect(card).to_contain_text("A folder is not there.")
+    expect(card).to_contain_text("1 more after this")
+    told.clear()
+    expect(card).to_contain_text("Something happened.", timeout=12000)  # (what happened stays until it is closed)
+    expect(card.locator(".n-next")).to_have_text("Close")
+    card.locator(".n-next").click()
+    expect(card).to_have_count(0)
+
+
 def test_a_notice_told_before_the_map_is_there_opens_its_note(ctx, server):
     nid = _call(server["base"], "POST", "/api/notes", {"type": "note", "title": "Wiped note", "body": "x"})[1]["id"]
     held = []

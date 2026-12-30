@@ -1598,8 +1598,9 @@ def _copies_since(paths: list[str]) -> dict[str, float]:
 
 
 def _notices() -> list[dict]:
-    """What happened to the library's files outside the app that you have to know of: {id, text, note}. Each happening has
-    an id of its own (the same words a second time are a second happening); the window tells each id once."""
+    """What happened to the library's files outside the app that you have to know of: {id, text, note, now}. Each happening
+    has an id of its own (the same words a second time are a second happening); the window tells each id once. now: it is so
+    for as long as it is in this list, and the window takes it away after that."""
     copies = [(copy, f"“{copy.name}” is a second copy of the note in “{own.name}”, made by a sync program or by hand. research brain "
                      f"shows “{own.name}” and leaves the copy as it is. Open the copy to see what differs. To have it as a note of its "
                      "own, delete the line that starts with id: at its top.") for copy, own in store.layout.copies]
@@ -1629,10 +1630,10 @@ def _notices() -> list[dict]:
         _HELD_SINCE.pop(gone, None)
     if said := snapshots.overdue(VAULT):
         lasting.append((said, said))
-    out = lasting + [(f"{_HELD_SINCE.setdefault(n, time.time())} {n}", n) for n in now]
+    out = [(i, n, True) for i, n in lasting] + [(f"{_HELD_SINCE.setdefault(n, time.time())} {n}", n, True) for n in now]
     for where, told in (("f", fsio.NOTICES), ("s", store.notices)):
-        out += [(n if getattr(n, "once", False) else f"{_STARTED} {where}{i}", n) for i, n in enumerate(told)]
-    return [{"id": i, "text": str(n), "note": note if (note := getattr(n, "note", "")) and store.exists(note) else ""} for i, n in out]
+        out += [(n if getattr(n, "once", False) else f"{_STARTED} {where}{i}", n, False) for i, n in enumerate(told)]
+    return [{"id": i, "text": str(n), "note": note if (note := getattr(n, "note", "")) and store.exists(note) else "", "now": now} for i, n, now in out]
 
 
 @app.get("/api/status")

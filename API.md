@@ -886,9 +886,10 @@ changed or deleted.
 - `DELETE /api/notes/{id}?pdf=keep|trash` on a paper whose PDF is linked leaves the file and returns `{"pdf": "left"}`.
 - `GET /api/papers-folder` also returns `"cloud"`, `"online_only"`, `"can_free"` (Windows) and `"disk"`.
   `PUT /api/papers-folder/online-only` body `{"on"}` → the same, plus `"freed"`: keep new PDFs online only.
-- `GET /api/status` → also `"notices": [text]` and `"told": [{"id", "text", "note"}]`: what happened to the library's files
+- `GET /api/status` → also `"notices": [text]` and `"told": [{"id", "text", "note", "now"}]`: what happened to the library's files
   that you have to know of. The same words a second time have another `id`; the window says each `id` once, with a button
-  that opens `note` (a note's id, or "").
+  that opens `note` (a note's id, or ""). With `now` true it holds for as long as it is in the list, and the window takes it
+  away once it no longer is.
 - `GET /api/status` → also `"disk": {"free", "free_text", "low", "min_free"}` for the fullest of the papers folder,
   documents folder and library disks.
 - Out of space: adding a PDF that would leave less than `RB_MIN_FREE_MB` (300) free → 507 `{"detail"}`; any write

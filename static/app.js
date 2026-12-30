@@ -1237,6 +1237,7 @@
       }
       // each once in this browser: a copy of a note made by a sync program, work that a crash interrupted
       const told = LS.get('told', []);
+      notices.splice(0, Infinity, ...notices.filter((x) => !x.now || (st.told || []).some((n) => n.id === x.id)));  // no longer so
       for (const n of st.told || []) if (!told.includes(n.id)) addNotice(n);
       showNotice();
       const c = st.claude || {};
@@ -10849,6 +10850,7 @@
     keptTexts(openFromHash());
     window.addEventListener('hashchange', openFromHash);
     setInterval(loadStatus, 30000);
+    setInterval(() => { if (notices.some((n) => n.now) && !document.hidden) loadStatus(); }, 5000);  // it goes soon after its cause
     if (window.RBEvents) {  // at once when research brain stops, and when it is there again
       window.RBEvents.on('down', loadStatus);
       window.RBEvents.onLive(() => { if (!S.online || S.notThere) loadStatus(); });
