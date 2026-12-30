@@ -88,6 +88,14 @@ def doing(store, op: str, **what):
             _done(store, key)
 
 
+def begun(store, op: str, **what) -> bool:
+    """The very same work was stopped halfway: asked for again, it goes on from there."""
+    try:
+        return json.dumps([op, what], ensure_ascii=False, sort_keys=True) in fsio.load_json(_path(store))
+    except OSError:
+        return False
+
+
 def _done(store, key: str) -> None:
     try:
         _change(store, lambda jobs: jobs.pop(key, None))

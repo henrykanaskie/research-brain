@@ -220,6 +220,23 @@ def test_a_restore_with_no_room_is_finished_later(client, srv, full):
     assert "bringing back" in restart(srv) and srv.store.exists(kid) and srv.store.exists(nid)
 
 
+@pytest.mark.parametrize("what", ["fragments", "notes"])
+def test_a_restore_that_stopped_halfway_can_be_asked_for_again(client, srv, full, what):
+    """The answer said to do it again, and doing it again said that the note exists."""
+    nid, kid = paper(client, srv, "Sheaths")
+    other = client.post("/api/notes", json={"type": "note", "title": "Linked"}).json()["id"]
+    it = kid if what == "fragments" else nid
+    client.post(f"/api/notes/{it}/link", json={"target": other})
+    token = client.delete(f"/api/{what}/{it}").json()["restore"]
+    full("Notes/")
+    r = client.post(f"/api/{what}/restore", json=token)
+    assert r.status_code == 507 and "do it again" in r.json()["detail"] and record(srv)
+    full(None)
+    assert client.post(f"/api/{what}/restore", json=token).status_code == 201 and not record(srv)
+    assert srv.store.get(other)["links"] == [it]
+    assert client.post(f"/api/{what}/restore", json=token).status_code == 404
+
+
 def test_a_disk_still_full_at_the_start_keeps_the_work(client, srv, full):
     test_a_rename = client.post("/api/notes", json={"type": "note", "title": "Plan"}).json()["id"]
     client.post("/api/notes", json={"type": "question", "title": "Who", "body": "see [[Plan]]"})

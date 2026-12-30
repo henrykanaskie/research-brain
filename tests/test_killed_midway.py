@@ -346,6 +346,36 @@ def test_notes_imported_into_a_region_are_all_in_it_when_imported_again(lib):
     lib.at_each_step(lambda: in_the_region(lib), STEP, lambda _: ("POST", "/api/import/notes", *files), check)
 
 
+def test_a_paper_moved_to_another_region_is_in_that_one(lib):
+    def prepare():
+        p = lib.ask("POST", "/api/notes", {"type": "paper", "title": "Paper"})["id"]
+        old, other, new = (lib.ask("POST", "/api/topics", {"name": n, "members": m})["slug"] for n, m in (("One", [p]), ("Two", [p]), ("Three", [])))
+        return p, old, other, new
+
+    def check(ids):
+        got = {t["name"] for t in lib.ask("GET", f"/api/notes/{ids[0]}/regions")["topics"]}
+        assert got == ({"Three"} if lib.told("moving “Paper” to another region") else {"One", "Two"})
+        moved.append("Three" in got)
+    moved = []
+    lib.at_each_step(prepare, STEP, lambda ids: ("POST", f"/api/notes/{ids[0]}/region", {"to": ids[3], "out_of": [ids[1], ids[2]]}), check)
+    assert moved.count(True) >= 4 and False in moved
+
+
+def test_a_highlight_being_brought_back_has_its_links(lib):
+    def prepare():
+        p = lib.ask("POST", "/api/notes", {"type": "paper", "title": "P"})["id"]
+        f = lib.ask("POST", "/api/notes", {"type": "fragment", "parent": p, "title": "hl", "quote": "q", "body": "my thought"})["id"]
+        o = lib.ask("POST", "/api/notes", {"type": "note", "title": "Other"})["id"]
+        lib.ask("POST", f"/api/notes/{o}/link", {"target": f})
+        return f, o, lib.ask("DELETE", f"/api/fragments/{f}")["restore"]["token"]
+
+    def check(ids):
+        f, o, _ = ids
+        assert lib.ask("GET", f"/api/notes/{o}")["links"] == [f] and lib.ask("GET", f"/api/notes/{f}")["links"] == [o]
+        assert lib.told("bringing back “hl”")
+    lib.at_each_step(prepare, STEP, lambda ids: ("POST", "/api/fragments/restore", {"token": ids[2]}), check, steps=range(1, 5))
+
+
 def test_a_pdf_that_nobody_read_is_read_at_the_next_start(lib):
     """What an earlier version left when it was stopped: the PDF in its place, and nothing that was read from it."""
     with lib.open() as lib.srv:

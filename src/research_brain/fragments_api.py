@@ -181,6 +181,12 @@ def install(app: FastAPI, *, store, get_note, with_extras, match_url, engagement
         """Undo a deleted highlight: its file comes back from the trash unchanged (same id, private flag, tags,
         created time, colour, note), and the notes it was linked with get the link back."""
         tok = body.token or ""
+        again = unfinished.begun(store, "restore", token=tok)
+        with unfinished.doing(store, "restore", token=tok) as job:
+            return restore_fragment(tok, job, again)
+
+    def restore_fragment(tok: str, job, again: bool = False) -> dict:
+        """again: it was cut short, so the highlight itself may be back already (app/unfinished.py)."""
         if not re.fullmatch(r"[A-Za-z0-9._-]+", tok) or tok in (".", ".."):
             raise HTTPException(400, "Unknown undo token")
         with store.lock:
@@ -193,12 +199,14 @@ def install(app: FastAPI, *, store, get_note, with_extras, match_url, engagement
             src = d / f"{fid}.md"
             if not fid or not src.is_file():
                 raise HTTPException(404, "That highlight is no longer in the trash")
-            if store.exists(fid):
+            if store.exists(fid) and not again:
                 raise HTTPException(409, "A note with that id exists again")
             note = store._parse(fid, src.read_text(encoding="utf-8"))
             if note["type"] != "fragment" or not store.exists(note["parent"]):
                 raise HTTPException(409, "Its paper or note was deleted too")
-            store.save(note, touch=False)
+            if not store.exists(fid):
+                store.save(note, touch=False)
+            job.half = True
             for other in info.get("links") or []:
                 if store.exists(other):
                     o = store.get(other)
@@ -291,4 +299,4 @@ def install(app: FastAPI, *, store, get_note, with_extras, match_url, engagement
         note = new_paper(meta, tmp, text, meta_hint={"url": url}, wait=metadata.WAIT_ON_IMPORT)
         return _viewer_out(note["id"])
 
-    return api_restore_fragment, api_import_url
+    return restore_fragment, api_import_url

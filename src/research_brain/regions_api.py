@@ -7,7 +7,7 @@ from fastapi import FastAPI, HTTPException
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
-from . import applog, placing, region_edit, regions as regions_mod, scholar, subsections as subsections_mod, topics as topics_mod, versions
+from . import applog, placing, region_edit, regions as regions_mod, scholar, subsections as subsections_mod, topics as topics_mod, unfinished, versions
 
 
 class TopicPatch(BaseModel):
@@ -72,8 +72,8 @@ class SubsectionIn(BaseModel):
 
 
 def install(app: FastAPI, *, store, index, embedder, graph_data, get_note, with_extras,
-            import_meta, topic_call) -> None:
-    """Mount topics/reorganize, regions, queue, park, and subsections routes on `app`."""
+            import_meta, topic_call):
+    """Mount topics/reorganize, regions, queue, park, and subsections routes on `app`; returns the one that a start calls too."""
     def _set_main_region(nid: str, slug: str | None) -> dict:
         with store.lock:
             n = get_note(nid)
@@ -219,10 +219,16 @@ def install(app: FastAPI, *, store, index, embedder, graph_data, get_note, with_
     def api_note_move_region(nid: str, body: RegionMoveIn):
         get_note(nid)
         to = (body.to or "").strip()
+        with unfinished.doing(store, "move", nid=nid, to=to, out_of=body.out_of) as job:
+            return move_region(nid, to, body.out_of, job)
+
+    def move_region(nid: str, to: str, out_of: list[str], job) -> dict:
         if to:
             topic_call(topics_mod.add_notes, store, to, [nid])
-        for slug in dict.fromkeys(x for x in body.out_of if x and x != to):
+            job.half = True
+        for slug in dict.fromkeys(x for x in out_of if x and x != to):
             topic_call(topics_mod.remove_note, store, slug, nid)
+            job.half = True
         if to:
             try:
                 here = set(topics_mod.get_topic(store, to)["members"])
@@ -371,3 +377,5 @@ def install(app: FastAPI, *, store, index, embedder, graph_data, get_note, with_
             return subsections_mod.remove(store, sid, body.ids)
         except KeyError:
             raise HTTPException(404, "That subsection no longer exists")
+
+    return move_region

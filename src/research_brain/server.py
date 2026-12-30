@@ -2133,8 +2133,9 @@ def api_restore_note(body: NoteRestoreIn):
 
     The token only ever names a folder Store.delete made right inside this library's .trash, and everything goes
     back to the one place it came from (the note's own id), never over a file that is there."""
+    again = unfinished.begun(store, "restore", token=body.token or "")
     with unfinished.doing(store, "restore", token=body.token or "") as job:
-        return _restore_note(body.token or "", job)
+        return _restore_note(body.token or "", job, again)
 
 
 def _restore_note(tok: str, job, again: bool = False) -> dict:
@@ -2163,7 +2164,7 @@ def _restore_note(tok: str, job, again: bool = False) -> dict:
             raise HTTPException(409, "A note with that id exists again")
         note = store._parse(nid, src.read_text(encoding="utf-8"))
         if note["type"] == "fragment":
-            return api_restore_fragment(FragmentRestoreIn(token=tok))
+            return restore_fragment(tok, job, again)
         if note.get("_yaml_error"):  # saving it would erase its properties: it stays in the trash, nothing moved
             raise HTTPException(409, "That note's file has properties that can't be read. It is still in the library's .trash folder.")
         job.half = True
@@ -6941,7 +6942,7 @@ def api_topics_reorganize_plan(body: ReorgPlanIn):
 
 # ---------------------------------------------------------------- regions, topics, queues, subsections (regions_api.py)
 from . import regions_api  # noqa: E402
-regions_api.install(
+move_region = regions_api.install(
     app, store=store, index=index, embedder=embedder, graph_data=_graph_data, get_note=_get,
     with_extras=_with_extras, import_meta=_import_meta, topic_call=_topic_call)
 
@@ -7486,7 +7487,7 @@ def _fragments_changed(parent: str, fid: str) -> None:
         print(f"[research_brain] couldn't publish a highlight change: {applog.why(e)}")
 
 
-api_restore_fragment, api_import_url = fragments_api.install(
+restore_fragment, api_import_url = fragments_api.install(
     app, store=store, get_note=_get, with_extras=_with_extras, match_url=_match_url,
     engagement=_engagement, eng_lock=_eng_lock, eng_rev=_eng_rev, fragments_changed=_fragments_changed,
     add_by_link_or_query=_add_by_link_or_query, same_file=_same_file, store_pdf=_store_pdf,
@@ -7752,6 +7753,13 @@ def _finish_rename(nid: str, old: str) -> str:
     return f"{STOPPED}renaming “{old}” to “{note['title']}”. The links to it in your other notes say the new title now."
 
 
+def _finish_move(nid: str, to: str, out_of: list[str]) -> str:
+    if not store.exists(nid) or to and to not in {t["slug"] for t in topics_mod.topics_for(store, nid)}:
+        return ""  # not begun, or it was taken somewhere else since
+    move_region(nid, to, out_of, unfinished.Job())
+    return f"{STOPPED}moving “{store.get(nid)['title']}” to another region. That is finished now."
+
+
 def _finish_link(a: str, b: str, on: bool) -> str:
     if store.exists(a) and store.exists(b):
         (store.link if on else store.unlink)(a, b)
@@ -7815,7 +7823,7 @@ def _finish_papers_folder(to: str) -> str:
 
 
 unfinished.finish(store, {"delete": _finish_delete, "restore": _finish_restore, "rename": _finish_rename,
-                          "merge": _finish_merge, "link": _finish_link, "import": _finish_import, "article": _finish_article, "scan": _finish_scan, "notes": _finish_notes,
+                          "merge": _finish_merge, "link": _finish_link, "import": _finish_import, "move": _finish_move, "article": _finish_article, "scan": _finish_scan, "notes": _finish_notes,
                           "regions": _finish_regions, "papers folder": _finish_papers_folder})
 
 
