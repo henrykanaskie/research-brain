@@ -276,9 +276,10 @@ def test_a_drawing_that_hung_the_app_waits_for_a_click(page, srv, kind):
 
 def test_closing_the_window_in_the_middle_of_a_drawing_is_no_hang(page, srv):
     lang, src, _ = HANGS["chart"]
-    page.evaluate("window.RBBlocks.get('chart').draw = () => new Promise(() => {}); 0")   # still at it
+    page.evaluate("window.RBBlocks.get('chart').draw = () => { window.atIt = true; return new Promise(() => {}); }; 0")   # still at it
     _show(page, _blocks([(lang, src)]))
-    page.wait_for_function("(localStorage.getItem('rbpage.starting') || '{}') !== '{}'")
+    page.wait_for_function("window.atIt")   # (what it fetches first is marked too, for a moment)
+    assert page.evaluate("([l, s]) => window.RBBlocks.hang.keyOf(l, s) in JSON.parse(localStorage.getItem('rbpage.starting'))", [lang, src])
     page.goto(srv.base + "/static/icons/favicon-32.png")
     assert page.evaluate("localStorage.getItem('rbpage.starting') || '{}'") == "{}"
 
