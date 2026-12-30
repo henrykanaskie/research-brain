@@ -239,7 +239,7 @@ works because the request is then same-origin.
 
 **"Their stuff is saved"** therefore means:
 
-- **Everything autosaves to disk.** Every edit is written to its Markdown file within about a second,
+- **Everything autosaves to disk.** Every edit is written to its Markdown file within about a second (a few seconds in a library of thousands of papers),
   using a temp file and an atomic rename. Review history, open counts, topics and memory are files
   in the vault.
 - **UI state that matters lives in the library, not the browser.** `static/settings.js` mirrors these
