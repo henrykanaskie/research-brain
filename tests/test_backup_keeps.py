@@ -531,6 +531,19 @@ def test_a_note_wiped_or_cut_short_does_not_take_the_place_of_its_last_good_copy
     assert not any("n0" in k for k in _listed(r["store"], r["id"]))
 
 
+@pytest.mark.parametrize("name", ["memory/about.md", "attachments/plot.png", "text/p1.txt"])
+def test_any_other_file_that_was_wiped_keeps_its_last_good_copy_too(lib, tmp_path, name):
+    f = lib.vault / name
+    f.parent.mkdir(exist_ok=True)
+    f.write_bytes(b"what it held")
+    first = _run(lib, tmp_path)
+    for days, left in ((1, b""), (2, b"\0" * 12), (60, b"")):
+        f.write_bytes(left)
+        r = _run(lib, tmp_path, days)
+        (path, got), = [(k, v) for k, v in _listed(r["store"], r["id"]).items() if k.endswith(name)]
+        assert got["kept_from"] == first["id"] and S._obj(Path(r["store"]), got["sha256"]).read_bytes() == b"what it held", path
+
+
 def test_an_empty_file_of_your_own_is_backed_up_as_it_is(lib, tmp_path):
     notes = _docs(lib) / "Notes"
     (notes / "new.md").write_text("")

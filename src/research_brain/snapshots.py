@@ -1029,7 +1029,7 @@ def _run(lib: Library, dest: Path, started: dt.datetime, progress, same: bool, c
                             and (now := _torn(store, sha, old["sha256"])) is not None and keep(old)):
                         torn[key] = {"root": rname, "path": f"{rel}.cut-short", "size": size, "mtime_ns": st.st_mtime_ns, "sha256": sha} if now else None
                         continue
-                    if (old and sha != old["sha256"] and rel.lower().endswith((".pdf", ".json")) and _wiped(_obj(store, sha))
+                    if (old and sha != old["sha256"] and not (rel.endswith(".md") and any(r == rname and rel.startswith(f"{at}/") for r, at in folders)) and _wiped(_obj(store, sha))
                             and not _wiped(_obj(store, old["sha256"])) and keep(old)):
                         torn[key] = None
                         continue
