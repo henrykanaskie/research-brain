@@ -298,23 +298,27 @@
     return out + s.slice(done);
   }
 
-  /** A long text is marked while it is worked out (static/blocks.js hang): one that never came to an end last time
-   *  is shown as it was written, with a button. */
+  /** s.replace(re, fn), only as far as the last `close`: from there on each one opened would read to the end for nothing. */
+  const upTo = (s, close, re, fn) => { const k = s.lastIndexOf(close); return k < 0 ? s : s.slice(0, k + close.length).replace(re, fn) + s.slice(k + close.length); };
+
+  /** A text is marked while it is worked out and until it is on the screen (static/blocks.js hang): one that never came to
+   *  an end last time is shown as it was written, with a button. (One under LONG characters can't take long.) */
+  const LONG = 300;
   function render(src, opts) {
     const H = window.RBBlocks && window.RBBlocks.hang, text = String(src == null ? '' : src);
-    if (!H || text.length < 1000) return draw(text, opts);
+    if (!H || text.length < LONG) return draw(text, opts);
     const key = H.keyOf('text', text);
-    if (H.held(key)) return heldText(text);
-    const done = H.begin(key);
-    try { return draw(text, opts); } finally { done(); }
+    return H.held(key) ? heldText(text) : H.run(key, () => draw(text, opts));
   }
+  // (a line break right after <pre> is dropped by the browser: this one, and not the text's own)
   const heldText = (text) => '<div class="le-held"><p>This text did not finish drawing last time, so it is shown as it was written. Drawing it may stop the app from answering. '
-    + `<button type="button" class="le-draw">Draw it</button></p><pre>${esc(text)}</pre></div>`;
+    + `<button type="button" class="le-draw">Draw it</button></p><pre>\n${esc(text)}</pre></div>`;
   document.addEventListener('click', (e) => {
     const b = e.target && e.target.closest && e.target.closest('.le-held .le-draw');
     if (!b) return;
     const box = b.closest('.le-held'), at = box.parentElement, text = box.querySelector('pre').textContent;
     window.RBBlocks.hang.allow(window.RBBlocks.hang.keyOf('text', text));
+    if (at.classList.contains('msg-held')) { window.__rb.renderChat(); return; }  // a whole message (static/app.js)
     box.outerHTML = render(text);
     if (window.RBVisuals) window.RBVisuals.draw(at);
   });
@@ -344,8 +348,8 @@
       });
     s = codeSpans(s, hide);
     s = s.replace(/\$\$([\s\S]+?)\$\$/g, (m, t) => put(tex(t.trim(), true)));
-    s = s.replace(/\\\[([\s\S]+?)\\\]/g, (m, t) => put(tex(t.trim(), true)));
-    s = s.replace(/\\\(([\s\S]+?)\\\)/g, (m, t) => put(tex(t.trim(), false)));
+    s = upTo(s, '\\]', /\\\[([\s\S]+?)\\\]/g, (m, t) => put(tex(t.trim(), true)));
+    s = upTo(s, '\\)', /\\\(([\s\S]+?)\\\)/g, (m, t) => put(tex(t.trim(), false)));
     s = s.replace(/(^|[^\\$])\$(?=[^\s$])((?:\\.|[^$\\\n]|\n(?!\s*\n))+?)\$(?!\d)/g, (m, pre, t) => {
       if (/\s$/.test(t)) return m; // "$5 and $10": not math
       return pre + put(tex(t, false));
@@ -355,11 +359,11 @@
 
     const mk = getMarked();
     let out;
+    read = 0; mail = s.includes('@') && !/[\w.!#$%&'*+/=?`{|}~-]{1000}/.test(s);
     if (mk) {
       try { out = opts.inline ? mk.parseInline(s) : mk.parse(s); }
       catch (e) { out = esc(s).replace(/\n/g, '<br>'); }
     } else {
-    read = 0; mail = s.includes('@') && !/[\w.!#$%&'*+/=?`{|}~-]{1000}/.test(s);
       out = esc(s).replace(/\n\n+/g, '</p><p>').replace(/\n/g, '<br>');
       if (!opts.inline) out = '<p>' + out + '</p>';
     }
@@ -917,5 +921,5 @@
     return ctl;
   }
 
-  window.LatexEditor = { attach, render, codeSpans, maxExpand, commands: CMDS, tabs: TABS, version: '1.0.0' };
+  window.LatexEditor = { LONG, heldText, attach, render, codeSpans, upTo, maxExpand, commands: CMDS, tabs: TABS, version: '1.0.0' };
 })();

@@ -186,12 +186,18 @@ AI answers are treated as untrusted, since text in a paper can steer them.
   it, starts again the next time its chat is opened. Pages that were starting at the same moment as one
   that hung stay off too, and so does one that was starting when the app was ended by force: one click starts them.
 - **A drawing can hang the app** in the same way, since charts, diagrams, SVG figures, formulas and Markdown are worked out in
-  the app's own thread. What is known to grow past any end is limited first: an SVG that repeats its own parts more than
-  100,000 times in all, a Gantt chart's ticks and days left out, a chart's ticks and counted-out rows, the macros of a
-  formula. For the rest there is the same mark as for pages (`hang` in `static/blocks.js`): it is made just before a block is
-  drawn and taken away once it is on the screen, so one that never got there waits for a click the next time (as does one
-  that was half drawn beside it). The limit
-  of that: an SVG far down a chat is painted when you scroll to it, which can be after its mark is gone.
+  the app's own thread. What keeps the app usable is the same mark as for pages (`hang` in `static/blocks.js`): it is
+  made before anything at all is done with outside content, its checks included, and taken away once the content is on the
+  screen. What never got there is not drawn by itself the next time: a block or a message of a chat shows a button, a
+  title or a long text is shown as it was written, and the rest of the window opens as usual. So a hang can happen
+  once, and once more for each other thing that hangs. The marks are made where all such content passes: a message of a
+  chat (`renderChat` in `static/app.js`), a block (`static/visuals.js`), and a text of more than 300 characters with
+  Markdown or formulas (`static/latex-editor.js`, `static/textitle.js`).
+  The limits beside it are a help and no guarantee: they stop the common ways to grow past any end the first time too (an
+  SVG that repeats its own parts more than 100,000 times in all, a Gantt chart's ticks and days left out, a chart's ticks and
+  counted-out rows, the macros of a formula, emphasis that is opened and never closed), and other ways round them exist.
+  What the mark does not hold: an SVG far down a chat is painted when you scroll to it, which can be after its mark is
+  gone, and what was being painted in the same moment as something that hung may wait for a click too.
 - **Nothing in a chat goes to the AI because it is opened.** A block that can't be drawn, a page that fails as it starts, the
   look at a finished page and the polish of a figure are sent by themselves only for an answer just written in that window,
   once, and never for what the AI gave back. Any other block shows its error and a *Fix it* button. The server
@@ -557,12 +563,6 @@ headings, long tokens or symbol-heavy text) with 1–6 sources that exist in you
 labelled "Added via AI"; you can edit or delete them in the Memory view. Past a size cap the oldest are
 folded into a summary.
 
-## The Chrome extension (extension/)
-
-- No AI. It talks only to research_brain on this computer (`127.0.0.1` / `localhost`; the settings field
-  refuses anything else), and its own pages' CSP allows connections nowhere else.
-- Permissions: `activeTab`, `scripting`, `storage`, `contextMenus`, and host access to
-  `127.0.0.1:8765` / `localhost:8765` only. No content scripts: `annotate.js` is injected only when you
 **What the AI remembers about you is saved without a click.** An answer that ends in `<remember>…</remember>` adds that
 line to `about.md`, which goes along with every chat, and shows "Remembered" with the line below the answer. An answer can be
 steered by the text of a paper, so a paper can have a sentence about you written there. The limits: one line for each
@@ -570,6 +570,12 @@ conversation, at most 200 characters and 20 lines in all; it has to be a plain s
 (`about_fact_ok` in `src/research_brain/memory.py`), which a made up one can be; an older line is never pushed out; nothing
 is saved while memory is off, nor when an AI on this computer may read private items. You see, edit and delete the lines, and switch their use off, in *Memory › About you*.
 
+## The Chrome extension (extension/)
+
+- No AI. It talks only to research_brain on this computer (`127.0.0.1` / `localhost`; the settings field
+  refuses anything else), and its own pages' CSP allows connections nowhere else.
+- Permissions: `activeTab`, `scripting`, `storage`, `contextMenus`, and host access to
+  `127.0.0.1:8765` / `localhost:8765` only. No content scripts: `annotate.js` is injected only when you
   click the toolbar button or press the shortcut.
 - **"Open PDFs in research brain"** (off by default) needs more, and Chrome asks you first: access to all sites. While
   it is on, the extension checks the type of each page you open (`document.contentType`), and a PDF is read in

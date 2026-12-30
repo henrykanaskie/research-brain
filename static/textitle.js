@@ -4,6 +4,9 @@
  *   RBTitle.html(t)  HTML with the math typeset by KaTeX (window.katex), the rest escaped: the paper's panel, the
  *                    viewer, Next to read. Falls back to text() without KaTeX.
  * Only $...$ and \( ... \) are math; a title without them comes back as it is. Results are remembered.
+ * A title can come with somebody's library zip, and the lists that show it open with the app: one of more than MOST
+ * characters is shown as written, and a long one is marked while it is worked on, like a drawing (hang in
+ * static/blocks.js), so one that never ended is shown as written the next time.
  */
 (() => {
   'use strict';
@@ -147,20 +150,31 @@
   const simple = (t) => !!t && !/[\s+−\-*/=,·×±∓<>≤≥≈]/.test(t);
 
   const MATH = /\$\$([\s\S]+?)\$\$|\$(?!\s)([^$]+?)(?<!\s)\$(?!\d)|\\\(([\s\S]+?)\\\)/g;  // Pandoc's rule: \"$5 and $10\" isn't math
+  const LONG = 300, MOST = 5000;  // characters; a title of thousands is no title
   const memoT = new Map(), memoH = new Map();
   const remember = (memo, k, v) => { if (memo.size > 4000) memo.clear(); memo.set(k, v); return v; };
 
+  /** make(s), remembered; plain(s), the title as written, for one that is too long or never ended the last time. */
+  function safely(memo, s, make, plain) {
+    if (s.length > MOST) return plain(s);
+    if (memo.has(s)) return memo.get(s);
+    const H = s.length > LONG && window.RBBlocks && window.RBBlocks.hang;
+    if (!H) return remember(memo, s, make(s));
+    const h = H.keyOf('title', s);
+    return remember(memo, s, H.held(h) ? plain(s) : H.run(h, () => make(s)));
+  }
   function text(t) {
     const s = String(t ?? '');
     if (!/[$\\]/.test(s)) return s;
-    if (memoT.has(s)) return memoT.get(s);
-    return remember(memoT, s, s.replace(MATH, (m, a, b, c) => mathText(a || b || c)).replace(/\s{2,}/g, ' '));
+    return safely(memoT, s, (x) => x.replace(MATH, (m, a, b, c) => mathText(a || b || c)).replace(/\s{2,}/g, ' '), String);
   }
   const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   function html(t) {
     const s = String(t ?? '');
     if (!/[$\\]/.test(s) || !window.katex) return esc(text(s));
-    if (memoH.has(s)) return memoH.get(s);
+    return safely(memoH, s, typeset, esc);
+  }
+  function typeset(s) {
     let out = '', last = 0;
     s.replace(MATH, (m, a, b, c, at) => {
       out += esc(s.slice(last, at));
@@ -171,7 +185,7 @@
       return m;
     });
     out += esc(s.slice(last));
-    return remember(memoH, s, out);
+    return out;
   }
   window.RBTitle = { text, html, mathText };
 })();

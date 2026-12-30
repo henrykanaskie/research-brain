@@ -51,10 +51,11 @@
 
   // ---- a drawing that hangs. Everything is drawn in the app's own thread, so one that never ends stops the whole app, and
   // did again each time its chat was opened. No code here can run while it does, so it is told by what is left behind: a
-  // mark in the browser's storage from just before a block is drawn until it is on the screen. A mark that is still
-  // there the next time means it never got that far: the block then waits for a click (static/visuals.js, and render in
-  // static/latex-editor.js for the text itself). Pages, which run on after they are drawn, use the same marks with
-  // a watch of their own (static/pages.js).
+  // mark in the browser's storage from before anything is done with a text or a block until it is on the screen. A mark
+  // that is still there the next time means it never got that far: it then waits for a click. What comes from outside
+  // passes one of three places, and each makes the mark first: a text (render in static/latex-editor.js), a title
+  // (static/textitle.js) and a block (static/visuals.js). Pages, which run on after they are drawn, use the same marks
+  // with a watch of their own as well (static/pages.js).
   const MARKS = 'rbpage.starting';   // {hash of what is drawn: when that began}
   const hashOf = (s) => {  // (cyrb53: tells pages apart, guards nothing)
     let a = 0xdeadbeef, b = 0x41c6ce57;
@@ -64,37 +65,59 @@
     return ((b >>> 0) * 0x200000 + (a >>> 11)).toString(36);
   };
   const readMarks = () => { try { return JSON.parse(localStorage.getItem(MARKS)) || {}; } catch { return {}; } };
-  const mark = (h, at) => {  // at 0: taken away
-    const m = readMarks();
-    if (at) m[h] = at; else if (h in m) delete m[h]; else return;
+  const change = (off, on) => {
+    const m = readMarks(), now = Date.now();
+    if (!on.length && !off.some((h) => h in m)) return;
+    for (const h of off) delete m[h];
+    for (const h of on) m[h] = now;
     const newest = Object.entries(m).sort((x, y) => y[1] - x[1]).slice(0, 200);
     try { localStorage.setItem(MARKS, JSON.stringify(Object.fromEntries(newest))); } catch { /* storage blocked: everything is drawn */ }
   };
+  const mark = (h, on) => (on ? change([], [h]) : change([h], []));
   const ageOf = (h) => { const at = readMarks()[h]; return at ? Math.abs(Date.now() - at) : 0; };
-  const drawing = new Map(), allowed = new Set();  // hash -> how many this window is drawing now; those you pressed Draw it for
   const keyOf = (lang, src) => hashOf(norm(lang) + '\u0000' + src);
+  const inside = [], drawing = new Map(), showing = new Set();  // worked on this very moment; drawn over several tasks (how many of each); done, and not painted yet
+  const allowed = new Set();  // those you pressed Draw it for
+  let painting = false, mine = [];  // a frame has begun with some of showing in it; the marks this window has made
+  /** The marks as they should be now: only what is to blame if this moment never ends. That is what is worked on, else
+   *  what is being drawn, and what was put in the page once the browser paints it (or while nothing is being drawn). */
+  function put() {
+    const on = inside.length ? inside.slice(-1) : [...new Set([...drawing.keys(), ...(painting || !drawing.size ? showing : [])])];
+    change(mine.filter((h) => !on.includes(h)), on);
+    mine = on;
+  }
   /** Whether its last drawing never ended. (A mark of the last two seconds is another window's, at it right now.) */
-  const held = (h) => !allowed.has(h) && !drawing.get(h) && ageOf(h) > 2000;
-  /** Marks a drawing as begun; the function it gives back says it is done. */
-  function begin(h) {
-    drawing.set(h, (drawing.get(h) || 0) + 1);
-    mark(h, Date.now());
+  const held = (h) => !allowed.has(h) && !inside.includes(h) && !drawing.has(h) && !showing.has(h) && ageOf(h) > 2000;
+  /** Done with it but for the painting of what was just put in the page (in a window out of sight, a moment later). */
+  function show(h) {
+    showing.add(h);
     let over = false;
-    return () => {
+    const done = () => { if (over) return; over = true; showing.delete(h); if (!showing.size) painting = false; put(); };
+    requestAnimationFrame(() => { painting = !over; if (painting) put(); requestAnimationFrame(() => setTimeout(done, 0)); });
+    setTimeout(done, 1500);
+  }
+  /** fn(), marked while it runs and until what it made is painted (a page is not: static/pages.js watches it from there). */
+  function run(h, fn, paints = true) {
+    inside.push(h); put();
+    try { const r = fn(); if (paints) show(h); return r; } finally { inside.pop(); put(); }
+  }
+  /** The same for a drawing that takes several tasks: the function this gives back says it is over, and with `true` that
+   *  it is in the page and has to be painted. */
+  function begin(h) {
+    drawing.set(h, (drawing.get(h) || 0) + 1); put();
+    let over = false;
+    return (shown) => {
       if (over) return;
       over = true;
       const n = drawing.get(h) - 1;
-      if (n > 0) drawing.set(h, n); else { drawing.delete(h); mark(h, 0); }
+      if (n > 0) drawing.set(h, n); else drawing.delete(h);
+      if (shown) show(h);
+      put();
     };
   }
-  /** done() once what was just put in the page has been painted (in a window out of sight, a moment later). */
-  function painted(done) {
-    requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(done, 0)));
-    setTimeout(done, 1500);
-  }
   // a window that closes while it draws was not stuck
-  window.addEventListener('pagehide', () => { for (const h of drawing.keys()) mark(h, 0); });
-  const hang = { hashOf, mark, ageOf, keyOf, held, begin, painted, allow: (h) => { allowed.add(h); } };
+  window.addEventListener('pagehide', () => change(mine, []));
+  const hang = { hashOf, mark, ageOf, keyOf, held, run, begin, allow: (h) => { allowed.add(h); } };
 
   const asked = new Map();  // lang + source -> Promise<fixed source | ''>
   const inflight = new Set();  // repairs being asked for: the chat's Stop ends them (stopRepairs)

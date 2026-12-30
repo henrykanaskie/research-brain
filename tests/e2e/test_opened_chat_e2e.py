@@ -164,6 +164,8 @@ VL = {"$schema": "https://vega.github.io/schema/vega-lite/v6.json", "mark": "lin
       "encoding": {"x": {"field": "x", "type": "quantitative"}, "y": {"field": "x", "type": "quantitative"}}}
 ENDLESS = {   # a few hundred characters each, and each froze the window for minutes or for good; what it says now
     "gantt ticks": (_blocks([("mermaid", GANTT.format("tickInterval 1millisecond", "0001-01-01", "9999-12-31"))]), ""),
+    "gantt ticks twice": (_blocks([("mermaid", GANTT.format("tickInterval 1000month\ntickInterval 1second", "0001-01-01", "9999-12-31"))]), ""),
+    "gantt settings": (_blocks([("mermaid", '%%{init: {"gantt": {"tickInterval": "1second"}}}%%\n' + GANTT.format("", "0001-01-01", "9999-12-31"))]), ""),
     "gantt excludes": (_blocks([("mermaid", GANTT.format("excludes weekends", "0001-01-01", "3000000d"))]), "Couldn’t draw this diagram"),
     "use": (_blocks([("svg", _uses(9, 10))]), "repeats its own parts"),
     "markers": (_blocks([("svg", MARKERS)]), "repeats its own parts"),
@@ -172,14 +174,14 @@ ENDLESS = {   # a few hundred characters each, and each froze the window for min
     "ticks": (_blocks([("chart", json.dumps({**VL, "data": {"values": [{"x": 0}, {"x": 1e9}]}, "encoding": {
         **VL["encoding"], "x": {"field": "x", "type": "quantitative", "axis": {"tickCount": 1e8}}}}))]), ""),
     "sequence": (_blocks([("chart", json.dumps({**VL, "data": {"sequence": {"start": 0, "stop": 1e10, "as": "x"}}}))]), "more than a million rows"),
-    "selectors": (_blocks([("svg", '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 9 9"><style>' + "".join(
-        f"g:has(~ g:nth-last-child({i}n) i){{fill:url(#x)}}" for i in range(2, 202)) + '</style><g id="x"/>' + "<g/>" * 5000 + "</svg>")]), "repeats its own parts"),
-    "gantt ticks twice": (_blocks([("mermaid", GANTT.format("tickInterval 1000month\ntickInterval 1second", "0001-01-01", "9999-12-31"))]), ""),
-    "gantt settings": (_blocks([("mermaid", '%%{init: {"gantt": {"tickInterval": "1second"}}}%%\n' + GANTT.format("", "0001-01-01", "9999-12-31"))]), ""),
     "sequence in words": (_blocks([("chart", json.dumps({**VL, "data": {"sequence": {"start": 0, "stop": "1e10", "as": "x"}}}))]), "more than a million rows"),
     "diagram line": (_blocks([("mermaid", "flowchart LR\n A" + "\t" * 6_000 + "x!")]), "Couldn’t draw this diagram"),
+    "selectors": (_blocks([("svg", '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 9 9"><style>' + "".join(
+        f"g:has(~ g:nth-last-child({i}n) i){{fill:url(#x)}}" for i in range(2, 202)) + '</style><g id="x"/>' + "<g/>" * 5000 + "</svg>")]), "repeats its own parts"),
     "stars": ("*" * 60_000 + "z", ""),
     "emphasis": ("*a " * 20_000, ""),
+    "formulas": ("\\(" * 100_000, ""),
+    "slides formulas": (_blocks([("slides", json.dumps({"title": "Talk", "slides": [{"title": "One", "bullets": ["\\(" * 90_000]}]}))]), ""),
     "macros": ("$$\\def\\a{" + "x" * 8000 + "}" + "\\a" * 900 + "$$", ""),
     "doubling": ("$$\\def\\a{xxxxxxxx}" + "\\edef\\a{\\a\\a}" * 40 + "\\a$$", ""),
 }
@@ -222,6 +224,12 @@ HANGS = {   # how each kind is made to hang here (whatever makes one hang, the c
                 "window.RBBlocks.get('explore').draw = LOOP"),
     "mermaid": ("mermaid", "pie\n \"a\" : 3\n \"b\" : 5", "window.mermaid = { initialize() {}, parse: async () => true, render: LOOP }"),
     "text": (None, "**Long.** $x^2$ " + "words and " * 120, "window.katex.renderToString = LOOP"),
+    # what is done before anything is drawn: the check of an SVG, what a kind fetches first, the reading of a diagram's
+    # code, and what the chat does with an answer besides its text
+    "svg check": ("svg", _uses(2, 3), "DOMParser.prototype.parseFromString = LOOP"),
+    "chart fetch": ("chart", json.dumps({"kind": "bar", "data": [{"k": "B", "v": 5}], "x": "k", "y": "v"}), "window.RBBlocks.get('chart').ready = LOOP"),
+    "mermaid reading": ("mermaid", "flowchart TD\n A --> B", "window.RBFigures.fromMermaid = LOOP"),
+    "message": (None, "**Long.** $y^2$ " + "words and " * 120, "window.RBVisuals.draw = LOOP"),
 }
 
 
@@ -253,7 +261,8 @@ def test_a_drawing_that_hung_the_app_waits_for_a_click(page, srv, kind):
     if lang:   # (the text held whole: the figure in it is among what it shows as written)
         expect(p.locator("#chat-log .md-visual-svg img")).to_be_visible()
     off.get_by_role("button", name="Draw it").click()
-    drawn = p.locator("#chat-log .katex" if not lang else f"#chat-log .md-visual-{lang} .md-visual-fig svg").first
+    drawn = p.locator("#chat-log .katex" if not lang else "#chat-log .md-visual-fig svg" if kind == "mermaid reading" else   # (drawn as a diagram)
+                      f"#chat-log .md-visual-{lang} .md-visual-fig " + ("img" if lang == "svg" else "svg")).first
     expect(drawn).to_be_visible()
     expect(off).to_have_count(0)
     p.wait_for_function("(k) => !(k in JSON.parse(localStorage.getItem('rbpage.starting') || '{}'))",
@@ -261,7 +270,43 @@ def test_a_drawing_that_hung_the_app_waits_for_a_click(page, srv, kind):
     q = p.context.new_page()   # it did end: drawn by itself again
     _open(q, srv)
     _show(q, md)
-    expect(q.locator("#chat-log .katex" if not lang else "#chat-log .md-visual-fig svg").first).to_be_visible()
+    expect(q.locator("#chat-log .katex" if not lang else "#chat-log .md-visual-fig " + ("img" if lang == "svg" else "svg")).first).to_be_visible()
+
+
+def test_closing_the_window_in_the_middle_of_a_drawing_is_no_hang(page, srv):
+    lang, src, _ = HANGS["chart"]
+    page.evaluate("window.RBBlocks.get('chart').draw = () => new Promise(() => {}); 0")   # still at it
+    _show(page, _blocks([(lang, src)]))
+    page.wait_for_function("(localStorage.getItem('rbpage.starting') || '{}') !== '{}'")
+    page.goto(srv.base + "/static/icons/favicon-32.png")
+    assert page.evaluate("localStorage.getItem('rbpage.starting') || '{}'") == "{}"
+
+
+@pytest.mark.parametrize("age, held", [(500, 0), (60_000, 1)])
+def test_a_mark_of_this_moment_is_another_windows(page, age, held):
+    """Two windows with the same chat open draw it at the same time: neither waits for a click because of the other."""
+    lang, src, _ = HANGS["diagram"]
+    page.evaluate("""([l, s, age]) => { const H = window.RBBlocks.hang; localStorage.setItem('rbpage.starting', JSON.stringify({ [H.keyOf(l, s)]: Date.now() - age })); }""", [lang, src, age])
+    _show(page, _blocks([(lang, src)]))
+    expect(page.locator("#chat-log .md-visual-held, #chat-log .md-visual-fig svg").first).to_be_visible()
+    assert page.locator("#chat-log .md-visual-held").count() == held
+
+
+def test_a_long_title_that_hung_the_app_is_shown_as_written(page, srv):
+    """A title is on the screen as soon as the app is, so a click could not come first."""
+    title = "Drift in $x^2$ " + "and sheaths " * 40
+    p = page.context.new_page()
+    p.set_default_timeout(20_000)
+    p.goto(srv.base + "/static/icons/favicon-32.png")
+    page.evaluate("(t) => { window.katex.renderToString = () => { localStorage.setItem('hung', '1'); for (;;) {} }; setTimeout(() => window.RBTitle.html(t), 50); }", title)
+    p.wait_for_function("localStorage.getItem('hung')")
+    time.sleep(2.1)
+    _open(p, srv)
+    assert p.evaluate("(t) => window.RBTitle.html(t)", title) == title
+    assert "katex" in p.evaluate("(t) => window.RBTitle.html(t)", title + "again")
+    # and one no title is that long is never looked into
+    wall = "\\(" * 150_000
+    assert p.evaluate("(t) => { const t0 = performance.now(); const same = window.RBTitle.html(t) === t && window.RBTitle.text(t) === t; return same && performance.now() - t0 < 1000; }", wall)
 
 
 def _no_marks(p):

@@ -363,7 +363,7 @@
   }
 
   /** The mark that a block is being drawn (static/blocks.js hang): taken away by the function this gives back. */
-  const H = () => (B() && B().hang) || { keyOf: () => '', held: () => false, begin: () => () => {}, painted: (done) => done(), allow() {} };
+  const H = () => (B() && B().hang) || { keyOf: () => '', held: () => false, run: (h, fn) => fn(), begin: () => () => {}, allow() {} };
   /** A block whose last drawing never ended: not drawn again by itself. go: draws it, because you asked. */
   function heldBox(pre, kind, src, go) {
     const box = visualBox(kind, src, (fig, t) => {
@@ -383,9 +383,10 @@
     const key = (darkTheme() ? 'd' : 'l') + (window.RBLooks ? window.RBLooks.current() + JSON.stringify(window.RBLooks.target ? window.RBLooks.target() : null) : '') + '\u0000' + src;
     pre.replaceWith(visualBox('mermaid', src, (fig, t) => {
       // once drawn: readable in the chat, then on its journal's column and checked (static/figures.js mermaidDrawn)
-      const ok = (svg, s) => { H().painted(H().begin(H().keyOf('mermaid', src))); busy(fig, false); fig.innerHTML = svg; requestAnimationFrame(() => { readableMermaid(fig);
-        if (window.RBFigures && window.RBFigures.mermaidDrawn) window.RBFigures.mermaidDrawn(fig, s || src); }); };
-      const make = (s) => inLine(async () => { await loadMermaid(); const done = H().begin(H().keyOf('mermaid', src)); try { return await mermaidSvg(s); } finally { done(); } });
+      const mark = H().keyOf('mermaid', src);
+      const ok = (svg, s) => { H().run(mark, () => { busy(fig, false); fig.innerHTML = svg; }); requestAnimationFrame(() => H().run(mark, () => { readableMermaid(fig);
+        if (window.RBFigures && window.RBFigures.mermaidDrawn) window.RBFigures.mermaidDrawn(fig, s || src); })); };
+      const make = (s) => inLine(async () => { await loadMermaid(); const done = H().begin(mark); try { return await mermaidSvg(s); } finally { done(); } });
       const fail = (e) => {
         const why = (e && e.message) || String(e);
         mend('mermaid', src, why, fig, t, 'diagram', {
@@ -424,20 +425,20 @@
       busy(fig, spec.lang === 'diagram' ? 'Drawing diagram…' : spec.lang === 'slides' ? 'Building slides…' : `Building ${spec.label}…`);
       // each figure is drawn in a task of its own (not a microtask of the redraw that placed it): an answer that
       // finished with a chart and a diagram drew both, and the whole answer, in one long frame
-      // (a page has a watch of its own; what a kind has to fetch first is there before the mark is made, so one that
-      // hangs leaves no mark on those that were only waiting for a library or the server)
-      const key = H().keyOf(...(opts.orig ? [opts.orig.lang, opts.orig.src] : [spec.lang, src]));
+      // (while a kind fetches what it needs first there is no mark: one that hangs leaves none on those that were only
+      // waiting for a library or the server)
+      const key = H().keyOf(...(opts.orig ? [opts.orig.lang, opts.orig.src] : [spec.lang, src])), paints = spec.lang !== 'page';
       const attempt = async (s) => {
         await new Promise((r) => setTimeout(r, 0));
         let got;
-        if (spec.ready) { got = await spec.ready(s); await new Promise((r) => setTimeout(r, 0)); }
-        const done = spec.lang === 'page' ? () => {} : H().begin(key);
-        try { return { node: await spec.draw(s, { dark: darkTheme(), lang: spec.lang, got }), done }; } catch (e) { done(); throw e; }
+        if (spec.ready) { got = await H().run(key, () => spec.ready(s), paints); await new Promise((r) => setTimeout(r, 0)); }
+        const done = H().begin(key);
+        try { return { node: await H().run(key, () => spec.draw(s, { dark: darkTheme(), lang: spec.lang, got }), paints), done }; } catch (e) { done(); throw e; }
       };
-      const show = ({ node, done }, s) => { t.src = s; busy(fig, false); fig.replaceChildren(node); t.code.firstChild.textContent = s; H().painted(done); };
+      const show = ({ node, done }, s) => { t.src = s; busy(fig, false); fig.replaceChildren(node); t.code.firstChild.textContent = s; done(paints); };
       attempt(src).then((got) => show(got, src), (e) => {
         // read from a Mermaid block (static/figures.js fromMermaid) and it didn't work out: Mermaid draws the original
-        if (opts.fallback) { opts.fallback(box); return; }
+        if (opts.fallback) { H().run(key, () => opts.fallback(box)); return; }
         const why = (e && e.message) || String(e);
         mend(spec.lang, src, why, fig, t, spec.label, {
           fail: (fix) => failed(fig, t, `Couldn’t draw this ${spec.label}: ${why || 'its description has a mistake'}. Here is its code instead.`, why, fix),
@@ -519,14 +520,14 @@
   }
   function drawSvg(pre, src) {
     pre.replaceWith(visualBox('svg', src, (fig, t) => {
-      const show = (raw) => {
+      const show = (raw) => H().run(H().keyOf('svg', src), () => {
         const shown = cleanSvg(window.RBFigEdit ? window.RBFigEdit.svgSource(raw) : raw);
         const err = parseSvgError(shown);
         if (err) return err;
         busy(fig, false);
         const done = H().begin(H().keyOf('svg', src));
         const img = el('img', { alt: 'Figure' });
-        img.onload = () => H().painted(done); img.onerror = done;
+        img.onload = () => done(true); img.onerror = () => done();
         img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(shown);
         fig.replaceChildren(img);
         t.code.firstChild.textContent = raw;
@@ -539,7 +540,7 @@
           }, () => {});
         }
         return '';
-      };
+      });
       const err = show(src);
       if (!err) return;
       if (B() && B().justWrote(src)) busy(fig, 'Fixing the figure…');
@@ -564,19 +565,21 @@
     if (!src) return;
     const spec = B() && B().get(langOf(code));
     const mermaid = code.classList.contains('language-mermaid'), svg = code.classList.contains('language-svg');
-    if (svg && !/^(?:<\?xml[^>]*>\s*|<!--[\s\S]*?-->\s*)*<svg[\s>]/i.test(src)) return;
     const kind = svg ? 'svg' : spec && !mermaid ? spec.lang : 'mermaid', key = H().keyOf(kind, src);
-    if (kind !== 'page' && H().held(key)) {
+    if (H().held(key)) {
       heldBox(pre, kind, src, (box) => { H().allow(key); box.replaceWith(pre); drawOne(pre, code); });
       return;
     }
+    // marked before anything is done with it, in the page's own checks too
+    H().run(key, () => place(pre, code, src, spec, svg, mermaid), kind !== 'page');
+  }
+  function place(pre, code, src, spec, svg, mermaid) {
+    if (svg && !/^(?:<\?xml[^>]*>\s*|<!--[\s\S]*?-->\s*)*<svg[\s>]/i.test(src)) return;
     if (svg) { drawSvg(pre, src); return; }
     if (spec && !mermaid) { drawRegistered(pre, spec, src); return; }
     // a Mermaid flowchart, xychart or timeline is drawn by the app's own renderers (static/figures.js): one family
     // of figures, laid out properly, and a sloppy block still reads; anything else stays Mermaid's
-    const done = H().begin(key);
     const conv = window.RBFigures && window.RBFigures.fromMermaid(src);
-    done();
     if (conv && window.RBFigEdit) conv.src = window.RBFigEdit.carry('mermaid', conv.lang, src, conv.src);
     const cspec = conv && B() && B().get(conv.lang);
     if (cspec) {

@@ -8066,13 +8066,14 @@
    *  <script>, <style>, <textarea>, a comment) that runs until its closing tag. The same replacements, in the same
    *  order, as the renderer, so a block that is closed here is closed there. */
   function mdOpen(prose) {
-    let s = window.LatexEditor.codeSpans(prose, () => '');
+    const { codeSpans, upTo } = window.LatexEditor;
+    let s = codeSpans(prose, () => '');
     if (s.includes('`')) return true;
     s = s.replace(/\$\$([\s\S]+?)\$\$/g, '');
     if (s.includes('$$')) return true;
-    s = s.replace(/\\\[([\s\S]+?)\\\]/g, '');
+    s = upTo(s, '\\]', /\\\[([\s\S]+?)\\\]/g, '');
     if (s.includes('\\[')) return true;
-    s = s.replace(/\\\(([\s\S]+?)\\\)/g, '');
+    s = upTo(s, '\\)', /\\\(([\s\S]+?)\\\)/g, '');
     if (s.includes('\\(')) return true;
     if (s.lastIndexOf('<!--') > s.lastIndexOf('-->')) return true;
     for (const tag of ['pre', 'script', 'style', 'textarea']) {
@@ -8084,15 +8085,17 @@
   /** The answer's top-level blocks, each rendering exactly as it does inside the whole answer: cut only at a blank
    *  line where nothing is open (a code fence, by the renderer's own rule: closed only by a line holding the same
    *  fence alone; or anything mdOpen finds). Joining two blocks is always safe, so anything in doubt stays joined:
-   *  an indented line, and a list item after a list, carry on the block before them (a loose list stays one list). */
+   *  an indented line, and a list item after a list, carry on the block before them (a loose list stays one list).
+   *  So does the rest of a text in which something stays open so long that this has read READ characters for it. */
   function mdBlocks(src) {
     src = String(src || '');
     // raw HTML blocks and reference-style link definitions reach across blocks in ways not worth mirroring (and
     // answers hardly ever hold them): such an answer is one block, rendered whole as before
     if (/<(?:\/?(?:pre|script|style|textarea|div|table|details)\b|!--)/i.test(src) || /^ {0,3}\[[^\]]+\]:/m.test(src)) return src.trim() ? [src] : [];
     const lines = src.replace(/\r\n?/g, '\n').split('\n');
-    const out = [];
-    let cur = [], prose = [], gap = [], fence = null, fenceBody = false;
+    const out = [], READ = 2e7;
+    let cur = [], prose = [], gap = [], fence = null, fenceBody = false, read = 0;
+    const open = () => { if (read > READ) return true; const s = prose.join('\n'); read += s.length; return mdOpen(s); };
     const flush = () => { if (cur.length) { out.push({ lines: cur, prose }); cur = []; prose = []; } };
     for (const line of lines) {
       if (fence) {
@@ -8103,7 +8106,7 @@
         continue;
       }
       if (!line.trim()) {
-        if (cur.length && !mdOpen(prose.join('\n'))) { flush(); gap = []; }
+        if (cur.length && !open()) { flush(); gap = []; }
         if (cur.length) cur.push(line); else gap.push(line);
         continue;
       }
@@ -8716,7 +8719,16 @@
     }
     for (const m of S.chat) rememberSections(m.passages);
     const fresh = [];  // the messages drawn now (the rest are kept from before, already typeset)
+    // everything done with a message is marked as its text is (static/blocks.js hang), and one that never got onto the
+    // screen last time is shown as it was written
+    const H = window.LatexEditor && window.RBBlocks && window.RBBlocks.hang;
+    const keyIn = (m) => (H && String(m.content || '').length >= window.LatexEditor.LONG ? H.keyOf('text', m.content) : '');
+    const marked = (m, fn) => { const k = keyIn(m); return k ? H.run(k, fn) : fn(); };
     const build = (m, i) => {
+      if (!m.pending && keyIn(m) && H.held(keyIn(m))) {
+        kids.push(h('div', { class: 'msg ' + (m.role === 'user' ? 'user' : 'assistant') }, h('div', { class: 'msg-body md msg-held', html: window.LatexEditor.heldText(m.content) })));
+        return false;
+      }
       const ext = m.mode === 'research' && window.__rbResearch ? window.__rbResearch.renderMsg(m, i) // static/research.js
         : (m.mode === 'novelty' || m.novelty) && window.__rbNovelty ? window.__rbNovelty.renderMsg(m, i) : null; // static/novelty.js
       if (ext) { kids.push(ext); return; }
@@ -8786,9 +8798,8 @@
         if (old) { old.replaceWith(answerHead(m)); hit.head = head; }  // (a message with a page or a deck: only its head is new)
         hit.el.dataset.mi = String(i); kids.push(hit.el); return;
       }
-      const at = kids.length;
-      build(m, i);
-      if (kids[at]) { kids[at].dataset.mi = String(i); fresh.push(kids[at]); if (sig) chatCache.set(m, { sig, head: headSig(m), el: kids[at] }); }
+      const at = kids.length, whole = marked(m, () => build(m, i)) !== false;
+      if (kids[at]) { kids[at].dataset.mi = String(i); if (whole) fresh.push(kids[at]); if (sig && whole) chatCache.set(m, { sig, head: headSig(m), el: kids[at] }); }
     });
     S.chatQueue.forEach((q, i) => kids.push(h('div', { class: 'msg user queued' },
       h('div', { class: 'msg-queued' }, h('span', { class: 'lbl', text: i ? `Queued (${i + 1})` : `Queued: sends when ${ai()} finishes` }),
@@ -8803,7 +8814,10 @@
     // (the live answer drawn here is rebuilt block by block from its Markdown on the next repaint: paintLiveMD)
     // typeset, diagrams, paper links and fitting: only for what was drawn now (each pass over the whole log cost
     // a few ms per earlier message, so sending in a long chat took up to a second before the request went out)
-    for (const el of fresh) { drawVisuals(el); linkMentions(el); fitWide(el); const mi = Number(el.dataset.mi); if (!Number.isNaN(mi) && S.chat[mi]) numberCitations(el, S.chat[mi]); }
+    for (const el of fresh) {
+      const m = S.chat[Number(el.dataset.mi)];
+      marked(m, () => { drawVisuals(el); linkMentions(el); fitWide(el); numberCitations(el, m); });
+    }
     chatWatch();
     for (const lv of $$('.chat-live', chatLog)) drawLater(lv);
     if (chatPinNext) { chatPinNext = false; chatScroll(keepTop); chatStartPin(); }
