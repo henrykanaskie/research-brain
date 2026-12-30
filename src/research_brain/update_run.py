@@ -22,6 +22,18 @@ import urllib.request
 NO_WINDOW = 0x08000000 if os.name == "nt" else 0
 
 
+def _swap(tmp, path):
+    """os.replace, tried again for three seconds on Windows, where a scanner or a sync client can hold the file (fsio.replace)."""
+    for left in range(30, -1, -1):
+        try:
+            os.replace(tmp, path)
+            return
+        except PermissionError:
+            if os.name != "nt" or not left:
+                raise
+            time.sleep(0.1)
+
+
 def _write_json_atomic(path, data):
     parent = os.path.dirname(os.path.abspath(path))
     os.makedirs(parent, exist_ok=True)
@@ -31,7 +43,7 @@ def _write_json_atomic(path, data):
             json.dump(data, f, ensure_ascii=False, indent=1)
             f.flush()
             os.fsync(f.fileno())
-        os.replace(tmp, path)
+        _swap(tmp, path)
     except BaseException:
         try:
             os.unlink(tmp)
@@ -174,7 +186,7 @@ def rollback_pointer(job, say):
             with open(job["back_file"], encoding="utf-8") as f:
                 back = json.load(f)
             if back["version"] == prev_ver and back["instead_of"] == job["to"]:
-                os.replace(job["back_file"], cur_file)
+                _swap(job["back_file"], cur_file)
                 return
         except (OSError, ValueError, KeyError, TypeError):
             pass

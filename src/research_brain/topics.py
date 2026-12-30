@@ -32,7 +32,7 @@ Functions other modules (the Research agent, the library map) can call without t
 """
 from __future__ import annotations
 
-from . import applog, fsio
+from . import applog, fsio, paths
 
 import datetime as dt
 import hashlib
@@ -89,8 +89,8 @@ def topics_dir(store) -> Path:
     """<documents>/Topics (app/layout.py), beside Papers/ and Notes/."""
     from .layout import TOPICS_DIR
     d = Path(getattr(store, "docs", store.root)) / TOPICS_DIR
-    if d.parent.is_dir():  # (a drive that went away: nothing is made in its place)
-        d.mkdir(exist_ok=True)
+    if d.parent.is_dir() or not (Path(store.root) / "state" / paths.LIBRARY_CONFIG).exists():
+        d.mkdir(parents=True, exist_ok=True)  # (else its drive went away: nothing is made in its place)
     return d
 
 

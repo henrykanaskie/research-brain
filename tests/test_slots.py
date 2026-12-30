@@ -32,6 +32,7 @@ def _make_wheel(path: Path, version: str, *, broken: bool = False, requires: lis
                 + cli + "\n",
             )
         zf.writestr("research_brain/server.py", server)
+        zf.write(Path(slots.__file__).with_name("fsio.py"), "research_brain/fsio.py")  # (the launcher goes back with it)
         zf.writestr("research_brain/static/index.html", "<!doctype html><title>rb</title>\n")
         meta = [f"Metadata-Version: 2.1", "Name: research-brain", f"Version: {version}"]
         for r in requires or []:
@@ -505,3 +506,25 @@ def test_a_version_in_use_is_whole_and_writes_no_compiled_files(two, slot_env, m
     assert subprocess.run(ok).returncode == 0
     (broken / "__pycache__" / "b.pyc").write_bytes(next(broken.rglob("a.*.pyc")).read_bytes()[:20])
     assert subprocess.run(ok, capture_output=True).returncode != 0
+
+
+def test_going_back_waits_for_a_program_that_holds_the_file(monkeypatch, tmp_path):
+    """On Windows a scanner or a sync client can hold current.json for a moment just when the old version should return."""
+    from research_brain import update_run
+    (tmp_path / "back.json").write_text('{"version": "2.9.0", "deps_hash": "abc", "instead_of": "2.9.1"}', encoding="utf-8")
+    (tmp_path / "current.json").write_text('{"version": "2.9.1", "deps_hash": "abc"}', encoding="utf-8")
+    real, held = os.replace, [1, 1, 1]
+
+    def replace(a, b):
+        if held:
+            held.pop()
+            raise PermissionError(13, "held")
+        real(a, b)
+    job = {"current_file": str(tmp_path / "current.json"), "back_file": str(tmp_path / "back.json"), "from": "2.9.0", "to": "2.9.1",
+           "previous_deps_hash": "abc"}
+    with monkeypatch.context() as m:
+        m.setattr(update_run.os, "replace", replace)
+        m.setattr(update_run.os, "name", "nt")
+        update_run.rollback_pointer(job, lambda text: None)
+    assert json.loads((tmp_path / "current.json").read_text(encoding="utf-8"))["version"] == "2.9.0"
+    assert not (tmp_path / "back.json").exists() and not held

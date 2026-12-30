@@ -168,7 +168,7 @@ def started_well() -> None:
         if shim.is_file() and shim.read_text(encoding="utf-8") != SHIM_SOURCE:
             write_shim()
     except OSError as e:
-        print(f"[research_brain] {e}", file=sys.stderr)
+        print(f"[research_brain] couldn't tidy up after the update: {type(e).__name__}", file=sys.stderr)
 
 
 def write_current(version: str, dhash: str, *, previous: str | None = None,
@@ -543,9 +543,12 @@ def main() -> int:
     if _read(app / "current.json") == cur:
         if _read(app / "back.json") != back or not (app / "versions" / back["version"]).is_dir():
             return code  # it did start, and stopped later
-        try:
-            os.replace(app / "back.json", app / "current.json")
-        except OSError as e:
+        try:  # with the retries for Windows, where a scanner can hold the file: that version's own, which ran well
+            sys.dont_write_bytecode = True
+            sys.path.insert(0, str(app / "versions" / back["version"]))
+            from research_brain import fsio
+            fsio.replace(app / "back.json", app / "current.json")
+        except (OSError, ImportError, SyntaxError) as e:
             _say("research brain %s did not start, and going back to %s failed: %s" % (cur["version"], back["version"], e))
             return code
         _say("research brain %s did not start, so it goes back to %s." % (cur["version"], back["version"]))
