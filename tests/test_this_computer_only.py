@@ -51,6 +51,33 @@ def env(tmp_path, monkeypatch):
     purge_app()
 
 
+def test_the_extension_may_do_these_things_and_nothing_else():
+    """The whole list, so that a route added to it has to be added here too: what the key opens is decided, not drifted into."""
+    from research_brain import extkeys
+    assert sorted(extkeys.EXTENSION_OK.split("\n")[1:-1]) == sorted([
+        "GET /api/search",
+        "GET /api/match",
+        "GET /api/topics",
+        "POST /api/topics",
+        "POST /api/topics/{slug}/notes",
+        "POST /api/clip",
+        "GET /api/fragments",
+        "PATCH /api/fragments/{fid}",
+        "DELETE /api/fragments/{fid}",
+        "POST /api/fragments/restore",
+        "POST /api/import/linked",
+        "GET /api/import/linked/prefs",
+        "POST /api/import/url",
+        "POST /api/import/pdf-bytes",
+        "GET /api/cite/search",
+        "GET /api/cite/styles",
+        "PUT /api/cite/settings",
+        "POST /api/cite/keys",
+        "POST /api/cite/format",
+        "POST /api/extension/open",
+    ])
+
+
 def routes(app) -> set[tuple[str, str]]:
     """(method, path) of every route the running app has, included routers and mounts too."""
     out = set()
