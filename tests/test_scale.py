@@ -204,3 +204,15 @@ def test_the_map_of_a_library_with_many_words_takes_little_memory(tmp_path, monk
     finally:
         tracemalloc.stop()
     assert len(graph["nodes"]) == 400 and peak < 100e6, f"{peak / 1e6:.0f} MB"
+
+
+def test_the_map_reads_how_often_notes_were_opened_once(small, monkeypatch):
+    """That file was read again for every dot: 7,000 reads for one map of a library of 5,000 papers."""
+    client, server = small
+    n = len(client.get("/api/graph").json()["nodes"])
+    read, real = [], server.store.load_json
+    monkeypatch.setattr(server.store, "load_json", lambda name, *a, **k: read.append(name) or real(name, *a, **k))
+    client.put(f"/api/notes/{client.get('/api/graph').json()['nodes'][0]['id']}", json={"body": "changed"})
+    read.clear()
+    assert len(client.get("/api/graph").json()["nodes"]) == n
+    assert read.count("engagement.json") == 1, read.count("engagement.json")
