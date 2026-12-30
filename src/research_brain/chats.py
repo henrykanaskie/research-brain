@@ -16,6 +16,7 @@ from __future__ import annotations
 
 from . import fsio
 
+import hashlib
 import json
 import re
 import threading
@@ -34,7 +35,7 @@ MAX_THREADS = 150
 # a key may end in ~<stamp>: an earlier conversation, kept when you start a new one (Past chats)
 KEY_RE = re.compile(r"(?:library|general|paper-[a-z0-9][a-z0-9-]{0,160}|topics-[a-z0-9][a-z0-9-]{0,80}(\+[a-z0-9][a-z0-9-]{0,80}){0,7})"
                     r"(?:~[a-z0-9]{4,20})?")
-_lock = threading.Lock()
+_lock = threading.RLock()
 
 
 class ChatError(ValueError):
@@ -392,13 +393,48 @@ def summary_for(store, key: str | None) -> str:
         return ""
 
 
-def save(store, key: str, messages: list, title: str = "") -> dict:
+def mark(m: dict) -> str:
+    """A message, short: what a window sends back to say which of the kept messages it has seen (merge)."""
+    return hashlib.sha1(f"{m['role']} {m['content']}".encode("utf-8", "replace")).hexdigest()[:12]
+
+
+def merge(kept: list[dict], mine: list[dict], seen) -> list[dict] | None:
+    """Two windows went on with one conversation. `kept`: as the other one saved it; `mine`: as this one has it; `seen`:
+    the marks of what this one was last given. None when nothing in `kept` is new to this one. Else both: what the other
+    window said or changed, and what this one did, each after the message it followed."""
+    seen, have, theirs = set(seen), {mark(m) for m in mine}, [mark(m) for m in kept]
+    if all(k in seen or k in have for k in theirs):
+        return None
+    out = [m for m, k in zip(kept, theirs) if k not in seen or k in have]  # (without what this window took out)
+    marks = [mark(m) for m in out]
+    shared = [i for i, m in enumerate(mine) if mark(m) in marks]
+    at = 0
+    for i, m in enumerate(mine):
+        k = mark(m)
+        if k in marks:
+            at = marks.index(k) + 1
+        elif k not in seen or not shared or i < shared[0]:  # (seen and gone: the other window changed it, or took it out)
+            if not shared or i > shared[-1]:
+                at = len(out)
+            out.insert(at, m)
+            marks.insert(at, k)
+            at += 1
+    return out
+
+
+def save(store, key: str, messages: list, title: str = "", seen=None) -> dict:
     """Store a conversation: the last KEEP messages in full, older ones folded into its summary (all but those
-    with a part you pinned)."""
+    with a part you pinned). `seen`: the marks of what the window was last given; when another window has said
+    something since, both are kept (merge), and the answer has "merged": the whole conversation, for the window."""
     key = valid_key(key)
     with _lock:
         cur = load(store, key)
         msgs = [c for c in (_clean(m) for m in tidy(messages or [])) if c]
+        both = merge(cur["messages"], msgs, seen) if seen is not None else None
+        if both and not msgs:  # New chat here, and it went on in another window: that one goes to Past chats
+            put_away(store, key)
+        elif both:
+            return {**save(store, key, both, title), "merged": both}
         summary = cur["summary"]
         if not msgs:  # a new conversation: forget this one entirely
             try:

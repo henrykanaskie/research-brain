@@ -61,3 +61,48 @@ def test_closing_a_window_with_unsaved_text_keeps_what_another_window_saved(ctx,
     a.evaluate("window.__rb.loadStatus()")
     expect(a.locator(".toast", has_text="“Two windows” was changed somewhere else")).to_contain_text("under Versions")
     assert not a.errors, a.errors
+
+
+def _chat(page):
+    page.evaluate("localStorage.setItem('rb.chatMode', JSON.stringify('quick'))")
+    page.locator("#btn-chat").click()
+    expect(page.locator("#chat")).to_be_visible()
+
+
+def _ask(page, question):
+    page.locator("#chat-input").fill(question)
+    page.keyboard.press("Enter")
+    expect(page.locator("#chat-log .msg.user", has_text=question)).to_be_visible()
+    page.wait_for_function("!window.__rb.S.chatBusy")
+
+
+def test_one_conversation_in_two_windows_keeps_what_both_asked(ctx, server):
+    _note(server, "Hall thrusters", "Breathing mode.")  # chat needs something in the library to answer from
+    a, b = _page(ctx, server), _page(ctx, server)
+    _chat(a)
+    _chat(b)
+    _ask(a, "asked in the first window")
+    _ask(b, "asked in the second window")
+    expect(b.locator(".toast", has_text="went on in another window")).to_be_visible()
+    expect(b.locator("#chat-log .msg.user")).to_have_count(2)
+    _ask(a, "and one more")
+    expect(a.locator("#chat-log .msg.user")).to_have_count(3)
+    kept = _call(server["base"], "GET", "/api/chats/library")[1]["messages"]
+    assert sorted(m["content"] for m in kept if m["role"] == "user") == ["and one more", "asked in the first window", "asked in the second window"]
+    assert len(kept) == 6
+    assert not a.errors + b.errors, a.errors + b.errors
+
+
+def test_a_conversation_that_cannot_be_saved_says_so_and_is_not_let_go(ctx, server):
+    """A full disk: the window said nothing, and New chat emptied the conversation that Past chats could not take."""
+    _note(server, "Hall thruster plumes", "Breathing mode.")
+    _call(server["base"], "DELETE", "/api/chats/library")
+    page = _page(ctx, server)
+    page.route("**/api/chats/**", lambda r: r.fulfill(status=507, json={"detail": "The disk is full."}) if r.request.method == "PUT" else r.continue_())
+    _chat(page)
+    _ask(page, "a question that took an hour")
+    expect(page.locator(".toast", has_text="This conversation could not be saved")).to_contain_text("The disk is full.")
+    page.locator("#btn-chat-clear").click()
+    expect(page.locator(".toast", has_text="could not be kept in Past chats")).to_be_visible()
+    expect(page.locator("#chat-log .msg.user")).to_have_text(["a question that took an hour"], use_inner_text=True)
+    assert not page.errors, page.errors

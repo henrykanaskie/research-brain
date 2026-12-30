@@ -8338,8 +8338,9 @@
     return 'Whole library';
   }
   // a novelty check (static/novelty.js) is kept once it has started: its run id brings the report back
-  const keepable = (thread) => thread.filter((m, i, a) => !m.pending && !m.error && !m.failed && !(a[i + 1] && a[i + 1].error) && m.mode !== 'research'
-      && !(m.mode === 'novelty' && !m.novelty) && !(m.role === 'user' && a[i + 1] && a[i + 1].mode === 'novelty' && !a[i + 1].novelty))
+  const kept = (thread) => thread.filter((m, i, a) => !m.pending && !m.error && !m.failed && !(a[i + 1] && a[i + 1].error) && m.mode !== 'research'
+      && !(m.mode === 'novelty' && !m.novelty) && !(m.role === 'user' && a[i + 1] && a[i + 1].mode === 'novelty' && !a[i + 1].novelty));
+  const keepable = (thread) => kept(thread)
     .map((m) => ({ role: m.role, content: m.content, ...(m.sel ? { sel: m.sel } : {}), ...(m.sources ? { sources: m.sources } : {}), ...(m.views ? { views: m.views } : {}), ...(m.given ? { given: m.given } : {}), ...(m.novelty ? { novelty: m.novelty } : {}), ...(m.intent ? { intent: m.intent } : {}), ...(m.make ? { make: m.make } : {}),
       ...(m.regionEdit ? { regionEdit: m.regionEdit } : {}),  // Apply or Dismiss on its region changes (static/regionedit.js)
       ...(m.deep ? { deep: m.deep } : {}),  // a deep research run it suggests (deepOffer)
@@ -8350,11 +8351,34 @@
   // images aren't kept with a saved conversation (only how many there were): "[2 images attached]"
   function imagesNote(n) { return `${n} image${n === 1 ? '' : 's'} attached`; }
   /** Save the conversation with the library (older turns are condensed there, see app/chats.py). */
+  const chatSeen = {};  // key -> the marks of the messages the server last gave this window (app/chats.py merge)
+  let chatSaveErr = '', chatSaving = Promise.resolve();
   function persistChat(key = chatKey(), thread = S.chat, title = chatTitle()) {
     S.chatThreads[key] = thread;
-    api('PUT', `/api/chats/${encodeURIComponent(key)}`, { messages: keepable(thread), title })
-      .then((d) => { if (d && key === chatKey()) S.chatSummarised = !!d.summary; })
-      .catch((e) => console.warn('could not save the conversation', e));
+    const mine = keepable(thread), sent = new Set(kept(thread));
+    chatSaving = chatSaving.then(() => api('PUT', `/api/chats/${encodeURIComponent(key)}`, { messages: mine, title, seen: chatSeen[key] || [] }))
+      .then((d) => {
+        chatSaveErr = '';
+        chatSeen[key] = d.seen;
+        if (key === chatKey()) S.chatSummarised = !!d.summary;
+        if (d.merged && S.chatThreads[key] === thread) takeMerged(thread, d.merged, sent);
+      })
+      .catch((e) => {
+        console.warn('could not save the conversation', e);
+        if (chatSaveErr !== e.message) toastErr(e, 'This conversation could not be saved. It stays here until you close the window');
+        chatSaveErr = e.message;
+      });
+  }
+  /** Another window went on with this conversation: what was said there is shown here too, each message once. */
+  const sameMsg = (a, b) => a.role === b.role && String(a.content || '').trim() === String(b.content || '').trim();
+  function takeMerged(thread, all, sent) {
+    const mine = thread.slice();
+    const next = all.map((m) => { const i = mine.findIndex((x) => sameMsg(x, m)); return i < 0 ? { ...m, passages: [] } : mine.splice(i, 1)[0]; });
+    thread.splice(0, thread.length, ...next, ...mine.filter((m) => !sent.has(m)));  // (one just asked, or never kept)
+    if (thread !== S.chat) return;
+    if (S.chatPaper) savePaperThread(S.chatPaper.id, S.chat);
+    renderChat();
+    toast('This conversation went on in another window. What was said there is here now too.', 'info');
   }
   /** The remembered conversation for a key: this session's copy, else the one kept with the library when it was
    *  used in the last hour (you closed the app and came back: it goes on). One left longer ago is put away in Past
@@ -8375,6 +8399,7 @@
       // New chat: the conversation it had just put away came back, and was saved again.
       if (key !== chatKey() || S.chatBusy || (S.chatGen || 0) !== gen) return;
       S.chatSummarised = !!d.summary;
+      chatSeen[key] = d.seen.filter((_, i) => !S.chat.length || S.chat.some((m) => sameMsg(m, d.messages[i])));
       if (d.messages && d.messages.length && !S.chat.length) { S.chat = tidyRounds(d.messages).map((m) => ({ ...m, passages: [] })); S.chatThreads[key] = S.chat; renderChat(); }
     } catch (e) { console.warn('could not load the conversation', e); }
   }
@@ -9443,7 +9468,7 @@
     if (S.chatBusy) { toast('Wait for the current answer to finish first.', 'info'); return; }
     S.chatGen = (S.chatGen || 0) + 1;  // a remembered conversation still loading (restoreChat) doesn't come back
     const had = keepable(S.chat).length;
-    await archiveChat();
+    if (!await archiveChat()) return;
     S.chat = []; S.chatSummarised = false; if (S.chatPaper) savePaperThread(S.chatPaper.id, S.chat); persistChat();
     // a new conversation starts with nothing attached: what you attached (papers, notes, questions, regions) and
     // images waiting in the question box went with the last one
@@ -9493,9 +9518,9 @@
   /** Keep the conversation on screen as an earlier one, so starting another doesn't lose it. */
   async function archiveChat(key = chatKey(), thread = S.chat, title = chatTitle()) {
     const msgs = keepable(thread);
-    if (!msgs.length) return;
-    try { await api('PUT', `/api/chats/${encodeURIComponent(key + '~' + Date.now().toString(36))}`, { messages: msgs, title }); }
-    catch (e) { console.warn('could not keep the conversation', e); }
+    if (!msgs.length) return true;
+    try { await api('PUT', `/api/chats/${encodeURIComponent(key + '~' + Date.now().toString(36))}`, { messages: msgs, title }); return true; }
+    catch (e) { toastErr(e, 'The conversation could not be kept in Past chats, so it stays open'); return false; }
   }
   function chatScopeName(base, title) {
     if (base === 'library') return 'Library';
@@ -9563,7 +9588,7 @@
       let d;
       try { d = await api('GET', `/api/chats/${encodeURIComponent(t.key)}`); } catch (e) { toastErr(e, 'Could not open that conversation'); return; }
       await restoreChat(base);
-      await archiveChat(base, S.chat, chatTitle());
+      if (!await archiveChat(base, S.chat, chatTitle())) return;
       S.chatGen = (S.chatGen || 0) + 1;
       S.chat = tidyRounds(d.messages || []).map((m) => ({ ...m, passages: [] }));
       S.chatSummarised = !!d.summary;

@@ -3485,6 +3485,11 @@ def api_explain(body: ExplainIn):
 class ChatThreadIn(BaseModel):
     messages: list[dict] = []
     title: str = ""
+    seen: list[str] | None = None  # the marks of the messages this window was last given (app/chats.py merge)
+
+
+def _chat_marked(d: dict) -> dict:
+    return {**d, "seen": [chats_mod.mark(m) for m in d["messages"]]}
 
 
 def _chat_call(fn, *a):
@@ -3501,7 +3506,7 @@ def api_chats():
 
 @app.get("/api/chats/{key}")
 def api_chat_thread(key: str):
-    return _chat_call(chats_mod.load, store, key)
+    return _chat_marked(_chat_call(chats_mod.load, store, key))
 
 
 @app.put("/api/chats/{key}")
@@ -3509,12 +3514,12 @@ def api_chat_thread_save(key: str, body: ChatThreadIn):
     if not body.messages:  # New chat: the next question starts a new live session (app/chat_session.py)
         from . import chat_session
         chat_session.drop(key)
-    out = _chat_call(chats_mod.save, store, key, body.messages, body.title)
+    out = _chat_call(chats_mod.save, store, key, body.messages, body.title, body.seen)
     if "~" in key and body.messages and not out.get("compaction"):  # kept in Past chats: its compaction goes too
         comp = chats_mod.compaction(store, key.split("~", 1)[0])
         if comp:
             chats_mod.set_compaction(store, key, {k: v for k, v in comp.items() if k != "prev"} | {"used": True}, keep_prev=False)
-    return out
+    return _chat_marked(out)
 
 
 class ChatHandoffIn(BaseModel):

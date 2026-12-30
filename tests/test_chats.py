@@ -67,6 +67,41 @@ def test_a_conversation_is_remembered_older_turns_condensed_and_past_chats_kept(
     assert "general~lx3k9a01" not in {t["key"] for t in client.get("/api/chats").json()}
 
 
+def test_two_windows_on_one_conversation_keep_what_both_said(client):
+    """Each window saves its whole conversation: the second one's save took out what the first had asked meanwhile."""
+    def put(msgs, seen):
+        return client.put("/api/chats/library", json={"messages": [{"role": r, "content": c} for r, c in msgs], "seen": seen}).json()
+
+    def text(d):
+        return [m["content"] for m in d["messages"]]
+    first = [("user", "q1"), ("assistant", "a deck, as made")]
+    seen = put(first, [])["seen"]
+    a = first + [("user", "asked in A"), ("assistant", "answered in A")]
+    b = first + [("user", "asked in B"), ("assistant", "answered in B")]
+    ra, rb = put(a, seen), put(b, seen)
+    assert "merged" not in ra and [m["content"] for m in rb["merged"]] == text(rb)
+    assert text(rb) == ["q1", "a deck, as made", "asked in A", "answered in A", "asked in B", "answered in B"]
+    # A goes on without knowing of B's: again both, each once
+    r = put(a + [("user", "more in A"), ("assistant", "yes")], ra["seen"])
+    assert text(r) == text(rb) + ["more in A", "yes"] and text(client.get("/api/chats/library").json()) == text(r)
+    # a deck changed in one window, and a question taken out: the other window, which only asks on, brings neither back
+    seen = r["seen"]
+    changed = [("user", "q1"), ("assistant", "a deck, edited")] + [(m["role"], m["content"]) for m in r["messages"][4:]]
+    old = [(m["role"], m["content"]) for m in r["messages"]]
+    assert "merged" not in put(changed, seen)
+    r = put(old + [("user", "last"), ("assistant", "ok")], seen)
+    assert text(r) == ["q1", "a deck, edited", "asked in B", "answered in B", "more in A", "yes", "last", "ok"]
+
+
+def test_a_new_chat_puts_away_what_another_window_went_on_with(client):
+    one = client.put("/api/chats/library", json={"messages": [{"role": "user", "content": "q"}, {"role": "assistant", "content": "a"}]}).json()
+    more = one["messages"] + [{"role": "user", "content": "in the other window"}, {"role": "assistant", "content": "yes"}]
+    client.put("/api/chats/library", json={"messages": more, "seen": one["seen"]})
+    client.put("/api/chats/library", json={"messages": [], "seen": one["seen"]})
+    assert client.get("/api/chats/library").json()["messages"] == []
+    assert [t["count"] for t in client.get("/api/chats").json()] == [4]
+
+
 def test_an_old_question_is_condensed_once_however_often_the_chat_is_saved(client, server):
     """An open window sends its whole conversation with every save. Every message past the newest KEEP was added to the
     summary again each time, and soon the summary was a few of them over and over, and the first ones were gone."""
