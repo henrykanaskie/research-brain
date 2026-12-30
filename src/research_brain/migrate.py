@@ -63,8 +63,6 @@ def read_meta(vault: Path) -> dict | None:
         data = paths.read_known(p)
     except paths.Unreadable as e:
         raise SchemaError(e.at_start()) from e
-    if not isinstance(data.get("schema"), int):
-        raise SchemaError(f"{p} has no valid \"schema\" number.")
     return data
 
 

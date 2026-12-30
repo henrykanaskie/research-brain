@@ -29,7 +29,7 @@ from typing import Any
 
 import yaml
 
-from . import applog, fsio, unfinished
+from . import applog, fsio, paths, unfinished
 
 FIELDS_DEFAULTS: dict[str, Any] = {
     "type": "note",
@@ -231,7 +231,6 @@ def _plain(v):
 
 class Store:
     def __init__(self, root: Path):
-        from . import paths
         from .layout import Layout
         self.root = Path(root)
         self.docs = paths.documents_dir(self.root)  # Papers/, Notes/, Questions/, ... (app/layout.py)
@@ -528,6 +527,8 @@ class Store:
             self.note_path(note["id"])  # validates the id
             current = self.layout.current(note["id"])  # no disk walk for a brand-new note
             path = self.layout.target(note, current)  # its type's folder, named after its title
+            if not self.docs.is_dir():  # its drive went away, or it was moved: not made anew, with only this note in it
+                raise paths.Away(self.docs, "The folder with your papers and notes", self.root / "state" / paths.LIBRARY_CONFIG, '"documents"')
             fsio.long(path.parent).mkdir(parents=True, exist_ok=True)
             at = current or path
             tmp = fsio.long(at.with_name(f".{at.name}.tmp"))  # hidden, so watchers and Obsidian ignore it

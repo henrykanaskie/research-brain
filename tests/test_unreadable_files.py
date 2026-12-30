@@ -380,3 +380,149 @@ def test_a_deleted_note_whose_record_cannot_be_opened_is_not_called_gone(client,
     assert r.status_code == 503
     held.clear()
     assert client.post("/api/notes/restore", json={"token": token}).status_code == 201
+
+
+# ---------------------------------------------------------------- folders that are not there, and places that are no place
+@pytest.fixture()
+def lib(tmp_path, monkeypatch):
+    """A library whose papers and notes, and whose PDFs, are in folders of their own, with one note in it."""
+    monkeypatch.setenv("RB_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv("RB_DOCUMENTS_DIR", str(tmp_path / "Drive" / "My notes"))
+    from research_brain import migrate, paths
+    from research_brain.store import Store
+    vault = tmp_path / "vault"
+    monkeypatch.setenv("RB_VAULT", str(vault))
+    migrate.run(vault, log=lambda m: None)   # a new library, whose folder never was there, starts
+    s = Store(vault)
+    s.create({"type": "note", "title": "Sheaths", "body": "x"})
+    paths.write_json_atomic(vault / "state" / "papers.json", {"folder": str(tmp_path / "Drive2" / "My PDFs")})
+    (tmp_path / "Drive2" / "My PDFs").mkdir(parents=True)
+    migrate.run(vault, log=lambda m: None)
+    return vault
+
+
+def _refused(lib, *words):
+    from research_brain import launcher, migrate, paths
+    with pytest.raises((paths.Unreadable, migrate.SchemaError)):
+        migrate.run(lib, log=lambda m: None)
+    said = launcher.why_not_started()
+    for w in (*words, "nothing was changed"):
+        assert w in said, said
+    return said
+
+
+@pytest.mark.parametrize("left", ["nothing", "an empty folder"])
+def test_a_library_whose_folder_is_not_there_does_not_open_as_an_empty_one(lib, tmp_path, left):
+    """Its drive was not connected, or it was moved: the folder was made anew, and new notes went into it."""
+    from research_brain import migrate
+    from research_brain.store import Store
+    docs = tmp_path / "Drive" / "My notes"
+    docs.rename(tmp_path / "elsewhere")
+    if left == "an empty folder":   # what a drive leaves behind on Linux
+        docs.mkdir()
+    said = _refused(lib, str(docs), "Connect", str(lib / "state" / "library.json"))
+    assert "damaged" not in said
+    assert not docs.exists() or not list(docs.iterdir())
+    if docs.exists():
+        docs.rmdir()
+    (tmp_path / "elsewhere").rename(docs)   # connected again
+    migrate.run(lib, log=lambda m: None)
+    assert [n["title"] for n in Store(lib).all()] == ["Sheaths"]
+
+
+def test_the_folder_can_be_told_or_started_anew(lib, tmp_path):
+    from research_brain import migrate, paths
+    from research_brain.store import Store
+    docs = tmp_path / "Drive" / "My notes"
+    docs.rename(tmp_path / "elsewhere")
+    paths.write_json_atomic(lib / "state" / "library.json", {"documents": str(tmp_path / "elsewhere")})
+    migrate.run(lib, log=lambda m: None)
+    assert [n["title"] for n in Store(lib).all()] == ["Sheaths"]
+    paths.write_json_atomic(lib / "state" / "library.json", {"documents": str(docs)})
+    (docs / "Notes").mkdir(parents=True)   # as the message says
+    migrate.run(lib, log=lambda m: None)
+    assert Store(lib).all() == []
+
+
+def test_a_papers_folder_that_is_not_there_is_not_made_anew(lib, tmp_path):
+    from research_brain import migrate
+    pdfs = tmp_path / "Drive2" / "My PDFs"
+    pdfs.rmdir()
+    _refused(lib, str(pdfs), str(lib / "state" / "papers.json"))
+    assert not pdfs.exists()
+    pdfs.mkdir()
+    migrate.run(lib, log=lambda m: None)
+
+
+def test_a_profile_in_a_folder_that_is_not_there_does_not_open_as_a_new_one(tmp_path, monkeypatch):
+    from research_brain import migrate, paths, profiles
+    monkeypatch.setenv("RB_DATA_DIR", str(tmp_path / "data"))
+    for k in ("RB_VAULT", "RB_PROFILE"):
+        monkeypatch.delenv(k, raising=False)
+    mine = tmp_path / "Drive" / "Thesis"
+    profiles.create("thesis", str(mine))
+    profiles.select("thesis")
+    mine.rename(tmp_path / "elsewhere")
+    _refused(mine, str(mine), str(paths.settings_path()))
+    assert not mine.exists()
+    (tmp_path / "elsewhere").rename(mine)
+    migrate.run(mine, log=lambda m: None)
+
+
+def test_a_folder_that_goes_away_while_the_app_runs_is_not_made_anew_by_a_save(lib, tmp_path):
+    from research_brain.store import Store
+    s = Store(lib)
+    docs = tmp_path / "Drive" / "My notes"
+    docs.rename(tmp_path / "elsewhere")
+    with pytest.raises(OSError, match="My notes"):
+        s.create({"type": "note", "title": "Later", "body": "x"})
+    assert not docs.exists()
+    (tmp_path / "elsewhere").rename(docs)
+    s.create({"type": "note", "title": "Later", "body": "x"})
+
+
+@pytest.mark.parametrize("name, holds", [
+    ("library.json", {"documents": "Documents/research brain"}), ("library.json", {"documents": 5}),
+    ("library.json", {"documents": ["a"]}), ("papers.json", {"folder": "My PDFs"}), ("papers.json", {"folder": 4}),
+    ("linked.json", {"folders": 3, "files": {}}), ("linked.json", {"folders": [], "files": [1]}),
+    ("linked.json", {"folders": ["a"]}), ("meta.json", {"schema": "2"}), ("meta.json", {})])
+def test_json_of_another_kind_is_not_taken_for_a_place(lib, tmp_path, monkeypatch, name, holds):
+    """A path that is not whole was a folder inside the app's own, which a later update deletes with the notes in it."""
+    from research_brain import migrate
+    monkeypatch.chdir(tmp_path)
+    f = lib / "state" / name
+    before = f.read_text(encoding="utf-8") if f.exists() else None
+    f.write_text(json.dumps(holds), encoding="utf-8")
+    _refused(lib, str(f))
+    assert not (tmp_path / "Documents").exists() and json.loads(f.read_text(encoding="utf-8")) == holds
+    f.unlink() if before is None else f.write_text(before, encoding="utf-8")
+    migrate.run(lib, log=lambda m: None)
+
+
+@pytest.mark.parametrize("holds", [{"active_profile": ["a"]}, {"profile_paths": 3}, {"profile_paths": {"default": 7}},
+                                   {"profile_paths": {"default": "Thesis"}}])
+def test_settings_of_another_kind_open_no_other_library(tmp_path, monkeypatch, holds):
+    from research_brain import launcher, paths
+    monkeypatch.setenv("RB_DATA_DIR", str(tmp_path / "data"))
+    for k in ("RB_VAULT", "RB_PROFILE"):
+        monkeypatch.delenv(k, raising=False)
+    paths.write_json_atomic(paths.settings_path(), holds)
+    with pytest.raises(paths.Unreadable):
+        paths.resolve()
+    said = launcher.why_not_started()
+    assert str(paths.settings_path()) in said
+    for w in ("Offline is off", "the default library opens", "folder of its own"):   # what deleting it comes to
+        assert w in said
+
+
+def test_a_relative_folder_given_at_the_start_is_kept_whole(tmp_path, monkeypatch, capsys):
+    """The server runs in another folder than the command that starts it."""
+    import os
+    from research_brain import cli, paths
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("RB_DATA_DIR", "data")
+    monkeypatch.setenv("RB_VAULT", "mine")
+    monkeypatch.setenv("RB_DOCUMENTS_DIR", "notes")
+    assert cli.main(["where"]) == 0
+    assert os.environ["RB_VAULT"] == str(tmp_path / "mine") and paths.user_data_dir() == tmp_path / "data"
+    assert paths.documents_dir(tmp_path / "mine") == tmp_path / "notes"

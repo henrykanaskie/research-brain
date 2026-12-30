@@ -89,25 +89,29 @@ SAYS = {"settings.json": "which library is yours, which AI you chose and whether
         "library.json": "where your papers and notes are", "papers.json": "where your PDFs are",
         "linked.json": "which PDFs are in your own folders of papers", "meta.json": "which version of research brain the library is of"}
 # and what to do when it is damaged and there is no earlier copy
-WITHOUT = {"settings.json": "delete it to start with new settings (your library stays where it is)",
-           "library.json": 'write this into it: {"documents": "the full path of the folder with Papers and Notes in it"}',
-           "papers.json": 'write this into it: {"folder": "the full path of the folder with your PDFs"}',
+WITHOUT = {"settings.json": "delete it to start with new settings (your library stays where it is). Offline is off then until you "
+                            "turn it on again, the default library opens, and a library in a folder of its own is no longer in the "
+                            "list: research-brain profiles create NAME --path FOLDER adds it again, with all that is in it",
+           "library.json": 'write this into it: {"documents": "the full path of the folder with Papers and Notes in it, with / '
+                           'between its parts"}',
+           "papers.json": 'write this into it: {"folder": "the full path of the folder with your PDFs, with / between its parts"}',
            "linked.json": "delete it, and add your folders of papers again in Settings",
            "meta.json": "delete it (your notes are not in it)"}
 
 
 class Unreadable(OSError):
     """A file that says how things are is there and can't be read: nothing may be taken for what it says, and nothing may
-    be saved over it. held: it can't be opened just now; otherwise what is in it is damaged. str() is for a person."""
+    be saved over it. held: it can't be opened just now; otherwise what is in it is damaged (wrong: how, when it is JSON
+    all the same). str() is for a person."""
 
-    def __init__(self, path: Path, held: bool):
+    def __init__(self, path: Path, held: bool, wrong: str = "can't be read"):
         super().__init__(errno.EBUSY if held else errno.EILSEQ, "can't be read", str(path))
-        self.path, self.held = Path(path), held
+        self.path, self.held, self.wrong = Path(path), held, wrong
 
     def __str__(self) -> str:
         said = SAYS.get(self.path.name)
         return ((f"research brain can't open {self.path} just now. Another program may be using it, or your cloud folder "
-                 "has not downloaded it yet." if self.held else f"{self.path} is damaged: what is in it can't be read.")
+                 "has not downloaded it yet." if self.held else f"{self.path} is damaged: what is in it {self.wrong}.")
                 + (f" It says {said}." if said else ""))
 
     def at_start(self) -> str:
@@ -118,9 +122,57 @@ class Unreadable(OSError):
             f"none, {WITHOUT.get(self.path.name, 'delete it')}.")
 
 
+class Away(Unreadable):
+    """A folder of yours is not where `path` says it is: its drive is not connected, or it was moved. Nothing is made in its
+    place: that would open as an empty library, and what you write next would go into it."""
+
+    def __init__(self, folder: Path, what: str, path: Path, entry: str, inside: str = ""):
+        super().__init__(path, held=True)
+        self.folder, self.what, self.entry, self.inside = Path(folder), what, entry, inside
+
+    def __str__(self) -> str:
+        return (f"{self.what} is not where it was: {self.folder} "
+                + ("is empty." if self.inside and os.path.isdir(self.folder) else "can't be found.")
+                + " It may be on a drive that is not connected, or it was moved or renamed.")
+
+    def at_start(self) -> str:
+        return (f"{self} So research brain does not start, and nothing was changed. Connect the drive, or put the folder back, and "
+                f"open research brain again. If it is somewhere else now, write its full path, with / between its parts, "
+                f"in {self.path}, at {self.entry}. Only if you want to start there with nothing: make that folder"
+                + (f", with a folder named {self.inside} in it." if self.inside else "."))
+
+
+def _whole(v) -> bool:
+    """A full path, so that it names the same folder whatever folder the app runs in."""
+    try:
+        return isinstance(v, str) and Path(v).expanduser().is_absolute()
+    except RuntimeError:  # (~somebody)
+        return False
+
+
+def _wrong(name: str, d: dict) -> str:
+    """What is not as it should be in a file of SAYS that is JSON, or "". (Nothing, or null, is not set.)"""
+    def bad(key, ok, should):
+        return "" if not d.get(key) or ok(d[key]) else f'has "{key}": {json.dumps(d[key], ensure_ascii=False)[:200]}, which should be {should}'
+    folder, table = "the full path of a folder", (lambda v: isinstance(v, dict))
+    if name == "settings.json":
+        return (bad("active_profile", lambda v: isinstance(v, str), "a name")
+                or bad("profile_paths", lambda v: table(v) and all(_whole(p) for p in v.values() if p), "names, each with the full path of a folder"))
+    if name == LIBRARY_CONFIG:
+        return bad("documents", _whole, folder)
+    if name == "papers.json":
+        return bad("folder", _whole, folder)
+    if name == "linked.json":
+        return (bad("folders", lambda v: isinstance(v, list) and all(map(table, v)), "a list of folders")
+                or bad("files", table, "a table of files") or bad("ignored", table, "a table of files"))
+    if name == "meta.json" and not isinstance(d.get("schema"), int):
+        return 'has no whole number at "schema"'
+    return ""
+
+
 def read_known(path: Path) -> dict:
     """What a file that says how things are holds: {} only when there is none. Raises Unreadable when it is there and
-    can't be opened or is damaged, and changes nothing (fsio.load_json, before a save, sets a damaged one aside)."""
+    can't be opened, is damaged or says no such thing (_wrong), and changes nothing (fsio.load_json, before a save, sets a damaged one aside)."""
     try:
         from . import fsio  # (paths.py is also loaded on its own, outside the package: then a plain read)
         read = fsio.read_text
@@ -137,6 +189,8 @@ def read_known(path: Path) -> dict:
         raise Unreadable(path, held=True) from e
     if not isinstance(data, dict):
         raise Unreadable(path, held=False)
+    if wrong := _wrong(Path(path).name, data):
+        raise Unreadable(path, held=False, wrong=wrong)
     return data
 
 
@@ -393,25 +447,41 @@ def documents_dir(vault: Path) -> Path:
     return Path(d).expanduser() if d else default_documents_dir(vault)
 
 
+def _holds(folder: Path, names) -> bool:
+    return any(os.path.exists(os.path.join(folder, n)) for n in names)
+
+
 def check(vault: Path) -> None:
-    """Raises Unreadable when a file that says where the library's things are can't be read (before anything is opened)."""
-    for name in (LIBRARY_CONFIG, "papers.json", "linked.json"):
-        read_known(Path(vault) / "state" / name)
+    """Raises Unreadable when a file that says where the library's things are can't be read, or a folder it names is not
+    there (before anything is opened, or made). A folder that was in use is never empty: the one a drive was mounted on is."""
+    from .layout import DOC_DIRS
+    vault = Path(vault)
+    mine = (load_settings().get("profile_paths") or {}).items()
+    name = next((n for n, p in mine if p and Path(p).expanduser() == vault), None)
+    if name and not _holds(vault, ("state", "text", "notes")):
+        raise Away(vault, f"The library {name}", settings_path(), f'"profile_paths", "{name}"', "state")
+    known = {n: read_known(vault / "state" / n) for n in (LIBRARY_CONFIG, "papers.json", "linked.json")}
+    docs, pdfs = known[LIBRARY_CONFIG].get("documents"), known["papers.json"].get("folder")
+    if docs and Path(docs).expanduser() != vault and not _holds(Path(docs).expanduser(), (*DOC_DIRS, DOCS_MARKER)):
+        raise Away(Path(docs).expanduser(), "The folder with your papers and notes", vault / "state" / LIBRARY_CONFIG, '"documents"', "Notes")
+    if pdfs and not os.path.isdir(Path(pdfs).expanduser()):
+        raise Away(Path(pdfs).expanduser(), "The folder with your PDFs", vault / "state" / "papers.json", '"folder"')
 
 
 def remember_documents_dir(vault: Path, docs: Path) -> None:
     """Record the documents folder (so it never changes behind the user's back) and mark it as this
     library's."""
-    vault, docs = Path(vault), Path(docs)
+    vault, docs = Path(vault), Path(docs).absolute()
     cfg = vault / "state" / LIBRARY_CONFIG
-    if read_known(cfg).get("documents") != str(docs):
-        write_json_atomic(cfg, {"documents": str(docs)})
+    known = read_known(cfg).get("documents")
     if docs.resolve() != vault.resolve():
         docs.mkdir(parents=True, exist_ok=True)
         mark = docs / DOCS_MARKER
         if not mark.exists():
             write_json_atomic(mark, {"library": str(vault), "what": "research brain's papers, notes, questions "
                                      "and highlights. The app's own data is in the library folder named here."})
+    if known != str(docs):  # last: a folder that is recorded has been there (check)
+        write_json_atomic(cfg, {"documents": str(docs)})
 
 
 # ---------------------------------------------------------------- storage log

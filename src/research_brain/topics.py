@@ -89,7 +89,8 @@ def topics_dir(store) -> Path:
     """<documents>/Topics (app/layout.py), beside Papers/ and Notes/."""
     from .layout import TOPICS_DIR
     d = Path(getattr(store, "docs", store.root)) / TOPICS_DIR
-    d.mkdir(parents=True, exist_ok=True)
+    if d.parent.is_dir():  # (a drive that went away: nothing is made in its place)
+        d.mkdir(exist_ok=True)
     return d
 
 

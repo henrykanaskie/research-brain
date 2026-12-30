@@ -191,6 +191,7 @@ def cmd_backup(a) -> int:
             print(backup.schedule(enable=not a.unschedule))
             return 0
         vault = paths.resolve(a.vault, a.profile).vault
+        paths.check(vault)  # a folder that is not there is not backed up as an empty one
         code = _full_backup(vault)  # the real backup first: it needs no git
         print(backup.snapshot_library(vault))
         return code
@@ -306,6 +307,7 @@ def cmd_export(a) -> int:
 def _export(a) -> int:
     from . import vaultcrypt, vaultzip
     r = paths.resolve(a.vault, a.profile)
+    paths.check(r.vault)
     w = vaultzip.export_warning(not a.no_pdfs, r.vault)
     # said before anything is written (stderr, so a script reading stdout is not disturbed)
     for line in (w["contains"], w["pdfs"], w["not_included"], w["beside"], w["passphrase"] if a.encrypt else w["no_passphrase"]):
@@ -557,9 +559,16 @@ def main(argv: list[str] | None = None) -> int:
     if not argv or argv[0].startswith("--") and argv[0] not in ("--version", "-h", "--help"):
         argv = ["serve", *argv]  # `research-brain --profile x` == `research-brain serve --profile x`
     a = ap.parse_args(argv)
+    for k in ("RB_DATA_DIR", "RB_VAULT", "RB_DOCUMENTS_DIR"):  # whole: the server it starts runs in another folder
+        if v := os.environ.get(k, "").strip():
+            os.environ[k] = str(Path(v).expanduser().absolute())
     if a.cmd == "profiles" and a.action in ("create", "use") and not a.name:
         ap.error(f"profiles {a.action} needs a NAME")
-    return a.fn(a)
+    try:
+        return a.fn(a)
+    except paths.Unreadable as e:
+        print(e.at_start() if a.cmd in ("serve", "open") else f"This was not done: {e}", file=sys.stderr)
+        return 1
 
 
 if __name__ == "__main__":

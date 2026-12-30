@@ -65,7 +65,14 @@ profiles/
 A file that says where things are (`settings.json`, and in the library `state/library.json`, `state/papers.json`,
 `state/linked.json`, `state/meta.json`) that is there and can't be opened just now, or is damaged, is never taken for a
 missing one: research brain does not start, changes nothing, and the window says which file it is and what to do
-(`paths.read_known`, `paths.check`, `migrate.why_not`). The next try works as soon as the file can be read.
+(`paths.read_known`, `paths.check`, `migrate.why_not`). The next try works as soon as the file can be read. JSON of
+another kind (a number where a folder belongs) counts as damaged, and so does a folder that is not given by its full path.
+
+A folder one of these files names that is not there (its drive is not connected, it was moved or renamed), or that is empty
+where your papers and notes were, is not made anew and does not open as an empty library. research brain does not start,
+says which folder it misses and where to write its new place, and opens as before once the folder is back. That holds for
+the documents folder, a papers folder you chose and a profile in a folder of its own. While research brain runs, a note is
+not saved into a documents folder that went away: the window says so and keeps what you typed.
 
 **Updates never touch data.** The app is installed as a Python package (or a checkout). Your library
 is in the data folder. Reinstalling, updating or deleting the app leaves it alone.
