@@ -1203,6 +1203,7 @@ def test_nothing_a_paper_says_changes_how_the_program_is_started(fake, bid, monk
     import socket
     b, record = fake(bid)
     monkeypatch.setenv("FAKECLI_SAY", HOSTILE_ANSWER)
+    monkeypatch.setenv("RB_CLAUDE_WORKDIR", str(tmp_path / "runs"))   # (not the one another test may still be tidying up in)
     connected = []
     real = socket.socket.connect
     monkeypatch.setattr(socket.socket, "connect", lambda self, addr: (connected.append(addr), real(self, addr))[1])
