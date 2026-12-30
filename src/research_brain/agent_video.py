@@ -885,6 +885,7 @@ def current_status() -> dict:
 
 class StudioSettingsBody(BaseModel):
     enabled: bool
+    agent: str = ""   # the one the page showed what it may do for ("active_agent" of the status)
 
 
 class StudioRenderBody(BaseModel):
@@ -905,7 +906,10 @@ def install(app, root_of, paper_of=None, protect_of=None) -> None:
 
     @router.put("/settings")
     def studio_settings(body: StudioSettingsBody):
-        set_enabled(body.enabled, getattr(agents_mod.active(), "id", ""))
+        now = getattr(agents_mod.active(), "id", "")
+        if body.enabled and (reads_everything(now) or body.agent) and body.agent != now:
+            raise HTTPException(409, "Another AI was chosen meanwhile. Read what this one may do, then turn it on.")
+        set_enabled(body.enabled, now)
         return current_status()
 
     @router.post("/render")

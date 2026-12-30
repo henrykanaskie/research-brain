@@ -14,6 +14,12 @@ from fastapi.testclient import TestClient
 from research_brain import agent_video, manim_api, paths
 
 
+def studio_on(client):
+    """Switched on as the page does it: for the AI the page showed."""
+    now = client.get("/api/video/studio/status").json()["active_agent"]
+    return client.put("/api/video/studio/settings", json={"enabled": True, "agent": now})
+
+
 def _make_app(tmp_path: Path) -> TestClient:
     app = FastAPI()
     vault = tmp_path / "vault"
@@ -36,7 +42,7 @@ def test_opt_in_default_and_toggle(tmp_path, monkeypatch):
     assert r.status_code == 403
 
     # Opt in
-    r = client.put("/api/video/studio/settings", json={"enabled": True})
+    r = studio_on(client)
     assert r.status_code == 200
     assert r.json()["enabled"] is True
 
@@ -138,7 +144,7 @@ def test_end_to_end_render_copies_mp4_and_cleans_scratch(tmp_path, monkeypatch):
     monkeypatch.setattr(agent_video, "_build_cmd", _patched_build)
 
     client = _make_app(tmp_path)
-    assert client.put("/api/video/studio/settings", json={"enabled": True}).status_code == 200
+    assert studio_on(client).status_code == 200
 
     r = client.post("/api/video/studio/render", json={"prompt": "Atom cascade sputtering animation"})
     assert r.status_code == 200
@@ -183,7 +189,7 @@ def _studio(tmp_path, monkeypatch, script: str) -> TestClient:
     monkeypatch.setattr(agent_video, "_resolved_model", lambda bid: "opus")
     monkeypatch.setattr(agent_video, "_build_cmd", lambda *a: ([sys.executable, str(fake_cli)], dict(os.environ), ""))
     client = _make_app(tmp_path)
-    assert client.put("/api/video/studio/settings", json={"enabled": True}).status_code == 200
+    assert studio_on(client).status_code == 200
     return client
 
 
@@ -264,7 +270,7 @@ def test_a_video_about_a_paper_gets_a_copy_of_its_text_and_a_longer_brief(tmp_pa
     manim_api.install(app, root_of=lambda: vault)
     agent_video.install(app, root_of=lambda: vault, paper_of=papers.get)
     client = TestClient(app)
-    assert client.put("/api/video/studio/settings", json={"enabled": True}).status_code == 200
+    assert studio_on(client).status_code == 200
 
     assert client.post("/api/video/studio/render", json={"prompt": "Explain it", "paper": "gone"}).status_code == 404
     r = client.post("/api/video/studio/render", json={"prompt": "Explain it", "paper": "scan"})
@@ -569,12 +575,15 @@ def test_codex_is_off_until_you_agree_to_what_it_can_read(tmp_path, monkeypatch)
     client = _make_app(tmp_path)
 
     def turn(on):
-        return client.put("/api/video/studio/settings", json={"enabled": on}).json()
+        return client.put("/api/video/studio/settings", json={"enabled": on, "agent": now.id}).json()
     assert turn(True)["enabled"] and not client.get("/api/video/studio/status").json()["reads_everything"]
     now.id = "codex"
     st = client.get("/api/video/studio/status").json()
     assert st["reads_everything"] and not st["enabled"]
     assert client.post("/api/video/studio/render", json={"prompt": "A ball"}).status_code == 403
+    r = client.put("/api/video/studio/settings", json={"enabled": True, "agent": "claude"})  # (the page showed Claude Code's words)
+    assert r.status_code == 409 and client.put("/api/video/studio/settings", json={"enabled": True}).status_code == 409
+    assert not client.get("/api/video/studio/status").json()["enabled"]
     assert turn(True)["enabled"]
     now.id = "claude"
     assert turn(True)["enabled"] and turn(False)["enabled"] is False

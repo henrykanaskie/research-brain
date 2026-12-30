@@ -35,7 +35,7 @@
     own: ['Antigravity’s own Google search',
       'With the globe on, Antigravity searches the web itself. The app cannot check its tools first, so it watches each step and stops the answer if the AI tries anything but a web search. Needs web search with the globe.'],
     studio: ['Agent Video Studio',
-      'In the Make menu: your AI’s command-line tools render a video inside a sandbox held to one temporary folder. They cannot reach your library or your other files. On Windows, Claude Code has no sandbox: there its tools can read your files and reach the internet, the same as running Claude yourself. Each video starts only when you press Generate.'],
+      'In the Make menu: your AI’s command-line tools render a video inside a sandbox held to one temporary folder. They cannot reach your library or your other files, with two exceptions. Codex can read all of them, private notes too, and what it reads goes to OpenAI. On Windows, Claude Code has no sandbox: there its tools can read your files and reach the internet, the same as running Claude yourself. Each video starts only when you press Generate.'],
     pagenet: ['Creations may use the internet',
       'Figures, charts, diagrams and interactive pages your AI makes may load full libraries and data from the internet (Plotly, D3, Vega, Mermaid, Three.js, React, Tailwind, KaTeX) and use rich HTML/SVG or Python instead of the built-in minimal formats. They still run in a sealed frame: they cannot read your library, your files or this app. A creation could send what is written in it, which may quote your papers and notes, to a server on the internet.'],
   };
@@ -53,7 +53,7 @@
   const ADV_TEXT = 'Advanced turns on all four:\n\n'
     + '1. Web search with the globe. Claude Code may search the web and open pages when you turn on the globe by a question.\n\n'
     + '2. Antigravity’s own Google search. With the globe on, Antigravity searches the web itself. The app cannot check its tools first, so it watches each step and stops the answer if the AI tries anything but a web search.\n\n'
-    + '3. Agent Video Studio. Your AI’s command-line tools render a video inside a sandbox held to one temporary folder (on Windows, Claude Code has no sandbox and is not held to it).\n\n'
+    + '3. Agent Video Studio. Your AI’s command-line tools render a video inside a sandbox held to one temporary folder. Two exceptions: on Windows, Claude Code has no sandbox and is not held to it; and Codex can read all your files, private notes too, and what it reads goes to OpenAI.\n\n'
     + '4. Creations may use the internet. Figures, charts, diagrams and interactive pages your AI makes may load libraries and data from the internet; they stay in a sealed frame, but could send what is written in them to a server on the internet.\n\n'
     + 'What stays the same: in a chat no AI can open, change or send your files, run programs or use add-ons. Private notes are never sent to an AI on the internet.\n\n'
     + 'You can switch any of them off at any time, here in Settings.';
@@ -103,7 +103,7 @@
     said();
     if (tell) window.dispatchEvent(new CustomEvent('rb:privacy-settings', { detail: settings }));   // the globe (static/app.js)
   }
-  const takeStudio = (d) => { state.studio = !!(d && d.enabled); said(); };
+  const takeStudio = (d) => { state.studio = !!(d && d.enabled); state.agent = (d && d.active_agent) || ''; said(); };
   const takePages = (d) => { state.pagenet = !!(d && d.internet); said(); window.dispatchEvent(new CustomEvent('rb:page-settings', { detail: { internet: state.pagenet } })); };
   window.addEventListener('rb:privacy-settings', (e) => { state.web = !!(e.detail && e.detail.web_search); said(); });
   window.addEventListener('rb:video-studio', (e) => { state.studio = !!(e.detail && e.detail.enabled); said(); });
@@ -118,7 +118,7 @@
   }
   // each switch is saved where it lives; switching web search off takes Antigravity's own search with it
   const setOwn = async (on) => take(await call('PUT', '/api/agents/mode', { mode: on ? 'normal' : 'secure' }));
-  const setStudio = async (on) => takeStudio(await call('PUT', '/api/video/studio/settings', { enabled: !!on }));
+  const setStudio = async (on) => takeStudio(await call('PUT', '/api/video/studio/settings', { enabled: !!on, agent: state.agent || '' }));
   const setPageNet = async (on) => takePages(await call('PUT', '/api/pages/settings', { internet: !!on }));
   async function setWeb(on) {
     if (!on && own()) await setOwn(false);

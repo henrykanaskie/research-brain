@@ -1400,7 +1400,7 @@ The paths the sections above don't describe. Bodies are JSON unless it says othe
 | GET | `/api/manim/video/{vid}.mp4` | A rendered video |
 | POST | `/api/manim/elevate` | `{code, vid, note}` → a better version of a script, from the AI |
 | GET | `/api/video/studio/status` | Whether Agent Video Studio can run and is turned on; `sandbox_missing`: what of the sandbox is not installed; `sandbox_blocked`: why it does not start |
-| PUT | `/api/video/studio/settings` | `{enabled}` |
+| PUT | `/api/video/studio/settings` | `{enabled, agent}` (`agent`: the `active_agent` the page showed) |
 | POST | `/api/video/studio/render` | `{prompt, context, paper}` → the AI writes and renders a video (streamed) |
 | POST | `/api/video/studio/cancel` | Stop it |
 

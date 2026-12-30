@@ -98,7 +98,7 @@
       body: body !== undefined ? JSON.stringify(body) : undefined,
     });
     const d = await r.json().catch(() => ({}));
-    if (!r.ok) throw new Error(d.detail || `HTTP ${r.status}`);
+    if (!r.ok) throw Object.assign(new Error(d.detail || `HTTP ${r.status}`), { status: r.status });
     return d;
   }
 
@@ -131,12 +131,13 @@
       type: 'checkbox', id: 'vs-optin-chk',
       onchange: async () => {
         try {
-          state = await api('PUT', '/api/video/studio/settings', { enabled: optChk.checked });
+          state = await api('PUT', '/api/video/studio/settings', { enabled: optChk.checked, agent: state.active_agent || '' });
           window.dispatchEvent(new CustomEvent('rb:video-studio', { detail: state }));   // Settings, Permissions (static/aimode.js)
           renderState();
         } catch (e) {
-          showError(e.message);
           optChk.checked = !optChk.checked;
+          if (e.status === 409) { state = await api('GET', '/api/video/studio/status').catch(() => state); renderState(); }
+          showError(e.message);
         }
       },
     });

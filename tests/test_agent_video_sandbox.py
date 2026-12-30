@@ -24,6 +24,12 @@ SRC = Path(__file__).parent.parent / "src" / "research_brain"
 posix = pytest.mark.skipif(os.name != "posix", reason="the fake CLI is started through its #! line")
 
 
+def studio_on(client):
+    """Switched on as the page does it: for the AI the page showed."""
+    now = client.get("/api/video/studio/status").json()["active_agent"]
+    return client.put("/api/video/studio/settings", json={"enabled": True, "agent": now})
+
+
 @pytest.fixture()
 def studio(tmp_path, monkeypatch):
     """The real server with the studio switched on, Claude (the fake) as the agent, and a stand-in `srt` that
@@ -45,7 +51,7 @@ def studio(tmp_path, monkeypatch):
     monkeypatch.setattr(agent_video, "_which", lambda name: found.get(name, f"/usr/bin/{name}"))
     monkeypatch.setattr(agent_video, "_resolved_model", lambda bid: "")
     client = TestClient(srv.app)
-    assert client.put("/api/video/studio/settings", json={"enabled": True}).status_code == 200
+    assert studio_on(client).status_code == 200
     return srv, client, agent_video, found, tmp_path
 
 

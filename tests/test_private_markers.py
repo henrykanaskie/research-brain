@@ -394,7 +394,7 @@ def settle(lib, seconds: float = 20) -> None:
         new = [t for t in threading.enumerate() if t not in lib.c.rb_threads and not t.name.startswith(IDLE) and t is not threading.current_thread()]
         if not new and not metadata.running():
             return
-        new[0].join(0.2) if new else time.sleep(0.02)
+        new[0].join(0.2) if new and new[0].ident else time.sleep(0.02)
     pytest.fail(f"still at work after {seconds} s: {[t.name for t in new]}")
 
 
@@ -630,7 +630,7 @@ def use_everything(lib: Library, rec: Recorder) -> None:
     assert live.status_code == 200
     post("/api/chat/stream", question="And why?", thread="library", history=[{"role": "user", "content": ask}, {"role": "assistant", "content": "It does."}])
     post("/api/research/stream", question=ask, history=hist)
-    c.put("/api/video/studio/settings", json={"enabled": True})
+    c.put("/api/video/studio/settings", json={"enabled": True, "agent": agents.active().id})
     post("/api/video/studio/render", prompt="A video of the plume", paper=P)
     settle(lib)
     agents.register(before)
