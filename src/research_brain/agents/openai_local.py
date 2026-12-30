@@ -14,7 +14,7 @@ from typing import Iterator
 
 from . import model_for, register, url_for
 from .base import AgentError, Backend, Detection, ToolGuardError
-from .localhttp import check_loopback, get_json, post_lines
+from .localhttp import check_loopback, get_json, post_json, post_lines
 from .ollama import messages
 
 DEFAULT_URL = "http://127.0.0.1:1234/v1"
@@ -51,6 +51,27 @@ class OpenAILocalBackend(Backend):
             raise AgentError("The local server has no model loaded. Load one in LM Studio (or your server) first.")
         return names[0]
 
+    def runs_here(self) -> bool:
+        """False for a cloud model of Ollama, whose own address can be given here too, and when Ollama can't say."""
+        try:
+            model = self.model()
+        except AgentError:
+            return False
+        if model.endswith((":cloud", "-cloud")):
+            return False
+        base = self.base_url().removesuffix("/v1")
+        try:
+            v = get_json(base + "/api/version", timeout=3)
+        except AgentError:
+            return True  # another server
+        if not isinstance(v, dict) or not v.get("version"):
+            return True
+        try:
+            d = post_json(base + "/api/show", {"model": model}, timeout=5)
+        except AgentError:
+            return False
+        return isinstance(d, dict) and not d.get("error") and not d.get("remote_host")
+
     def detect(self) -> Detection:
         try:
             names = self.models()
@@ -61,7 +82,9 @@ class OpenAILocalBackend(Backend):
         if not names:
             return Detection(False, path=self.base_url(), note="The server is running but has no model loaded.")
         chosen = model_for(self.id)
-        return Detection(True, path=self.base_url(), signed_in=True, note=f"Model: {chosen or names[0]}.")
+        away = "" if self.runs_here() else (" It runs on ollama.com, not on this computer: what you ask is sent there, and private items are "
+                                            "left out as for any hosted AI.")
+        return Detection(True, path=self.base_url(), signed_in=True, note=f"Model: {chosen or names[0]}.{away}")
 
     reads_images = True  # with a vision model loaded (LM Studio marks them with an eye)
 

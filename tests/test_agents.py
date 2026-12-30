@@ -1125,6 +1125,27 @@ def test_an_ollama_cloud_model_is_not_on_this_computer(fake_ollama, monkeypatch)
     assert not privacy.local_exception(ol)
 
 
+def test_ollamas_cloud_model_is_none_of_this_computer_through_the_other_agent_either(fake_ollama, monkeypatch):
+    """Ollama's own address given to "LM Studio or another local server": its cloud models counted as running here."""
+    from research_brain import agents, privacy, weeks
+    from research_brain.agents import openai_local
+    url, other = agents.get("ollama").base_url() + "/v1", agents.get("openai-local")
+    monkeypatch.setattr(privacy, "settings", lambda: {"private_ok_for_local_ai": True})
+    monkeypatch.setattr(openai_local, "url_for", lambda _id: url)
+    said = {"version": "0.12"}
+    monkeypatch.setattr(openai_local, "get_json", lambda u, timeout=3: said if u.endswith("/api/version") else {"data": []})
+    show = {}
+    monkeypatch.setattr(openai_local, "post_json", lambda u, body, timeout=5: show)
+    for model, there, here in (("llama3.1:8b", {}, True), ("gpt-oss:120b-cloud", {}, False),
+                               ("my-own-name", {"remote_host": "https://ollama.com:443"}, False)):
+        monkeypatch.setattr(openai_local, "model_for", lambda _id, m=model: m)
+        show.clear()
+        show.update(there)
+        assert privacy.local_exception(other) is here and weeks.hosted(other) is not here, model
+    said.clear()  # another server, which knows nothing of Ollama's questions
+    assert privacy.local_exception(other)
+
+
 def test_ollamas_default_is_a_model_on_this_computer(fake_ollama):
     from research_brain import agents
     _FakeOllama.tags = [CLOUD, {"name": "qwen2.5:7b"}]
