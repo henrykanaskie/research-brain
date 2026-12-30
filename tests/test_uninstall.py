@@ -237,9 +237,10 @@ def test_it_works_on_a_full_disk(installed):
 
 
 def test_the_command_of_another_install_is_left(installed, another):
-    """With what runs it: the app's entry and the nightly backup."""
+    """With what runs it: the app's entry, and a nightly backup that an earlier version set up."""
     _put(installed.command, installed.starts(another))
     timer = _put(installed.home / "config" / "systemd" / "user" / "research-brain-backup.timer")
+    _put(timer.with_suffix(".service"), f"[Service]\nExecStart={installed.command} backup\n")
     r = installed.uninstall()
     assert r.returncode == 0 and not installed.app.exists(), r.stderr
     assert installed.command.read_bytes().decode() == installed.starts(another) and os.path.lexists(installed.entry) and timer.exists()
@@ -254,6 +255,35 @@ def test_the_command_goes_back_to_the_install_it_was_taken_from(installed, anoth
     assert r.returncode == 0 and not installed.app.exists() and not kept.exists(), r.stderr
     assert installed.command.read_bytes().decode() == installed.starts(another) and "opens that one again" in r.stdout
     assert (installed.home / "asked").read_text(encoding="utf-8") == f"{another.parent} install-app"  # the entry opens it too
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="the timer of systemd")
+@pytest.mark.parametrize("whose", ["its own", "the other's", "nobody's"])
+def test_the_nightly_backup_is_the_one_copys_that_set_it_up(installed, another, whose):
+    units = installed.home / "config" / "systemd" / "user"
+    app = {"its own": installed.app, "the other's": another, "nobody's": None}[whose]
+    if app:
+        _put(units / "research-brain-backup.timer")
+        _put(units / "research-brain-backup.service", f'[Service]\nExecStart=python "{app}/bin/shim.py" backup\n')
+    _put(installed.command, installed.starts(another))
+    r = installed.uninstall()
+    assert r.returncode == 0 and not installed.app.exists(), r.stderr
+    assert (units / "research-brain-backup.timer").exists() == (whose == "the other's")
+    assert ("nightly backup is the other copy's" in r.stdout) == (whose == "the other's")
+    assert ("Removed the nightly" in r.stdout) == (whose == "its own")
+
+
+@pytest.mark.skipif(os.name == "nt", reason="accounts are kept apart there")
+def test_with_sudo_nothing_of_another_account_is_touched(installed, monkeypatch, capsys):
+    """It looked in the administrator's home for the command and the entry, and left the person's, dead."""
+    from research_brain import uninstall
+    before = _files(installed.home)
+    for k in ("HOME", "RB_DATA_DIR", "RB_SLOT_INSTALL"):
+        monkeypatch.setenv(k, installed.env[k])
+    monkeypatch.setattr(uninstall.os, "geteuid", lambda: os.stat(installed.app).st_uid + 1)
+    monkeypatch.setattr(uninstall.updates, "how_installed", lambda: "slots")
+    monkeypatch.setattr(uninstall.os, "execv", lambda *a: pytest.fail("it went on"))
+    assert uninstall.cmd_uninstall(None) == 1 and "without sudo" in capsys.readouterr().err and _files(installed.home) == before
 
 
 @pytest.mark.skipif(sys.platform != "linux", reason="the timer of systemd")

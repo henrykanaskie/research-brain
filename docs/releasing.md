@@ -96,7 +96,8 @@ installed one's. The one it replaces is kept as `~/.local/bin/.research-brain.ot
 
 `research-brain uninstall` (`src/research_brain/uninstall.py`) takes all of that away again. What it may delete is a list
 of names in `src/research_brain/uninstall_run.py`: a new kind of file in `app/` has to be added there. It writes no file, so it
-works on a full disk. When there is another copy, the command goes back to it, and the app's entry and the nightly backup stay.
+works on a full disk. When there is another copy, the command goes back to it, and the app's entry stays.
+The nightly backup runs the launcher of the copy that set it up (`app/bin/shim.py`), so it goes and stays with that one.
 
 ## The update signing key
 

@@ -571,3 +571,20 @@ def test_the_nightly_backup_and_the_entry_start_the_command_that_is_not_in_the_p
     assert backup._command() == [str(command), "backup"] and launcher._command() == str(command.resolve())
     monkeypatch.delenv("RB_SLOT_INSTALL")  # a copy that runs from its source is not that command
     assert backup._command()[0] == sys.executable
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="the timer of systemd")
+def test_the_nightly_backup_stays_with_the_copy_that_set_it_up(monkeypatch, tmp_path):
+    """It ran the research-brain command, which goes to the copy installed last: the first one was backed up no more."""
+    from research_brain import backup, slots
+    for name in ("HOME", "XDG_CONFIG_HOME", "RB_DATA_DIR"):
+        monkeypatch.setenv(name, str(tmp_path / f"my 100% $lab {name}"))
+    monkeypatch.setenv("RB_SLOT_INSTALL", "1")
+    shim = slots.write_shim()
+    asked = []
+    monkeypatch.setattr(backup.shutil, "which", lambda name: name)
+    monkeypatch.setattr(backup.subprocess, "run", lambda cmd, **k: asked.append(cmd) or types.SimpleNamespace(returncode=0))
+    backup.schedule()
+    text = (tmp_path / "my 100% $lab XDG_CONFIG_HOME" / "systemd" / "user" / "research-brain-backup.service").read_text(encoding="utf-8")
+    assert str(shim).replace("%", "%%").replace("$", "$$") in text and "research-brain backup" not in text
+    assert str(shim) in backup.scheduled() and asked

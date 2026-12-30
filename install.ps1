@@ -162,15 +162,20 @@ try {
   New-Item -ItemType Directory -Path $BinDir -Force | Out-Null
   # the command of another install (another RB_DATA_DIR) is kept: research-brain uninstall gives it back
   $Before = if (Test-Path -LiteralPath $CmdPath) { [System.IO.File]::ReadAllText($CmdPath) } else { "" }
-  if ([Environment]::ExpandEnvironmentVariables($Before) -match '"([^"]+)\\app\\bin\\shim\.py"') {
-    $Other = $Matches[1]
-    if ($Other.TrimEnd("\") -ne $DataDir.TrimEnd("\") -and (Test-Path -LiteralPath "$Other\app\current.json")) {
-      Move-Item -LiteralPath $CmdPath -Destination (Join-Path $BinDir ".research-brain.other") -Force
-      Write-Host "  The research-brain command and the Start menu entry open this copy from now on. The one in $Other opens with:"
-      Write-Host "    `$env:RB_DATA_DIR = `"$Other`"; research-brain open"
+  $Other = ""
+  if ([Environment]::ExpandEnvironmentVariables($Before) -match '"([^"]+)\\app\\bin\\shim\.py"') { $Other = $Matches[1] }
+  if ($Other -and ($Other.TrimEnd("\") -eq $DataDir.TrimEnd("\") -or -not (Test-Path -LiteralPath "$Other\app\current.json"))) { $Other = "" }
+  [System.IO.File]::WriteAllText("$CmdPath.new", $CmdBody, [System.Text.Encoding]::ASCII)
+  if ($Other) { Move-Item -LiteralPath $CmdPath -Destination (Join-Path $BinDir ".research-brain.other") -Force }
+  Move-Item -LiteralPath "$CmdPath.new" -Destination $CmdPath -Force
+  if ($Other) {
+    Write-Host "  The research-brain command and the Start menu entry open this copy from now on. The one in $Other opens with:"
+    Write-Host "    `$env:RB_DATA_DIR = `"$Other`"; research-brain open"
+    if ((Native { schtasks /Query /TN "research brain backup" /XML 2>$null }) -match "research-brain\.cmd") {
+      Write-Host "  Its nightly backup would now run for this copy. To put that right, run:"
+      Write-Host "    `$env:RB_DATA_DIR = `"$Other`"; research-brain backup --schedule"
     }
   }
-  [System.IO.File]::WriteAllText($CmdPath, $CmdBody, [System.Text.Encoding]::ASCII)
 } catch { Fail "Couldn't write the research-brain command in ${BinDir}: $_" "$_" }
 Add-UserPath $BinDir
 

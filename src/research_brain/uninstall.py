@@ -5,8 +5,9 @@ copy that uv's `tool install` put there (versions before 2.9 were installed so),
 `research-brain` command. app/uninstall_run.py deletes the last two, after this process: on macOS and Linux it takes its place,
 on Windows it starts by itself and goes on when this one has ended.
 
-Two installs (another RB_DATA_DIR) share the command, and with it the app's entry and the nightly backup, which run it: they are
-the last installed one's. The installer keeps the command it replaces (KEPT); uninstalling gives it back, and leaves the rest to it.
+Two installs (another RB_DATA_DIR) share the command, and with it the app's entry, which runs it: they are the last installed one's.
+The installer keeps the command it replaces (KEPT); uninstalling gives it back, and the entry with it. The nightly backup is the
+one's that set it up.
 
 Refused, with nothing changed: while research brain runs, and while a folder of yours is in the program's folder.
 """
@@ -130,14 +131,22 @@ def _stop_at_login(folders: list[str]) -> None:
         subprocess.run(["bash", str(paths.app_root() / "scripts" / "install_launchd.sh"), "--uninstall", *left], stdin=subprocess.DEVNULL)
 
 
+def _others_schedule(app: Path, other) -> bool:
+    """Whether the nightly backup is another copy's: it runs that one's launcher, or (set up by an earlier version) the command that goes to it."""
+    text = backup.scheduled()
+    m = re.search(r'"([^"]+)[\\/]bin[\\/]shim\.py"|([^\s"<>]+)[\\/]bin[\\/]shim\.py', text)
+    if m:
+        there = m[1] or m[2]
+        return _same(there) != _same(app) and os.path.isfile(os.path.join(there, "current.json"))
+    return bool(text and other)
+
+
 def _end_schedule() -> list[list[str]]:
     """The nightly backup: taken away here on Linux; on Windows, the command that does it."""
     if os.name == "nt":
-        there = subprocess.run(["schtasks", "/Query", "/TN", backup.TASK], capture_output=True, **procs.popen_kwargs()).returncode == 0
-        return [["schtasks", "/Delete", "/TN", backup.TASK, "/F"]] if there else []
-    units = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "systemd" / "user"
-    if (units / "research-brain-backup.timer").exists():
-        print(backup.schedule(False))
+        return [["schtasks", "/Delete", "/TN", backup.TASK, "/F"]] if backup.scheduled() else []
+    if (backup._units() / "research-brain-backup.timer").exists():
+        print(backup.schedule(False), flush=True)
     return []
 
 
@@ -146,6 +155,10 @@ def cmd_uninstall(a) -> int:
     if updates.how_installed() == "checkout":
         print(f"This copy runs from a source checkout. To remove it, delete the folder {paths.app_root()}, unless your library is in "
               "it (research-brain where shows that).", file=sys.stderr)
+        return 1
+    if os.name != "nt" and app.exists() and (owner := app.stat().st_uid) != os.geteuid():
+        print(f"Nothing was removed: the copy in {app.parent} belongs to another account of this computer (number {owner}). "
+              "Run this as that one, without sudo.", file=sys.stderr)
         return 1
     uv_tool, uv_folder = _uv_tool()
     commands = [uv_tool] if uv_tool else []
@@ -191,15 +204,18 @@ def cmd_uninstall(a) -> int:
         if ours:
             files.remove(str(command))
         said += (f"\nAnother copy of research brain is in {data}, with settings and a library of its own. The research-brain command "
-                 f"opens that one{' again' if ours else ''}, and the app's entry and the nightly backup stay with it.")
-    if os.name == "nt" and not other:
-        commands += _end_schedule()
-        files.append(str(launcher.windows_shortcut_path()))
+                 f"opens that one{' again' if ours else ''}, and the app's entry stays with it.")
+    if others := _others_schedule(app, other):
+        said += "\nThe nightly backup is the other copy's, and stays."
+    if os.name == "nt":
+        commands += [] if others else _end_schedule()
+        files += [] if other else [str(launcher.windows_shortcut_path())]
     plan = {"app": str(fsio.long(app, always=True)), "commands": commands, "files": files, "other": other, "wait": 30 if os.name == "nt" else 0,
             "said": said, "window": os.name == "nt" and os.environ.get("RB_NO_ALERT") != "1"}
     cmd = [updates._base_python(), "-I", "-S", "-c", Path(__file__).with_name("uninstall_run.py").read_text(encoding="utf-8"), json.dumps(plan)]
-    if os.name != "nt" and not other:  # (the first that goes: from here on nothing is needed that a full disk refuses)
+    if os.name != "nt" and not others:  # (the first that goes: from here on nothing is needed that a full disk refuses)
         _end_schedule()
+    if os.name != "nt" and not other:
         try:
             print(launcher._mac_app(True) if sys.platform == "darwin" else launcher._linux_desktop(True), flush=True)
         except OSError as e:  # (made by another account, say)

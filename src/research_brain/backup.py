@@ -19,6 +19,7 @@ and settings are never used or changed.
 from __future__ import annotations
 
 import datetime as dt
+import html
 import os
 import shutil
 import subprocess
@@ -86,8 +87,30 @@ def snapshot(vault: Path) -> str:
 
 def _command() -> list[str]:
     from . import slots
+    shim = slots.bin_dir() / "shim.py"
+    if slots.is_slot_install() and shim.is_file():  # not the research-brain command: another copy installed later takes that
+        from . import updates
+        return [updates._base_python(gui=False), str(shim), "backup"]
     exe = slots.command()
     return [exe, "backup"] if exe else [sys.executable, "-m", (__package__ or "app") + ".cli", "backup"]
+
+
+def scheduled() -> str:
+    """What the nightly backup runs, as systemd or the Task Scheduler has it; "" when there is none."""
+    if sys.platform == "win32":
+        from . import procs
+        r = subprocess.run(["schtasks", "/Query", "/TN", TASK, "/XML"], capture_output=True, text=True, encoding="oem", errors="replace",
+                           **procs.popen_kwargs())
+        return html.unescape(r.stdout) if r.returncode == 0 else ""
+    try:
+        text = (_units() / "research-brain-backup.service").read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return ""
+    return text.replace("%%", "%").replace("$$", "$")
+
+
+def _units() -> Path:
+    return Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "systemd" / "user"
 
 
 def schedule(enable: bool = True) -> str:
@@ -97,6 +120,9 @@ def schedule(enable: bool = True) -> str:
             subprocess.run(["schtasks", "/Delete", "/TN", TASK, "/F"], capture_output=True)
             return f"Removed the scheduled task “{TASK}”."
         tr = subprocess.list2cmdline(cmd)
+        if len(tr) > 261:  # the most it takes
+            from . import slots
+            tr = subprocess.list2cmdline([slots.command(), "backup"]) if slots.command() else tr
         r = subprocess.run(["schtasks", "/Create", "/TN", TASK, "/TR", tr, "/SC", "DAILY", "/ST", "02:30", "/F"],
                            capture_output=True, text=True, errors="replace")
         if r.returncode != 0:
@@ -108,7 +134,7 @@ def schedule(enable: bool = True) -> str:
         script = paths.app_root() / "scripts" / "install_launchd.sh"  # the checkout's or, installed, the package's copy
         return (f"On macOS run {script}{' --uninstall' if not enable else ''}: it sets up the nightly snapshot "
                 "(and starting at login).")
-    units = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "systemd" / "user"
+    units = _units()
     if (there := shutil.which("systemctl")) or not enable and (units / "research-brain-backup.timer").exists():
         if not enable:
             if there:
@@ -119,7 +145,7 @@ def schedule(enable: bool = True) -> str:
         units.mkdir(parents=True, exist_ok=True)
         (units / "research-brain-backup.service").write_text(
             "[Unit]\nDescription=research brain library snapshot\n\n[Service]\nType=oneshot\n"
-            f"ExecStart={subprocess.list2cmdline(cmd)}\n", encoding="utf-8", newline="\n")
+            f"ExecStart={subprocess.list2cmdline(cmd).replace('%', '%%').replace('$', '$$')}\n", encoding="utf-8", newline="\n")
         (units / "research-brain-backup.timer").write_text(
             "[Unit]\nDescription=Nightly research brain library snapshot\n\n[Timer]\nOnCalendar=*-*-* 02:30\n"
             "Persistent=true\n\n[Install]\nWantedBy=timers.target\n", encoding="utf-8", newline="\n")

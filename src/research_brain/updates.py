@@ -766,11 +766,11 @@ def _alive(pid: int) -> bool:
     return True
 
 
-def _base_python() -> str:
-    """The base Python beneath the runtime venv: never touched by updates."""
+def _base_python(gui: bool = True) -> str:
+    """The base Python beneath the runtime venv: never touched by updates. On Windows the one without a console, unless gui=False."""
     real = Path(getattr(sys, "_base_executable", "") or "")
     bin_ = Path(sys.base_prefix) / "bin"
-    for p in ([Path(sys.base_prefix) / "pythonw.exe", Path(sys.base_prefix) / "python.exe", real] if os.name == "nt" else
+    for p in ([*([Path(sys.base_prefix) / "pythonw.exe"] if gui else []), Path(sys.base_prefix) / "python.exe", real] if os.name == "nt" else
               [bin_ / f"python{sys.version_info[0]}.{sys.version_info[1]}", bin_ / "python3", real]):
         if p.name and p.is_file():
             return str(p)

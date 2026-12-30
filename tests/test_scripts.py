@@ -318,6 +318,39 @@ def test_the_command_opens_the_install_it_was_made_with(release):
     assert says(RB_DATA_DIR=str(release.data_)) == f"research_brain 9.9.9 {release.data_}"
 
 
+def test_a_second_copy_that_can_not_be_finished_leaves_the_first_ones_command(release):
+    """And one that is finished says that a nightly backup set up by an earlier version would now be its own."""
+    command = release.home_ / ".local" / "bin" / "research-brain"
+    assert release.run().returncode == 0
+    first, second = command.read_text(encoding="utf-8"), str(release.home_ / "second")
+    real = shutil.which("chmod")
+    _program(release.home_ / "chmod", f'case "$*" in *research-brain.new) echo "chmod: no" >&2; exit 1;; esac; exec {real} "$@"\n')
+    r = release.run(RB_DATA_DIR=second, PATH=f"{release.home_}:{release.env['PATH']}")
+    assert r.returncode == 1 and command.read_text(encoding="utf-8") == first and "It can't write" in r.stderr
+    assert [p.name for p in command.parent.iterdir()] == ["research-brain"]
+    units = release.home_ / ".config" / "systemd" / "user"
+    units.mkdir(parents=True)
+    (units / "research-brain-backup.service").write_text(f"[Service]\nExecStart={command} backup\n", encoding="utf-8")
+    r = release.run(RB_DATA_DIR=second)
+    assert r.returncode == 0 and f'RB_DATA_DIR="{release.data_}" research-brain backup --schedule' in r.stdout, r.stderr
+
+
+def test_install_sh_refuses_a_folder_that_its_command_can_not_name(release):
+    r = release.run(RB_DATA_DIR=str(release.home_ / "my $lab"))
+    assert r.returncode == 1 and "Set RB_DATA_DIR to another folder" in r.stderr and not (release.home_ / "my $lab" / "app").exists()
+
+
+def test_install_sh_says_why_the_downloaded_source_could_not_be_built(release):
+    (release.folder / "latest.json").unlink()
+    for whl in release.folder.glob("*.whl"):
+        whl.unlink()
+    (release.folder / "pyproject.toml").write_text("[project]\n", encoding="utf-8")
+    (release.folder / "src" / "research_brain").mkdir(parents=True)
+    _program(release.home_ / "uv", 'case "$1 $2" in "python find") command -v python3;; "tool dir") echo /none;; build*) echo "error: dns failed" >&2; exit 2;; esac\n')
+    r = release.run(PATH=f"{release.home_}:{release.env['PATH']}")
+    assert r.returncode == 1 and "is not installed. Building it" in r.stderr and "dns failed" in r.stderr and "internet connection" in r.stderr
+
+
 @pytest.mark.parametrize("named_in, says", [(".bashrc", "open a new one"), (".profile", "logged out"), ("", "not in your PATH"), ("PATH", "")])
 def test_install_sh_says_how_the_command_is_found(release, named_in, says):
     import sys

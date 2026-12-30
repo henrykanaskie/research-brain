@@ -78,6 +78,7 @@ for DIR in "$BIN_DIR" "$DATA_DIR"; do
 done
 DATA_DIR="$(cd "$DATA_DIR" && pwd)"  # whole, without a slash at its end
 [ -z "${RB_DATA_DIR:-}" ] || export RB_DATA_DIR="$DATA_DIR"
+case "$DATA_DIR" in *[\$\`\"\\]*) stop "Its folder, $DATA_DIR, has a \$, a quote or a slash in its name that a command can't hold. Set RB_DATA_DIR to another folder." ;; esac
 
 RB_TMP="$(mktemp -d "${TMPDIR:-/tmp}/rb-install.XXXXXX" 2>&1)" || stop "It can't write in ${TMPDIR:-/tmp}: ${RB_TMP##*: }." "$RB_TMP"
 trap 'rm -rf "$RB_TMP"' EXIT
@@ -128,11 +129,9 @@ fi
 WHEEL="$SRC"
 if [ -d "$SRC" ] && [ -f "$SRC/pyproject.toml" ]; then
   echo "→ Building wheel from $SRC"
-  if [ -n "$UV_BIN" ]; then
-    "$UV_BIN" build --wheel --out-dir "$RB_TMP" "$SRC" >/dev/null
-  else
-    "$BOOT_PY" -m build --wheel --outdir "$RB_TMP" "$SRC" >/dev/null
-  fi
+  if [ -n "$UV_BIN" ]; then set -- "$UV_BIN" build --wheel --out-dir "$RB_TMP" "$SRC"
+  else set -- "$BOOT_PY" -m build --wheel --outdir "$RB_TMP" "$SRC"; fi
+  SAID="$("$@" 2>&1)" || { echo "$SAID" >&2; stop "Building it from $SRC failed, for the reason above. That needs an internet connection; the installer from the releases page has it built already." "$SAID"; }
   WHEEL="$(ls "$RB_TMP"/research_brain-*.whl | head -n1)"
 fi
 [ -f "$WHEEL" ] || { echo "Wheel not found: $WHEEL" >&2; exit 2; }
@@ -150,17 +149,22 @@ if [ -n "$UV_BIN" ] && [ -d "$("$UV_BIN" tool dir 2>/dev/null)/research-brain" ]
 fi
 # the command of another install (another RB_DATA_DIR) is kept: research-brain uninstall gives it back
 OTHER="$(tr -s / 2>/dev/null <"$WRAPPER" | sed -n 's|.* APP_DIR="\(/.*\)/app"; fi$|\1|p' || true)"
-if [ -n "$OTHER" ] && [ "$OTHER" != "$DATA_DIR" ] && [ -f "$OTHER/app/current.json" ]; then
-  mv -f "$WRAPPER" "$BIN_DIR/.research-brain.other"
-  echo "  The research-brain command and the app's icon open this copy from now on. The one in $OTHER opens with:"
-  echo "    RB_DATA_DIR=\"$OTHER\" research-brain open"
-fi
+if [ "$OTHER" = "$DATA_DIR" ] || [ ! -f "$OTHER/app/current.json" ]; then OTHER=""; fi
 if ! SAID="$({ printf '%s\n' '#!/bin/sh' \
     "if [ -n \"\${RB_DATA_DIR:-}\" ]; then APP_DIR=\"\$RB_DATA_DIR/app\"; else APP_DIR=\"$DATA_DIR/app\"; fi" \
     "exec \"$BOOT_PY\" \"\$APP_DIR/bin/shim.py\" \"\$@\"" >"$WRAPPER.new" \
-    && chmod 755 "$WRAPPER.new" && mv -f "$WRAPPER.new" "$WRAPPER"; } 2>&1)"; then
+    && chmod 755 "$WRAPPER.new" && { [ -z "$OTHER" ] || mv -f "$WRAPPER" "$BIN_DIR/.research-brain.other"; } \
+    && mv -f "$WRAPPER.new" "$WRAPPER"; } 2>&1)"; then
   rm -f "$WRAPPER.new"
   stop "It can't write $WRAPPER: ${SAID##*: }." "$SAID"
+fi
+if [ -n "$OTHER" ]; then
+  echo "  The research-brain command and the app's icon open this copy from now on. The one in $OTHER opens with:"
+  echo "    RB_DATA_DIR=\"$OTHER\" research-brain open"
+  if grep -qs "^ExecStart=.*/research-brain\"\{0,1\} backup" "${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/research-brain-backup.service"; then
+    echo "  Its nightly backup would now run for this copy. To put that right, run:"
+    echo "    RB_DATA_DIR=\"$OTHER\" research-brain backup --schedule"
+  fi
 fi
 export PATH="$HOME/.local/bin:$PATH"
 
