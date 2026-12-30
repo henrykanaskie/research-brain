@@ -25,16 +25,21 @@ same size and time as in the last snapshot is not even read. After writing, ever
 back from the destination and its hash compared, before the manifest is written. Of what earlier runs stored, each run
 reads CHECK bytes again, the ones not read for the longest time first (an object's own time says when it was last read
 and right). One that has gone bad is copied again from the library when the library still has it; the report and a notice
-name it either way. "verified" is true only when everything the snapshot lists was read in that run. Old snapshots are then thinned: one a day for a week, one a week for a month, one a month
-after that; bytes no snapshot lists any more are deleted.
+name it either way. "verified" is true only when everything the snapshot lists was read in that run. Old snapshots are
+then thinned: one a day for a week, one a week for a month, one a month after that; bytes no snapshot lists any more are
+deleted.
+
+A backup never deletes the last good copy of anything because of something it could not see or check. While a folder of
+the library is away, or is not the one it was, no backup is made (_there, _emptied). What can't be read now stays listed as
+last copied ("kept_from"). Only lists that match their checksum are acted on, and while one doesn't no bytes are deleted.
 
 Nothing is ever written inside the library by a backup (its settings, state/backup.json, are the app's own). A
 destination inside the library is refused; one on the same drive is allowed with a warning.
 
 Restore puts a snapshot into a NEW folder (never over the library in use), then reads every restored file again
 and compares its hash with the manifest, and reports. The restored library's own pointers (where its documents and
-papers folders are) are then set to the restored folders, so opening it never touches the live ones, and its
-backup is not switched on (it asks where to back up, like a new library).
+papers folders are) are written last, for the restored folders (POINTERS), so opening it never touches the live ones,
+not even when the restore was cut off, and its backup is not switched on (it asks where to back up, like a new library).
 
 What can go wrong. The drive fills up or is unplugged during a backup, or the app is closed: the run stops, no
 snapshot folder is made (a snapshot gets its name in one rename, after its manifest and the manifest's checksum

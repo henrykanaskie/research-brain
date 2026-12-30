@@ -799,6 +799,12 @@ Context builders filter first, but the guarantee is one check in the agents laye
     the folder can read the library.
   - It holds no keys or tokens (they are not in the library).
   - It never follows a link out of the library and never writes inside it. A restore only writes into a new, empty folder.
+    The files that say where a library's folders and backups are get their names last, already naming the new folder, so
+    a restore that is cut off and opened by hand does not write into the library in use either. Until it is finished the
+    folder holds `RESTORE NOT FINISHED.txt`.
+  - It deletes earlier backups only by their age, and stored files only when no backup lists them any more. It deletes none
+    while a folder of the library is away (no backup is made then), and no stored file while the list of any backup does not
+    match its checksum.
 
 ### What a library export holds, and the optional passphrase
 

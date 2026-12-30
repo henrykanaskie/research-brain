@@ -276,7 +276,7 @@
       }
       const last = st.last, run = st.running;
       kids.push(el('p', { class: 'ls-p', id: 'bk-state' }, el('b', { text: 'Backups are on. ' }),
-        'Once a day while research brain is open, and soon after it starts when a day was missed, your whole library is copied to the folder below: papers, notes, PDFs, your settings for this library and the earlier versions of your notes. Only what changed is copied again. PDFs in your own folders of papers stay where they are and are not copied.'));
+        'Once a day while research brain is open, and soon after it starts when a day was missed, your whole library is copied to the folder below: papers, notes, PDFs, your settings for this library and the earlier versions of your notes. Only what changed is copied again. PDFs in your own folders of papers stay where they are and are not copied, and neither are your slide templates, which belong to this computer, and websites you exported.'));
       const facts = el('dl', { class: 'bk-facts' });
       const fact = (k, v, id) => facts.append(el('dt', { text: k }), el('dd', { id }, v));
       fact('Folder', st.destination, 'bk-dest');
