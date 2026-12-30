@@ -139,6 +139,13 @@ def test_a_highlight_s_note_in_two_windows(ctx, server):
     expect(a.locator("#toast")).to_contain_text("under Versions")
     expect(card.locator(".b")).to_have_text("half a thought")
     assert _call(base, "GET", f"/api/notes/{f1}/versions")[1]["versions"][0]["preview"] == "written in the other window"
+    app = _page(ctx, server)   # where the message says it is
+    _open(app, f1)
+    app.locator("#panel .ns-versions-btn").click()
+    expect(app.locator(".ns-v").first).to_contain_text("written in the other window")
+    app.locator(".ns-restore").first.click()
+    expect(app.locator(".toast", has_text="Restored the version")).to_be_visible()
+    assert _call(base, "GET", f"/api/notes/{f1}")[1]["body"].strip() == "written in the other window"
 
 
 def test_a_region_s_description_in_two_windows(ctx, server):

@@ -154,7 +154,7 @@
   if (r0 && r0.onPanelRender) {
     r0.onPanelRender((note, pbody) => {
       const stamp = pbody.querySelector('#upd-stamp');
-      if (!stamp || pbody.querySelector('.ns-versions-btn') || note.type === 'fragment') return;
+      if (!stamp || pbody.querySelector('.ns-versions-btn')) return;
       stamp.after(el('button', { type: 'button', class: 'btn btn-text btn-sm ns-versions-btn', title: 'Earlier versions of this note’s text, to look at or restore',
         text: 'Versions', onclick: () => openVersions(note.id) }));
     });
