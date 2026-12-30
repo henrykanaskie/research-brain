@@ -17,7 +17,7 @@ be overwritten. Every entry is checked before anything is written:
 - no absolute paths, drive letters, ".." (with either slash), NUL bytes, or symlinks (zip-slip);
 - the resolved destination must stay inside the target folder;
 - only known top-level folders are extracted, and of state/ only the files named in STATE_FILES and STATE_DIRS
-  (others are skipped and reported);
+  that hold what the app's own do (stateshape.py); others are skipped and reported;
 - caps on entry count, per-file and total uncompressed size, and compression ratio (zip bombs).
 A zip whose files all sit under one top folder (e.g. "vault/notes/...") is accepted too, and so is a zip
 from before the readable layout (notes/, pdfs/, topics/): the library is upgraded when it is first opened
@@ -36,7 +36,7 @@ import unicodedata
 import zipfile
 from pathlib import Path, PurePosixPath
 
-from . import __version__, diskspace, vaultcrypt
+from . import __version__, diskspace, stateshape, vaultcrypt
 from .layout import DOC_DIRS, PDFS_DIR, TYPE_DIRS
 
 MANIFEST = "research_brain-export.json"
@@ -370,6 +370,11 @@ def import_zip(src: Path, target: Path) -> dict:
                             if n > info.file_size or n > MAX_FILE:  # header lied about the size
                                 raise ZipImportError(f"{info.filename} is larger than its header says", 413)
                             w.write(chunk)
+                    if rel.parts[0] == "state" and not stateshape.fits(rel.parts[1:], Path(w.name).read_bytes()) \
+                            or rel.suffix.lower() == ".json" and stateshape.endless(Path(w.name).read_bytes()):
+                        Path(w.name).unlink()
+                        skipped.append(info.filename)
+                        continue
                 except ZipImportError:
                     raise
                 except OSError as e:  # (a name longer than this disk takes; a full disk is said by the app itself)

@@ -158,7 +158,7 @@ def load_json(path, kind=dict):
             return data
     except FileNotFoundError:
         return kind()
-    except ValueError:
+    except (ValueError, RecursionError):  # (lists in lists without end)
         pass
     with _ASIDE:  # another thread may have set it aside and saved a good one since: look again
         try:
@@ -167,7 +167,7 @@ def load_json(path, kind=dict):
                 return data
         except FileNotFoundError:
             return kind()
-        except ValueError:
+        except (ValueError, RecursionError):
             pass
         if set_aside(path) is None and long(path).exists():
             raise OSError(f"{Path(path).name} is damaged and could not be moved aside")

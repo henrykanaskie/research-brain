@@ -210,7 +210,8 @@ AI answers are treated as untrusted, since text in a paper can steer them.
   `src/research_brain/vaultzip.py`): what you made or decided (chats, evidence, reviews, regions, research runs, weeks)
   and what was found for it. Everything else stays out and is named after the import, first of all the files that
   say where things are: `state/library.json`, `state/papers.json`, `state/linked.json` and `state/backup.json` (the
-  documents, papers and linked folders, and the folder the library is backed up to). So a zip can't point the library
+  documents, papers and linked folders, and the folder the library is backed up to). A file on the list that does not
+  hold what the app's own does (`src/research_brain/stateshape.py`) stays out too and is named. So a zip can't point the library
   or its backups at a folder it chooses. A linked
   paper's file must stay inside its linked folder. A library's privacy settings (`state/privacy.json`: what is private
   by default, web search, whether an AI on this computer reads private items) do come with a zip,
@@ -225,7 +226,7 @@ AI answers are treated as untrusted, since text in a paper can steer them.
   archive's compression ratio is checked once it unpacks to more than 64 MB. (After importing your own library you choose the
   backup folder and add linked folders again.)
 - **A library folder from someone else, opened as it is** (a profile made with the path of an existing library, a synced or
-  shared folder) is not checked like a zip: its `state/` is used as it stands, with the folders it names for documents,
+  shared folder) is not checked like a zip: its `state/` is used as it stands (a file that is no JSON is set aside, not overwritten), with the folders it names for documents,
   papers, linked PDFs and backups. Open only a folder you trust that way, or ask for a library zip.
 - **PowerPoint files** (a template, a deck given to a chat) are checked before unpacking: at most 150 MB per part, 400 MB in
   total, 60 MB of XML, 20,000 parts.

@@ -556,6 +556,69 @@ def test_a_library_zip_brings_what_you_made_and_nothing_that_points_somewhere(di
     assert weeks.settings() == {"on": True, "hosted_ok": False}
 
 
+FITS = {   # one of each file that is looked into, as the app writes it
+    "review.json": {"items": {"a": {"reps": 1, "ease": 2.5, "interval": 1, "due": "2026-01-01", "history": [{"at": "2026-01-01T00:00:00"}]}},
+                    "days": {"2026-01-01": {"new": 1, "reviewed": 2}}},
+    "engagement.json": {"a": 3}, "ui.json": {"theme": "dark", "x": None}, "privacy.json": {"private_by_default": ["note"], "web_search": True},
+    "private_seen.json": {"gone": ["Gone"]}, "region_names.json": [{"members": ["a"], "name": "R", "at": 1.5}],
+    "region_ai_names.json": [{"members": ["a"], "name": "R", "at": 0}], "region_made_names.json": ["r"],
+    "region-names-asked.json": ["0f"], "subsections.json": [{"id": "s", "name": "N", "members": ["a"], "at": 1}],
+    "placed.json": {"seen": ["a"]}, "not_duplicates.json": {"pairs": [["a", "b"]]}, "details-checked.json": {"a": "0f"},
+    "block-repairs.json": {"0f": "{}"}, "acquire.json": {"a": {"state": "done"}}, "access.json": {"doi:10.1/a": {"state": "open", "url": ""}},
+    "ref-explorer-cache.json": {"doi:10.1/a": {"at": 1.5, "references": [{"title": "T", "year": 2001}], "citations": [{"title": "T", "year": None}]}},
+    "finder.json": {"searches": [{"id": "s", "topic": "t", "status": "done", "question": None}],
+                    "items": [{"id": "i", "key": "k", "search": "s", "title": "T", "status": "deck", "paper": {"year": 2001, "doi": None}}]},
+    "novelty.json": {"runs": [{"id": "0f", "title": "t", "status": "done", "papers": [{"title": "T", "year": 2001, "authors": ["A"]}]}]},
+    "chats/library.json": {"title": "", "summary": "", "updated": 1.5, "messages": [{"role": "user", "content": "q"}, {"role": "assistant", "content": "a", "notes": ["n"]}]},
+    "questions/a.json": {"items": [{"id": "e", "key": "k", "verdict": "new", "score": 0.5, "ref": {"id": "a"}, "title": "T"}]},
+    "ai-summaries/a.json": {"text": "t"}, "novelty-ckpt/0123456789ab.json": {"x": [1]}, "weeks/settings.json": {"on": True},
+    "weeks/2026-W50.json": {"entries": [{"id": "e", "text": "t"}], "edited": {"a": "b"}},
+    "ai_log.jsonl": {"at": "2026-01-01", "items": ["a"]}, "ai_log.1.jsonl": {"at": "2026-01-01", "items": ["a"]},
+}
+
+
+def test_a_state_file_the_app_cannot_read_stays_out_of_an_imported_library(dirs, monkeypatch):
+    """One number where a list belongs, in the zip of a library, and every page that read the file said "Internal Server
+    Error"; a file of brackets stopped the import itself. Such a file is left out and named, and the rest comes in."""
+    from research_brain import stateshape, vaultzip
+    assert set(FITS) == {k + {"questions/": "a.json", "ai-summaries/": "a.json", "chats/": "library.json", "weeks/": "2026-W50.json",
+                              "novelty-ckpt/": "0123456789ab.json"}.get(k, "") for k in stateshape.SHAPES} | {"weeks/settings.json"}
+    note = ("Notes/a.md", "---\nid: a\ntype: question\ntitle: Why\n---\nx")
+    z = _zip(dirs / "good.zip", [note] + [(f"state/{n}", json.dumps(x)) for n, x in FITS.items()])
+    assert vaultzip.import_zip(z, dirs / "good")["skipped"] == []
+    z = _zip(dirs / "deep.zip", [note, ("state/meta.json", "[" * 100_000), ("text/a.items.json", "[" * 100_000), ("text/b.items.json", "[NaN")])
+    assert vaultzip.import_zip(z, dirs / "deep")["skipped"] == ["state/meta.json", "text/a.items.json"]
+    lib = dirs / "v"
+    odd = ["[" * 100_000, "5", "[5, null]", '{"a": NaN, "items": 5, "runs": [5], "messages": 5, "days": 5, "pairs": 5, "searches": 5, "seen": 5, "private_by_default": 5, "text": 5, "entries": 5}']
+    for i, text in enumerate(odd):
+        z = _zip(dirs / f"{i}.zip", [note] + [(f"state/{n}", text) for n in FITS])
+        res = vaultzip.import_zip(z, lib if i == 3 else dirs / f"odd{i}")
+        assert sorted(res["skipped"]) == sorted(f"state/{n}" for n in FITS), text[:60]
+        assert res["notes"] == 1 and res["skipped_count"] == len(FITS)
+    c, server = load_server(monkeypatch, vault=lib)
+    for route in ("graph", "questions", "questions/a/evidence", "finder", "review/queue", "review/stats", "topics", "chats", "chats/library", "novelty", "weeks", "privacy/log"):
+        assert c.get("/api/" + route).status_code == 200, route
+    # and one inside: each value of another kind than the app's own
+    for name, path, value in (("review.json", ("items", "a", "due"), None), ("review.json", ("items", "a", "history"), 5), ("review.json", ("days",), None),
+                              ("engagement.json", ("a",), "x"), ("access.json", ("doi:10.1/a", "state"), 5), ("finder.json", ("searches", 0, "status"), None),
+                              ("ref-explorer-cache.json", ("doi:10.1/a", "references", 0, "year"), "x"), ("questions/a.json", ("items", 0, "ref"), 5),
+                              ("chats/library.json", ("messages", 0, "content"), {}), ("chats/library.json", ("updated",), "x")):
+        whole = json.loads(json.dumps(FITS[name]))
+        at = whole
+        for k in path[:-1]:
+            at = at[k]
+        at[path[-1]] = value
+        assert stateshape.fits(tuple(name.split("/")), json.dumps(FITS[name])) and not stateshape.fits(tuple(name.split("/")), json.dumps(whole)), (name, path)
+
+
+def test_a_library_file_of_brackets_without_end_is_set_aside(tmp_path):
+    from research_brain import fsio
+    p = tmp_path / "review.json"
+    p.write_text("[" * 100_000)
+    assert fsio.load_json(p) == {} and not p.exists()
+    assert [q.read_text() == "[" * 100_000 for q in tmp_path.glob("review.json.corrupt-*")] == [True]
+
+
 def test_an_export_leaves_out_what_an_import_would_and_your_own_library_moves_whole(tmp_path):
     from research_brain import vaultzip
     v = tmp_path / "v"
