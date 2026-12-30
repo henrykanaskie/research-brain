@@ -851,6 +851,11 @@ have the AI look too.
 
 - **Library settings** has profiles (separate libraries), **Export library** and **Import a library file**.
 - To move to a new laptop, export the library, install research brain there, and import the file.
+- If the old computer is gone and you have its backup: install research brain, connect the drive, open **Settings ›
+  Library › Backup** and choose the folder the backups are in (the one that holds `research brain backups`). **Restore**
+  then lists the backups of the old library, with its name, their dates and what is in them. Restore one into a new
+  folder. Then make it a profile with the command the report shows, pick it under **Settings › Library › Profiles**, and
+  choose the backup folder once more in it: its backups go on where the old computer's ended.
 - Before an export the app says what the file holds: all your notes, PDFs, chats and AI memory, private notes
   too. Anyone who gets the file can read it, unless you set a passphrase: then the file is encrypted (`.rbvault`)
   and the import asks for the passphrase. A forgotten passphrase cannot be recovered. Your keys for the paper

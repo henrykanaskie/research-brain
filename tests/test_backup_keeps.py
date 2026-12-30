@@ -548,3 +548,59 @@ def test_the_app_starts_while_the_folder_a_notes_folder_links_to_is_away(tmp_pat
     assert s.layout.gone == [notes] and s.exists(note)
     (tmp_path / "unplugged").rename(real)
     assert len(Store(s.root).all()) == 2
+
+
+# ---------------------------------------------------------------- which backups are whose
+def _restored(lib, tmp_path):
+    S.set_destination(lib, tmp_path / "drive")
+    _run(lib, tmp_path)
+    r = _run(lib, tmp_path, 1)
+    S.restore(Path(r["store"]), r["id"], tmp_path / "new computer")
+    return r, S.library_of(tmp_path / "new computer" / "library")
+
+
+def test_a_restored_library_goes_on_with_the_backups_it_came_from(lib, tmp_path):
+    r, back = _restored(lib, tmp_path)
+    shutil.rmtree(tmp_path / "lib")                          # the old computer is gone
+    S.set_destination(back, tmp_path / "drive")
+    again = S.run(back, now=DAY0 + dt.timedelta(days=2))
+    assert again["store"] == r["store"] and again["snapshots"] == 3 and again["copied_bytes"] < 3000
+    assert len(S.stores(tmp_path / "drive")) == 1
+
+
+def test_a_restored_copy_beside_its_library_has_backups_of_its_own(lib, tmp_path):
+    r, back = _restored(lib, tmp_path)
+    S.set_destination(back, tmp_path / "drive")
+    again = S.run(back, now=DAY0 + dt.timedelta(days=2))
+    assert again["store"] != r["store"] and S.store_dir(lib, tmp_path / "drive") == Path(r["store"])
+    assert len(S.snapshot_ids(Path(r["store"]))) == 2
+
+
+def test_backups_are_found_again_after_their_settings_were_damaged(lib, tmp_path):
+    S.set_destination(lib, tmp_path / "drive")
+    r = _run(lib, tmp_path)
+    (lib.vault / "state" / "backup.json").write_text('{"choice": "se')
+    S.set_destination(lib, tmp_path / "drive")
+    assert S.store_dir(lib, tmp_path / "drive") == Path(r["store"])
+
+
+def test_the_backups_of_a_lost_computer_are_listed_and_restored_on_a_new_one(lib, tmp_path, monkeypatch):
+    import time
+    from fastapi.testclient import TestClient
+    from rb_app import load_server
+    r = _run(lib, tmp_path)
+    monkeypatch.setenv("RB_DATA_DIR", str(tmp_path / "data"))
+    srv = load_server(monkeypatch, tmp_path / "fresh", RB_MEMORY_WATCH="0", RB_WATCH="0", RB_BACKUP_SCHEDULER="0")
+    with TestClient(srv.app) as c:
+        c.put("/api/backup", json={"destination": str(tmp_path / "drive")})
+        got = c.get("/api/backup/snapshots").json()
+        assert got["snapshots"] == [] and [(o["library"], o["folder"]) for o in got["others"]] == [("vault", str(lib.vault))]
+        snap = got["others"][0]["snapshots"][0]
+        assert (snap["id"], snap["notes"], snap["pdfs"]) == (r["id"], 5, 5)
+        ask = {"snapshot": snap["id"], "store": got["others"][0]["store"], "into": str(tmp_path / "back")}
+        for store in ("", "..", "nothing-00000000"):
+            assert c.post("/api/backup/restore", json={**ask, "store": store}).status_code == 400
+        assert c.post("/api/backup/restore", json=ask).status_code == 202
+        while (job := c.get("/api/backup").json()["job"])["running"]:
+            time.sleep(0.05)
+        assert job["report"]["ok"] and (tmp_path / "back" / "documents" / "Notes" / "n0.md").read_text() == "note 0 v1"

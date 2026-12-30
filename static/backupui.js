@@ -27,6 +27,8 @@
   .bk-snaps { list-style: none; margin: 0 0 10px; padding: 0; max-height: 34vh; overflow: auto; border: 1px solid var(--rule); }
   .bk-snaps li { border-top: 1px solid var(--rule); }
   .bk-snaps li:first-child { border-top: 0; }
+  .bk-snaps .bk-other { padding: 8px 10px 2px; font: 12.5px/1.4 var(--sans); color: var(--ink-2); overflow-wrap: anywhere; }
+  .bk-snaps .bk-other + li { border-top: 0; }
   .bk-snaps label { display: flex; gap: 10px; align-items: baseline; padding: 8px 10px; font: 13px/1.4 var(--sans); color: var(--ink); cursor: pointer; }
   .bk-snaps small { color: var(--ink-3); margin-left: auto; font-variant-numeric: tabular-nums; }
   .bk-report { border: 1px solid var(--rule); padding: 10px 12px; margin-top: 12px; font: 12.5px/1.55 var(--sans); color: var(--ink); overflow-wrap: anywhere; }
@@ -178,25 +180,28 @@
       const say = (t, bad) => { msg.textContent = t || ''; msg.classList.toggle('bad', !!bad); };
       const out = el('div', { id: 'bk-restore-report' });
       const close = el('button', { type: 'button', class: 'btn', text: 'Close', onclick: () => { if (!running) done(null); } });
-      if (!data.snapshots.length) {
+      const others = data.others || [];
+      if (!data.snapshots.length && !others.length) {
         return [el('h2', { class: 'ns-title', text: 'Restore from a backup' }),
           el('p', { class: 'ns-text', text: data.reachable ? 'There are no backups in the backup folder yet. Make one with Back up now.' : 'The backup folder can’t be reached right now. Connect the drive it is on, then try again.' }),
           el('div', { class: 'ns-actions' }, close)];
       }
-      const whole = data.snapshots.find((s) => !s.damaged);
-      const list = el('ul', { class: 'bk-snaps' }, data.snapshots.map((s) => el('li', {}, el('label', {},
-        el('input', { type: 'radio', name: 'bk-snap', value: s.id, checked: s === whole, disabled: !!s.damaged }),
+      const whole = [data, ...others].flatMap((o) => o.snapshots).find((s) => !s.damaged);
+      const rows = (snaps, store) => snaps.map((s) => el('li', {}, el('label', {},
+        el('input', { type: 'radio', name: 'bk-snap', value: s.id, 'data-store': store, checked: s === whole, disabled: !!s.damaged }),
         el('span', { text: s.damaged ? `${s.id} (damaged: its list of files can’t be trusted, so it can’t be restored)` : when(s.at).replace(/^./, (c) => c.toUpperCase()) }),
-        el('small', { text: s.damaged ? '' : `${count(s.files, 'file')}, ${size(s.bytes)}` })))));
+        el('small', { text: s.damaged ? '' : `${store ? `${count(s.notes, 'paper or note', 'papers and notes')}, ${count(s.pdfs, 'PDF')}` : count(s.files, 'file')}, ${size(s.bytes)}` }))));
+      const list = el('ul', { class: 'bk-snaps' }, rows(data.snapshots, ''),
+        others.map((o) => [el('li', { class: 'bk-other', text: `Another library, “${o.library}”${o.folder ? `, which was in ${o.folder}` : ''}` }), rows(o.snapshots, o.store)]));
       const f = folderField('bk-restore-into', 'Choose a new, empty folder to restore into', 'A new, empty folder', say);
       const go = el('button', { type: 'button', class: 'btn btn-primary', id: 'bk-restore-go', text: 'Restore into this folder', onclick: async () => {
-        const snap = (list.querySelector('input:checked') || {}).value;
+        const picked = list.querySelector('input:checked');
         const into = f.input.value.trim();
         if (!into) { say('Choose a new, empty folder first, or paste its path into the box.', true); f.input.focus(); return; }
-        if (!snap) { say('None of these backups can be restored: their lists of files are damaged.', true); return; }
+        if (!picked) { say('None of these backups can be restored: their lists of files are damaged.', true); return; }
         go.disabled = true; running = true; out.replaceChildren();
         try {
-          await call('POST', '/api/backup/restore', { snapshot: snap, into });
+          await call('POST', '/api/backup/restore', { snapshot: picked.value, store: picked.dataset.store || '', into });
           let job;
           for (;;) {
             job = (await call('GET', '/api/backup')).job || {};
@@ -268,7 +273,7 @@
       if (st.choice !== 'set') {
         kids.push(el('p', { class: 'ls-p', id: 'bk-state' }, el('b', { text: st.choice === 'off' ? 'Backups are off. ' : 'No backup folder yet. ' }),
           st.choice === 'off' ? 'Nothing is copied anywhere: your library exists only in its folders on this computer. Choose a folder to turn backups on.'
-            : 'Choose a folder and research brain copies your whole library there once a day: papers, notes, PDFs, your settings for this library and the earlier versions of your notes. A folder on another drive is best.'));
+            : 'Choose a folder and research brain copies your whole library there once a day: papers, notes, PDFs, your settings for this library and the earlier versions of your notes. A folder on another drive is best. To get a library back from a backup made on another computer, choose the folder that backup is in: Restore then lists it.'));
         kids.push(...chooser('Back up to this folder', st));
         if (st.choice !== 'off') kids.push(el('div', { class: 'ls-row' }, el('button', { type: 'button', class: 'btn btn-text', id: 'bk-off', text: 'Don’t back up', onclick: async () => { try { paint(await call('PUT', '/api/backup', { choice: 'off' })); say('Backups are off.'); } catch (e) { say(e.message, true); } } })));
         body.replaceChildren(...kids);

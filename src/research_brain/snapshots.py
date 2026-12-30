@@ -104,7 +104,8 @@ snapshots/   one folder per backup, named by date and time. Where the drive allo
              folder with the library as it was: files/documents holds your papers, notes and PDFs.
 objects/     the files' contents, each stored once. The snapshots refer to them.
 
-To get a library back: in research brain open Settings, Library, Backup, Restore. Or, without a library:
+To get a library back: in research brain open Settings, Library, Backup, and Restore. On another computer choose the folder
+this one is in as the backup folder there first. Or, without a library:
     research-brain restore --from "<this folder>" --into "<a new folder>"
 """
 
@@ -292,8 +293,57 @@ def _lib_id(vault) -> str:
 
 
 def store_dir(lib: Library, dest) -> Path:
-    """Where this library's backups are kept under the destination folder."""
-    return Path(dest) / FOLDER / f"{lib.name}-{_lib_id(lib.vault)}"
+    """Where this library's backups are kept under the destination folder: the ones with its id, whatever its folder was
+    called when they were made (a restored library is in another one)."""
+    vid = _lib_id(lib.vault)
+    own = Path(dest) / FOLDER / f"{lib.name}-{vid}"
+    return max((d for d in stores(dest) if d.name.endswith(f"-{vid}")),
+               key=lambda d: (bool(snapshot_ids(d)), d == own, snapshot_ids(d)[:1]), default=own)
+
+
+def stores(dest) -> list[Path]:
+    """The folders of backups under a destination folder, one per library."""
+    try:
+        return sorted(d for d in (Path(dest) / FOLDER).iterdir() if (d / "snapshots").is_dir())
+    except OSError:
+        return []
+
+
+def others(lib: Library, dest) -> list[dict]:
+    """The backups of other libraries in the same folder (this one's on another computer, before it was lost): {"store": its
+    folder's name, "library", "folder": where the library was, "snapshots"}."""
+    out, own = [], store_dir(lib, dest)
+    for d in stores(dest):
+        if d != own and (snaps := snapshots(d)):
+            m = _newest(d)
+            out.append({"store": d.name, "library": m.get("library") or d.name[:-9], "folder": m.get("roots", {}).get("library", ""),
+                        "snapshots": snaps})
+    return out
+
+
+def _newest(store: Path) -> dict:
+    """The newest list of files there that checks out, {} without one."""
+    return next((m for _sid, m in _lists(store) if m), {})
+
+
+def _settle_id(lib: Library, dest) -> None:
+    """When a folder for the backups is chosen: which of the histories there this library goes on with."""
+    vid, state = load_config(lib.vault).get("id"), Path(lib.vault) / "state"
+
+    def of(d: Path) -> str:
+        return _newest(d).get("roots", {}).get("library", "")
+    if not vid:   # its settings were damaged and set aside: its backups are the ones made of this folder
+        if any(state.glob(f"{CONFIG}.corrupt-*")):
+            mine = [d for d in stores(dest) if re.search(r"-[0-9a-f]{8}$", d.name) and (at := of(d)) and _same(at, lib.vault)]
+            if mine:
+                save_config(lib.vault, {"id": max(mine, key=lambda d: snapshot_ids(d)[0]).name[-8:]})
+        return
+    at = of(store_dir(lib, dest))
+    try:   # a restored copy beside the library it came from: in one history, the thinning of each would take the other's
+        if at and not _same(at, lib.vault) and paths.read_known(config_path(at)).get("id") == vid:
+            save_config(lib.vault, {"id": secrets.token_hex(4)})
+    except OSError:
+        pass
 
 
 def same_volume(a, b) -> bool:
@@ -343,6 +393,7 @@ def set_destination(lib: Library, dest) -> dict:
             d.mkdir(parents=True)
         except OSError as e:
             raise BackupError(f"That folder doesn't exist and couldn't be made ({e.strerror or e}).")
+    _settle_id(lib, d)
     save_config(lib.vault, {"choice": "set", "destination": info["path"], "elsewhere": not info["same_volume"], "ask_after": None, "skipped": None, "error": None})
     return info
 
@@ -655,13 +706,16 @@ def _lists(store: Path):
 
 
 def snapshots(store: Path) -> list[dict]:
+    from .layout import PDFS_DIR, TYPE_DIRS
     out = []
     for sid, m in _lists(store):
         if m is None:
             out.append({"id": sid, "at": "", "files": 0, "bytes": 0, "damaged": True})
             continue
         t = m.get("totals") or {}
-        out.append({"id": sid, "at": m.get("at") or "", "files": t.get("files", len(m["files"])),
+        notes = sum(f["path"].endswith(".md") and not {*f["path"].split("/")[:-1]}.isdisjoint(TYPE_DIRS.values()) for f in m["files"])
+        pdfs = sum(f["path"].lower().endswith(".pdf") and (f["root"] == "papers" or PDFS_DIR in f["path"].split("/")[:-1]) for f in m["files"])
+        out.append({"id": sid, "at": m.get("at") or "", "files": t.get("files", len(m["files"])), "notes": notes, "pdfs": pdfs,
                     "bytes": t.get("bytes", 0), "browsable": bool(m.get("browsable"))})
     return out
 
@@ -1338,7 +1392,7 @@ def _repoint(target: Path, m: dict) -> list[str]:
         settle(uf)
     # The restored copy does not go on backing up by itself: opened beside the library it came from, its daily
     # backup would land in the same place and the thinning (one a day) could drop the other's. It keeps its id,
-    # so choosing the same folder again (after a lost disk) continues the same history; it asks first.
+    # so choosing the same folder again (after a lost disk) continues the same history (store_dir, _settle_id); it asks first.
     bj = lib / "state" / CONFIG
     bc = held(bj)
     settle(bj, ({"id": bc["id"]} if bc.get("id") else {}) if isinstance(bc, dict) and (set(bc) - {"id"}) else None)

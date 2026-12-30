@@ -790,9 +790,10 @@ snapshot a day while the app runs. Settings live in `vault/state/backup.json`.
   `{"choice": "off"}`: don't back up. `{"choice": "later"}`: ask again in a week.
 - `POST /api/backup/run` → 202 `{"started": true}`; the backup runs in the background (`running`, then `last`,
   `skipped` or `error` in `GET /api/backup`). 400 without a folder, 409 while one runs.
-- `GET /api/backup/snapshots` → `{"snapshots": [{"id","at","files","bytes","browsable"} | {"id","damaged": true}],
-  "store", "reachable"}`, newest first.
-- `POST /api/backup/restore` `{"snapshot": id, "into": "/absolute/new/folder"}` → 202; the result is `job` in
+- `GET /api/backup/snapshots` → `{"snapshots": [{"id","at","files","notes","pdfs","bytes","browsable"} | {"id","damaged": true}],
+  "store", "reachable", "others": [{"store","library","folder","snapshots"}]}`, newest first. `others`: the backups of other
+  libraries in the same folder (`folder`: where that library was).
+- `POST /api/backup/restore` `{"snapshot": id, "into": "/absolute/new/folder", "store"?: one of "others"}` → 202; the result is `job` in
   `GET /api/backup`: `{"running","files","of","report"|"error"}`, report `{"ok","id","at","into","library","files",
   "verified","bytes","failed": [{"file","why"}],"failed_count","adjusted": [files repointed],"left_out"}`. 400:
   unknown or damaged snapshot, a folder that is not empty, or one inside (or around) the library or the backup folder.

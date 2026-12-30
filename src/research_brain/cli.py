@@ -228,11 +228,13 @@ def cmd_restore(a) -> int:
     src = Path(a.source).expanduser()
     if (src / snapshots.FOLDER).is_dir():
         src = src / snapshots.FOLDER
-    stores = [src] if (src / "snapshots").is_dir() else sorted(d for d in src.iterdir() if (d / "snapshots").is_dir()) \
+    stores = [src] if (src / "snapshots").is_dir() else sorted(d for d in src.iterdir() if snapshots.snapshot_ids(d)) \
         if src.is_dir() else []
     if len(stores) != 1:
         print("restore: no backups in that folder." if not stores else
-              "restore: that folder holds backups of several libraries. Name one of:\n  " + "\n  ".join(map(str, stores)),
+              "restore: that folder holds backups of several libraries. Name one of:\n  " + "\n  ".join(
+                  f"{d}   (newest: {snapshots.snapshot_ids(d)[0]}, {(snapshots._newest(d).get('totals') or {}).get('files', 0)} files)"
+                  for d in stores),
               file=sys.stderr)
         return 1
     snaps = snapshots.snapshots(stores[0])

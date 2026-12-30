@@ -281,3 +281,60 @@ def test_backups_that_are_not_made_are_said_on_the_page_and_a_damaged_one_is_not
     expect(page.locator("#bk-skip")).not_to_contain_text("Nothing is wrong")
     _shot(page, "backup-5-not-made")
     assert not page.errors, page.errors
+
+
+def test_the_backup_of_a_lost_computer_is_restored_on_a_new_one_by_clicks(ctx, server):
+    """Choose the drive with the old backups, Restore: it said that there were none yet."""
+    from research_brain import snapshots
+    old, drive = server["tmp"] / "old computer", server["tmp"] / "old-drive"
+    for d in (old / "state", old / "Notes", old / "PDFs", drive):
+        d.mkdir(parents=True)
+    (old / "state" / "library.json").write_text(json.dumps({"documents": str(old)}))
+    (old / "Notes" / "Mine.md").write_text("---\nid: mine\ntitle: Mine\n---\nkept\n")
+    (old / "PDFs" / "a.pdf").write_bytes(PDF)
+    snapshots.run(snapshots.library_of(old), drive, now=dt.datetime(2026, 1, 5, 9, 0).astimezone())
+    _forget(server)
+    _call(server["base"], "PUT", "/api/backup", {"destination": str(drive)})
+    page = _page(ctx, server)
+    page.evaluate("window.__rbSettings.open('backup')")
+    page.locator("#bk-restore").click()
+    dlg = page.locator(".bk-card[aria-label='Restore from a backup']")
+    expect(dlg.locator(".bk-other")).to_contain_text(f"Another library, “old-computer”, which was in {old}")
+    expect(dlg.locator(".bk-snaps label")).to_have_count(1)
+    expect(dlg.locator(".bk-snaps label")).to_contain_text("1 paper or note, 1 PDF")
+    into = server["tmp"] / "the old library"
+    dlg.locator("#bk-restore-into").fill(str(into))
+    dlg.locator("#bk-restore-go").click()
+    expect(dlg.locator(".bk-report")).to_have_attribute("data-ok", "true")
+    assert (into / "library" / "Notes" / "Mine.md").read_text().endswith("kept\n")
+    _shot(page, "backup-5-restore-from-another-library")
+    assert not page.errors, page.errors
+
+
+def test_a_folder_of_notes_that_is_gone_and_a_wiped_note_are_said_with_the_last_backup(ctx, server):
+    _forget(server)
+    drive = server["tmp"] / "keeps-drive"
+    drive.mkdir()
+    lib, extra = server["vault"], server["vault"] / "Highlights" / "A paper"
+    extra.mkdir(parents=True, exist_ok=True)
+    (extra / "h.md").write_text("---\nid: h-1\ntype: fragment\ntitle: H\n---\nx\n")
+    note = next((lib / "Notes").glob("*.md"))
+    text = note.read_text()
+    _call(server["base"], "PUT", "/api/backup", {"destination": str(drive)})
+    _call(server["base"], "POST", "/api/backup/run")
+    first = _until(server, lambda s: s["last"] and not s["running"])["last"]
+    away = (lib / "Highlights").rename(lib.parent / "Highlights.away")
+    note.write_text("")
+    try:
+        page = _page(ctx, server)
+        page.evaluate("window.__rbSettings.open('backup')")
+        page.locator("#bk-now").click()
+        expect(page.locator("#bk-away")).to_contain_text(f"This folder was not there at the last backup: {lib / 'Highlights'}")
+        expect(page.locator("#bk-torn")).to_contain_text(note.name)
+        _shot(page, "backup-6-away-and-torn")
+        st = _call(server["base"], "GET", "/api/backup")["last"]
+        assert st["id"] != first["id"] and st["left_out"]["kept"] == 2
+    finally:
+        away.rename(lib / "Highlights")
+        note.write_text(text)
+    assert not page.errors, page.errors

@@ -8,9 +8,10 @@
                                       the library's drive is taken, with "warning")
     PUT  /api/backup {choice}         "off": don't back up. "later": ask again in a week.
     POST /api/backup/run              back up now, in the background (202; GET /api/backup shows "running", then "last")
-    GET  /api/backup/snapshots        {snapshots: [{id, at, files, bytes}], store}
-    POST /api/backup/restore {snapshot, into}   restore into a NEW folder, in the background; the report (every
-                                      file checked by its hash) is "job" in GET /api/backup
+    GET  /api/backup/snapshots        {snapshots: [{id, at, files, bytes}], store, others: the backups of other libraries in
+                                      the same folder}
+    POST /api/backup/restore {snapshot, into, store?}   restore into a NEW folder, in the background; the report (every
+                                      file checked by its hash) is "job" in GET /api/backup. store: one of "others"
 
 The schedule: one backup a day while the app runs, the first check 45 seconds after the start (so a missed one is
 caught up without slowing the start). RB_BACKUP_SCHEDULER=0 turns the schedule off.
@@ -96,10 +97,16 @@ def api_run_backup():
     return {"started": True}
 
 
-def _store_dir() -> Path:
+def _store_dir(name: str = "") -> Path:
+    """This library's backups, or those of another one in the same folder (name: snapshots.others)."""
     st = snapshots.load_config(ctx.store.root)
     if st.get("choice") != "set" or not st.get("destination"):
         raise HTTPException(400, "No backup folder is set.")
+    if name:
+        got = next((d for d in snapshots.stores(st["destination"]) if d.name == name), None)
+        if got is None:
+            raise HTTPException(400, "These backups are not in the backup folder any more.")
+        return got
     return snapshots.store_dir(_lib(), st["destination"])
 
 
@@ -107,17 +114,19 @@ def _store_dir() -> Path:
 def api_snapshots():
     store = _store_dir()
     return {"snapshots": snapshots.snapshots(store), "store": str(store),
+            "others": snapshots.others(_lib(), snapshots.load_config(ctx.store.root)["destination"]),
             "reachable": snapshots.status(_lib())["reachable"]}
 
 
 class RestoreIn(BaseModel):
     snapshot: str
     into: str
+    store: str = ""
 
 
 @router.post("/api/backup/restore", status_code=202)
 def api_restore(body: RestoreIn):
-    store = _store_dir()
+    store = _store_dir(body.store)
     lib = _lib()
     if ctx.job and ctx.job.get("running"):
         raise HTTPException(409, "A restore is already running.")
