@@ -209,3 +209,17 @@ def test_running_text_starting_with_a_section_word_is_not_a_heading():
             "[[page 4]]\nIV. EXPERIMENT\nThe apparatus.\n")
     where, body = libctx.read(text, part="methods")
     assert body.startswith("IV. EXPERIMENT"), body[:40]
+
+
+def test_a_question_is_looked_for_only_in_the_titles_that_share_its_words(monkeypatch):
+    """Every run of words of every title was searched for in the question: in a library of 5,000 papers each question
+    waited six seconds before it went to the AI."""
+    import re
+    import types
+    from research_brain import libctx
+    looked = []
+    monkeypatch.setattr(libctx, "re", types.SimpleNamespace(**{**vars(re), "search": lambda *a: looked.append(a) or re.search(*a)}))
+    papers = [{"id": f"p{i}", "title": f"Subject{i} of nothing{i} asked{i} about{i} here{i}", "authors": [f"A. Someone{i}"]} for i in range(500)]
+    papers.append({"id": "it", "title": "Differential cross sections for helium", "authors": ["M. Khakoo"]})
+    assert libctx.resolve("what do Khakoo's differential cross sections say?", papers) == ["it"]
+    assert len(looked) < 20, len(looked)

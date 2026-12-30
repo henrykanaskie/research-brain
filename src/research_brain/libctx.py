@@ -130,11 +130,13 @@ def _title_hits(tw: list[str], ql: str, qw: set) -> float:
     ("differential cross sections" = 3), or most of the title's words."""
     if len(tw) < 2:
         return 0.0
-    best = 0
+    best, there = 0, [w in ql for w in tw]
     for i in range(len(tw)):
         for j in range(len(tw), i + 1, -1):
             if j - i <= best:
                 break
+            if not all(there[i:j]):  # (no need to look for the run: thousands of titles share a word or two with a question)
+                continue
             # the words in order, allowing small words between them ("cross sections for electron impact")
             if re.search(r"\b" + r"\W+(?:\w+\W+){0,2}?".join(map(re.escape, tw[i:j])) + r"\b", ql):
                 best = j - i
@@ -159,7 +161,7 @@ def resolve(text: str, papers: list[dict], limit: int = MAX_NAMED) -> list[str]:
         year = str(p.get("year") or "")
         for k, a in enumerate((p.get("authors") or [])[:8]):
             sur = surname(a)
-            if len(sur) < 4 or sur in _STOP or not re.search(r"\b" + re.escape(sur) + r"(?:'s|’s)?\b", ql):
+            if len(sur) < 4 or sur in _STOP or sur not in ql or not re.search(r"\b" + re.escape(sur) + r"(?:'s|’s)?\b", ql):
                 continue
             base = 0.85 if k == 0 else 0.7
             s = max(s, base + (0.1 if year and year in years else 0.0))
