@@ -23,7 +23,8 @@ Download **research-brain-installer-….zip** from the [Releases page](https://g
 <summary>What you need</summary>
 
 Windows 10 or 11, macOS 11 or newer, or Linux; about 700 MB of free space; and internet for the install. No
-Python or coding tools: the installer brings its own Python and keeps it separate from anything else.
+Python or coding tools: the installer brings its own Python and keeps it separate from anything else. On Linux it
+downloads with `curl` or `wget`; if yours has neither, it says what to install.
 </details>
 
 ### Windows

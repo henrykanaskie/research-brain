@@ -25,7 +25,8 @@ MAC
 
 LINUX
 1. Unzip, open a terminal in the folder, and run:  bash install.sh
-2. Later, open it from your app menu.
+   (It downloads with curl or wget. If you have neither, it says what to install.)
+2. Later, open it from your app menu, or with  research-brain open  in a new terminal.
 3. Chrome extension (optional): in research brain, open Library settings > Adding papers. It
    shows the extension's folder. In Chrome, go to chrome://extensions, turn on Developer mode,
    click "Load unpacked" and choose that folder.

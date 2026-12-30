@@ -49,16 +49,27 @@ fi
 RB_TMP="$(mktemp -d "${TMPDIR:-/tmp}/rb-install.XXXXXX")"
 trap 'rm -rf "$RB_TMP"' EXIT
 
+download() {  # URL FILE
+  if command -v curl >/dev/null 2>&1; then curl -LsSf "$1" -o "$2"; else wget -qO "$2" "$1"; fi
+}
+
 # Bootstrap uv if missing (uv brings its own Python 3.12).
-if ! command -v uv >/dev/null 2>&1 && [ "${RB_NO_UV:-}" != 1 ] && command -v curl >/dev/null 2>&1; then
+if [ "${RB_NO_UV:-}" != 1 ] && [ -x "$HOME/.local/bin/uv" ]; then export PATH="$PATH:$HOME/.local/bin"; fi
+NO_PYTHON="It needs Python 3.10 or newer, with its venv and ensurepip modules. Install that, then run this installer again."
+if command -v uv >/dev/null 2>&1 || [ "${RB_NO_UV:-}" = 1 ]; then :
+elif ! command -v curl >/dev/null 2>&1 && ! command -v wget >/dev/null 2>&1; then
+  NO_PYTHON="It downloads what it needs with curl or wget, and this computer has neither. Install curl (on Ubuntu or Debian: sudo apt install curl), then run this installer again."
+else
+  NO_PYTHON="It couldn't download uv, which brings the Python it needs, from github.com. Check the internet connection, then run this installer again."
   echo "→ Installing uv $UV_VERSION (into ~/.local/bin)"
   UV_SH="$RB_TMP/uv-installer.sh"
-  if curl -LsSf "https://github.com/astral-sh/uv/releases/download/$UV_VERSION/uv-installer.sh" -o "$UV_SH" \
+  if download "https://github.com/astral-sh/uv/releases/download/$UV_VERSION/uv-installer.sh" "$UV_SH" \
      && [ "$(sha256_of "$UV_SH")" = "$UV_INSTALLER_SHA256" ] \
-     && sh "$UV_SH" >/dev/null; then
+     && sh "$UV_SH" >"$RB_TMP/uv.log" 2>&1; then
     export PATH="$HOME/.local/bin:$PATH"
   else
     echo "  Couldn't install uv; falling back to system Python."
+    if [ -s "$RB_TMP/uv.log" ]; then tail -n 3 "$RB_TMP/uv.log" | sed 's/^/  /'; fi
   fi
 fi
 
@@ -70,13 +81,14 @@ else
   BOOT_PY=""
 fi
 if [ -z "$BOOT_PY" ]; then
+  if [ -n "$UV_BIN" ]; then NEEDS=venv; else NEEDS="venv, ensurepip"; fi  # (Debian and Ubuntu leave ensurepip out: no venv then)
   for py in python3.13 python3.12 python3.11 python3.10 python3; do
-    if command -v "$py" >/dev/null 2>&1 && "$py" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 10) else 1)' 2>/dev/null; then
+    if command -v "$py" >/dev/null 2>&1 && "$py" -c "import sys, $NEEDS; sys.exit(0 if sys.version_info >= (3, 10) else 1)" 2>/dev/null; then
       BOOT_PY="$(command -v "$py")"; break
     fi
   done
 fi
-[ -n "$BOOT_PY" ] || { echo "research_brain needs Python 3.10+ (or uv)." >&2; exit 1; }
+[ -n "$BOOT_PY" ] || { echo "research brain is not installed. $NO_PYTHON" >&2; exit 1; }
 
 # If installing from a source checkout directory, build a wheel into $RB_TMP first.
 WHEEL="$SRC"
@@ -104,7 +116,10 @@ sys.path.insert(0, str(stage))
 from research_brain import __version__, slots
 
 cons_path = Path(cons) if cons and Path(cons).is_file() else None
-staged = slots.stage_update(wheel, __version__, cons_path, uv_bin=uv_bin or None, uv_python="3.12", embeddings=emb)
+try:
+    staged = slots.stage_update(wheel, __version__, cons_path, uv_bin=uv_bin or None, uv_python="3.12", embeddings=emb)
+except slots.SlotError as e:
+    sys.exit(f"research brain is not installed. {e}\nNothing of yours was changed. Once that is put right, run this installer again.")
 slots.activate(staged["version"], staged["deps_hash"])
 shim = slots.write_shim()
 slots.cleanup_old()

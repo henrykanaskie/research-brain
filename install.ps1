@@ -129,7 +129,10 @@ with zipfile.ZipFile(wheel, "r") as zf:
 sys.path.insert(0, str(stage))
 from research_brain import __version__, slots
 cons_path = Path(cons) if cons and Path(cons).is_file() else None
-staged = slots.stage_update(wheel, __version__, cons_path, uv_bin=uv_bin or None, uv_python=uv_py, embeddings=emb)
+try:
+    staged = slots.stage_update(wheel, __version__, cons_path, uv_bin=uv_bin or None, uv_python=uv_py, embeddings=emb)
+except slots.SlotError as e:
+    sys.exit(f"  {e}")
 slots.activate(staged["version"], staged["deps_hash"])
 slots.write_shim()
 slots.cleanup_old()

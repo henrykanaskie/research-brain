@@ -199,11 +199,9 @@ def test_install_launchd_dry_run(tmp_path):
     assert not list(agents.glob("*.plist"))
 
 
-def test_install_sh_from_a_shared_folder_with_spaces(tmp_path):
-    """install.sh installs cleanly from a folder with spaces into the side-by-side slot layout."""
-    import os
-    import shutil
-    import subprocess
+@pytest.fixture()
+def release(tmp_path):
+    """A release folder in a folder with spaces, and run(...): its install.sh, for a home of its own."""
     import sys
     import zipfile
     if os.name == "nt" or not shutil.which("bash"):
@@ -222,14 +220,53 @@ def test_install_sh_from_a_shared_folder_with_spaces(tmp_path):
         zf.writestr("research_brain/cli.py", "import sys; print('research_brain 9.9.9'); sys.exit(0)\n")
         zf.writestr("research_brain-9.9.9.dist-info/METADATA", "Metadata-Version: 2.1\nName: research-brain\nVersion: 9.9.9\n")
     (lab / "latest.json").write_text('{"version": "9.9.9", "wheel": "research_brain-9.9.9-py3-none-any.whl"}', encoding="utf-8")
-    home, data, tdir = tmp_path / "home", tmp_path / "data dir", tmp_path / "t"
-    home.mkdir(); data.mkdir(); tdir.mkdir()
-    py_dir = str(Path(sys.executable).parent)
-    env = {"HOME": str(home), "RB_DATA_DIR": str(data), "RB_NO_UV": "1", "RB_NO_DESKTOP": "1",
-           "PATH": f"{py_dir}:/usr/bin:/bin", "TMPDIR": str(tdir)}
-    r = subprocess.run(["bash", str(lab / "install.sh")], cwd=lab, env=env, capture_output=True, text=True, timeout=60)
+    home, data, tdir, tools = tmp_path / "home", tmp_path / "data dir", tmp_path / "t", tmp_path / "tools"
+    for d in (home, data, tdir, tools):
+        d.mkdir()
+    for name in ("sh", "bash", "dirname", "sed", "head", "tr", "cut", "sha256sum", "shasum", "mktemp", "rm", "uname", "mkdir", "cat", "chmod", "grep", "ls", "tail"):
+        if found := shutil.which(name):
+            (tools / name).symlink_to(found)
+
+    class Release:
+        env = {"HOME": str(home), "RB_DATA_DIR": str(data), "RB_NO_UV": "1", "RB_NO_DESKTOP": "1", "SHELL": "/bin/bash",
+               "PATH": f"{Path(sys.executable).parent}:/usr/bin:/bin", "TMPDIR": str(tdir)}
+        folder, home_, data_, tools_ = lab, home, data, tools
+
+        def run(self, **env):
+            return subprocess.run([shutil.which("bash"), str(lab / "install.sh")], cwd=lab, env={**self.env, **env}, capture_output=True, text=True, timeout=60)
+    return Release()
+
+
+def _program(path, script):
+    path.write_text("#!/bin/sh\n" + script, encoding="utf-8")
+    path.chmod(0o755)
+
+
+def test_install_sh_from_a_shared_folder_with_spaces(release):
+    """install.sh installs cleanly from a folder with spaces into the side-by-side slot layout."""
+    r = release.run()
     assert r.returncode == 0, r.stderr + "\n" + r.stdout
     assert "9.9.9" in r.stdout
-    assert (data / "app" / "current.json").is_file()
-    v = subprocess.run([str(home / ".local" / "bin" / "research-brain"), "--version"], env=env, capture_output=True, text=True, check=True)
+    assert (release.data_ / "app" / "current.json").is_file()
+    v = subprocess.run([str(release.home_ / ".local" / "bin" / "research-brain"), "--version"], env=release.env, capture_output=True, text=True, check=True)
     assert "9.9.9" in v.stdout
+
+
+def test_install_sh_says_what_to_install_when_nothing_can_download_uv(release):
+    """Neither curl nor wget, and a Python without ensurepip, as Ubuntu's: that is said before anything is begun."""
+    _program(release.tools_ / "python3", 'case "$2" in *ensurepip*) exit 1;; esac; exit 0\n')
+    r = release.run(PATH=str(release.tools_), RB_NO_UV="")
+    assert r.returncode == 1 and "Traceback" not in r.stderr and not (release.data_ / "app").exists()
+    assert "curl or wget" in r.stderr and "apt install curl" in r.stderr and "run this installer again" in r.stderr
+    # with wget it is wget that fetches it
+    _program(release.tools_ / "wget", f'echo "$@" >"{release.home_}/asked"; exit 4\n')
+    r = release.run(PATH=str(release.tools_), RB_NO_UV="")
+    assert r.returncode == 1 and "uv-installer.sh" in (release.home_ / "asked").read_text() and "internet connection" in r.stderr
+
+
+def test_install_sh_says_in_a_sentence_why_it_could_not_install(release):
+    (release.folder / "constraints.txt").write_text("numpy==0\n", encoding="utf-8")
+    _program(release.home_ / "uv", 'case "$1 $2" in "python find") command -v python3;; "tool dir") echo /none;; venv*) echo "error: no room for it" >&2; exit 2;; esac\n')
+    r = release.run(PATH=f"{release.home_}:{release.env['PATH']}")
+    assert r.returncode == 1 and "Traceback" not in r.stderr
+    assert "is not installed. Couldn't create Python runtime: error: no room for it" in r.stderr
