@@ -31,12 +31,13 @@ from pathlib import Path
 from . import applog
 
 SCHEMA_VERSION = 2
-FTS_COLUMNS = ("title", "summary", "body", "quote", "abstract", "tags", "authors", "saved_because")
+FTS_COLUMNS = ("title", "summary", "body", "quote", "abstract", "tags", "authors", "saved_because", "answer")
 # bm25 column weights, in FTS_COLUMNS order: a hit in the title counts most, then tags/authors
-BM25_WEIGHTS = (10.0, 2.0, 1.0, 1.5, 1.0, 4.0, 4.0, 2.0)
+BM25_WEIGHTS = (10.0, 2.0, 1.0, 1.5, 1.0, 4.0, 4.0, 2.0, 2.0)
 SELF_WRITE_TTL = 2.0  # seconds a write made by the app itself is remembered (to ignore its watcher event)
 
 _TOKEN_RE = re.compile(r"[\w][\w\-']*", re.UNICODE)
+_SIGN_RE = re.compile(r"^[^\w].*\w|\w.*[^\w]$", re.UNICODE)
 
 
 # One look at the folder per request: answering one asks for the notes from half a dozen places, and each used to walk
@@ -96,6 +97,9 @@ class MetaIndex:
         conn.execute("PRAGMA synchronous=NORMAL")
         return conn
 
+    _FTS_SQL = (f"CREATE VIRTUAL TABLE IF NOT EXISTS notes_fts USING fts5({', '.join(FTS_COLUMNS)}, "
+                "tokenize='unicode61 remove_diacritics 2', prefix='2 3 4')")
+
     def _create(self, conn: sqlite3.Connection) -> None:
         conn.executescript(f"""
             CREATE TABLE IF NOT EXISTS info (k TEXT PRIMARY KEY, v TEXT);
@@ -108,11 +112,43 @@ class MetaIndex:
             CREATE INDEX IF NOT EXISTS notes_s2 ON notes(s2_id) WHERE s2_id != '';
             CREATE INDEX IF NOT EXISTS notes_url ON notes(url_norm) WHERE url_norm != '';
             CREATE INDEX IF NOT EXISTS notes_parent ON notes(parent) WHERE parent != '';
-            CREATE VIRTUAL TABLE IF NOT EXISTS notes_fts USING fts5(
-                {", ".join(FTS_COLUMNS)}, tokenize='unicode61 remove_diacritics 2', prefix='2 3 4');
+            {self._FTS_SQL};
             PRAGMA user_version = {SCHEMA_VERSION};
         """)
         conn.execute("INSERT OR REPLACE INTO info VALUES ('fields', ?)", (self._fields_sig,))
+
+    def _upgrade(self) -> None:
+        """An index of an earlier version is made new from its own rows, and every file is read again by the next sync. What
+        it knows of a note that can't be read just now (its folder is away, a cloud took the file) is known nowhere else: the
+        note's lock, and the words that keep it from being sent (privacy.py)."""
+        from .store import FIELDS_DEFAULTS
+        c = self.conn
+        ver = c.execute("PRAGMA user_version").fetchone()[0]
+        tables = {r[0] for r in c.execute("SELECT name FROM sqlite_master")}
+        if not {"notes", "info", "notes_fts"} <= tables or not 1 <= ver <= SCHEMA_VERSION:
+            return
+        row = c.execute("SELECT v FROM info WHERE k='fields'").fetchone()
+        if ver == SCHEMA_VERSION and row and row[0] == self._fields_sig:
+            return
+        if c.execute("PRAGMA quick_check").fetchone()[0] != "ok":
+            return
+        c.execute("BEGIN IMMEDIATE")
+        try:
+            c.execute("DROP TABLE notes_fts")
+            c.execute(self._FTS_SQL)
+            for rid, data in c.execute("SELECT rid, data FROM notes").fetchall():
+                n = {**FIELDS_DEFAULTS, **json.loads(data)}
+                c.execute("UPDATE notes SET data = ?, mtime_ns = -1, size = -1 WHERE rid = ?", (json.dumps(n, ensure_ascii=False), rid))
+                self._put_words(rid, n)
+            c.execute("INSERT OR REPLACE INTO info VALUES ('fields', ?)", (self._fields_sig,))
+            c.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
+            c.execute("COMMIT")
+        except BaseException:
+            c.execute("ROLLBACK")
+            raise
+
+    def _put_words(self, rid: int, n: dict) -> None:
+        self.conn.execute(f"INSERT INTO notes_fts (rowid, {', '.join(FTS_COLUMNS)}) VALUES (?{',?' * len(FTS_COLUMNS)})", (rid, *self._fts(n)))
 
     def _delete_files(self) -> None:
         for suffix in ("", "-wal", "-shm", "-journal"):
@@ -150,6 +186,7 @@ class MetaIndex:
             for attempt in (0, 1, 2):
                 try:
                     self.conn = self._connect()
+                    self._upgrade()
                     ver = self.conn.execute("PRAGMA user_version").fetchone()[0]
                     tables = {r[0] for r in self.conn.execute("SELECT name FROM sqlite_master")}
                     if ver != SCHEMA_VERSION or "notes" not in tables or "notes_fts" not in tables:
@@ -240,8 +277,7 @@ class MetaIndex:
                 cur = c.execute("INSERT INTO notes (id, mtime_ns, size, type, title, year, updated, parent, url_norm, "
                                 "doi_l, arxiv_l, s2_id, zotero_key, data) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                                 self._row(n, st))
-                c.execute(f"INSERT INTO notes_fts (rowid, {', '.join(FTS_COLUMNS)}) VALUES (?{',?' * len(FTS_COLUMNS)})",
-                          (cur.lastrowid, *self._fts(n)))
+                self._put_words(cur.lastrowid, n)
             c.execute("COMMIT")
         except BaseException:
             c.execute("ROLLBACK")
@@ -511,11 +547,13 @@ class MetaIndex:
 
     def search(self, q: str, limit: int = 20, fragments: bool = False) -> list[dict] | None:
         """FTS5 search with prefix matching on every word, ranked by bm25 (title boosted).
-        Returns None when the query has no searchable words (caller falls back to substring match)."""
+        Returns None when the query has no searchable words (caller falls back to substring match).
+        A word that begins or ends in a sign (C++, C#) is looked for as it is written: the index knows only its letters."""
         words = _TOKEN_RE.findall(q or "")
         if not words:
             return None
         self.sync()
+        signs = [w for w in (x.strip(".,;:!?()[]{}\"'`“”‘’…-–—/|").lower() for x in q.split()) if w and _SIGN_RE.search(w)]
         match = " ".join('"' + w.replace('"', '""') + '"*' for w in words)
         weights = ", ".join(str(w) for w in BM25_WEIGHTS)
         frag_filter = "" if fragments else "AND n.type != 'fragment'"
@@ -527,12 +565,14 @@ class MetaIndex:
         like = re.sub(r"([%_\\])", r"\\\1", q.strip().lower()) + "%"
         with self.lock:
             try:
-                rows = self.conn.execute(sql, (match, like, limit)).fetchall()
+                rows = self.conn.execute(sql, (match, like, -1 if signs else limit)).fetchall()
             except sqlite3.OperationalError:
                 return None  # e.g. an FTS syntax edge case: fall back to substring search
             except sqlite3.DatabaseError as e:
                 self._recover(e)
                 return None
+            if signs:
+                rows = [r for r in rows if r[0] in self.notes and all(w in "\n".join(self._fts(self.notes[r[0]])).lower() for w in signs)][:limit]
         return [{"id": r[0], "title": r[1], "type": r[2], "year": r[3]} for r in rows]
 
     def recent(self, limit: int = 20, fragments: bool = False) -> list[dict]:
