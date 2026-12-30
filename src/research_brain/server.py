@@ -1514,6 +1514,17 @@ def _agent_status() -> dict:
 STOPPING = [False]
 
 
+def _notices() -> list[str]:
+    """What happened to the library's files outside the app that you have to know of."""
+    copies = store.layout.copies
+    out = [f"“{copy.name}” is a second copy of the note in “{own.name}”, made by a sync program or by hand. research brain shows "
+           f"“{own.name}” and leaves the copy as it is. Open the copy to see what differs. To have it as a note of its own, "
+           "delete the line that starts with id: at its top." for copy, own in copies[:3]]
+    if len(copies) > 3:
+        out.append(f"{len(copies) - 3} more notes have a second copy: " + ", ".join(f"“{c.name}”" for c, _ in copies[3:10]))
+    return out
+
+
 @app.get("/api/status")
 def api_status(request: Request):
     if STOPPING[0]:
@@ -1523,6 +1534,7 @@ def api_status(request: Request):
     from . import extension_sync
     return {**_agent_status(), "embedder": embedder.kind, "notes": store.count(), "vault": str(VAULT),
             "disk": diskspace.status(Path(store.pdf_dir), store.docs, VAULT),  # free space: the app warns when low
+            "notices": _notices(),  # each said once in the window (static/app.js loadStatus)
             # the extension the app carries and the folder Chrome loads it from: the extension's popup says when it
             # is behind (extension/clip.js), Settings shows the folder (static/settings.js)
             "extension": {"version": extension_sync.version(), "folder": str(extension_sync.folder())}}

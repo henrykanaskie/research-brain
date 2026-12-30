@@ -122,6 +122,28 @@ def test_files_made_outside_the_app(store):
     assert "secret" not in ids and "dotted" not in ids and a["id"] in ids
 
 
+@pytest.mark.parametrize("name", ["Plan 2.md", "Plan (conflicted copy 2026-12-29).md", "Plan-DESKTOP-4F2.md"])
+def test_a_sync_program_s_copy_never_takes_a_note_s_place(store, name):
+    """iCloud, Dropbox and OneDrive put the other computer's version beside the file. The first in the alphabet was the
+    note, and " 2" and " (" come before ".md": the note showed the copy's text and its next save went into the copy."""
+    from research_brain.store import Store
+    n = store.create({"type": "note", "title": "Plan", "body": "written here"})
+    own = store.note_path(n["id"])
+    other = own.with_name(name)
+    other.write_text(own.read_text(encoding="utf-8").replace("written here", "from the laptop"), encoding="utf-8")
+    store.layout.scan()
+    for s in (store, Store(store.root)):  # while the app runs, and at the next start
+        assert s.get(n["id"])["body"] == "written here" and s.note_path(n["id"]) == own
+        assert [n["id"]] == list(s.layout.scan())
+        assert s.layout.copies == [(other, own)]
+    store.update(n["id"], {"body": "written here, and more"})
+    assert "from the laptop" in other.read_text(encoding="utf-8") and "and more" in own.read_text(encoding="utf-8")
+    other.unlink()
+    assert store.get(n["id"])["body"] == "written here, and more"
+    store.layout.scan()
+    assert store.layout.copies == []
+
+
 def test_the_documents_folder(tmp_path, monkeypatch):
     from research_brain import paths
     home = tmp_path / "home"

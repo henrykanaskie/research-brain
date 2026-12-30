@@ -1141,6 +1141,11 @@
         toast(`Only ${dk.free_text} free on this computer. research brain stops adding PDFs before the disk is full. Short on space? Keep your PDFs in OneDrive.`, 'info',
           { ms: 15000, action: { label: 'Papers folder', fn: () => window.__rbSettings && window.__rbSettings.open('papers') } });
       }
+      // each once in this browser: a copy of a note made by a sync program, work that a crash interrupted
+      const told = LS.get('told', []);
+      const news = (st.notices || []).filter((n) => !told.includes(n));
+      for (const n of news) toast(n, 'info', { ms: 30000 });
+      if (news.length) LS.set('told', [...told, ...news].slice(-100));
       const c = st.claude || {};
       S.claudeOK = !!c.available;
       const noAI = !st.agent || !!st.agent.none;  // nothing chosen and nothing installed: don't name an AI they don't have

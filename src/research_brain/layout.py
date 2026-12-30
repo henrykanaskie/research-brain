@@ -106,7 +106,7 @@ class Layout:
         self._info: dict[str, tuple[int, int, str, Path]] = {}  # path -> (mtime_ns, size, id, Path): ids read once per change
         self._dirs: dict[str, int] = {}  # every folder scanned -> its mtime (a file added, removed or renamed changes it)
         self._listing: dict[str, tuple[int, list[str], list[str]]] = {}  # folder -> (mtime, .md files, subfolders)
-        self._warned: set[Path] = set()
+        self.copies: list[tuple[Path, Path]] = []  # (a file with the id of a note that has its own, that note's file)
 
     def type_dir(self, typ: str) -> Path:
         return self.docs / TYPE_DIRS.get(typ, TYPE_DIRS["note"])
@@ -216,8 +216,9 @@ class Layout:
         found: dict[str, tuple[int, int, Path]] = {}
         info: dict[str, tuple[int, int, str, Path]] = {}
         unnamed: list[tuple[Path, int, int]] = []
+        copies: list[tuple[str, Path]] = []
         with self.lock:
-            old = dict(self._info)
+            old, known = dict(self._info), dict(self._by_id)
         dirs: dict[str, int] = {}
         for ps, s in self._walk(dirs):
             st = (s.st_mtime_ns, s.st_size)
@@ -229,14 +230,16 @@ class Layout:
             if not nid:
                 unnamed.append((p, *st))
                 continue
-            if nid in found:
-                if p not in self._warned:
-                    self._warned.add(p)
-                    print(f"[research_brain] two files have the id {nid}; using the first. "
-                          "Remove the id: line from a copy to make it a note of its own.")
-                continue
-            found[nid] = (*st, p)
             info[ps] = (*st, nid, p)
+            if nid in found:  # a sync tool's conflict copy, or one you made: the note stays the file it was
+                # until now, and at a start the one with the shorter name ("Plan.md", not "Plan 2.md" or "Plan
+                # (conflicted copy).md", which come first in the alphabet)
+                first = found[nid][2]
+                if min(first, p, key=lambda x: (x != known.get(nid), len(x.name))) is first:
+                    copies.append((nid, p))
+                    continue
+                copies.append((nid, first))
+            found[nid] = (*st, p)
         for p, m, sz in unnamed:  # made outside the app: an id from the file name
             base = slugify(p.stem)
             nid, i = base, 2
@@ -248,6 +251,7 @@ class Layout:
             self._by_id = {nid: v[2] for nid, v in found.items()}
             self._info = info
             self._dirs = dirs
+            self.copies = [(p, found[nid][2]) for nid, p in copies]
         return {nid: (v[0], v[1]) for nid, v in found.items()}
 
     def path(self, nid: str) -> Path | None:
