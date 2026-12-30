@@ -1170,6 +1170,8 @@
       if (S.unloaded === 'failed') refreshGraph();
       const back = !S.online || S.notThere;  // (also when it was away too shortly to be missed)
       S.status = st; S.online = true;
+      // changed in another window, and this one did not hear that research brain stopped for it
+      if (Drafts.lib && st.vault && st.vault !== Drafts.lib && window.__rbOther) window.__rbOther(st.vault);
       if (!Drafts.lib && st.vault) {
         Drafts.open(st.vault);
         const old = LS.get('draft.chat', '');  // the question an earlier version kept
@@ -10885,7 +10887,7 @@
     setInterval(() => { if (notices.some((n) => n.now) && !document.hidden) loadStatus(); }, 5000);  // it goes soon after its cause
     if (window.RBEvents) {  // at once when research brain stops, and when it is there again
       window.RBEvents.on('down', loadStatus);
-      window.RBEvents.onLive(() => { if (!S.online || S.notThere) loadStatus(); });
+      window.RBEvents.onLive(() => { if (S.status) loadStatus(); });
     }
     // refresh when returning to the tab (e.g. after clipping from the browser extension / viewer)
     document.addEventListener('visibilitychange', () => {

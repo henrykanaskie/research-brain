@@ -273,19 +273,44 @@
     if (window.__rbUpdating) return;
     if (appKind === '1') window.close();  // the Mac and Windows windows are closed by app/macwindow.py and app/winwindow.py
     setTimeout(() => {  // still here: not the app's window, or the browser kept it open
-      if (document.getElementById('rb-stopped')) return;
-      const d = document.createElement('div');
-      d.id = 'rb-stopped'; d.className = 'rb-stopped'; d.setAttribute('role', 'status');
+      const d = cover();
+      if (!d) return;
       d.innerHTML = '<div><b>research brain has stopped.</b> Open it again from its icon, or run <code>research-brain open</code>.</div>';
-      document.body.appendChild(d);
       whenThereAgain(d);
     }, 400);
   }
+  /** What is laid over the window, or null when it is there already. */
+  function cover() {
+    if (document.getElementById('rb-stopped')) return null;
+    const d = document.createElement('div');
+    d.id = 'rb-stopped'; d.className = 'rb-stopped'; d.setAttribute('role', 'status');
+    document.body.appendChild(d);
+    return d;
+  }
+  /** research brain has another library open than this window's (static/app.js loadStatus). */
+  function other(vault) {
+    const d = window.__rbUpdating ? null : cover();
+    if (!d) return;
+    if (es) { es.close(); es = null; }
+    if (window.RBEvents) window.RBEvents.close();
+    sayOther(d);
+    whenThereAgain(d, vault);
+  }
+  function sayOther(d) {
+    const own = window.RBDrafts ? window.RBDrafts.lib : '';
+    const box = document.createElement('div'), b = document.createElement('b'), go = document.createElement('button');
+    b.textContent = 'research brain has another library open now.';
+    go.type = 'button'; go.className = 'btn btn-primary'; go.textContent = 'Show the library that is open'; go.style.marginTop = '14px';
+    go.onclick = () => location.reload();
+    box.style.maxWidth = '46em';
+    box.append(b, ` This window shows the one in ${own}. Anything you typed here and did not save is kept, and is there again when that library is opened.`, document.createElement('br'), go);
+    d.replaceChildren(box);
+  }
   /** What covers the window goes once research brain is there again with this window's library. With another one (you changed
    *  the library in another window) it says so: what is in this window belongs to its own. */
-  async function whenThereAgain(d) {
+  async function whenThereAgain(d, said = '') {
     const own = window.RBDrafts ? window.RBDrafts.lib : '';
-    for (let said = ''; d.isConnected;) {
+    while (d.isConnected) {
       await new Promise((r) => setTimeout(r, 2000));
       const st = await fetch('/api/status', { cache: 'no-store' }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
       if (!st || !st.vault) continue;
@@ -297,16 +322,11 @@
       }
       if (said === st.vault) continue;
       said = st.vault;
-      const box = document.createElement('div'), b = document.createElement('b'), go = document.createElement('button');
-      b.textContent = 'research brain has another library open now.';
-      go.type = 'button'; go.className = 'btn btn-primary'; go.textContent = 'Show the library that is open'; go.style.marginTop = '14px';
-      go.onclick = () => location.reload();
-      box.style.maxWidth = '46em';
-      box.append(b, ` This window shows the one in ${own}. Anything you typed here and did not save is kept, and is there again when that library is opened.`, document.createElement('br'), go);
-      d.replaceChildren(box);
+      sayOther(d);
     }
   }
   window.__rbStopped = stopped;
+  window.__rbOther = other;
 
   window.addEventListener('beforeunload', () => { if (es) es.close(); });
   connect();
