@@ -61,9 +61,10 @@ def test_new_chat_leaves_a_conversation_that_cannot_be_opened(page, srv):
     page.locator("#btn-chat-history").click()
     expect(page.locator(".pc-empty")).to_contain_text("can’t open its file just now")
     page.keyboard.press("Escape")
-    page.locator("#btn-chat-clear").click()
-    page.wait_for_timeout(800)
-    assert os.path.islink(f)
+    # its answer first: Windows tries a file that is held again for a while, and given back meanwhile the chat goes to Past chats
+    with page.expect_response(lambda r: r.url.endswith("/api/chats/library") and r.request.method == "PUT") as got:
+        page.locator("#btn-chat-clear").click()
+    assert got.value.status == 503 and os.path.islink(f)
     back()
     assert f.read_bytes() == before
     page.goto("about:blank")

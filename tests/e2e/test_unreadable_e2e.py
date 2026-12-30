@@ -66,7 +66,8 @@ def test_a_wiped_note_and_damaged_idea_cards_say_so(page, srv):
     post = lambda url, data: page.request.post(srv.base + url, data=data, headers={"Origin": srv.base}).json()  # noqa: E731
     nid = post("/api/notes", {"type": "paper", "title": "Wiped paper", "body": "What I wrote."})["id"]
     post(f"/api/papers/{nid}/cards", {"kind": "claim", "text": "A nozzle"})
-    file, cards = srv.vault / "Papers" / "Wiped paper.md", srv.vault / "cards" / f"{nid}.json"
+    file = next(f for f in (srv.vault / "Papers").glob("Wiped paper*.md") if f"id: {nid}\n" in f.read_text(encoding="utf-8"))  # (one for each browser)
+    cards = srv.vault / "cards" / f"{nid}.json"
     whole, all_cards = file.read_bytes(), cards.read_bytes()
     cards.write_bytes(all_cards[:-20])
     page.goto(srv.base + f"/#note={nid}")

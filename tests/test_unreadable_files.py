@@ -839,8 +839,8 @@ def test_while_a_folder_of_notes_cannot_be_seen_its_private_ones_go_to_no_ai(cli
         assert [n["id"] for n in srv.store.all()] == [nid] and srv.store.exists(nid)
         assert client.get(f"/api/notes/{nid}").status_code == 503
     assert str(folder) in notices(client) and ("as it was last read" if how == "closed" else "is not there") in notices(client)
-    r = client.post("/api/notes", json={"type": "paper", "title": "New"})
     if how == "gone":  # a new folder of that name would hide that yours is away
+        r = client.post("/api/notes", json={"type": "paper", "title": "New"})
         assert r.status_code == 503 and "make a new folder of that name" in r.json()["detail"] and not folder.exists()
         away.rename(folder)
     else:
