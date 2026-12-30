@@ -522,6 +522,8 @@ const cap = (s) => String(s || "").charAt(0).toUpperCase() + String(s || "").sli
 const OFFLINE_MSG = "Can't reach research brain: is it running? Open it again, then try again.";
 const offlineErr = () => Object.assign(new Error(OFFLINE_MSG), { offline: true });
 async function netFetch(url, opts) {
+  // the library this window opened: another one may be open by now (server.py _of_this_library). A save says it itself
+  if (Drafts.lib && url !== "/api/status" && !(opts && typeof opts.body === "string" && opts.body.includes('"library":'))) opts = { ...opts, headers: { ...(opts && opts.headers), "X-RB-Library": encodeURIComponent(Drafts.lib) } };
   try { return await fetch(url, opts); } catch (e) { if (e && e.name === "AbortError") throw e; throw offlineErr(); }
 }
 const viewer = $("#viewer"), pagesEl = $("#pages");
@@ -1995,8 +1997,9 @@ async function loadAgent() {
     const SHORT = { claude: "Claude", codex: "Codex", antigravity: "Antigravity", copilot: "Copilot", opencode: "OpenCode", cursor: "Cursor", qwen: "Qwen", ollama: "your local model", "openai-local": "your local model" };
     ASK.ai = (st.agent && (SHORT[st.agent.id] || st.agent.name)) || "your AI";
     window.RB_AI = ASK.ai;  // RB.aiName() in commands.js
-    ASK.ok = !!(st.claude && st.claude.available);
-    ASK.why = ASK.ok ? "" : ((st.claude && st.claude.detail) || "No AI agent found on this computer.");
+    const other = Drafts.lib && st.vault && st.vault !== Drafts.lib;
+    ASK.ok = !other && !!(st.claude && st.claude.available);
+    ASK.why = ASK.ok ? "" : other ? `research brain has another library open now (${st.vault}). This window belongs to ${Drafts.lib}: open that one again to go on here.` : ((st.claude && st.claude.detail) || "No AI agent found on this computer.");
   } catch { ASK.ok = false; ASK.why = "research brain is not answering: it was closed, or it stopped. Open it again."; }
   $("#askAgent").textContent = /^your /.test(ASK.ai) ? "AI" : ASK.ai;
   const dot = $("#tabAsk .ag-dot"); dot.className = "ag-dot " + (ASK.ok ? "on" : "off");
@@ -2146,7 +2149,7 @@ async function citeClick(el) {
   goPage(page, true);
   let res = null;
   try {
-    const r = await fetch("/api/locate", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ items: [{ id: ID, page, claim: claimBefore(el) }] }) });
+    const r = await netFetch("/api/locate", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ items: [{ id: ID, page, claim: claimBefore(el) }] }) });
     if (r.ok) res = ((await r.json()).items || [])[0];
   } catch { }
   if (res && res.quote) {
@@ -2161,6 +2164,7 @@ async function streamChat(body, onDelta) {
   const res = await netFetch("/api/chat/stream", { method: "POST", headers: { "Content-Type": "application/json", Accept: "text/event-stream" }, body: JSON.stringify(body) });
   if (!res.ok) {
     let d = null; try { d = await res.json(); } catch { }
+    if (res.status === 409) ofOther();
     const det = d && d.detail; throw new Error(typeof det === "string" ? det : `HTTP ${res.status}`);
   }
   const reader = res.body.getReader(), dec = new TextDecoder();
@@ -2274,6 +2278,12 @@ if (RBC) {
 loadThreadFirst();
 try { const t = localStorage.getItem("rb.viewer.tab"); if (t === "ask" || t === "focus") setTab(t); } catch { }
 loadAgent();
+/** Another library was opened meanwhile: the Ask tab says so, and takes no question. */
+async function ofOther() {
+  const st = await api("/api/status").catch(() => ({}));
+  if (Drafts.lib && st.vault && (st.vault !== Drafts.lib) !== (ASK.other || false)) { ASK.other = st.vault !== Drafts.lib; loadAgent(); }
+}
+window.addEventListener("focus", ofOther);
 
 
 /* ── side panel width: drag its left edge (or focus it and use ← →); remembered per browser ─────────── */

@@ -153,8 +153,10 @@
     return `Request failed (HTTP ${status})`;
   }
   const NOT_THERE = 'research brain is not answering: it was closed, or it stopped. Open it again; anything you typed stays in this window';
+  /** With what goes to an AI: the library this window opened. Another one may be open by now (server.py _of_this_library). */
+  const ofLibrary = (path) => (Drafts.lib && /^\/api\/(chat|general|research)\b|\/compact/.test(path) ? { 'X-RB-Library': encodeURIComponent(Drafts.lib) } : {});
   async function api(method, path, body, more = {}) {
-    const opt = { ...more, method, headers: {} };
+    const opt = { ...more, method, headers: ofLibrary(path) };
     if (body !== undefined) { opt.headers['Content-Type'] = 'application/json'; opt.body = JSON.stringify(body); }
     let res;
     try { res = await fetch(path, opt); }
@@ -209,7 +211,7 @@
   }
   async function apiStream(path, body, onDelta, signal) {
     if (!window.ReadableStream || !window.TextDecoder) throw new Error('streaming not supported');
-    const opt = { method: 'POST', headers: { Accept: 'text/event-stream' }, ...(signal ? { signal } : {}) };
+    const opt = { method: 'POST', headers: { Accept: 'text/event-stream', ...ofLibrary(path) }, ...(signal ? { signal } : {}) };
     if (body !== undefined) { opt.headers['Content-Type'] = 'application/json'; opt.body = JSON.stringify(body); }
     if (signal) stoppable(opt, signal);  // Stop ends the answer on the server too (app/cancel.py)
     const res = await fetch(path, opt);
@@ -6033,10 +6035,10 @@
   const nothing = (none) => (S.loaded ? none : S.unloaded ? 'Your library is not loaded.' : 'Your library is still loading. Try again in a moment.');
   /** The notes with these words in what is written in them (the text of a note, a summary, an abstract, Saved because), which the
    *  map doesn't have: the server's search has. They come a moment after those that match by name, and follow them. */
-  let words = { q: '', ids: new Set() }, wordsT = 0, wordsAsked = '';
+  let words = { q: '', ids: new Set() }, wordsT = 0, wordsAsked = '', wordsFailed = '';
   function findWords(q, wait = 150) {
     clearTimeout(wordsT);
-    wordsAsked = q;
+    wordsAsked = q; wordsFailed = '';
     if (!q) return Promise.resolve();
     return new Promise((done) => {
       wordsT = setTimeout(async () => {
@@ -6047,11 +6049,18 @@
             updateSearch(false, true);
             window.dispatchEvent(new Event('rb:searched'));
           }
-        } catch { /* research brain is not there: what matches by name is shown */ }
+        } catch {  // what matches by name is shown
+          if (q === wordsAsked) { wordsFailed = q; window.dispatchEvent(new Event('rb:searched')); }
+        }
         done();
       }, wait);
     });
   }
+  /** What to say when nothing is shown for what you typed: the words in your notes may not have been looked through yet, or not at all. */
+  const nothingFound = (more = '') => {
+    const q = S.search.trim().toLowerCase();
+    return nothing(words.q === q ? `Nothing matches that search${more}.` : wordsFailed === q ? 'No title matches. What is written in your notes could not be searched just now.' : 'Still searching…');
+  };
   function updateSearch(fromInput = true, found = false) {
     const q = S.search.trim().toLowerCase();
     if (!found) findWords(q);
@@ -10515,7 +10524,7 @@
       if (S.search !== asked) return;
       const first = (S.ranked || [])[0];
       if (first) openNote(first.id, { center: true });
-      else if (S.search.trim()) toast(nothing('Nothing matches that search.'), 'info', { ms: 2000 });
+      else if (S.search.trim()) toast(nothingFound(), 'info', { ms: 2000 });
     } else if (e.key === 'Escape') {
       e.stopPropagation();
       if (searchInput.value) { searchInput.value = ''; S.search = ''; updateSearch(); }
@@ -10945,7 +10954,7 @@
     chooseSection, intoSection, renderChat, chatFollowing: () => chatFollow, usageHeld, usageNote, paintLive, paintLiveMD, chatKeep, chatSent, partialMD, streamRenderer, chatPassages, apiStream, openChat, sendChat,
     // where you're reading in the chat (static/mobile.js: kept when the window narrows into the phone layout)
     chatPlace: () => (!$('#chat').hidden && !chatFollow ? (chatLastPlace || chatAnchor()) : null),
-    chatDone, chatAboutPaper, chatAboutTopics, chatGeneral, setChatScope, nodeType, working, thinkMark, claudeBlocked, confirmDialog, nothing, saveNow, unsaved, askBeforeClose, errText,
+    chatDone, chatAboutPaper, chatAboutTopics, chatGeneral, setChatScope, nodeType, working, thinkMark, claudeBlocked, confirmDialog, nothing, nothingFound, saveNow, unsaved, askBeforeClose, errText,
     rerenderCritique() { const s = S.cur && $('#summary-sec', pbody); if (s && s.__refresh) s.__refresh(); },
     // static/topics.js: run fn(note, panelBody) after every panel render; queueSave patches the open note
     onPanelRender(fn) { (S.panelHooks || (S.panelHooks = [])).push(fn); if (S.cur && !panel.hidden) fn(S.cur, pbody); },

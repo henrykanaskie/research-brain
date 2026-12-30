@@ -169,6 +169,17 @@ async def origin_guard(request: Request, call_next):
 
 
 @app.middleware("http")
+async def _of_this_library(request: Request, call_next):
+    # A window says which library it opened, with what goes to an AI above all: another one can be open here by now, and a
+    # conversation about the first is not one of the second.
+    lib = unquote(request.headers.get("x-rb-library", ""))
+    if lib and lib != str(store.root):
+        return JSONResponse({"detail": f"research brain has another library open now ({store.root}), and this window belongs to {lib}. "
+                                       "Nothing was sent or saved. Open that library again to go on here"}, status_code=409)
+    return await call_next(request)
+
+
+@app.middleware("http")
 async def _disk_full(request: Request, call_next):
     # Out of disk space, anywhere (a PDF, a note, the search index): a clear 507 the app shows as it is, not a
     # bare 500. The files on disk are unchanged: every write goes to a temporary file first (app/diskspace.py).

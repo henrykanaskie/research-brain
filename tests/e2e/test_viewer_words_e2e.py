@@ -416,3 +416,28 @@ def test_a_window_that_missed_the_stop_says_that_another_library_is_open(ctx, se
     server.crash()
     server.start()
     expect(cover).to_have_count(0, timeout=10000)
+
+
+def test_a_paper_window_of_another_library_sends_nothing_of_its_conversation(ctx, server):
+    """Left open while another library with the same paper was opened: its conversation went to the AI with the next question."""
+    pid = _paper(server)
+    page = _ask_tab(ctx, server, pid)
+    page.locator("#askInput").fill("My own idea about the sheath is quokka")
+    with page.expect_response("**/api/chat/stream") as first:
+        page.locator("#askSend").click()
+    assert first.value.status == 200
+    page.locator("#askInput").fill("And what follows from it?")
+    expect(page.locator("#askSend")).to_be_enabled()
+    page.wait_for_timeout(500)
+    server.crash()
+    server.start("other")
+    assert _paper(server) == pid
+    with page.expect_response("**/api/chat/stream") as second:
+        page.locator("#askSend").click()
+    assert second.value.status == 409
+    expect(page.locator("#askPane")).to_contain_text("another library open now")
+    expect(page.locator("#askInput")).to_be_disabled()
+    server.crash()
+    server.start()
+    page.evaluate("window.dispatchEvent(new Event('focus'))")
+    expect(page.locator("#askInput")).to_be_enabled()
