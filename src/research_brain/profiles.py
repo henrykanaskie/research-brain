@@ -56,7 +56,7 @@ def names(settings: dict | None = None) -> list[str]:
 
 
 def list_profiles(current: "paths.Resolved | None" = None) -> dict:
-    settings = paths.read_known(paths.settings_path())
+    settings = paths.known_settings()
     selected = str(settings.get("active_profile") or paths.DEFAULT_PROFILE)
     out = []
     for n in names(settings):
@@ -73,7 +73,7 @@ def create(name: str, path: str | None = None) -> dict:
     name = (name or "").strip().lower()
     if not paths.valid_profile(name):
         raise ProfileError("Profile names use lowercase letters, digits, - and _ (at most 40 characters)")
-    settings = paths.read_known(paths.settings_path())
+    settings = paths.known_settings()
     if name in names(settings) and paths.profile_path(name, settings).exists():
         raise ProfileError(f"A profile named {name!r} already exists", 409)
     if path:
@@ -99,7 +99,7 @@ def create(name: str, path: str | None = None) -> dict:
 
 def select(name: str) -> dict:
     """Make `name` the profile used from the next (re)start on."""
-    settings = paths.read_known(paths.settings_path())
+    settings = paths.known_settings()
     if name not in names(settings):
         raise ProfileError(f"No profile named {name!r}", 404)
     paths.check(paths.profile_path(name, settings))

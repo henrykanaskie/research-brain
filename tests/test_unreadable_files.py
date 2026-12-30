@@ -698,7 +698,7 @@ def test_settings_of_another_kind_open_no_other_library(tmp_path, monkeypatch, h
         paths.resolve()
     said = launcher.why_not_started()
     assert str(paths.settings_path()) in said
-    for w in ("Offline is off", "the default library opens", "folder of its own"):   # what deleting it comes to
+    for w in ("Offline is on", "the default library opens", "folder of its own"):   # what deleting it comes to
         assert w in said
 
 
@@ -1257,3 +1257,67 @@ def test_a_folder_that_holds_other_things_is_not_called_empty(tidied, tmp_path):
     (tidied.docs / "my list.txt").unlink()
     with pytest.raises(paths.Away, match="is empty"):
         tidied()
+
+
+# ---------------------------------------------------------------- settings that are gone, and which library is yours
+@pytest.fixture()
+def two(tmp_path, monkeypatch):
+    """A default library, and the one in use, "work", in a folder of its own."""
+    from research_brain import fsio, paths, profiles
+    monkeypatch.setenv("RB_DATA_DIR", str(tmp_path / "data"))
+    for k in ("RB_VAULT", "RB_PROFILE"):
+        monkeypatch.delenv(k, raising=False)
+    monkeypatch.setattr(fsio, "NOTICES", [])
+    profiles.create("work", str(tmp_path / "Work"))
+    profiles.select("work")
+    paths.save_settings({"offline": False})
+    return tmp_path / "Work"
+
+
+@pytest.mark.parametrize("how", ["gone", "damaged while it runs", "damaged at a start"])
+def test_the_library_you_chose_opens_also_when_the_settings_are_lost(two, how):
+    """The default one was opened, unsaid, and the next saved setting dropped yours from the list."""
+    from research_brain import fsio, paths, profiles
+    f = paths.settings_path()
+    if how == "gone":
+        f.unlink()
+        assert paths.resolve().vault == two and paths.settings_lost() and "adds it again" not in paths.settings_gone()
+    else:
+        f.write_bytes(b"\0" * 40)
+    if how == "damaged at a start":
+        with pytest.raises(paths.Unreadable) as e:
+            paths.resolve()
+        assert "delete it" in e.value.at_start()
+        f.unlink()  # as it says
+        assert paths.resolve().vault == two
+    assert how != "gone" or [(p["name"], p["path"]) for p in profiles.list_profiles()["profiles"]][1] == ("work", str(two))
+    paths.save_settings({"compact_level": "later"})
+    assert paths.resolve().vault == two and "work" in profiles.names()
+    assert paths.load_settings()["offline"] is True and "adds it again" not in fsio.NOTICES[-1]
+    two.rename(two.with_name("Moved"))
+    f.unlink()
+    with pytest.raises(paths.Away) as e:  # says where to write the new place: in what is there
+        paths.check(paths.resolve().vault)
+    copy = f.with_name("libraries.json")
+    assert str(copy) in e.value.at_start()
+    copy.write_text(copy.read_text(encoding="utf-8").replace(two.name, "Moved"), encoding="utf-8")
+    said = str(two.with_name("Moved"))
+    assert str(paths.resolve().vault) == said
+
+
+def test_when_the_list_of_libraries_is_lost_too_it_is_said_and_one_can_be_added_again(two):
+    from research_brain import fsio, paths, profiles
+    paths.settings_path().unlink()
+    paths.settings_path().with_name("libraries.json").write_text("{", encoding="utf-8")
+    assert paths.resolve().profile == "default" and "adds it again" in paths.settings_gone()
+    assert profiles.create("work", str(two))["path"] == str(two)   # as it says
+    assert "adds it again" in fsio.NOTICES[-1]
+    profiles.select("work")
+    assert paths.resolve().vault == two
+
+
+def test_a_library_that_was_dropped_from_the_settings_does_not_come_back(two):
+    from research_brain import paths
+    paths.save_settings({"profile_paths": None, "active_profile": None})
+    paths.settings_path().unlink()
+    assert paths.resolve().profile == "default"

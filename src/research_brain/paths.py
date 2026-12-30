@@ -97,21 +97,57 @@ def settings_lost() -> bool:
 
 
 def _note_saved() -> None:
-    """There are settings now: note it in the lock beside them, which the first save makes (settings_writer)."""
+    """There are settings now: note it in the lock beside them (settings_writer)."""
     p = settings_path()
     lock = p.with_name(p.name + ".lock")
     try:
-        if p.exists() and lock.exists() and not lock.stat().st_size:
+        if p.exists() and not (lock.exists() and lock.stat().st_size):
             with open(lock, "a") as f:
                 f.write("settings.json was saved\n")
     except OSError:  # the next time
         pass
 
 
+LIBRARIES = "libraries.json"  # beside settings.json: a copy of what it says of your libraries (_LIBRARY_KEYS), for when it is lost
+_LIBRARY_KEYS = ("active_profile", "profile_paths", "legacy_vault_moved")
+
+
+def _keep_libraries(settings: dict) -> None:
+    copy = settings_path().with_name(LIBRARIES)
+    try:
+        now = {k: settings[k] for k in _LIBRARY_KEYS if settings.get(k)}
+        if _kept_libraries() != now:
+            write_json_atomic(copy, now)
+    except OSError as e:
+        log(f"{copy} could not be written: {type(e).__name__}")
+
+
+def _kept_libraries() -> dict | None:
+    """What the copy says; None when there is none that can be read."""
+    copy = settings_path().with_name(LIBRARIES)
+    try:
+        return read_known(copy) if copy.exists() else None
+    except Unreadable:
+        return None
+
+
+def known_settings() -> dict:
+    """What settings.json holds (read_known), and when it was lost, what the copy says of your libraries: yours is opened, not
+    the default one."""
+    return (_kept_libraries() or {}) if settings_lost() else read_known(settings_path())
+
+
+def _not_listed() -> str:
+    """The same for a person, when the copy is lost as well."""
+    return "" if _kept_libraries() is not None else (
+        " Which libraries you had is not known either: one in a folder of its own is not in the list any more, and "
+        "research-brain profiles create NAME --path FOLDER adds it again, with all that is in it.")
+
+
 def settings_gone() -> str:
     """What to tell a person while that is so."""
     return (f"Your settings are not there: {settings_path()} is missing. So which AI you chose and whether Offline was on is not known: "
-            "nothing goes to an AI, and Offline is on. Put the file back from a backup, or choose your AI again in Settings, AI agent.")
+            "nothing goes to an AI, and Offline is on. Put the file back from a backup, or choose your AI again in Settings, AI agent." + _not_listed())
 
 
 # what each file that says where things are says, for what a person is told when it can't be read
@@ -119,9 +155,11 @@ SAYS = {"settings.json": "which library is yours, which AI you chose and whether
         "library.json": "where your papers and notes are", "papers.json": "where your PDFs are",
         "linked.json": "which PDFs are in your own folders of papers", "meta.json": "which version of research brain the library is of"}
 # and what to do when it is damaged and there is no earlier copy
-WITHOUT = {"settings.json": "delete it to start with new settings (your library stays where it is). Offline is off then until you "
-                            "turn it on again, the default library opens, and a library in a folder of its own is no longer in the "
-                            "list: research-brain profiles create NAME --path FOLDER adds it again, with all that is in it",
+WITHOUT = {"settings.json": "delete it to start with new settings (your library stays where it is). Offline is on then until you "
+                            "turn it off, and nothing goes to an AI until you choose one again in Settings, AI agent. Which library "
+                            "is yours is taken from libraries.json beside it. If that is gone too, the default library opens, and a "
+                            "library in a folder of its own is no longer in the list: research-brain profiles create NAME --path "
+                            "FOLDER adds it again, with all that is in it",
            "library.json": 'write this into it: {"documents": "the full path of the folder with Papers and Notes in it, with / '
                            'between its parts"}',
            "papers.json": 'write this into it: {"folder": "the full path of the folder with your PDFs, with / between its parts"}',
@@ -188,7 +226,7 @@ def _wrong(name: str, d: dict) -> str:
     def bad(key, ok, should):
         return "" if not d.get(key) or ok(d[key]) else f'has "{key}": {json.dumps(d[key], ensure_ascii=False)[:200]}, which should be {should}'
     folder, table = "the full path of a folder", (lambda v: isinstance(v, dict))
-    if name == "settings.json":
+    if name in ("settings.json", LIBRARIES):
         return (bad("active_profile", lambda v: isinstance(v, str), "a name")
                 or bad("profile_paths", lambda v: table(v) and all(_whole(p) for p in v.values() if p), "names, each with the full path of a folder"))
     if name == LIBRARY_CONFIG:
@@ -251,12 +289,12 @@ def load_settings(strict: bool = False) -> dict:
         there = p.exists()
         data = fsio.load_json(p)
         if (there and not p.exists()) or settings_lost():
-            data.update({"offline": True, CHOOSE_AGAIN: True})
+            data.update({**(_kept_libraries() or {}), "offline": True, CHOOSE_AGAIN: True})
             fsio.NOTICES.append(f"Your settings were {'damaged' if there else 'gone'}, so you start with new ones. Offline is on until you "
-                                "turn it off in Settings, Permissions, and nothing goes to an AI until you choose one in Settings, AI agent.")
+                                "turn it off in Settings, Permissions, and nothing goes to an AI until you choose one in Settings, AI agent." + _not_listed())
         return data
     try:
-        return read_known(settings_path())
+        return known_settings()
     except Unreadable:
         return {}
 
@@ -340,6 +378,7 @@ def save_settings(updates: dict) -> dict:
             else:
                 data[k] = v
         write_json_atomic(settings_path(), data)
+        _keep_libraries(data)
     _note_saved()  # (not under the lock: Windows lets nobody write what is locked)
     return data
 
@@ -360,7 +399,7 @@ def profile_path(name: str, settings: dict | None = None) -> Path:
     The legacy ./vault is the default profile's path until it is moved (see resolve())."""
     if not valid_profile(name):
         raise ValueError("Profile names use lowercase letters, digits, - and _ (at most 40 characters)")
-    settings = read_known(settings_path()) if settings is None else settings
+    settings = known_settings() if settings is None else settings
     custom = (settings.get("profile_paths") or {}).get(name)
     if custom:
         return Path(custom).expanduser()
@@ -397,8 +436,10 @@ def resolve(vault: str | os.PathLike | None = None, profile: str | None = None) 
     explicit = str(vault) if vault else os.environ.get("RB_VAULT", "").strip()
     if explicit:
         return Resolved(Path(explicit).expanduser(), "", "vault", pinned=True)
-    settings = read_known(settings_path())
     _note_saved()  # (saved by an earlier version)
+    settings = known_settings()
+    if settings_path().exists():
+        _keep_libraries(settings)
     name, source = (profile or os.environ.get("RB_PROFILE", "").strip()), "profile"
     if not name:
         name, source = str(settings.get("active_profile") or ""), "settings"
@@ -538,7 +579,7 @@ def check(vault: Path) -> None:
     mine = (load_settings().get("profile_paths") or {}).items()
     name = next((n for n, p in mine if p and Path(p).expanduser() == vault), None)
     if name and not _holds(vault, ("state", "text", "notes")):
-        raise Away(vault, f"The library {name}", settings_path(), f'"profile_paths", "{name}"', "state",
+        raise Away(vault, f"The library {name}", settings_path().with_name(LIBRARIES) if settings_lost() else settings_path(), f'"profile_paths", "{name}"', "state",
                    ' If state/library.json in it has the old place too, at "documents", write the new one there as well.')
     known = {n: read_known(vault / "state" / n) for n in (LIBRARY_CONFIG, "papers.json", "linked.json", "meta.json")}
     docs, pdfs = known[LIBRARY_CONFIG].get("documents"), known["papers.json"].get("folder")

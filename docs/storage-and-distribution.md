@@ -35,6 +35,7 @@ Inside it:
 
 ```
 settings.json               which profile is open, your Unpaywall email, custom profile folders
+libraries.json              a copy of what settings.json says of your profiles, for when that file is lost
 storage.log                 one line per move, migration, import, export and profile change
 profiles/
   default/                  a library ("vault")
@@ -68,7 +69,7 @@ missing one: research brain does not start, changes nothing, and the window says
 (`paths.read_known`, `paths.check`, `migrate.why_not`). The next try works as soon as the file can be read. JSON of
 another kind (a number where a folder belongs) counts as damaged, and so does a folder that is not given by its full path.
 When `state/library.json` or `state/papers.json` is gone, the start writes it again from the copy in `.index/places.json`, and
-the window says so.
+the window says so. When `settings.json` is lost, the profiles and which one is open are taken from `libraries.json` beside it.
 
 A folder one of these files names that is not there (its drive is not connected, it was moved or renamed), or that is empty
 where your papers and notes were, is not made anew and does not open as an empty library. research brain does not start,
