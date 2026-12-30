@@ -222,6 +222,11 @@
   }
 
   let md = null;
+  // Two things marked does read on through the text from every place they begin at, and a wall of * or _ took seconds.
+  // Looking for the end of an emphasis: past READ characters read for nothing in one text, its other * and _ stay as they
+  // are. And looking for the @ of an address in plain words: only where the text has one, and no word of a thousand characters.
+  const READ = 30e6, WORDS = /^([`~]+|[^`~])(?:(?= {2,}\n)|[\s\S]*?(?:(?=[\\<!\[`*~_]|\b_|https?:\/\/|ftp:\/\/|www\.|$)|[^ ](?= {2,}\n)))/;   // (marked's own, but for the @)
+  let read = 0, mail = true;
   function getMarked() {
     if (md || !window.marked || !window.marked.Marked) return md;
     md = new window.marked.Marked({ gfm: true, breaks: false });
@@ -230,12 +235,25 @@
       name: 'mark', level: 'inline',
       start(src) { const i = src.indexOf('=='); return i < 0 ? undefined : i; },
       tokenizer(src) {
+        if (read > READ) return;
         const m = /^==(?=\S)([\s\S]*?\S)==(?!=)/.exec(src);
-        if (m) return { type: 'mark', raw: m[0], tokens: this.lexer.inlineTokens(m[1]) };
+        if (!m) read += src.length;
+        else return { type: 'mark', raw: m[0], tokens: this.lexer.inlineTokens(m[1]) };
       },
       renderer(t) { return '<mark>' + this.parser.parseInline(t.tokens) + '</mark>'; },
     }] });
     md.use({
+      tokenizer: {
+        emStrong(src, ...more) {
+          const t = read > READ ? undefined : window.marked.Tokenizer.prototype.emStrong.call(this, src, ...more);
+          if (!t) read += src.length;
+          return t;
+        },
+        inlineText(src) {
+          if (mail) return false;   // (false: as marked does it)
+          return window.marked.Tokenizer.prototype.inlineText.call({ rules: { inline: { text: WORDS } }, lexer: this.lexer }, src);
+        },
+      },
       renderer: {
         code(text, lang) { if (text && typeof text === 'object') { lang = text.lang; text = text.text; } return codeBlock(text, lang); },
         html(t) { return esc(typeof t === 'string' ? t : (t && (t.raw || t.text)) || ''); },
@@ -341,6 +359,7 @@
       try { out = opts.inline ? mk.parseInline(s) : mk.parse(s); }
       catch (e) { out = esc(s).replace(/\n/g, '<br>'); }
     } else {
+    read = 0; mail = s.includes('@') && !/[\w.!#$%&'*+/=?`{|}~-]{1000}/.test(s);
       out = esc(s).replace(/\n\n+/g, '</p><p>').replace(/\n/g, '<br>');
       if (!opts.inline) out = '<p>' + out + '</p>';
     }

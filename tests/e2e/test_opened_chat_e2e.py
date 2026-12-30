@@ -178,6 +178,8 @@ ENDLESS = {   # a few hundred characters each, and each froze the window for min
     "gantt settings": (_blocks([("mermaid", '%%{init: {"gantt": {"tickInterval": "1second"}}}%%\n' + GANTT.format("", "0001-01-01", "9999-12-31"))]), ""),
     "sequence in words": (_blocks([("chart", json.dumps({**VL, "data": {"sequence": {"start": 0, "stop": "1e10", "as": "x"}}}))]), "more than a million rows"),
     "diagram line": (_blocks([("mermaid", "flowchart LR\n A" + "\t" * 6_000 + "x!")]), "Couldn’t draw this diagram"),
+    "stars": ("*" * 60_000 + "z", ""),
+    "emphasis": ("*a " * 20_000, ""),
     "macros": ("$$\\def\\a{" + "x" * 8000 + "}" + "\\a" * 900 + "$$", ""),
     "doubling": ("$$\\def\\a{xxxxxxxx}" + "\\edef\\a{\\a\\a}" * 40 + "\\a$$", ""),
 }
