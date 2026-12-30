@@ -8722,8 +8722,8 @@
     // everything done with a message is marked as its text is (static/blocks.js hang), and one that never got onto the
     // screen last time is shown as it was written
     const H = window.LatexEditor && window.RBBlocks && window.RBBlocks.hang;
-    const keyIn = (m) => (H && String(m.content || '').length >= window.LatexEditor.LONG ? H.keyOf('text', m.content) : '');
-    const marked = (m, fn) => { const k = keyIn(m); return k ? H.run(k, fn) : fn(); };
+    const keyIn = (m) => (H && window.LatexEditor.heavy(String(m.content || '')) ? H.keyOf('text', m.content) : '');
+    const marked = (m, fn) => { const k = keyIn(m); return k && !H.held(k) ? H.run(k, fn) : fn(); };  // (run makes the mark anew: asked before)
     const build = (m, i) => {
       if (!m.pending && keyIn(m) && H.held(keyIn(m))) {
         kids.push(h('div', { class: 'msg ' + (m.role === 'user' ? 'user' : 'assistant') }, h('div', { class: 'msg-body md msg-held', html: window.LatexEditor.heldText(m.content) })));

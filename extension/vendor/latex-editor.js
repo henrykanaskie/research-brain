@@ -145,9 +145,34 @@
   const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const unesc = (s) => String(s == null ? '' : s).replace(/&(amp|lt|gt|quot|#39);/g, (m, k) => ({ amp: '&', lt: '<', gt: '>', quot: '"', '#39': "'" }[k]));
 
-  /** How many macros a formula may expand (KaTeX's own limit is 1000, however long each is): fewer when it defines long ones,
-   *  and a handful with \edef, which can double itself at every step. */
-  const maxExpand = (src) => (/\\[ex]def\b/.test(src) ? 12 : /\\(def|gdef|let|(re)?newcommand|providecommand)\b/.test(src) ? Math.min(1000, Math.ceil(500000 / src.length)) : 1000);
+  const DEFINES = /\\(def|gdef|edef|xdef|let|(re)?newcommand|providecommand)\b/;
+  /** Whether drawing this text could take long, so that it is marked while it is drawn (hang in static/blocks.js): a short
+   *  one can with macros of its own only. */
+  const heavy = (text) => text.length >= 300 || DEFINES.test(text);
+
+  /** How many macros a formula may expand (KaTeX's own limit is 1000, however long each is): so many that what they write out
+   *  stays about under 10,000 characters. One writes no more than the longest pair of braces here, times what grows on
+   *  the way there: each macro that hands its argument on to another more than once multiplies it. With \edef, which can
+   *  double itself at every step, a handful. */
+  function maxExpand(src) {
+    if (!DEFINES.test(src)) return 1000;
+    if (/\\[ex]def\b/.test(src)) return 12;
+    const names = new Set(), groups = [];  // the macros it defines; its outermost pairs of braces, each with what is before it
+    for (const m of src.matchAll(/\\(?:def|gdef|let|(?:re)?newcommand|providecommand)\b\s*\*?\s*\{?\s*(\\(?:[a-zA-Z]+|[^a-zA-Z]))/g)) names.add(m[1]);
+    let deep = 0, from = 0, longest = 1, grows = 1;
+    for (let i = 0; i < src.length; i++) {
+      if (src[i] === '\\') i++;
+      else if (src[i] === '{') { if (!deep++) from = i; } else if (src[i] === '}' && deep && !--deep) groups.push(src.slice(from, i));
+    }
+    if (deep) groups.push(src.slice(from));
+    for (const g of groups) {
+      longest = Math.max(longest, g.length);
+      const times = Math.max(0, ...[1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => g.split('#' + n).length - 1));
+      if (times > 1 && (g.match(/\\(?:[a-zA-Z]+|[^a-zA-Z])/g) || []).some((c) => names.has(c))) grows *= times;
+    }
+    if (grows > 5000) return 1;
+    return Math.max(12, Math.min(1000, Math.ceil(10000 / (longest * grows))));
+  }
 
   function tex(src, display) {
     if (window.katex) {
@@ -302,13 +327,15 @@
   const upTo = (s, close, re, fn) => { const k = s.lastIndexOf(close); return k < 0 ? s : s.slice(0, k + close.length).replace(re, fn) + s.slice(k + close.length); };
 
   /** A text is marked while it is worked out and until it is on the screen (static/blocks.js hang): one that never came to
-   *  an end last time is shown as it was written, with a button. (One under LONG characters can't take long.) */
-  const LONG = 300;
+   *  an end last time is shown as it was written, with a button. */
+  const heldWith = new Map();  // key -> how a held text was to be drawn (its links and citations), for its button
   function render(src, opts) {
     const H = window.RBBlocks && window.RBBlocks.hang, text = String(src == null ? '' : src);
-    if (!H || text.length < LONG) return draw(text, opts);
+    if (!H || !heavy(text)) return draw(text, opts);
     const key = H.keyOf('text', text);
-    return H.held(key) ? heldText(text) : H.run(key, () => draw(text, opts));
+    if (!H.held(key)) return H.run(key, () => draw(text, opts));
+    heldWith.set(key, opts);
+    return heldText(text);
   }
   // (a line break right after <pre> is dropped by the browser: this one, and not the text's own)
   const heldText = (text) => '<div class="le-held"><p>This text did not finish drawing last time, so it is shown as it was written. Drawing it may stop the app from answering. '
@@ -317,9 +344,10 @@
     const b = e.target && e.target.closest && e.target.closest('.le-held .le-draw');
     if (!b) return;
     const box = b.closest('.le-held'), at = box.parentElement, text = box.querySelector('pre').textContent;
-    window.RBBlocks.hang.allow(window.RBBlocks.hang.keyOf('text', text));
+    const key = window.RBBlocks.hang.keyOf('text', text);
+    window.RBBlocks.hang.allow(key);
     if (at.classList.contains('msg-held')) { window.__rb.renderChat(); return; }  // a whole message (static/app.js)
-    box.outerHTML = render(text);
+    box.outerHTML = render(text, heldWith.get(key));
     if (window.RBVisuals) window.RBVisuals.draw(at);
   });
 
@@ -921,5 +949,5 @@
     return ctl;
   }
 
-  window.LatexEditor = { LONG, heldText, attach, render, codeSpans, upTo, maxExpand, commands: CMDS, tabs: TABS, version: '1.0.0' };
+  window.LatexEditor = { heavy, heldText, attach, render, codeSpans, upTo, maxExpand, commands: CMDS, tabs: TABS, version: '1.0.0' };
 })();

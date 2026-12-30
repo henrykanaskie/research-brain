@@ -191,8 +191,8 @@ AI answers are treated as untrusted, since text in a paper can steer them.
   screen. What never got there is not drawn by itself the next time: a block or a message of a chat shows a button, a
   title or a long text is shown as it was written, and the rest of the window opens as usual. So a hang can happen
   once, and once more for each other thing that hangs. The marks are made where all such content passes: a message of a
-  chat (`renderChat` in `static/app.js`), a block (`static/visuals.js`), and a text of more than 300 characters with
-  Markdown or formulas (`static/latex-editor.js`, `static/textitle.js`).
+  chat (`renderChat` in `static/app.js`), a block (`static/visuals.js`), and a text of 300 characters or more, or with
+  macros of its own, with Markdown or formulas (`static/latex-editor.js`, `static/textitle.js`).
   The limits beside it are a help and no guarantee: they stop the common ways to grow past any end the first time too (an
   SVG that repeats its own parts more than 100,000 times in all, a Gantt chart's ticks and days left out, a chart's ticks and
   counted-out rows, the macros of a formula, emphasis that is opened and never closed), and other ways round them exist.

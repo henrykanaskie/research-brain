@@ -150,7 +150,7 @@
   const simple = (t) => !!t && !/[\s+−\-*/=,·×±∓<>≤≥≈]/.test(t);
 
   const MATH = /\$\$([\s\S]+?)\$\$|\$(?!\s)([^$]+?)(?<!\s)\$(?!\d)|\\\(([\s\S]+?)\\\)/g;  // Pandoc's rule: \"$5 and $10\" isn't math
-  const LONG = 300, MOST = 5000;  // characters; a title of thousands is no title
+  const MOST = 5000;  // characters; a title of thousands is no title
   const memoT = new Map(), memoH = new Map();
   const remember = (memo, k, v) => { if (memo.size > 4000) memo.clear(); memo.set(k, v); return v; };
 
@@ -158,7 +158,7 @@
   function safely(memo, s, make, plain) {
     if (s.length > MOST) return plain(s);
     if (memo.has(s)) return memo.get(s);
-    const H = s.length > LONG && window.RBBlocks && window.RBBlocks.hang;
+    const H = window.LatexEditor && window.LatexEditor.heavy(s) && window.RBBlocks && window.RBBlocks.hang;
     if (!H) return remember(memo, s, make(s));
     const h = H.keyOf('title', s);
     return remember(memo, s, H.held(h) ? plain(s) : H.run(h, () => make(s)));

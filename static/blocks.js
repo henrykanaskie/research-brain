@@ -56,7 +56,9 @@
   // passes one of three places, and each makes the mark first: a text (render in static/latex-editor.js), a title
   // (static/textitle.js) and a block (static/visuals.js). Pages, which run on after they are drawn, use the same marks
   // with a watch of their own as well (static/pages.js).
-  const MARKS = 'rbpage.starting';   // {hash of what is drawn: when that began}
+  // Each mark is an entry of its own (rbmark.<hash of what is drawn>: when that began): two windows with one list between
+  // them wrote back marks that the other had just taken away.
+  const MARK = 'rbmark.';
   const hashOf = (s) => {  // (cyrb53: tells pages apart, guards nothing)
     let a = 0xdeadbeef, b = 0x41c6ce57;
     for (let i = 0; i < s.length; i++) { const c = s.charCodeAt(i); a = Math.imul(a ^ c, 2654435761); b = Math.imul(b ^ c, 1597334677); }
@@ -64,17 +66,12 @@
     b = Math.imul(b ^ (b >>> 16), 2246822507) ^ Math.imul(a ^ (a >>> 13), 3266489909);
     return ((b >>> 0) * 0x200000 + (a >>> 11)).toString(36);
   };
-  const readMarks = () => { try { return JSON.parse(localStorage.getItem(MARKS)) || {}; } catch { return {}; } };
-  const change = (off, on) => {
-    const m = readMarks(), now = Date.now();
-    if (!on.length && !off.some((h) => h in m)) return;
-    for (const h of off) delete m[h];
-    for (const h of on) m[h] = now;
-    const newest = Object.entries(m).sort((x, y) => y[1] - x[1]).slice(0, 200);
-    try { localStorage.setItem(MARKS, JSON.stringify(Object.fromEntries(newest))); } catch { /* storage blocked: everything is drawn */ }
-  };
-  const mark = (h, on) => (on ? change([], [h]) : change([h], []));
-  const ageOf = (h) => { const at = readMarks()[h]; return at ? Math.abs(Date.now() - at) : 0; };
+  const mark = (h, on) => { try { if (on) localStorage.setItem(MARK + h, String(Date.now())); else localStorage.removeItem(MARK + h); } catch { /* storage blocked: everything is drawn */ } };
+  const ageOf = (h) => { try { const at = Number(localStorage.getItem(MARK + h)); return at ? Math.abs(Date.now() - at) : 0; } catch { return 0; } };
+  try {  // (the newest 200 are kept: a mark that is left behind stays until what it stands for is drawn)
+    const old = Object.keys(localStorage).filter((k) => k.startsWith(MARK)).sort((a, b) => localStorage[b] - localStorage[a]).slice(200);
+    for (const k of old) localStorage.removeItem(k);
+  } catch { /* storage blocked */ }
   const keyOf = (lang, src) => hashOf(norm(lang) + '\u0000' + src);
   const inside = [], drawing = new Map(), showing = new Set();  // worked on this very moment; drawn over several tasks (how many of each); done, and not painted yet
   const allowed = new Set();  // those you pressed Draw it for
@@ -83,7 +80,8 @@
    *  what is being drawn, and what was put in the page once the browser paints it (or while nothing is being drawn). */
   function put() {
     const on = inside.length ? inside.slice(-1) : [...new Set([...drawing.keys(), ...(painting || !drawing.size ? showing : [])])];
-    change(mine.filter((h) => !on.includes(h)), on);
+    for (const h of mine) if (!on.includes(h)) mark(h, false);
+    for (const h of on) mark(h, true);
     mine = on;
   }
   /** Whether its last drawing never ended. (A mark of the last two seconds is another window's, at it right now.) */
@@ -116,7 +114,7 @@
     };
   }
   // a window that closes while it draws was not stuck
-  window.addEventListener('pagehide', () => change(mine, []));
+  window.addEventListener('pagehide', () => { for (const h of mine) mark(h, false); });
   const hang = { hashOf, mark, ageOf, keyOf, held, run, begin, allow: (h) => { allowed.add(h); } };
 
   const asked = new Map();  // lang + source -> Promise<fixed source | ''>

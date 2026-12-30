@@ -23,6 +23,8 @@ BROKEN = {  # one of every kind of block that is drawn, each with a mistake
     "page": "<!doctype html><html><body><p>before</p><script>undefinedFn()</script></body></html>",
 }
 
+MARKS = "Object.keys(localStorage).filter((k) => k.startsWith('rbmark.'))"   # what is being drawn, or never ended (static/blocks.js hang)
+
 
 @pytest.fixture(scope="module")
 def srv(tmp_path_factory):
@@ -266,7 +268,7 @@ def test_a_drawing_that_hung_the_app_waits_for_a_click(page, srv, kind):
                       f"#chat-log .md-visual-{lang} .md-visual-fig " + ("img" if lang == "svg" else "svg")).first
     expect(drawn).to_be_visible()
     expect(off).to_have_count(0)
-    p.wait_for_function("(k) => !(k in JSON.parse(localStorage.getItem('rbpage.starting') || '{}'))",
+    p.wait_for_function("(k) => !localStorage.getItem('rbmark.' + k)",
                         arg=p.evaluate("([l, s]) => window.RBBlocks.hang.keyOf(l, s)", [lang or "text", src]))
     q = p.context.new_page()   # it did end: drawn by itself again
     _open(q, srv)
@@ -279,16 +281,16 @@ def test_closing_the_window_in_the_middle_of_a_drawing_is_no_hang(page, srv):
     page.evaluate("window.RBBlocks.get('chart').draw = () => { window.atIt = true; return new Promise(() => {}); }; 0")   # still at it
     _show(page, _blocks([(lang, src)]))
     page.wait_for_function("window.atIt")   # (what it fetches first is marked too, for a moment)
-    assert page.evaluate("([l, s]) => window.RBBlocks.hang.keyOf(l, s) in JSON.parse(localStorage.getItem('rbpage.starting'))", [lang, src])
+    assert page.evaluate("([l, s]) => !!localStorage.getItem('rbmark.' + window.RBBlocks.hang.keyOf(l, s))", [lang, src])
     page.goto(srv.base + "/static/icons/favicon-32.png")
-    assert page.evaluate("localStorage.getItem('rbpage.starting') || '{}'") == "{}"
+    assert page.evaluate(MARKS) == []
 
 
 @pytest.mark.parametrize("age, held", [(500, 0), (60_000, 1)])
 def test_a_mark_of_this_moment_is_another_windows(page, age, held):
     """Two windows with the same chat open draw it at the same time: neither waits for a click because of the other."""
     lang, src, _ = HANGS["diagram"]
-    page.evaluate("""([l, s, age]) => { const H = window.RBBlocks.hang; localStorage.setItem('rbpage.starting', JSON.stringify({ [H.keyOf(l, s)]: Date.now() - age })); }""", [lang, src, age])
+    page.evaluate("""([l, s, age]) => { const H = window.RBBlocks.hang; localStorage.setItem('rbmark.' + H.keyOf(l, s), Date.now() - age); }""", [lang, src, age])
     _show(page, _blocks([(lang, src)]))
     expect(page.locator("#chat-log .md-visual-held, #chat-log .md-visual-fig svg").first).to_be_visible()
     assert page.locator("#chat-log .md-visual-held").count() == held
@@ -313,10 +315,10 @@ def test_a_long_title_that_hung_the_app_is_shown_as_written(page, srv):
 
 def _no_marks(p):
     for _ in range(100):
-        if p.evaluate("(localStorage.getItem('rbpage.starting') || '{}')") == "{}":
+        if not p.evaluate(MARKS):
             return
         p.wait_for_timeout(100)
-    raise AssertionError(p.evaluate("localStorage.getItem('rbpage.starting')"))
+    raise AssertionError(p.evaluate(MARKS))
 
 
 def test_drawings_that_end_leave_no_mark(page, srv):
@@ -331,3 +333,85 @@ def test_drawings_that_end_leave_no_mark(page, srv):
     _show(page, every + " again")
     expect(page.locator("#chat-log .md-visual-wait")).to_have_count(0, timeout=30_000)
     assert page.locator("#chat-log .md-visual-held, #chat-log .le-held, #chat-log .pg-off").count() == 0
+
+
+PARAGRAPH = "Long $x^2$ " + "words and " * 60
+WHOLE = {   # a message the chat draws in one piece: (who wrote it, its text)
+    "answer of one paragraph": ("assistant", PARAGRAPH),
+    "short, with macros": ("assistant", "See $\\def\\a{x}\\a$"),
+    "your own": ("user", PARAGRAPH + "\n\n" + PARAGRAPH + "two"),
+    "with html": ("assistant", PARAGRAPH + "\n\n<details>a</details>\n\n" + PARAGRAPH),
+    "with a link list": ("assistant", PARAGRAPH + " [1]\n\n[1]: https://example.org\n\n" + PARAGRAPH),
+}
+
+
+@pytest.mark.parametrize("what", list(WHOLE))
+def test_a_message_that_hung_the_app_waits_for_a_click(page, srv, what):
+    """The very same message again: its mark was made anew before it was looked at, so it hung at every opening."""
+    role, text = WHOLE[what]
+    chat = [{"role": role, "content": text}]
+    p = page.context.new_page()
+    p.set_default_timeout(20_000)
+    p.goto(srv.base + "/static/icons/favicon-32.png")
+    page.evaluate("window.katex.renderToString = () => { localStorage.setItem('hung', '1'); for (;;) {} }; 0")
+    page.evaluate("(c) => { setTimeout(() => { window.__rb.S.chat = c; window.__rb.renderChat(); }, 50); }", chat)
+    p.wait_for_function("localStorage.getItem('hung')")
+    time.sleep(2.1)   # (a younger mark is a window at it right now)
+    _open(p, srv)
+    p.evaluate("(c) => { window.__rb.S.chat = c; window.__rb.renderChat(); }", chat)
+    held = p.locator("#chat-log .le-held")
+    expect(held).to_have_count(1)
+    expect(p.locator("#chat-log .katex")).to_have_count(0)
+    held.get_by_role("button", name="Draw it").click()
+    expect(p.locator("#chat-log .katex").first).to_be_visible()
+    expect(held).to_have_count(0)
+
+
+def test_two_windows_drawing_at_once_leave_no_mark_behind(page, srv):
+    """The windows kept their marks in one list, each writing back what it had read: a mark the other had just taken
+    away came back for good, and what it stood for waited for a click though nothing was wrong with it."""
+    other = page.context.new_page()
+    _open(other, srv)
+    many = """(who) => { window.busy = true; let n = 0; const H = window.RBBlocks.hang, until = Date.now() + 2500;
+      const next = () => { for (let i = 0; i < 40; i++) H.begin(H.keyOf(who, String(n++)))();
+        if (Date.now() < until) setTimeout(next, 0); else window.busy = false; }; setTimeout(next, 0); }"""
+    page.evaluate(many, "one")
+    other.evaluate(many, "two")
+    for p in (page, other):
+        p.wait_for_function("!window.busy")
+    assert page.evaluate(MARKS) == []
+
+
+SLOW = {   # formulas of a few hundred characters whose macros write out a book
+    "of many": "\\def\\a{" + "x" * 150 + "}\\def\\b{" + "\\a" * 30 + "}" + "\\b" * 32,
+    "short": "\\def\\a{" + "x" * 60 + "}\\def\\b{" + "\\a" * 25 + "}" + "\\b" * 40,
+    "in arguments": "\\def\\a#1{#1#1#1#1}" + "\\a{" * 9 + "x" + "}" * 9,
+    "a ladder": "".join(f"\\def\\{a}#1{{\\{b}{{#1#1}}}}" for a, b in zip("bcdefghijklmno", "cdefghijklmnop")) + "\\def\\p#1{#1#1}" + "\\b{x}" * 4,
+    "a steep one": "".join(f"\\def\\{a}#1{{\\{b}{{{'#1' * 9}}}}}" for a, b in zip("bcde", "cdef")) + "\\def\\f#1{#1#1}" + "\\b{x}" * 4,
+    "renamed": "".join(f"\\let\\{b.upper()}\\{b}\\def\\{a}#1{{\\{b.upper()}{{#1#1}}}}" for a, b in reversed(list(zip("bcdefghijklmno", "cdefghijklmnop")))) + "\\b{x}" * 4,
+}
+
+
+@pytest.mark.parametrize("what", list(SLOW))
+def test_a_short_formula_whose_macros_multiply_is_soon_over(page, what):
+    took = page.evaluate("(t) => { const a = performance.now(); window.LatexEditor.render(t); return performance.now() - a; }", f"${SLOW[what]}$")
+    assert took < 2500, f"{took:.0f} ms"
+
+
+def test_macros_as_people_write_them_still_work(page):
+    many = "\\newcommand{\\E}{\\mathbf{E}}\\newcommand{\\dd}[2]{\\frac{\\partial #1}{\\partial #2}}" + "\\newcommand{\\comm}[2]{#1#2-#2#1}\\newcommand{\\anti}[2]{#1#2+#2#1}" + "+\\comm{\\E}{B}+\\anti{a}{b}" * 30 + "+".join(["\\dd{\\E}{t}"] * 12) + "+\\E" * 40
+    html = page.evaluate("(t) => window.LatexEditor.render(t)", f"$${many}$$")
+    assert "katex-error" not in html and html.count("mathbf") >= 1
+
+
+def test_a_held_text_drawn_by_click_is_drawn_as_it_would_have_been(page):
+    """A note's [[links]] stood there as they are typed after Draw it."""
+    text = "See [[sheaths]] and " + "words " * 80
+    page.evaluate("""(t) => { const H = window.RBBlocks.hang, box = document.createElement('div'); box.id = 'held-here';
+      localStorage.setItem('rbmark.' + H.keyOf('text', t), Date.now() - 60000);
+      const opts = { transform: (s, put) => s.replace(/\\[\\[(\\w+)\\]\\]/g, (m, id) => put(`<a class="mine">${id}</a>`)) };
+      document.body.append(box); box.innerHTML = window.LatexEditor.render(t, opts); }""", text)
+    box = page.locator("#held-here")
+    expect(box.locator(".le-held")).to_have_count(1)
+    page.evaluate("document.querySelector('#held-here .le-draw').click()")
+    expect(box.locator("a.mine")).to_have_text("sheaths")

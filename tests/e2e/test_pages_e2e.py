@@ -1356,8 +1356,11 @@ def _window(ctx, srv):
     return p
 
 
+NMARKS = "Object.keys(localStorage).filter((k) => k.startsWith('rbmark.')).length"   # (static/blocks.js hang)
+
+
 def _marks(page):
-    return page.evaluate("Object.keys(JSON.parse(localStorage.getItem('rbpage.starting') || '{}')).length")
+    return page.evaluate(NMARKS)
 
 
 def test_a_page_that_hung_the_app_is_not_started_again_by_itself(page, srv):
@@ -1394,11 +1397,11 @@ def test_a_good_page_starts_by_itself_every_time(page, srv):
     for _ in range(3):
         _answer(page, two)
     expect(page.locator("#chat-log iframe.pg-frame")).to_have_count(3)
-    page.wait_for_function("Object.keys(JSON.parse(localStorage.getItem('rbpage.starting') || '{}')).length === 2")
+    page.wait_for_function(NMARKS + " === 2")
     _answer(other, two)
     expect(_frame(other, 2).locator("#ok")).to_have_text("works", timeout=12_000)
     assert other.locator(STOPPED).count() == 0
-    page.wait_for_function("!localStorage.getItem('rbpage.starting') || localStorage.getItem('rbpage.starting') === '{}'")
+    page.wait_for_function("!" + NMARKS)
     _answer(page, "```page\n" + GOOD.replace("works", "third") + "\n```")
     expect(_frame(page).locator("#ok")).to_have_text("third")
     assert _marks(page) == 1
@@ -1413,33 +1416,33 @@ def test_a_good_page_cut_off_in_its_start_comes_back_with_one_click(page, srv):
     md = "```page\n" + GOOD + "\n```"
     def cut_off():
         _answer(page, "nothing")
-        page.wait_for_function("(localStorage.getItem('rbpage.starting') || '{}') === '{}'")
+        page.wait_for_function("!" + NMARKS)
         _answer(page, md)
         key = page.evaluate("(src) => window.RBBlocks.hang.hashOf(src)", GOOD)
-        page.wait_for_function("(k) => k in JSON.parse(localStorage.getItem('rbpage.starting') || '{}')", arg=key)
-        page.wait_for_function("localStorage.getItem('rbpage.starting') === '{}'")
-        page.evaluate("(k) => localStorage.setItem('rbpage.starting', JSON.stringify({ [k]: Date.now() - 60000 }))", key)
+        page.wait_for_function("(k) => localStorage.getItem('rbmark.' + k)", arg=key)
+        page.wait_for_function("!" + NMARKS)
+        page.evaluate("(k) => localStorage.setItem('rbmark.' + k, Date.now() - 60000)", key)
     cut_off()
     p = _window(page.context, srv)
     _answer(p, md)
     p.locator(STOPPED).get_by_role("button").click()
     expect(_frame(p).locator("#ok")).to_have_text("works")
     expect(p.locator(STOPPED)).to_have_count(0)
-    p.wait_for_function("localStorage.getItem('rbpage.starting') === '{}'")
+    p.wait_for_function("!" + NMARKS)
     _answer(p, "Again:\n\n" + md)
     expect(_frame(p).locator("#ok")).to_have_text("works")
-    p.wait_for_function("localStorage.getItem('rbpage.starting') === '{}'")
+    p.wait_for_function("!" + NMARKS)
     cut_off()
     p = _window(page.context, srv)
     _answer(p, md)
     expect(p.locator(STOPPED)).to_be_visible()
     p.locator("#chat-log .md-visual-page").get_by_role("button", name="Open larger").click()
     expect(p.frame_locator(".pg-big iframe.pg-frame").locator("#ok")).to_have_text("works")
-    p.wait_for_function("localStorage.getItem('rbpage.starting') === '{}'")
+    p.wait_for_function("!" + NMARKS)
 
 
 MARKS_WRITTEN = """(() => { if (window.top !== window) return; const set = Storage.prototype.setItem; window.__marked = [];
-  Storage.prototype.setItem = function (k, v) { if (k === 'rbpage.starting') window.__marked.push(...Object.keys(JSON.parse(v))); return set.call(this, k, v); }; })();"""
+  Storage.prototype.setItem = function (k, v) { if (k.startsWith('rbmark.')) window.__marked.push(k.slice(7)); return set.call(this, k, v); }; })();"""
 
 
 def test_the_preview_of_a_page_being_written_leaves_no_mark(page):
@@ -1458,4 +1461,4 @@ def test_the_preview_of_a_page_being_written_leaves_no_mark(page):
     marked = page.evaluate("""(srcs) => { const H = window.RBBlocks.hang, mine = new Set(srcs.flatMap((s) => [s, '```page\\n' + s])
       .flatMap((s) => [H.hashOf(s), H.keyOf('page', s), H.keyOf('text', s)])); return window.__marked.filter((h) => mine.has(h)); }""", so_far)
     assert marked == []
-    page.wait_for_function("(localStorage.getItem('rbpage.starting') || '{}') === '{}'")
+    page.wait_for_function("!" + NMARKS)
