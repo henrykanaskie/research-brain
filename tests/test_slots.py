@@ -331,6 +331,21 @@ def test_a_start_that_ends_for_another_reason_does_not_go_back(two, cli, code):
     assert _start("serve")[0] in (code, 256 + code) and slots.read_current()["version"] == "2.9.1"
 
 
+@pytest.mark.skipif(os.name == "nt", reason="needs a pseudo-terminal")
+def test_a_typing_mistake_in_a_terminal_does_not_go_back(two):
+    """`serve --prot 9` right after an update undid it. Without a terminal nobody typed it: then the version is at fault."""
+    two("sys.exit(2)")
+    main, end = os.openpty()
+    try:
+        r = subprocess.run([sys.executable, str(slots.bin_dir() / "shim.py"), "serve", "--prot", "9"], stdin=end, stdout=end,
+                           stderr=end, timeout=60)
+    finally:
+        os.close(main)
+        os.close(end)
+    assert r.returncode == 2 and slots.read_current()["version"] == "2.9.1"
+    assert "goes back to 2.9.0" in _start("serve")[2]
+
+
 def test_the_version_to_go_back_to_is_the_last_one_that_started(two):
     two("sys.exit(1)")
     two("sys.exit(1)", "2.9.2")

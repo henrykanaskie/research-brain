@@ -538,7 +538,7 @@ def main() -> int:
     if not starts or back is None or back.get("instead_of") != cur["version"]:
         return _run(app, cur)
     code = _run(app, cur, first=True)
-    if code in NOT_ITS_FAULT:
+    if code in NOT_ITS_FAULT or (code == 2 and sys.stderr is not None and sys.stderr.isatty()):  # 2: a typing mistake
         return code
     if _read(app / "current.json") == cur:
         if _read(app / "back.json") != back or not (app / "versions" / back["version"]).is_dir():
