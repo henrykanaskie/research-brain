@@ -119,7 +119,7 @@
   document.head.appendChild(style);
 
   // ====================================================================== state
-  const Q = { evidence: new Map(), focus: null, total: 0, list: null, busy: new Set(), noteDraft: new Map(), noteTimers: new Map() };
+  const Q = { evidence: new Map(), focus: null, total: 0, list: null, busy: new Set(), notes: new Map() };
 
   // ====================================================================== panel
   function statusRow(n) {
@@ -270,7 +270,7 @@
   function drawEvidence(qid, { keepFocus = false, focusId = null } = {}) {
     const sec = $('#oq-evidence');
     const ev = Q.evidence.get(qid);
-    if (!sec || !ev) return;
+    if (!sec || !ev || !S.cur || S.cur.id !== qid) return;
     const since = $('#oq-since', sec);
     const nNew = ev.counts.new;
     since.textContent = nNew ? `${nNew} new since you last looked` : (ev.counts.total ? 'Nothing new since you last looked' : '');
@@ -355,24 +355,21 @@
       onclick: (e) => { e.stopPropagation(); triage(qid, it.id, it.verdict === v ? 'new' : v); },
     }, label, h('kbd', { text: key })));
     const draftKey = `${qid}:${it.id}`;
-    const noteVal = Q.noteDraft.has(draftKey) ? Q.noteDraft.get(draftKey) : (it.user_note || '');
+    const mine = Q.notes.get(draftKey);
+    const noteVal = mine ? mine.text : (it.user_note || '');
     const note = h('input', { class: 'oq-note', type: 'text', maxlength: 2000, placeholder: it.verdict === 'new' ? 'Why, in a few words' : 'Your note on this', 'aria-label': 'Your note on this evidence', value: noteVal });
     note.value = noteVal;
-    const scheduleNote = () => {
-      Q.noteDraft.set(draftKey, note.value);
-      it.user_note = note.value;
-      clearTimeout(Q.noteTimers.get(draftKey));
-      Q.noteTimers.set(draftKey, setTimeout(() => { Q.noteTimers.delete(draftKey); saveNote(qid, it.id, note.value); }, 700));
-    };
-    note.addEventListener('input', scheduleNote);
+    note.addEventListener('input', () => {
+      if (!Q.notes.has(draftKey)) Q.notes.set(draftKey, { was: evItem(qid, it.id).user_note || '' });
+      const d = Q.notes.get(draftKey);
+      d.text = note.value;
+      clearTimeout(d.timer);
+      d.timer = setTimeout(() => saveNote(qid, it.id), 700);
+    });
     note.addEventListener('keydown', (e) => {
       if (e.key === 'Enter') {
         e.preventDefault();
-        Q.noteDraft.set(draftKey, note.value);
-        it.user_note = note.value;
-        clearTimeout(Q.noteTimers.get(draftKey));
-        Q.noteTimers.delete(draftKey);
-        saveNote(qid, it.id, note.value);
+        saveNote(qid, it.id);
         note.closest('.oq-ev').focus();
       }
     });
@@ -388,7 +385,10 @@
         h('span', { class: `oq-stance ${it.ai.stance}`, text: `AI: ${it.ai.stance}` }), ` ${it.ai.why}`) : null,
       h('div', { class: 'oq-snip', text: it.snippet || '' }),
       ext,
-      h('div', { class: 'oq-acts' }, acts, note));
+      h('div', { class: 'oq-acts' }, acts, note),
+      mine && mine.there !== undefined ? rb.changedNow(mine.there, h('div', { class: 'dup-acts' },
+        h('button', { class: 'btn btn-sm', type: 'button', text: 'Save mine', onclick: () => { mine.was = mine.there; mine.there = undefined; saveNote(qid, it.id); drawEvidence(qid, { focusId: it.id }); } }),
+        h('button', { class: 'btn btn-sm', type: 'button', text: 'Keep that', onclick: () => { evItem(qid, it.id).user_note = mine.there; Q.notes.delete(draftKey); drawEvidence(qid, { focusId: it.id }); } }))) : null);
     row.addEventListener('keydown', (e) => onRowKey(e, qid, it, row));
     row.addEventListener('focus', () => { Q.focus = it.id; });
     return row;
@@ -479,9 +479,7 @@
     try {
       const r = await api('PUT', `/api/questions/${enc(qid)}/evidence/${enc(eid)}`, { verdict });
       ev.counts = r.counts;
-      const draft = Q.noteDraft.get(`${qid}:${eid}`);
       Object.assign(it, r.item);
-      if (draft !== undefined) it.user_note = draft;
       drawEvidence(qid, { keepFocus: true }); // keep whatever row has focus now (the user may have moved on)
       refreshBadge(0);
       if (rb.refreshGraph) setTimeout(rb.refreshGraph, 600); // kept evidence draws question links
@@ -492,17 +490,32 @@
     }
   }
 
-  async function saveNote(qid, eid, text) {
-    const draftKey = `${qid}:${eid}`;
+  const evItem = (qid, eid) => { const ev = Q.evidence.get(qid); return (ev && ev.items.find((x) => x.id === eid)) || {}; };
+  /** Saves what is typed in a note on evidence: one save at a time, each with the text it started from (app/versions.py
+   *  same). When something else is there by now, nothing more is sent until you say which to keep (evRow). */
+  async function saveNote(qid, eid) {
+    const key = `${qid}:${eid}`, d = Q.notes.get(key);
+    if (!d || d.saving || d.there !== undefined) return;
+    clearTimeout(d.timer);
+    const text = d.text;
+    d.saving = true;
     try {
-      const r = await api('PUT', `/api/questions/${enc(qid)}/evidence/${enc(eid)}`, { user_note: text });
-      const ev = Q.evidence.get(qid); const it = ev && ev.items.find((x) => x.id === eid);
-      if (Q.noteDraft.get(draftKey) === text) {
-        Q.noteDraft.delete(draftKey);
-        if (it) it.user_note = r.item.user_note;
-      }
-    } catch (e) { toastErr(e, 'Could not save your note'); }
+      const r = await api('PUT', `/api/questions/${enc(qid)}/evidence/${enc(eid)}`, { user_note: text, was: d.was });
+      d.was = evItem(qid, eid).user_note = r.item.user_note;
+      if (d.text === text) Q.notes.delete(key);
+    } catch (e) {
+      if (e.status === 409 && e.data && e.data.code === 'changed') d.there = e.data.now;
+      if (d.there !== undefined && S.cur && S.cur.id === qid) drawEvidence(qid, { keepFocus: true }); else toastErr(e, 'Could not save your note');
+    }
+    d.saving = false;
+    if (d.text !== text) saveNote(qid, eid);  // typed since
   }
+  window.addEventListener('beforeunload', (e) => {
+    if (!Q.notes.size) return;
+    for (const key of Q.notes.keys()) saveNote(...key.split(':'));
+    e.preventDefault();
+    e.returnValue = '';
+  });
 
   async function markSeen(qid) {
     try {

@@ -129,6 +129,42 @@ def test_an_idea_card_in_two_windows(ctx, server):
     assert not b.errors
 
 
+def test_the_note_on_a_piece_of_evidence_in_two_windows(ctx, server):
+    text = "The breathing mode frequency of a Hall thruster depends on electron temperature and krypton density."
+    _make(server, type="note", title=_engine(ctx, "Breathing mode"), body=text)
+    qid = _make(server, type="question", title="What sets the breathing mode frequency of a Hall thruster?", body=text)
+    _call(server["base"], "POST", f"/api/questions/{qid}/rescan")
+    a, b = _page(ctx, server), _page(ctx, server)
+    for p in (a, b):
+        p.evaluate("id => window.__rb.openNote(id)", qid)
+    note = [p.locator(".oq-note").first for p in (a, b)]
+    eid = a.locator(".oq-ev").first.get_attribute("data-eid")
+
+    def kept():
+        return next(i["user_note"] for i in _get(server, f"/api/questions/{qid}/evidence")["items"] if i["id"] == eid)
+    expect(note[1]).to_be_visible()
+    note[0].press_sequentially("A careful sentence", delay=60)   # several saves of its own: nobody to ask about
+    expect(a.locator(".changed-now")).to_have_count(0)
+    a.wait_for_timeout(1200)
+    note[1].fill("window two")
+    line = b.locator(".changed-now")
+    expect(line).to_contain_text("A careful sentence")
+    note[1].press_sequentially(" goes on")
+    b.wait_for_timeout(1000)
+    expect(note[1]).to_have_value("window two goes on")
+    assert kept() == "A careful sentence"
+    line.get_by_role("button", name="Save mine").click()
+    expect(line).to_have_count(0)
+    b.wait_for_timeout(500)
+    assert kept() == "window two goes on"
+    note[0].fill("A sentence given up")
+    a.locator(".changed-now").get_by_role("button", name="Keep that").click()
+    expect(note[0]).to_have_value("window two goes on")
+    a.wait_for_timeout(900)
+    assert kept() == "window two goes on"
+    assert not a.errors and not b.errors
+
+
 def test_a_notice_is_told_each_time_it_happens_and_opens_the_note(ctx, server):
     title = _engine(ctx, "Told twice")
     nid = _make(server, type="note", title=title, body="v0")

@@ -191,13 +191,14 @@ def api_question_evidence(qid: str):
 class VerdictIn(BaseModel):
     verdict: str | None = None
     user_note: str | None = None
+    was: str | None = None   # the note it started from (app/versions.py same)
 
 
 @router.put("/api/questions/{qid}/evidence/{eid}")
 def api_question_verdict(qid: str, eid: str, body: VerdictIn):
     q = _question(qid)
     try:
-        item = Q.set_verdict(ctx.store, qid, eid, body.verdict, body.user_note)
+        item = Q.set_verdict(ctx.store, qid, eid, body.verdict, body.user_note, body.was)
     except KeyError:
         raise HTTPException(404, "No such evidence for this question")
     except Q.QuestionError as e:

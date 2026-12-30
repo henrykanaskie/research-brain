@@ -34,7 +34,7 @@ neither it, the library, the cards, the settings nor the day changed since its l
 """
 from __future__ import annotations
 
-from . import applog, fsio
+from . import applog, fsio, versions
 
 import datetime as dt
 import hashlib
@@ -811,18 +811,22 @@ def start_agent_search(ctx: Context, qid: str, scheduled: bool = False) -> bool:
 
 
 # ---------------------------------------------------------------- triage and counts
-def set_verdict(store, qid: str, eid: str, verdict: str | None = None, user_note: str | None = None) -> dict:
+def set_verdict(store, qid: str, eid: str, verdict: str | None = None, user_note: str | None = None,
+                was: str | None = None) -> dict:
+    """was: the note this one started from (app/versions.py same)."""
     if verdict is not None and verdict not in VERDICTS:
         raise QuestionError(f"verdict must be one of {', '.join(VERDICTS)}")
     with _lock:
         data = load(store, qid)
         for i in data["items"]:
             if i["id"] == eid:
+                new = None if user_note is None else str(user_note)[:2000]
+                if new is not None:
+                    versions.same(was, i.get("user_note") or "", new)
+                    i["user_note"] = new
                 if verdict is not None:
                     i["verdict"] = verdict
                     i["decided_at"] = now_iso()
-                if user_note is not None:
-                    i["user_note"] = str(user_note)[:2000]
                 _save(store, qid, data)
                 return dict(i)
     raise KeyError(eid)

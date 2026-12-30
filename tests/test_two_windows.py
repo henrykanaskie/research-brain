@@ -72,14 +72,22 @@ def _week(client):
     return f"/api/weeks/{wk}/entries/{e['id']}", "An entry of one", lambda: client.get(f"/api/weeks/{wk}").json()["entries"][0]["text"]
 
 
-@pytest.mark.parametrize("make", [_about, _finding, _week])
+def _evidence(client):
+    from research_brain import questions, server
+    qid = client.post("/api/notes", json={"type": "question", "title": "What sets it?"}).json()["id"]
+    questions._save(server.store, qid, {"items": [{"id": "e1", "key": "k1", "verdict": "new", "user_note": "A note of one"}]})
+    return f"/api/questions/{qid}/evidence/e1", "A note of one", lambda: questions.load(server.store, qid)["items"][0]["user_note"]
+
+
+@pytest.mark.parametrize("make", [_about, _finding, _week, _evidence])
 def test_a_line_is_not_saved_over_and_the_answer_says_what_is_there(client, make):
     url, was, now = make(client)
-    assert client.put(url, json={"text": "What window one wrote", "was": was}).status_code == 200
-    r = client.put(url, json={"text": "What window two wrote", "was": was})
+    text = "user_note" if make is _evidence else "text"
+    assert client.put(url, json={text: "What window one wrote", "was": was}).status_code == 200
+    r = client.put(url, json={text: "What window two wrote", "was": was})
     assert r.status_code == 409 and r.json()["code"] == "changed" and r.json()["now"] == "What window one wrote" == now()
-    assert client.put(url, json={"text": "What window two wrote", "was": r.json()["now"]}).status_code == 200
-    assert client.put(url, json={"text": "What window two wrote", "was": was}).status_code == 200  # the same words: nothing to ask
+    assert client.put(url, json={text: "What window two wrote", "was": r.json()["now"]}).status_code == 200
+    assert client.put(url, json={text: "What window two wrote", "was": was}).status_code == 200  # the same words: nothing to ask
     assert now() == "What window two wrote"
 
 

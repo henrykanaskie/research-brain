@@ -6071,10 +6071,11 @@
   function changedElsewhere(e, put) {
     if (e.status !== 409 || !e.data || e.data.code !== 'changed') return null;
     for (const x of $$('.changed-now')) x.remove();
-    put(h('div', { class: 'dup-box changed-now', role: 'alert' }, 'This was changed somewhere else since you opened it, so nothing was saved over it. It says now:',
-      h('blockquote', { text: e.data.now || '(nothing)' }), 'Save again to put yours in its place, or Cancel to keep that.'));
+    put(changedNow(e.data.now, 'Save again to put yours in its place, or Cancel to keep that.'));
     return e.data;
   }
+  const changedNow = (now, ...what) => h('div', { class: 'dup-box changed-now', role: 'alert' }, 'This was changed somewhere else since you opened it, so nothing was saved over it. It says now:',
+    h('blockquote', { text: now || '(nothing)' }), ...what);
 
   async function reloadCur({ keepScroll = true } = {}) {
     if (!S.cur) return;
@@ -10568,7 +10569,7 @@
     queueSave, centerOn, closePanel, persistChat,
     // static/questions.js: a note type with its own panel ({label, render(note) -> nodes}) and the parts it reuses
     registerRenderer(type, r) { (S.renderers || (S.renderers = {}))[type] = r; if (S.cur && S.cur.type === type && !panel.hidden) renderPanel(); },
-    titleField, unreadableNote, changedElsewhere, section, renderTags, renderBacklinks, renderLinked, renderDanger, renderMD, autosize, renderPanel,
+    titleField, unreadableNote, changedElsewhere, changedNow, section, renderTags, renderBacklinks, renderLinked, renderDanger, renderMD, autosize, renderPanel,
     // static/shortcuts.js (keyboard commands, palette actions, tour)
     openMenu, addById, openChat, closeChat, closeExplain, focusRegion, unfocusRegion, newNote, runCritique, updateSearch, setShowSim, setLines, linkDrawn, linkNotes, unlinkNotes, moveToRegion, offerCreate,
     pickPdf: () => $('#pdf-input').click(),

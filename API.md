@@ -1111,7 +1111,8 @@ Evidence (the user's decisions) is stored in `vault/state/questions/<question id
   "source": {id, title, type, year, authors, exists, paper: {id, title} | null}}], "groups": [{verdict, label,
   count}], "counts", "ai": {"available": bool, "reason": "why not, in plain words"}}`. Items are sorted by group
   (to triage, supports, against, related, dismissed), new first, best score first. 404 if not a question.
-- `PUT /api/questions/{id}/evidence/{eid}` `{"verdict"?: ..., "user_note"?: "..."}` → `{"item", "counts"}`.
+- `PUT /api/questions/{id}/evidence/{eid}` `{"verdict"?: ..., "user_note"?: "...", "was"?}` → `{"item", "counts"}`.
+  `was`: the note the edit started from; `409 {code: "changed", now}` when it says something else by now, and nothing is saved.
   400 for an unknown verdict, 404 for an unknown item. Setting `"new"` puts an item back under To triage.
 - `POST /api/questions/{id}/seen` → `{"last_seen", "counts"}`. Doesn't change the note's `updated`.
 - `POST /api/questions/{id}/rescan` → `{"added": n, "counts"}`: look for evidence now (local, synchronous).
