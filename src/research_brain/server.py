@@ -3233,11 +3233,13 @@ async def api_attach_pdf(nid: str, file: UploadFile = File(...)):
         shutil.rmtree(tmp.parent, ignore_errors=True)
         raise HTTPException(400, f"Couldn't read that PDF: {why}")
     _attach(note, tmp, text)
-    if not note["doi"] and not note["arxiv"]:
-        ids = _pdf_ids(text, info)
-        store.set_fields(nid, doi=ids["doi"], arxiv=ids["arxiv"])
-        if ids["doi"] or ids["arxiv"]:
-            _resolve_meta(nid, ids)
+    ids = {} if note["doi"] or note["arxiv"] else _pdf_ids(text, info)
+    if ids.get("doi") or ids.get("arxiv"):
+        try:
+            store.set_fields(nid, doi=ids["doi"], arxiv=ids["arxiv"])
+        except OSError as e:  # the PDF is attached, and that is what was asked
+            print(f"[research_brain] the DOI in the PDF of {nid} was not noted: {applog.why(e)}")
+        _resolve_meta(nid, ids)
     return _with_extras(store.get(nid))
 
 

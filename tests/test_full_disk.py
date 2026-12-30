@@ -280,3 +280,16 @@ def test_a_new_version_opens_the_library_on_a_full_disk(srv, full, monkeypatch):
     full(None)
     migrate.run(root)
     assert migrate.read_meta(root)["app_version"] == "99.0.0"
+
+
+def test_a_pdf_that_was_attached_is_not_said_to_be_lost(client, srv, monkeypatch):
+    """Its paper had it, and only the DOI found in it had no room: "couldn't save that, try again" was not true."""
+    from test_api import make_pdf
+    nid = client.post("/api/notes", json={"type": "paper", "title": "Sheath physics"}).json()["id"]
+    monkeypatch.setattr(srv, "_resolve_meta", lambda *a, **k: None)
+
+    def no_room(*a, **k):
+        raise OSError(errno.ENOSPC, "No space left on device")
+    monkeypatch.setattr(srv.store, "set_fields", no_room)
+    r = client.post(f"/api/notes/{nid}/pdf", files={"file": ("a.pdf", make_pdf("Sheath physics", "doi:10.1000/sheath.1 Ions enter the sheath."), "application/pdf")})
+    assert r.status_code == 200 and r.json()["has_pdf"], r.text
