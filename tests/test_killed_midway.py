@@ -449,3 +449,33 @@ def test_what_a_stopped_write_left_beside_a_note_goes_after_a_day(lib):
     os.utime(mine, (1, 1))
     with lib.open() as lib.srv:
         assert not old.exists() and new.exists() and mine.exists()
+
+
+def test_an_import_from_zotero_that_was_cut_off_is_said(lib, tmp_path, monkeypatch):
+    """What had come in was there, the rest was not, and nothing said so."""
+    from test_zotero import build_zotero
+    monkeypatch.setenv("RB_ZOTERO_DIR", str(build_zotero(tmp_path / "Zotero")))
+    ask = ("POST", "/api/zotero/import", {"include_pdfs": True, "include_annotations": True})
+
+    def done():
+        job = lib.ask(*ask)["job_id"]
+        for _ in range(200):
+            got = lib.ask("GET", f"/api/zotero/jobs/{job}")
+            if got["state"] != "running":
+                return got["state"]
+            time.sleep(0.1)
+    with lib.open() as lib.srv:
+        lib.arm.write_text(json.dumps({"at": "rename .*Papers/", "nth": 2}), encoding="utf-8")
+        try:
+            lib.ask(*ask)
+        except OSError:
+            pass  # (killed before it could answer)
+        assert lib.srv.proc.wait(20) != 0
+        lib.arm.unlink()
+    with lib.open() as lib.srv:
+        some = len(lib.files("Papers"))
+        assert lib.told("importing from Zotero. Import from Zotero again")
+        assert done() == "done"
+        assert len(lib.files("Papers")) > some
+    with lib.open() as lib.srv:
+        assert not lib.told("importing from Zotero")

@@ -35,7 +35,7 @@ from contextlib import contextmanager
 from html.parser import HTMLParser
 from pathlib import Path
 
-from . import applog
+from . import applog, unfinished
 from .htmltext import closed
 from .noteimport import MAX_LEVEL, _tail
 from .pdftext import extract
@@ -921,7 +921,12 @@ def start_import(store, collection_key: str | None, include_pdfs: bool, include_
     def run():
         from . import cancel
         with cancel.job(job["id"], "Importing from Zotero"):  # listed with its time and a Stop (app/cancel.py)
-            _run()
+            try:
+                with unfinished.doing(store, "zotero", collection=col["name"] if collection_key else ""):  # cut off, the next start says so
+                    _run()
+            except OSError as e:  # that could not be written down: nothing is begun
+                from .diskspace import FULL_MESSAGE, is_disk_full
+                job["state"], job["message"] = "error", FULL_MESSAGE if is_disk_full(e) else str(e)
 
     def _run():
         from . import cancel

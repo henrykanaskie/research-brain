@@ -7818,6 +7818,11 @@ def _finish_notes(topic: str) -> str:
             "your library already is not added twice" + (", and goes into that region." if topic else "."))
 
 
+def _finish_zotero(collection: str) -> str:
+    return (f"{STOPPED}importing from Zotero" + (f" (the collection “{collection}”)" if collection else "") + ". Import from Zotero "
+            "again: it goes on from there, and a paper that is in your library already is not added twice.")
+
+
 def _finish_article(title: str, url: str) -> str:
     """An article saved from its page: its text was only in the browser."""
     note = _match_url(url)
@@ -7849,7 +7854,7 @@ def _finish_papers_folder(to: str) -> str:
 
 
 unfinished.finish(store, {"delete": _finish_delete, "restore": _finish_restore, "rename": _finish_rename,
-                          "merge": _finish_merge, "link": _finish_link, "import": _finish_import, "move": _finish_move, "article": _finish_article, "scan": _finish_scan, "notes": _finish_notes,
+                          "merge": _finish_merge, "link": _finish_link, "import": _finish_import, "move": _finish_move, "article": _finish_article, "scan": _finish_scan, "notes": _finish_notes, "zotero": _finish_zotero,
                           "regions": _finish_regions, "papers folder": _finish_papers_folder})
 
 
