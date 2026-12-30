@@ -228,7 +228,9 @@ AI answers are treated as untrusted, since text in a paper can steer them.
   A library's memory comes along too (`memory/about.md`: what the AI remembers about its user, sent with every question;
   `memory/findings.md`): the import says how many lines and where to read and delete them.
   Nothing else in a zip starts by itself but the pages in its chats (above): research runs that were cut off, videos and
-  code wait for a click, and jobs, automatic .bib files, slide templates and citation styles are not in a zip. The whole
+  code wait for a click, and jobs, automatic .bib files and slide templates are not in a zip. A citation style in a zip
+  (`styles/*.csl`) comes in only if it passes the checks of one you add yourself, at most 200 of them. Of `.index/` two files
+  come in, checked for what they hold like those of `state/`: research directions and the connections an AI found. The whole
   archive's compression ratio is checked once it unpacks to more than 64 MB. (After importing your own library you choose the
   backup folder and add linked folders again.)
 - **A library folder from someone else, opened as it is** (a profile made with the path of an existing library, a synced or
@@ -798,8 +800,11 @@ Before an export the app (and the command line) says what goes into the file, in
 (`export_warning` in src/research_brain/vaultzip.py).
 
 - **In the file:** your papers, notes, questions and highlights, the private ones too; your PDFs unless you leave them out;
-  the text read from your papers; photos and images in notes; your regions; your chats with the AI and its memory; review
-  history and cards; and the record of what was sent to the AI.
+  the text read from your papers; photos and images in notes; your regions; your chats with the AI and its memory; research
+  directions and the connections an AI found; review history and cards; your citation styles; and the record of what was sent
+  to the AI.
+- **Not in the file, though they are in the library:** the trash, earlier versions of your notes, animations made in a chat
+  and websites you exported. The backup holds all but the websites. PDFs in folders you linked stay where they are too.
 - **Not in the file:** your keys for the paper databases, the browser extension's key hash and this computer's access token.
   They live in the per-user data folder (`settings.json`, `local-token`), outside every library, and the exporter skips those
   files by path even if a papers folder was pointed at that folder.

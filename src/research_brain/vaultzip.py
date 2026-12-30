@@ -1,9 +1,10 @@
 """Whole-library zip export and import (moving to a new laptop, sharing a copy, a manual backup).
 
 Export: every file that belongs to the library: the documents (Papers/, Notes/, Questions/, Highlights/,
-Topics/, and PDFs/ unless left out; app/layout.py) and the app's own data (text/, state/, memory/, cards/),
-plus research_brain-export.json (app version, schema, counts). Derived or disposable folders
-(.index/, .trash/, exports/, backups/, .git/) are left out; the app rebuilds .index/ on start.
+Topics/, and PDFs/ unless left out; app/layout.py) and the app's own data (text/, state/, memory/, cards/, your
+citation styles in styles/, and of .index/ what was made for you: stateshape.IN_INDEX), plus research_brain-export.json
+(app version, schema, counts). Derived or disposable folders (the rest of .index/, .trash/, .versions/, exports/,
+backups/, .git/) are left out; the app rebuilds .index/ on start.
 This is a full backup: private notes (app/privacy.py) are included, and so are state/privacy.json and the AI
 audit log (state/ai_log.jsonl). Only reading-list exports (app/export.py) leave private notes out.
 What is never in it: the per-user data folder's own files (settings.json with the paper-database keys and the
@@ -16,8 +17,9 @@ Import: only into a NEW, EMPTY vault (a new profile), never on top of an existin
 be overwritten. Every entry is checked before anything is written:
 - no absolute paths, drive letters, ".." (with either slash), NUL bytes, or symlinks (zip-slip);
 - the resolved destination must stay inside the target folder;
-- only known top-level folders are extracted, and of state/ only the files named in STATE_FILES and STATE_DIRS
-  that hold what the app's own do (stateshape.py); others are skipped and reported;
+- only known top-level folders are extracted, of state/ only the files named in STATE_FILES and STATE_DIRS
+  that hold what the app's own do (stateshape.py), and of styles/ only citation styles that can be used
+  (cite.check_style); others are skipped and reported;
 - caps on entry count, per-file and total uncompressed size, and compression ratio (zip bombs).
 A zip whose files all sit under one top folder (e.g. "vault/notes/...") is accepted too, and so is a zip
 from before the readable layout (notes/, pdfs/, topics/): the library is upgraded when it is first opened
@@ -40,7 +42,7 @@ from . import __version__, diskspace, stateshape, vaultcrypt
 from .layout import DOC_DIRS, PDFS_DIR, TYPE_DIRS
 
 MANIFEST = "research_brain-export.json"
-APP_DIRS = ("text", "state", "memory", "cards", "attachments")  # the library folder's own data
+APP_DIRS = ("text", "state", "memory", "cards", "attachments", "styles")  # the library folder's own data
 LEGACY_DIRS = ("notes", "pdfs", "topics")  # zips from before the readable layout
 EXPORT_DIRS = (*DOC_DIRS, *APP_DIRS)
 TOP_DIRS = (*EXPORT_DIRS, *LEGACY_DIRS)
@@ -67,6 +69,7 @@ STATE_FILES = frozenset((
 STATE_DIRS = {"chats": r".+\.json", "questions": r".+\.json", "ai-summaries": r".+\.json", "novelty-ckpt": r".+\.json",
               "weeks": r"settings\.json|activity(?:\.1)?\.jsonl|\d{4}-W\d\d\.json"}  # {folder: the names in it}
 SKIP_DIRS = {".index", ".trash", ".git"}  # (the app's own exports/ and backups/ are not in EXPORT_DIRS; such a folder in Notes/ is yours)
+MAX_STYLES = 200  # citation styles of yours: each is read and tried out, and a page's list of them is made of all
 MAX_ENTRIES = int(os.environ.get("RB_IMPORT_MAX_ENTRIES", "200000"))
 MAX_TOTAL = int(os.environ.get("RB_IMPORT_MAX_GB", "50")) << 30
 MAX_FILE = int(os.environ.get("RB_IMPORT_MAX_FILE_MB", "1024")) << 20
@@ -105,14 +108,18 @@ def export_warning(include_pdfs: bool = True) -> dict:
     contains = ("your papers, notes, questions and highlights, including the ones marked private; "
                 + ("your PDFs; " if include_pdfs else "")
                 + "the text read from your papers; photos and images in notes; your regions; your chats with the "
-                "AI and its memory; review history and cards; and the record of what was sent to the AI.")
+                "AI and its memory; research directions and the connections an AI found; review history and cards; "
+                "your citation styles; and the record of what was sent to the AI.")
     return {
         "title": "Export the whole library",
         "contains": "In the file: " + contains,
         "pdfs": "" if include_pdfs else "Your PDFs are left out.",
         "readable": "Anyone who gets this file can read all of it, unless you set a passphrase.",
-        "not_included": "Not in the file: your keys for the paper databases, the browser extension's, and this "
-                        "computer's access token. They stay on this computer.",
+        "not_included": "Not in the file: what is in the trash, earlier versions of your notes, animations made in a "
+                        "chat, and websites you exported. A backup (Settings, Library, Backup) holds all of these but "
+                        "the websites. Also not in the file, because it belongs to this computer: PDFs in folders of "
+                        "your own that you linked, where your folders are, the app's settings, your slide templates, "
+                        "your keys for the paper databases, the browser extension's, and this computer's access token.",
         "passphrase": "A passphrase encrypts the file. It cannot be recovered if you forget it: without it the "
                       "file cannot be opened.",
         "no_passphrase": "No passphrase: the file can be read by anyone who has it.",
@@ -149,6 +156,10 @@ def iter_files(vault: Path, include_pdfs: bool = True):
                 if own in DATA_FILES and os.path.normcase(str(p.resolve().with_name(own))) in private:
                     continue
                 yield p, f"{top}/{p.relative_to(base).as_posix()}"
+    for name in stateshape.IN_INDEX:
+        p = vault / ".index" / name
+        if p.is_file() and not p.is_symlink():
+            yield p, f".index/{name}"
 
 
 def plan_export(vault: Path, include_pdfs: bool = True, include_online: bool = False, copies: int = 1,
@@ -246,6 +257,15 @@ def _safe_name(name: str) -> PurePosixPath:
     return PurePosixPath(name)
 
 
+def _usable_style(path: Path) -> bool:
+    from . import cite
+    try:
+        cite.check_style(path.read_bytes())
+    except cite.StyleError:
+        return False
+    return cite.STYLE_FILE.fullmatch(path.name) is not None  # (its name here, which can differ from the one in the zip)
+
+
 def _state_comes_in(parts: tuple[str, ...]) -> bool:
     """Whether a zip may bring this file of state/ (`parts` after "state"). The names are compared exactly, so another
     spelling that a disk would open as one of the others is not on the list either."""
@@ -304,7 +324,7 @@ def plan(zf: zipfile.ZipFile) -> tuple[list[tuple[zipfile.ZipInfo, PurePosixPath
     if len(roots) == 1 and len(tops) == 1 and next(iter(tops)) not in TOP_DIRS:
         files = [(i, PurePosixPath(*r.parts[1:])) for i, r in files if len(r.parts) > 1]
     manifest: dict = {}
-    keep, skipped, total, packed = [], [], 0, 0
+    keep, skipped, total, packed, styles = [], [], 0, 0, 0
     for info, rel in files:
         if rel.as_posix() == MANIFEST:
             try:
@@ -314,9 +334,15 @@ def plan(zf: zipfile.ZipFile) -> tuple[list[tuple[zipfile.ZipInfo, PurePosixPath
             except Exception:  # noqa: BLE001  (unreadable in any way: it only describes the library)
                 manifest = {}
             continue
-        if len(rel.parts) < 2 or rel.parts[0] not in TOP_DIRS or any(_on_disk(p) in SKIP_DIRS for p in rel.parts):
+        made = rel.parts[0] == ".index" and rel.parts[1:] in {(n,) for n in stateshape.IN_INDEX}
+        if not made and (len(rel.parts) < 2 or rel.parts[0] not in TOP_DIRS or any(_on_disk(p) in SKIP_DIRS for p in rel.parts)):
             skipped.append(info.filename)
             continue
+        if rel.parts[0] == "styles":
+            styles += 1
+            if styles > MAX_STYLES or len(rel.parts) > 2:
+                skipped.append(info.filename)
+                continue
         if rel.parts[0] == "state" and not _state_comes_in(rel.parts[1:]):
             skipped.append(info.filename)
             continue
@@ -372,6 +398,8 @@ def import_zip(src: Path, target: Path) -> dict:
                                 raise ZipImportError(f"{info.filename} is larger than its header says", 413)
                             w.write(chunk)
                     if rel.parts[0] == "state" and not stateshape.fits(rel.parts[1:], Path(w.name).read_bytes()) \
+                            or rel.parts[0] == ".index" and not stateshape.fits(rel.parts, Path(w.name).read_bytes()) \
+                            or rel.parts[0] == "styles" and not _usable_style(Path(w.name)) \
                             or rel.suffix.lower() == ".json" and stateshape.endless(Path(w.name).read_bytes()):
                         Path(w.name).unlink()
                         skipped.append(info.filename)

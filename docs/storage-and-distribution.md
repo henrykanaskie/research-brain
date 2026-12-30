@@ -45,7 +45,9 @@ profiles/
                             engagement.json, ui.json, acquire.json
     memory/  topics/        Research memory and your topics
     backups/                zips made automatically before a format upgrade
-    .index/                 derived data only (search index, embeddings, PDF hashes). Safe to delete.
+    .index/                 derived data (search index, embeddings, PDF hashes), made again when it is gone, and two
+                            files that are not: directions.json (research directions) and ai-links.json (the
+                            connections an AI found). Backups and the library zip hold those two.
     .trash/                 deleted notes
   thesis/                   another profile, same layout
 ```
@@ -273,8 +275,9 @@ New migrations are added to `MIGRATIONS` and must be idempotent.
 
 - **Whole-library zip.** Use *Settings › Library settings › Export library*,
   `GET /api/vault/export`, or `research-brain export lib.zip`. The zip holds notes, PDFs (optional),
-  text, state, memory, topics and a manifest (app version, format version, counts), and leaves out
-  derived folders. The export first says what the file holds and offers an optional passphrase: with
+  text, state, memory, topics, your citation styles, research directions, the connections an AI found and a
+  manifest (app version, format version, counts), and leaves out derived folders, the trash, earlier versions of
+  notes, animations made in a chat and exported websites (a backup holds all of these but the last). The export first says what the file holds and offers an optional passphrase: with
   one the file is encrypted (`.rbvault`; `research-brain export lib.rbvault --encrypt`; the format is in
   SECURITY.md) and a forgotten passphrase cannot be recovered. On the new laptop, run **Import a library
   file** (or `research-brain import lib.zip --profile laptop`); an encrypted file asks for its passphrase.

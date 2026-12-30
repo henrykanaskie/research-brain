@@ -109,7 +109,9 @@ def endless(text: str | bytes) -> bool:
 
 
 def fits(parts: tuple[str, ...], text: str | bytes) -> bool:
-    """Whether the text of a file of state/ (`parts` after "state") is one the app can read."""
+    """Whether the text of a file of state/ (`parts` after "state"), or of .index/ (from there), is one the app can read."""
+    if parts[0] == ".index":
+        return _one(text, IN_INDEX[parts[1]], no_json=False)
     shape = SHAPES.get(parts[0] if len(parts) == 1 else parts[0] + "/")
     if shape is None:
         return not endless(text)

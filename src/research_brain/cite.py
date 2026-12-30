@@ -33,6 +33,7 @@ from typing import Any
 
 CSL_DIR = Path(__file__).resolve().parent / "csl"
 STYLES_DIR = CSL_DIR / "styles"
+STYLE_FILE = re.compile(r"[A-Za-z0-9._-]{1,100}\.csl")  # what a style of yours is called in <vault>/styles/
 LOCALES_DIR = CSL_DIR / "locales"
 MAX_STYLE_BYTES = 1 << 20  # 1 MB; the largest official independent styles are ~200 KB
 DEFAULT_STYLE = "american-physics-society"
@@ -572,9 +573,8 @@ def _style_files(vault: Path | None) -> dict[str, tuple[Path, str]]:
     ud = user_styles_dir(vault)
     if ud and ud.is_dir():
         for p in sorted(ud.glob("*.csl")):
-            sid = "user:" + p.stem
-            if re.fullmatch(r"user:[A-Za-z0-9._-]{1,100}", sid) and p.is_file() and not p.is_symlink():
-                out[sid] = (p, "user")
+            if STYLE_FILE.fullmatch(p.name) and p.is_file() and not p.is_symlink():
+                out["user:" + p.stem] = (p, "user")
     return out
 
 
@@ -595,17 +595,23 @@ def list_styles(vault: Path | None = None) -> list[dict]:
     return out
 
 
+def check_style(raw: bytes) -> None:
+    """StyleError unless this is a style that can be used here: what every style from outside goes through, one you add
+    yourself and one in a library zip."""
+    info = _style_info(raw)
+    if info["dependent"]:
+        raise StyleError("This is a dependent style: it only points to another style "
+                         f"({info['parent'] or 'its parent'}). Download and add that independent style instead.")
+    _load_style(raw, "upload")  # citeproc-py must be able to read it
+
+
 def save_user_style(vault: Path, filename: str, raw: bytes) -> dict:
     """Validate a .csl file and write it to <vault>/styles/. Returns its list_styles() entry."""
     stem = re.sub(r"\.csl$", "", Path(str(filename or "")).name, flags=re.I)
     stem = re.sub(r"[^A-Za-z0-9._-]+", "-", stem).strip("-.")[:100]
     if not stem:
         raise StyleError("Give the style file a name, e.g. journal-of-plasma-physics.csl.")
-    info = _style_info(raw)
-    if info["dependent"]:
-        raise StyleError("This is a dependent style: it only points to another style "
-                         f"({info['parent'] or 'its parent'}). Download and add that independent style instead.")
-    _load_style(raw, "upload")  # citeproc-py must be able to read it
+    check_style(raw)
     d = user_styles_dir(vault)
     d.mkdir(parents=True, exist_ok=True)
     dest = d / f"{stem}.csl"

@@ -92,12 +92,14 @@ def test_warning_comes_from_the_server_and_says_what_is_true(dirs, monkeypatch):
     w = c.get("/api/vault/export/plan?pdfs=true").json()["warning"]
     assert w == vaultzip.export_warning(True)
     for word in ("papers", "notes", "questions", "highlights", "private", "PDFs", "chats", "memory", "regions",
-                 "what was sent to the AI"):
+                 "what was sent to the AI", "research directions", "connections an AI found", "citation styles"):
         assert word in w["contains"], word
     assert "topic" not in json.dumps(w).lower()  # the app says "region"
     assert "Anyone who gets this file can read all of it" in w["readable"] and "passphrase" in w["readable"]
     assert "keys for the paper databases" in w["not_included"] and "browser extension" in w["not_included"]
     assert "access token" in w["not_included"]
+    for word in ("trash", "earlier versions of your notes", "animations", "websites", "linked", "settings", "slide templates"):
+        assert word in w["not_included"], word
     assert "cannot be recovered" in w["passphrase"]
     assert "read by anyone" in w["no_passphrase"]
     assert w["encrypted_ext"] == vaultcrypt.EXT == ".rbvault"
@@ -110,14 +112,16 @@ def test_warning_comes_from_the_server_and_says_what_is_true(dirs, monkeypatch):
     c.post("/api/notes", json={"title": "My idea", "type": "note"})
     for rel in ("state/chats/library.json", "memory/findings/a.md", "state/ai_log.jsonl", "state/privacy.json",
                 "state/review.json", "cards/a.json", "text/p1.txt", "attachments/photo.jpg", "Topics/plasma.md",
-                "Highlights/h.md", "Questions/q.md", "Papers/p.md", "PDFs/p1.pdf"):
+                "Highlights/h.md", "Questions/q.md", "Papers/p.md", "PDFs/p1.pdf", ".index/directions.json", ".index/ai-links.json",
+                "styles/mine.csl"):
         f = (v / rel)
         f.parent.mkdir(parents=True, exist_ok=True)
         f.write_text("---\ntitle: X\n---\n" if rel.endswith(".md") else "{}", encoding="utf-8")
     names = set(zipfile.ZipFile(io.BytesIO(c.get("/api/vault/export").content)).namelist())
     for rel in ("state/chats/library.json", "memory/findings/a.md", "state/ai_log.jsonl", "state/privacy.json",
                 "state/review.json", "cards/a.json", "text/p1.txt", "attachments/photo.jpg", "Topics/plasma.md",
-                "Highlights/h.md", "Questions/q.md", "Papers/p.md", "PDFs/p1.pdf", "Notes/My idea.md"):
+                "Highlights/h.md", "Questions/q.md", "Papers/p.md", "PDFs/p1.pdf", "Notes/My idea.md", ".index/directions.json",
+                ".index/ai-links.json", "styles/mine.csl"):
         assert rel in names, rel
     assert not any(n.startswith("PDFs/") for n in zipfile.ZipFile(io.BytesIO(
         c.get("/api/vault/export?pdfs=false").content)).namelist())

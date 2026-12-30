@@ -629,6 +629,49 @@ def test_an_export_leaves_out_what_an_import_would_and_your_own_library_moves_wh
     assert vaultzip.import_zip(tmp_path / "l.zip", tmp_path / "new")["skipped"] == []
 
 
+MADE = {   # what is kept in .index/ among all that is made again: as the app writes it
+    "directions.json": {"question:q": [{"at": "2026-01-01T00:00:00+00:00", "text": "## Gaps", "used": 2, "left_out": 0, "focus": "", "answer_included": False}]},
+    "ai-links.json": {"a|b": {"v": 1, "at": 1767225600, "why": "same method", "new": True}, "a|c": {"v": -1, "at": 1767225600}},
+}
+
+
+def test_directions_ai_links_and_your_citation_styles_move_with_the_library(tmp_path):
+    """They were left out of the zip and nothing said so. The other files of .index/ are made again and stay out."""
+    from research_brain import cite, stateshape, vaultzip
+    assert set(MADE) == set(stateshape.IN_INDEX)
+    v, new = tmp_path / "v", tmp_path / "new"
+    _vault(v)
+    (v / ".index").mkdir(exist_ok=True)
+    for name, x in MADE.items():
+        (v / ".index" / name).write_text(json.dumps(x))
+    (v / ".index" / "metadata_cache.json").write_text("{}")
+    raw = (cite.STYLES_DIR / "american-physics-society.csl").read_bytes()
+    cite.save_user_style(v, "my journal.csl", raw)
+    vaultzip.export_zip(v, tmp_path / "l.zip")
+    assert vaultzip.import_zip(tmp_path / "l.zip", new)["skipped"] == []
+    assert {p.name: json.loads(p.read_text()) for p in (new / ".index").iterdir()} == MADE
+    assert [s["id"] for s in cite.list_styles(new) if s["kind"] == "user" and not s["error"]] == ["user:my-journal"]
+    assert (new / "styles" / "my-journal.csl").read_bytes() == raw
+
+
+def test_a_zip_brings_no_style_or_ai_link_the_app_cannot_use(tmp_path, monkeypatch):
+    """A citation style from a zip goes through the checks of one you add yourself."""
+    from research_brain import cite, vaultzip
+    raw = (cite.STYLES_DIR / "american-physics-society.csl").read_text(encoding="utf-8")
+    head = '<?xml version="1.0"?>'
+    entity = raw.replace(raw[:raw.index("<style")], head + '<!DOCTYPE style [<!ENTITY x SYSTEM "file:///etc/passwd">]>', 1)
+    bad = [("styles/entity.csl", entity), ("styles/page.csl", "<html/>"), ("styles/run.sh", raw), ("styles/deep/a.csl", raw),
+           (".index/metadata_cache.json", "{}"), (".index/deep/directions.json", "{}"), (".index/ai-links.json", '{"a|b": {"v": "x"}}'),
+           (".index/directions.json", '{"question:q": 5}')]
+    z = _zip(tmp_path / "l.zip", [("Notes/a.md", "---\nid: a\n---\nx"), ("styles/good.csl", raw)] + bad)
+    new = tmp_path / "new"
+    assert sorted(vaultzip.import_zip(z, new)["skipped"]) == sorted(n for n, _ in bad)
+    assert [p.name for p in (new / "styles").iterdir()] == ["good.csl"] and not list((new / ".index").iterdir())
+    monkeypatch.setattr(vaultzip, "MAX_STYLES", 2)
+    z = _zip(tmp_path / "m.zip", [("Notes/a.md", "---\nid: a\n---\nx")] + [(f"styles/{i}.csl", raw) for i in range(4)])
+    assert vaultzip.import_zip(z, tmp_path / "m")["skipped"] == ["styles/2.csl", "styles/3.csl"]
+
+
 def test_an_import_says_which_questions_search_by_themselves(tmp_path):
     """A question's reach (Scout, Agent) is in its file and starts searches once a day or a week without a click."""
     from research_brain import vaultzip
