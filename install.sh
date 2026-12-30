@@ -15,6 +15,15 @@ UV_INSTALLER_SHA256="7652f135d4710dcc40f4b243598d94a72b4f13bad3115ce560d66240fb6
 
 TERMINAL_PATH="$PATH"
 
+stop() {  # WHY [WHAT A PROGRAM SAID]: a full disk has other names in some of them, a failed download for one
+  case "${2:-}" in
+    *"o space left"*|*"os error 28)"*|*"quota exceeded"*|*"Wrote only"*|*"curl: (23)"*) set -- "The disk is full: research brain needs about 600 MB." ;;
+  esac
+  echo "research brain is not installed. $1" >&2
+  echo "Nothing of yours was changed. Once that is put right, run this installer again." >&2
+  exit 1
+}
+
 sha256_of() {
   if command -v shasum >/dev/null 2>&1; then shasum -a 256 "$1" | cut -d' ' -f1
   elif command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | cut -d' ' -f1
@@ -48,7 +57,29 @@ if [ -d "$SRC" ] && [ -f "$SRC/latest.json" ]; then
 fi
 [ -z "$CONSTRAINTS" ] && [ -f "$HERE/constraints.txt" ] && CONSTRAINTS="$HERE/constraints.txt"
 
-RB_TMP="$(mktemp -d "${TMPDIR:-/tmp}/rb-install.XXXXXX")"
+if [ -n "${RB_DATA_DIR:-}" ]; then
+  DATA_DIR="$RB_DATA_DIR"
+elif [ "$(uname -s)" = "Darwin" ]; then
+  DATA_DIR="$HOME/Library/Application Support/research_brain"
+else
+  DATA_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/research_brain"
+fi
+
+# Where the program goes and where its command goes: can files be written there, and programs run (not every disk lets them)?
+BIN_DIR="$HOME/.local/bin"
+for DIR in "$BIN_DIR" "$DATA_DIR"; do
+  TRY="$DIR/.rb-try.$$"
+  if ! SAID="$({ mkdir -p "$DIR" && printf '#!/bin/sh\n' >"$TRY" && chmod 755 "$TRY"; } 2>&1)"; then
+    rm -f "$TRY" 2>/dev/null || true
+    stop "It can't write in $DIR: ${SAID##*: }." "$SAID"
+  fi
+  "$TRY" 2>/dev/null || { rm -f "$TRY"; stop "The disk that $DIR is on lets no programs run (it is mounted with noexec, for example). Ask whoever looks after this computer."; }
+  rm -f "$TRY"
+done
+DATA_DIR="$(cd "$DATA_DIR" && pwd)"  # whole, without a slash at its end
+[ -z "${RB_DATA_DIR:-}" ] || export RB_DATA_DIR="$DATA_DIR"
+
+RB_TMP="$(mktemp -d "${TMPDIR:-/tmp}/rb-install.XXXXXX" 2>&1)" || stop "It can't write in ${TMPDIR:-/tmp}: ${RB_TMP##*: }." "$RB_TMP"
 trap 'rm -rf "$RB_TMP"' EXIT
 
 download() {  # URL FILE
@@ -57,27 +88,28 @@ download() {  # URL FILE
 
 # Bootstrap uv if missing (uv brings its own Python 3.12).
 if [ "${RB_NO_UV:-}" != 1 ] && [ -x "$HOME/.local/bin/uv" ]; then export PATH="$PATH:$HOME/.local/bin"; fi
-NO_PYTHON="It needs Python 3.10 or newer, with its venv and ensurepip modules. Install that, then run this installer again."
+NO_PYTHON="It needs Python 3.10 or newer, with its venv and ensurepip modules. Install that."
+UV_SAID=""
 if command -v uv >/dev/null 2>&1 || [ "${RB_NO_UV:-}" = 1 ]; then :
 elif ! command -v curl >/dev/null 2>&1 && ! command -v wget >/dev/null 2>&1; then
-  NO_PYTHON="It downloads what it needs with curl or wget, and this computer has neither. Install curl (on Ubuntu or Debian: sudo apt install curl), then run this installer again."
+  NO_PYTHON="It downloads what it needs with curl or wget, and this computer has neither. Install curl (on Ubuntu or Debian: sudo apt install curl)."
 else
-  NO_PYTHON="It couldn't download uv, which brings the Python it needs, from github.com. Check the internet connection, then run this installer again."
+  NO_PYTHON="It couldn't download uv, which brings the Python it needs, from github.com. Check the internet connection."
   echo "→ Installing uv $UV_VERSION (into ~/.local/bin)"
   UV_SH="$RB_TMP/uv-installer.sh"
-  if download "https://github.com/astral-sh/uv/releases/download/$UV_VERSION/uv-installer.sh" "$UV_SH" \
+  if UV_SAID="$({ download "https://github.com/astral-sh/uv/releases/download/$UV_VERSION/uv-installer.sh" "$UV_SH" \
      && [ "$(sha256_of "$UV_SH")" = "$UV_INSTALLER_SHA256" ] \
-     && sh "$UV_SH" >"$RB_TMP/uv.log" 2>&1; then
+     && sh "$UV_SH"; } 2>&1)"; then
     export PATH="$HOME/.local/bin:$PATH"
   else
     echo "  Couldn't install uv; falling back to system Python."
-    if [ -s "$RB_TMP/uv.log" ]; then tail -n 3 "$RB_TMP/uv.log" | sed 's/^/  /'; fi
+    if [ -n "$UV_SAID" ]; then printf '%s\n' "$UV_SAID" | tail -n 3 | sed 's/^/  /'; fi
   fi
 fi
 
 UV_BIN="$(command -v uv 2>/dev/null || true)"
 if [ -n "$UV_BIN" ]; then
-  "$UV_BIN" python install 3.12 >/dev/null 2>&1 || true
+  UV_SAID="$("$UV_BIN" python install 3.12 2>&1)" || NO_PYTHON="uv could not install the Python it needs: $(printf '%s\n' "$UV_SAID" | tail -n 1 | sed 's/^ *//')"
   BOOT_PY="$("$UV_BIN" python find 3.12 2>/dev/null || true)"
 else
   BOOT_PY=""
@@ -90,7 +122,7 @@ if [ -z "$BOOT_PY" ]; then
     fi
   done
 fi
-[ -n "$BOOT_PY" ] || { echo "research brain is not installed. $NO_PYTHON" >&2; exit 1; }
+[ -n "$BOOT_PY" ] || stop "$NO_PYTHON" "$UV_SAID"
 
 # If installing from a source checkout directory, build a wheel into $RB_TMP first.
 WHEEL="$SRC"
@@ -106,50 +138,30 @@ fi
 [ -f "$WHEEL" ] || { echo "Wheel not found: $WHEEL" >&2; exit 2; }
 
 echo "→ Installing into side-by-side slot layout"
-STAGE_DIR="$RB_TMP/unpacked"
-"$BOOT_PY" - "$WHEEL" "$STAGE_DIR" "$CONSTRAINTS" "$UV_BIN" "${RB_EMBEDDINGS:-0}" <<'PY'
-import os, re, sys, zipfile
-from pathlib import Path
+"$BOOT_PY" -c 'import sys
+sys.path.insert(0, sys.argv[1])
+from research_brain import slots
+slots.install(*sys.argv[1:4], "3.12", sys.argv[4] == "1")' "$WHEEL" "$CONSTRAINTS" "$UV_BIN" "${RB_EMBEDDINGS:-0}"
 
-wheel, stage, cons, uv_bin, emb = Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3], sys.argv[4], sys.argv[5] == "1"
-with zipfile.ZipFile(wheel, "r") as zf:
-    zf.extractall(stage)
-sys.path.insert(0, str(stage))
-from research_brain import __version__, slots
-
-cons_path = Path(cons) if cons and Path(cons).is_file() else None
-try:
-    staged = slots.stage_update(wheel, __version__, cons_path, uv_bin=uv_bin or None, uv_python="3.12", embeddings=emb)
-except slots.SlotError as e:
-    sys.exit(f"research brain is not installed. {e}\nNothing of yours was changed. Once that is put right, run this installer again.")
-slots.activate(staged["version"], staged["deps_hash"])
-shim = slots.write_shim()
-slots.cleanup_old()
-print(f"SLOT_SHIM={shim}")
-print(f"SLOT_VERSION={staged['version']}")
-PY
-
-if [ -n "${RB_DATA_DIR:-}" ]; then
-  DATA_DIR="$RB_DATA_DIR"
-elif [ "$(uname -s)" = "Darwin" ]; then
-  DATA_DIR="$HOME/Library/Application Support/research_brain"
-else
-  DATA_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/research_brain"
-fi
-
-mkdir -p "$HOME/.local/bin"
-WRAPPER="$HOME/.local/bin/research-brain"
+WRAPPER="$BIN_DIR/research-brain"
 # versions before 2.9 were put there with `uv tool install`: that copy goes, with its command, which is a link into it
 if [ -n "$UV_BIN" ] && [ -d "$("$UV_BIN" tool dir 2>/dev/null)/research-brain" ]; then
   "$UV_BIN" tool uninstall research-brain >/dev/null 2>&1 || true
 fi
-rm -f "$WRAPPER"
-cat > "$WRAPPER" <<EOF
-#!/bin/sh
-if [ -n "\${RB_DATA_DIR:-}" ]; then APP_DIR="\$RB_DATA_DIR/app"; else APP_DIR="$DATA_DIR/app"; fi
-exec "$BOOT_PY" "\$APP_DIR/bin/shim.py" "\$@"
-EOF
-chmod 755 "$WRAPPER"
+# the command of another install (another RB_DATA_DIR) is kept: research-brain uninstall gives it back
+OTHER="$(tr -s / 2>/dev/null <"$WRAPPER" | sed -n 's|.* APP_DIR="\(/.*\)/app"; fi$|\1|p' || true)"
+if [ -n "$OTHER" ] && [ "$OTHER" != "$DATA_DIR" ] && [ -f "$OTHER/app/current.json" ]; then
+  mv -f "$WRAPPER" "$BIN_DIR/.research-brain.other"
+  echo "  The research-brain command and the app's icon open this copy from now on. The one in $OTHER opens with:"
+  echo "    RB_DATA_DIR=\"$OTHER\" research-brain open"
+fi
+if ! SAID="$({ printf '%s\n' '#!/bin/sh' \
+    "if [ -n \"\${RB_DATA_DIR:-}\" ]; then APP_DIR=\"\$RB_DATA_DIR/app\"; else APP_DIR=\"$DATA_DIR/app\"; fi" \
+    "exec \"$BOOT_PY\" \"\$APP_DIR/bin/shim.py\" \"\$@\"" >"$WRAPPER.new" \
+    && chmod 755 "$WRAPPER.new" && mv -f "$WRAPPER.new" "$WRAPPER"; } 2>&1)"; then
+  rm -f "$WRAPPER.new"
+  stop "It can't write $WRAPPER: ${SAID##*: }." "$SAID"
+fi
 export PATH="$HOME/.local/bin:$PATH"
 
 echo "→ Installed: $("$WRAPPER" --version)"

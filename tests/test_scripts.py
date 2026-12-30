@@ -214,7 +214,7 @@ def release(tmp_path):
     whl = lab / "research_brain-9.9.9-py3-none-any.whl"
     with zipfile.ZipFile(whl, "w") as zf:
         zf.writestr("research_brain/__init__.py", '__version__ = "9.9.9"\n')
-        for mod in ("paths.py", "fsio.py", "slots.py"):
+        for mod in ("paths.py", "fsio.py", "slots.py", "diskspace.py"):
             zf.write(root / "src" / "research_brain" / mod, f"research_brain/{mod}")
         zf.writestr("research_brain/server.py", "")
         zf.writestr("research_brain/cli.py", "import sys; print('research_brain 9.9.9'); sys.exit(0)\n")
@@ -246,7 +246,7 @@ def test_install_sh_from_a_shared_folder_with_spaces(release):
     """install.sh installs cleanly from a folder with spaces into the side-by-side slot layout."""
     r = release.run()
     assert r.returncode == 0, r.stderr + "\n" + r.stdout
-    assert "9.9.9" in r.stdout
+    assert "9.9.9" in r.stdout and not r.stderr
     assert (release.data_ / "app" / "current.json").is_file()
     v = subprocess.run([str(release.home_ / ".local" / "bin" / "research-brain"), "--version"], env=release.env, capture_output=True, text=True, check=True)
     assert "9.9.9" in v.stdout
@@ -270,6 +270,52 @@ def test_install_sh_says_in_a_sentence_why_it_could_not_install(release):
     r = release.run(PATH=f"{release.home_}:{release.env['PATH']}")
     assert r.returncode == 1 and "Traceback" not in r.stderr
     assert "is not installed. Couldn't create Python runtime: error: no room for it" in r.stderr
+
+
+def test_install_sh_says_that_the_disk_is_full_and_not_that_the_internet_is_gone(release):
+    _program(release.tools_ / "python3", "exit 1\n")
+    _program(release.tools_ / "curl", "echo 'curl: (23) Failure writing output to destination' >&2; exit 23\n")
+    r = release.run(PATH=str(release.tools_), RB_NO_UV="")
+    assert r.returncode == 1 and "The disk is full" in r.stderr and "internet" not in r.stderr
+    (release.folder / "constraints.txt").write_text("numpy==0\n", encoding="utf-8")
+    _program(release.home_ / "uv", 'case "$1 $2" in "python find") command -v python3;; "tool dir") echo /none;; venv*) echo "No space left on device (os error 28)" >&2; exit 2;; esac\n')
+    r = release.run(PATH=f"{release.home_}:{release.env['PATH']}")
+    assert r.returncode == 1 and "The disk is full" in r.stderr and "Traceback" not in r.stderr
+
+
+def test_install_sh_says_when_programs_may_not_run_in_the_home_folder(release):
+    """A disk mounted with noexec, played: chmod makes nothing a program."""
+    (release.tools_ / "chmod").unlink()
+    _program(release.tools_ / "chmod", "exit 0\n")
+    r = release.run(PATH=f"{release.tools_}:{release.env['PATH']}")
+    assert r.returncode == 1 and "lets no programs run" in r.stderr and not (release.data_ / "app").exists()
+    assert not list((release.home_ / ".local" / "bin").iterdir())
+
+
+def test_the_command_opens_the_install_it_was_made_with(release):
+    """RB_DATA_DIR given only to the installer, with a slash at its end; one that is set when the command runs still counts."""
+    import zipfile
+    whl = release.folder / "research_brain-9.9.9-py3-none-any.whl"
+    with zipfile.ZipFile(whl) as z:
+        files = {n: z.read(n) for n in z.namelist()}
+    files["research_brain/cli.py"] = b"import os; print('research_brain 9.9.9', os.environ.get('RB_DATA_DIR'))\n"
+    with zipfile.ZipFile(whl, "w") as z:
+        for n, b in files.items():
+            z.writestr(n, b)
+    command = release.home_ / ".local" / "bin" / "research-brain"
+    plain = {k: v for k, v in release.env.items() if k != "RB_DATA_DIR"} | {"XDG_DATA_HOME": str(release.home_ / "share")}
+
+    def says(**env):
+        return subprocess.run([str(command), "--version"], env={**plain, **env}, capture_output=True, text=True).stdout.strip()
+    assert release.run(RB_DATA_DIR=f"{release.data_}/").returncode == 0
+    assert says() == f"research_brain 9.9.9 {release.data_}" and f'"{release.data_}/app"' in command.read_text(encoding="utf-8")
+    # a second one takes the command, and keeps the first one's for uninstall; again by the same one, that stays
+    second = release.home_ / "second"
+    for _ in range(2):
+        r = release.run(RB_DATA_DIR=str(second))
+        assert r.returncode == 0 and says() == f"research_brain 9.9.9 {second}", r.stderr
+        assert f'"{release.data_}/app"' in command.with_name(".research-brain.other").read_text(encoding="utf-8")
+    assert says(RB_DATA_DIR=str(release.data_)) == f"research_brain 9.9.9 {release.data_}"
 
 
 @pytest.mark.parametrize("named_in, says", [(".bashrc", "open a new one"), (".profile", "logged out"), ("", "not in your PATH"), ("PATH", "")])

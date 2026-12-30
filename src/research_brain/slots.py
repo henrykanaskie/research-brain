@@ -35,7 +35,7 @@ import time
 import zipfile
 from pathlib import Path
 
-from . import __version__, fsio, paths  # (the installers unpack only these beside this file)
+from . import __version__, fsio, paths
 
 NO_WINDOW = 0x08000000 if os.name == "nt" else 0
 _SAFE_VER = re.compile(r"^[0-9A-Za-z][0-9A-Za-z._+-]{0,63}$")
@@ -407,7 +407,8 @@ def smoke_check(version: str, dhash: str, timeout: float = 180.0) -> None:
     finally:
         fsio.remove_tree(empty)
     if not ok:
-        tail = out.strip().splitlines()[-1] if out.strip() else f"exit code {r.returncode}"
+        lines = out.strip().splitlines() or [f"exit code {r.returncode}"]
+        tail = next((ln for ln in lines if "No space left on device" in ln), lines[-1])
         raise SlotError(f"{version} failed its startup check, so nothing was changed: {tail[:300]}")
 
 
@@ -442,6 +443,24 @@ def stage_update(wheel_path: Path, version: str, constraints_path: Path | None =
             shutil.rmtree(version_dir(version), ignore_errors=True)
         raise
     return {"version": version, "deps_hash": dhash}
+
+
+def install(wheel: str, constraints: str, uv_bin: str, uv_python: str, embeddings: bool) -> Path:
+    """For install.sh and install.ps1, which run this from the wheel itself: stage it and make it the current version. Returns the
+    launcher, or stops with why it could not."""
+    from . import diskspace
+    try:
+        staged = stage_update(Path(wheel), __version__, Path(constraints) if constraints else None, uv_bin=uv_bin or None,
+                              uv_python=uv_python, embeddings=embeddings)
+        activate(staged["version"], staged["deps_hash"])
+        shim = write_shim()
+    except (SlotError, OSError) as e:
+        why = str(e)
+        if diskspace.is_disk_full(e):
+            why = f"The disk is full: research brain needs about 600 MB, and {diskspace.human(diskspace.free_bytes(app_dir()) or 0)} is free."
+        sys.exit(f"research brain is not installed. {why}\nNothing of yours was changed. Once that is put right, run this installer again.")
+    cleanup_old()
+    return Path(os.path.abspath(shim))
 
 
 # ---------------------------------------------------------------- cleanup & shim

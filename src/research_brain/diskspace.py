@@ -91,7 +91,8 @@ def not_saved(e: OSError, typed: bool = True) -> str:
 
 
 def is_disk_full(exc: BaseException) -> bool:
-    """A 'disk is full' failure from the OS or from SQLite (the search index), wherever it was raised."""
+    """A 'disk is full' failure from the OS, from SQLite (the search index), or in what a program said (uv, pip), wherever
+    it was raised."""
     seen = set()
     while exc is not None and id(exc) not in seen:
         seen.add(id(exc))
@@ -99,7 +100,7 @@ def is_disk_full(exc: BaseException) -> bool:
             return True
         if getattr(exc, "winerror", None) in (39, 112):  # ERROR_HANDLE_DISK_FULL, ERROR_DISK_FULL
             return True
-        if "database or disk is full" in str(exc):
+        if any(said in str(exc) for said in ("database or disk is full", "No space left on device", "os error 28)", "os error 112)")):
             return True
         exc = exc.__cause__ or exc.__context__
     return False

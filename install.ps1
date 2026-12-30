@@ -11,7 +11,8 @@ function Native([scriptblock]$Run) {
   $old = $ErrorActionPreference; $ErrorActionPreference = "Continue"
   try { & $Run } finally { $ErrorActionPreference = $old }
 }
-function Fail($Message) {
+function Fail($Message, $Said = "") {  # $Said: what a program said. A full disk has other names in some of them
+  if ("$Said" -match "o space left|not enough space|os error 112|0x80070070") { $Message = "The disk is full: research brain needs about 600 MB. Free up some space, then run this again." }
   Write-Host ""
   Write-Host "  $Message" -ForegroundColor Red
   Write-Host "  Your library wasn't touched. Running this installer again is always safe."
@@ -61,6 +62,7 @@ function Add-UserPath($dir) {
 }
 
 # Bootstrap uv if missing
+$UvSaid = ""
 if (-not (Get-Command uv -ErrorAction SilentlyContinue) -and $env:RB_NO_UV -ne "1") {
   Write-Host "-> Installing uv $UvVersion (Astral's Python installer)"
   try {
@@ -68,12 +70,12 @@ if (-not (Get-Command uv -ErrorAction SilentlyContinue) -and $env:RB_NO_UV -ne "
     [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
     Invoke-WebRequest -UseBasicParsing -Uri "https://github.com/astral-sh/uv/releases/download/$UvVersion/uv-installer.ps1" -OutFile $UvPs1
     if ((Get-FileHash -Algorithm SHA256 -LiteralPath $UvPs1).Hash -eq $UvInstallerSha256) {
-      Native { powershell -ExecutionPolicy ByPass -NoProfile -File $UvPs1 2>&1 | Out-Null }
+      $UvSaid = (Native { powershell -ExecutionPolicy ByPass -NoProfile -File $UvPs1 2>&1 }) -join "`n"
     }
     Remove-Item -LiteralPath $UvPs1 -Force -ErrorAction SilentlyContinue
     $UvBinDir = Join-Path $env:USERPROFILE ".local\bin"
     if (($env:Path -split ";") -notcontains $UvBinDir) { $env:Path = "$env:Path;$UvBinDir" }
-  } catch { }
+  } catch { $UvSaid = "$_" }
 }
 
 $Arch = (Get-ItemProperty "HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Environment").PROCESSOR_ARCHITECTURE
@@ -82,7 +84,7 @@ $UvCmd = Get-Command uv -ErrorAction SilentlyContinue
 $UvBin = if ($UvCmd) { $UvCmd.Source } else { "" }
 $BootPy = ""
 if ($UvBin) {
-  Native { & $UvBin python install $UvPython 2>&1 | Out-Null }
+  $UvSaid = (Native { & $UvBin python install $UvPython 2>&1 }) -join "`n"
   $WasEnc = [Console]::OutputEncoding
   try { [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false } catch { }  # uv writes the path in UTF-8
   $BootPy = ((Native { & $UvBin python find $UvPython 2>$null }) -join "").Trim()
@@ -97,11 +99,14 @@ if (-not $BootPy) {
     }
   }
 }
-if (-not $BootPy) { Fail "Couldn't find Python 3.10+ or install uv. Connect to the internet and run this again." }
+if (-not $BootPy) {
+  $Why = if ("$UvSaid".Trim()) { "It said: " + ("$UvSaid".Trim() -split "`n")[-1].Trim() } else { "Connect to the internet and run this again." }
+  Fail "Couldn't find Python 3.10+ or install it with uv. $Why" $UvSaid
+}
 
 $RbTmp = Join-Path ([System.IO.Path]::GetTempPath()) ("rb-install-" + [System.Guid]::NewGuid().ToString("N").Substring(0, 8))
-New-Item -ItemType Directory -Path $RbTmp -Force | Out-Null
 try {
+  New-Item -ItemType Directory -Path $RbTmp -Force | Out-Null
   $Wheel = $Src
   if ((Test-Path $Src -PathType Container) -and (Test-Path (Join-Path $Src "pyproject.toml"))) {
     Write-Host "-> Building wheel from $Src"
@@ -113,46 +118,30 @@ try {
   if (-not (Test-Path $Wheel -PathType Leaf)) { Fail "Wheel not found: $Wheel" }
 
   Write-Host "-> Installing into side-by-side slot layout"
-  $StageDir = Join-Path $RbTmp "unpacked"
   $BootScript = Join-Path $RbTmp "bootstrap.py"
   $PyCode = @'
-import os, sys, zipfile
-from pathlib import Path
-wheel = Path(os.environ["RB_INST_WHEEL"])
-stage = Path(os.environ["RB_INST_STAGE"])
-cons = os.environ.get("RB_INST_CONS", "")
-uv_bin = os.environ.get("RB_INST_UV", "")
-uv_py = os.environ.get("RB_INST_UVPY", "3.12")
-emb = os.environ.get("RB_INST_EMB", "0") == "1"
-with zipfile.ZipFile(wheel, "r") as zf:
-    zf.extractall(stage)
-sys.path.insert(0, str(stage))
-from research_brain import __version__, slots
-cons_path = Path(cons) if cons and Path(cons).is_file() else None
-try:
-    staged = slots.stage_update(wheel, __version__, cons_path, uv_bin=uv_bin or None, uv_python=uv_py, embeddings=emb)
-except slots.SlotError as e:
-    sys.exit(f"  {e}")
-slots.activate(staged["version"], staged["deps_hash"])
-slots.write_shim()
-slots.cleanup_old()
+import os, sys
+wheel = os.environ["RB_INST_WHEEL"]
+sys.path.insert(0, wheel)
+from research_brain import slots
+slots.install(wheel, os.environ.get("RB_INST_CONS", ""), os.environ.get("RB_INST_UV", ""), os.environ["RB_INST_UVPY"], os.environ["RB_INST_EMB"] == "1")
 '@
   [System.IO.File]::WriteAllText($BootScript, $PyCode, [System.Text.Encoding]::ASCII)
   $env:RB_INST_WHEEL = $Wheel
-  $env:RB_INST_STAGE = $StageDir
   $env:RB_INST_CONS = $Constraints
   $env:RB_INST_UV = $UvBin
   $env:RB_INST_UVPY = $UvPython
   $env:RB_INST_EMB = if ($env:RB_EMBEDDINGS -eq "1") { "1" } else { "0" }
   Native { & $BootPy $BootScript }
   if ($LASTEXITCODE -ne 0) { Fail "Installing didn't finish (what went wrong is above)." }
+} catch {
+  Fail "Installing didn't finish: $_" "$_"
 } finally {
   Remove-Item -LiteralPath $RbTmp -Recurse -Force -ErrorAction SilentlyContinue
 }
 
 $DataDir = if ($env:RB_DATA_DIR) { $env:RB_DATA_DIR } else { Join-Path $env:APPDATA "research_brain" }
 $BinDir = Join-Path $env:USERPROFILE ".local\bin"
-New-Item -ItemType Directory -Path $BinDir -Force | Out-Null
 $CmdPath = Join-Path $BinDir "research-brain.cmd"
 # versions before 2.9 were put there with `uv tool install`: that copy goes, or its research-brain.exe is run instead of this one
 if ($UvBin) {
@@ -169,7 +158,20 @@ function ByVar($p) {
   $p
 }
 $CmdBody = "@echo off`r`n`"$(ByVar $BootPy)`" `"$(ByVar $ShimPath)`" %*`r`n"
-[System.IO.File]::WriteAllText($CmdPath, $CmdBody, [System.Text.Encoding]::ASCII)
+try {
+  New-Item -ItemType Directory -Path $BinDir -Force | Out-Null
+  # the command of another install (another RB_DATA_DIR) is kept: research-brain uninstall gives it back
+  $Before = if (Test-Path -LiteralPath $CmdPath) { [System.IO.File]::ReadAllText($CmdPath) } else { "" }
+  if ([Environment]::ExpandEnvironmentVariables($Before) -match '"([^"]+)\\app\\bin\\shim\.py"') {
+    $Other = $Matches[1]
+    if ($Other.TrimEnd("\") -ne $DataDir.TrimEnd("\") -and (Test-Path -LiteralPath "$Other\app\current.json")) {
+      Move-Item -LiteralPath $CmdPath -Destination (Join-Path $BinDir ".research-brain.other") -Force
+      Write-Host "  The research-brain command and the Start menu entry open this copy from now on. The one in $Other opens with:"
+      Write-Host "    `$env:RB_DATA_DIR = `"$Other`"; research-brain open"
+    }
+  }
+  [System.IO.File]::WriteAllText($CmdPath, $CmdBody, [System.Text.Encoding]::ASCII)
+} catch { Fail "Couldn't write the research-brain command in ${BinDir}: $_" "$_" }
 Add-UserPath $BinDir
 
 $Have = (Native { & $CmdPath --version 2>$null }) -join " "
