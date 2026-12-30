@@ -18,6 +18,7 @@
   // a question being answered is a lock that its window holds: another one can see it, and learns when it is over
   const lockOf = (thread, question) => `rb.answering.${Drafts.lib}/${thread}/${String(question).trim()}`;
   const mine = new Map(), others = new Map(), looking = new Set();
+  const known = new Map();  // a paper's conversation as this window last read or wrote it (others)
   const Drafts = {
     lib: '',
     ready: new Promise((r) => { opened = r; }),  // once the library is known
@@ -93,6 +94,42 @@
         });
       }
       return others.get(name);
+    },
+
+    /** A paper's conversation, which the app and its PDF window each keep a copy of while they are open. thread() reads what
+     *  is kept (null: nothing). Before keepThread() writes this window's copy, others() puts into it what another window has
+     *  added since this one last read or wrote: two questions asked at once are both kept, each with its answer. */
+    thread(paper) {
+      const t = read(Drafts.at(`paperChat.${paper}`)), msgs = Array.isArray(t) ? t : null;
+      if (msgs) known.set(Drafts.at(`paperChat.${paper}`), msgs);
+      return msgs;
+    },
+    others(paper, live) {
+      const key = Drafts.at(`paperChat.${paper}`), was = known.get(key), there = read(key);
+      if (!was || !live.length || !Array.isArray(there)) return false;
+      const times = (list, m) => list.filter((x) => same(x, m)).length;
+      let added = false;
+      there.forEach((m, i) => {
+        const nth = times(there.slice(0, i + 1), m);  // (the same words can be asked twice)
+        if (nth <= times(was, m) || nth <= times(live, m)) return;
+        const before = there[i - 1];
+        let at = live.length;
+        if (before) {
+          let n = times(there.slice(0, i), before);
+          const found = live.findIndex((x) => same(x, before) && !--n);
+          if (found >= 0) at = found + 1;
+        } else at = 0;
+        while (m.role === 'user' && live[at] && live[at].role !== 'user') at++;  // not between a question and its answer
+        live.splice(at, 0, { ...m });
+        added = true;
+      });
+      return added;
+    },
+    keepThread(paper, msgs) {
+      const key = Drafts.at(`paperChat.${paper}`);
+      if (!Drafts.lib) return;
+      write(key, msgs);
+      known.set(key, msgs);
     },
 
     /** What an earlier version kept of a paper here without saying of which library: its conversation, and a question being

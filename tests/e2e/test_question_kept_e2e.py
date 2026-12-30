@@ -269,3 +269,36 @@ def test_a_question_that_could_not_be_saved_goes_to_past_chats_only(ctx, server)
     page.wait_for_timeout(700)
     expect(page.locator("#chat-input")).to_have_value("")
     assert [t["first"] for t in _call(server["base"], "GET", "/api/chats")[1] if t["key"].startswith("library")] == [Q]
+
+
+@pytest.mark.parametrize("first", ["app", "viewer"])
+def test_a_question_in_the_app_and_one_beside_the_pdf_at_once(ctx, server, paper, first):
+    """The one answered last wrote its own copy of the conversation over the other's."""
+    pid = paper["id"]
+    a = _chat(ctx, server)
+    a.evaluate("id => window.__rb.chatAboutPaper(id)", pid)
+    a.wait_for_function("window.__rb.S.chatPaper")
+    v = ctx.new_page()
+    v.goto(f"{server['base']}/viewer/{pid}")
+    v.locator("#tabAsk").click()
+    v.wait_for_function("window.RBDrafts.lib")
+    v.evaluate(HOLD)
+    _being_answered(a, server, "asked in the app", key=f"paper-{pid}")
+    v.locator("#askInput").fill("asked beside the PDF")
+    v.locator("#askSend").click()
+    expect(v.locator("#askLog .am.you")).to_have_count(2)
+    done = {"app": lambda: _answered(a, 1), "viewer": lambda: v.wait_for_function("!document.querySelector('#askLog .txt.live') && document.querySelectorAll('#askLog .am.ai').length >= 1")}
+    for name in (first, "viewer" if first == "app" else "app"):
+        {"app": a, "viewer": v}[name].evaluate("window.__release()")
+        if name == first:
+            done[name]()
+    whole = [["user", "asked in the app"], ["assistant", ""], ["user", "asked beside the PDF"], ["assistant", ""]]
+    v.wait_for_function("""([id, n]) => { const t = JSON.parse(localStorage.getItem(RBDrafts.at('paperChat.' + id)) || '[]'); return t.length === n; }""",
+                        arg=[pid, 4], timeout=15000)
+    kept = v.evaluate("id => JSON.parse(localStorage.getItem(RBDrafts.at('paperChat.' + id))).map((m) => [m.role, m.role === 'user' ? m.content : ''])", pid)
+    assert kept == whole
+    expect(v.locator("#askLog .am.you")).to_have_count(2)  # and both windows show all of it, each answer under its question
+    expect(v.locator("#askLog .am.ai")).to_have_count(2)
+    a.wait_for_function("window.__rb.S.chat.length === 4 && !window.__rb.S.chat.some((m) => m.pending)")
+    assert a.evaluate("window.__rb.S.chat.map((m) => [m.role, m.role === 'user' ? m.content : ''])") == whole
+    expect(a.locator("#chat-log .msg.user")).to_have_count(2)

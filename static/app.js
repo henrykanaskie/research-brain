@@ -8633,20 +8633,25 @@
   }
   function loadPaperThread(id) {
     try {
-      const t = JSON.parse(localStorage.getItem(paperKey(id)) || 'null');
-      if (Array.isArray(t)) return tidyRounds(t).map((m) => ({ ...m, passages: [] }));
+      const t = Drafts.thread(id);
+      if (t) return tidyRounds(t).map((m) => ({ ...m, passages: [] }));
     } catch { /* storage unavailable */ }
     return S.chatThreads[id] || [];
   }
   function savePaperThread(id, thread) {
     S.chatThreads[id] = thread;
+    if (Drafts.others(id, thread)) {  // asked beside its PDF meanwhile
+      for (const m of thread) if (!m.passages) m.passages = [];
+      if (thread === S.chat) queueMicrotask(renderChat);
+    }
     const keep = thread.filter((m) => !m.pending && !m.error).slice(-PAPER_THREAD_MAX)
       .map((m) => ({ role: m.role, content: m.content, ...(m.sel ? { sel: m.sel } : {}), ...(m.sources ? { sources: m.sources } : {}), ...(m.views ? { views: m.views } : {}), ...(m.given ? { given: m.given } : {}),
         ...(m.regionEdit ? { regionEdit: m.regionEdit } : {}), ...(m.citecheck ? { citecheck: m.citecheck } : {}),
         ...(m.cut ? { cut: true } : {}), ...(m.stopped ? { stopped: true } : {}), ...((m.notes || []).length ? { notes: m.notes } : {}), ...(m.withheld ? { withheld: m.withheld } : {}), ...(m.sent ? { sent: m.sent } : {}), ...(m.left_out ? { left_out: m.left_out } : {}), ...(m.week ? { week: m.week } : {}), ...(m.weeks ? { weeks: m.weeks } : {}),
         ...((m.images || []).length || m.imagesDropped ? { imagesDropped: (m.images || []).length || m.imagesDropped } : {}) }));  // images: only how many
     if (!Drafts.lib) return;
-    try { keep.length ? localStorage.setItem(paperKey(id), JSON.stringify(keep)) : localStorage.removeItem(paperKey(id)); } catch { /* storage unavailable */ }
+    if (keep.length) Drafts.keepThread(id, keep);
+    else try { localStorage.removeItem(paperKey(id)); } catch { /* storage unavailable */ }
   }
   window.addEventListener('storage', (e) => {
     if (S.chatPaper && !S.chatBusy && e.key === paperKey(S.chatPaper.id)) { S.chat = loadPaperThread(S.chatPaper.id); renderChat(); }

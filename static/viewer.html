@@ -1827,15 +1827,17 @@ function askToAnchor(a) {
 const THREAD_KEY = () => Drafts.at(`paperChat.${ID}`);
 const THREAD_MAX = 40;
 function loadThread() {
-  try { const t = JSON.parse(localStorage.getItem(THREAD_KEY()) || "null"); if (Array.isArray(t)) return t; } catch { }
+  const t = Drafts.thread(ID);
+  if (t) return t;
   return ASK.thread.filter((m) => !m.pending);
 }
 function saveThread() {
+  Drafts.others(ID, ASK.thread);  // asked in the app meanwhile
   // a question is kept from the moment it is asked, with or without an answer (unanswered)
   const keep = ASK.thread.filter((m) => !m.pending && !m.error).slice(-THREAD_MAX)
     .map((m) => ({ role: m.role, content: m.content, ...(m.sel ? { sel: m.sel } : {}), ...(m.sources ? { sources: m.sources } : {}), ...(m.views ? { views: m.views } : {}), ...(m.sent ? { sent: m.sent } : {}), ...(m.citecheck ? { citecheck: m.citecheck } : {}) }));
   // (an empty one is kept too: New here is not followed by the library's own copy, see loadThreadFirst)
-  if (Drafts.lib) try { localStorage.setItem(THREAD_KEY(), JSON.stringify(keep)); } catch { }
+  Drafts.keepThread(ID, keep);
 }
 /** As the window opens: what this browser has of the conversation, else what the library has. */
 async function loadThreadFirst() {
