@@ -2590,6 +2590,15 @@ def _store_pdf(nid: str, tmp_pdf: Path, text: str) -> None:
         shutil.rmtree(tmp_pdf.parent, ignore_errors=True)
 
 
+def _attach(note: dict, tmp_pdf: Path, text: str) -> None:
+    """The PDF of a paper that is here without it. Stopped in between, the next start says that it is missing."""
+    try:
+        with unfinished.doing(store, "import", title=note["title"], doi=note["doi"], arxiv=note["arxiv"], nid=note["id"]):
+            _store_pdf(note["id"], tmp_pdf, text)
+    finally:
+        shutil.rmtree(tmp_pdf.parent, ignore_errors=True)
+
+
 def _new_paper(meta: dict, tmp_pdf: Path, text: str, **kw) -> dict:
     """A paper that is not here yet, with its PDF. Stopped in between, the next start says that the PDF is missing."""
     with unfinished.doing(store, "import", title=meta["title"], doi=meta.get("doi") or "", arxiv=meta.get("arxiv") or ""):
@@ -2985,7 +2994,7 @@ def _import_pdf_tmp(tmp: Path, filename: str, quick: bool = False) -> dict:
         if dup or titled:
             dup = dup or titled
             if not dup["has_pdf"]:
-                _store_pdf(dup["id"], tmp, text)
+                _attach(dup, tmp, text)
             else:
                 shutil.rmtree(tmp.parent, ignore_errors=True)
         else:
@@ -3223,7 +3232,7 @@ async def api_attach_pdf(nid: str, file: UploadFile = File(...)):
         why = why_unreadable(tmp, e)
         shutil.rmtree(tmp.parent, ignore_errors=True)
         raise HTTPException(400, f"Couldn't read that PDF: {why}")
-    _store_pdf(nid, tmp, text)
+    _attach(note, tmp, text)
     if not note["doi"] and not note["arxiv"]:
         ids = _pdf_ids(text, info)
         store.set_fields(nid, doi=ids["doi"], arxiv=ids["arxiv"])
@@ -3250,7 +3259,7 @@ def _attach_downloaded(nid: str, path: Path) -> None:
     if store.pdf_path(nid).exists():
         shutil.rmtree(tmpdir, ignore_errors=True)
         return
-    _store_pdf(nid, tmp, text)
+    _attach(store.get(nid), tmp, text)
     event_bus.publish({"type": "notes-changed", "ids": [nid], "reason": "library-pdf", "file": path.name})
 
 
@@ -7792,13 +7801,16 @@ def _finish_link(a: str, b: str, on: bool) -> str:
     return ""  # both notes say it now, or neither does: nothing to do for anybody
 
 
-def _finish_import(title: str, doi: str, arxiv: str) -> str:
+def _finish_import(title: str, doi: str, arxiv: str, nid: str = "") -> str:
     """The PDF was in a folder of the app's own that a restart empties: only its owner can add it again."""
-    note = store.find_duplicate(doi, arxiv) or next((n for n in store.all() if n["type"] == "paper" and n["title"] == title), None)
+    if nid and not store.exists(nid):  # deleted since
+        return ""
+    note = store.get(nid) if nid else store.find_duplicate(doi, arxiv) or next(
+        (n for n in store.all() if n["type"] == "paper" and n["title"] == title), None)
     if note and note["has_pdf"]:
         return ""
-    return fsio.Notice(f"{STOPPED}adding the PDF of “{title}”. " + ("The paper is in your library without it" if note else
-                       "It is not in your library") + ": add the PDF again.", note=note["id"] if note else "")
+    return fsio.Notice(f"{STOPPED}adding the PDF of “{title}”. " + (f"The {'paper' if note['type'] == 'paper' else 'note'} is in your library without it" if note else
+                       "It is not in your library") + (": attach the PDF to it again." if nid else ": add the PDF again."), note=note["id"] if note else "")
 
 
 def _finish_scan(title: str, topic: str, had: list[str]) -> str:

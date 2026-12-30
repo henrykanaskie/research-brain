@@ -479,3 +479,19 @@ def test_an_import_from_zotero_that_was_cut_off_is_said(lib, tmp_path, monkeypat
         assert len(lib.files("Papers")) > some
     with lib.open() as lib.srv:
         assert not lib.told("importing from Zotero")
+
+
+def test_a_pdf_being_added_to_a_paper_that_is_here_is_said(lib):
+    pdf = make_pdf("Sheath physics", "Ions enter the sheath at the Bohm speed.")
+
+    def check(nid):
+        if not lib.ask("GET", f"/api/notes/{nid}")["has_pdf"]:
+            assert lib.told("adding the PDF of “Sheath physics”. The paper is in your library without it: attach the PDF to it again")
+        lib.ask("POST", f"/api/notes/{nid}/pdf", *form)
+        n = lib.ask("GET", f"/api/notes/{nid}")
+        assert n["has_pdf"] and n["has_text"]
+    cut = "----a-part-of-the-form"
+    form = (f'--{cut}\r\nContent-Disposition: form-data; name="file"; filename="a.pdf"\r\nContent-Type: application/pdf\r\n\r\n'.encode()
+            + pdf + f"\r\n--{cut}--\r\n".encode(), f"multipart/form-data; boundary={cut}")
+    lib.at_each_step(lambda: lib.ask("POST", "/api/notes", {"type": "paper", "title": "Sheath physics"})["id"], STEP,
+                     lambda nid: ("POST", f"/api/notes/{nid}/pdf", *form), check)
