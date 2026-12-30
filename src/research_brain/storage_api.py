@@ -745,7 +745,7 @@ async def vault_export_plan(pdfs: bool = True, online: bool = False):
     """What an export would take (sizes only: nothing is opened or downloaded), and whether there's room for
     the zip and the downloaded copy of it. The app asks this first, then says what will happen."""
     plan = await run_in_threadpool(vaultzip.plan_export, ctx.vault, pdfs, online, 2, Path(tempfile.gettempdir()))
-    plan["warning"] = vaultzip.export_warning(pdfs)  # the one text the app shows before an export
+    plan["warning"] = vaultzip.export_warning(pdfs, ctx.vault)  # the one text the app shows before an export
     return plan
 
 

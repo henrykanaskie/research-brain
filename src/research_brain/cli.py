@@ -293,9 +293,9 @@ def _ask_passphrase(prompt: str, confirm: bool = False) -> str | None:
 def cmd_export(a) -> int:
     from . import vaultcrypt, vaultzip
     r = paths.resolve(a.vault, a.profile)
-    w = vaultzip.export_warning(not a.no_pdfs)
+    w = vaultzip.export_warning(not a.no_pdfs, r.vault)
     # said before anything is written (stderr, so a script reading stdout is not disturbed)
-    for line in (w["contains"], w["pdfs"], w["not_included"], w["passphrase"] if a.encrypt else w["no_passphrase"]):
+    for line in (w["contains"], w["pdfs"], w["not_included"], w["beside"], w["passphrase"] if a.encrypt else w["no_passphrase"]):
         if line:
             print(line, file=sys.stderr)
     dest = Path(a.file).expanduser()

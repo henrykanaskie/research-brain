@@ -102,7 +102,7 @@ def _private_files() -> set[str]:
     return {os.path.normcase(str(d / n)) for n in DATA_FILES}
 
 
-def export_warning(include_pdfs: bool = True) -> dict:
+def export_warning(include_pdfs: bool = True, vault: Path | None = None) -> dict:
     """What a person is told before an export, in one place (the app shows it from GET /api/vault/export/plan,
     the command line prints it). Every sentence here is checked by tests/test_vault_export_crypt.py."""
     contains = ("your papers, notes, questions and highlights, including the ones marked private; "
@@ -120,6 +120,7 @@ def export_warning(include_pdfs: bool = True) -> dict:
                         "the websites. Also not in the file, because it belongs to this computer: PDFs in folders of "
                         "your own that you linked, where your folders are, the app's settings, your slide templates, "
                         "your keys for the paper databases, the browser extension's, and this computer's access token.",
+        "beside": _left_out_words(vault) if vault else "",  # what of yours lies there and is left out
         "passphrase": "A passphrase encrypts the file. It cannot be recovered if you forget it: without it the "
                       "file cannot be opened.",
         "no_passphrase": "No passphrase: the file can be read by anyone who has it.",
@@ -160,6 +161,36 @@ def iter_files(vault: Path, include_pdfs: bool = True):
         p = vault / ".index" / name
         if p.is_file() and not p.is_symlink():
             yield p, f".index/{name}"
+
+
+def left_out(vault: Path) -> dict:
+    """What lies in the library's folders and is no part of an export, for the person to know: {"names": files and folders
+    beside the library's own, "links": how many links are not followed}."""
+    from . import paths
+    from .snapshots import SKIP_NAMES, SKIP_TOP
+    vault, names, links = Path(vault), set(), 0
+    docs = paths.documents_dir(vault)
+    for top in {vault, docs}:
+        own = {*(EXPORT_DIRS if top == vault else DOC_DIRS), *SKIP_TOP, *SKIP_NAMES}
+        try:
+            names |= {p.name for p in top.iterdir() if p.name not in own and not p.name.startswith(".")
+                      and p not in (vault, docs)}
+        except OSError:
+            continue
+    for name in DOC_DIRS:
+        for root, dirs, files in os.walk(docs / name):
+            links += sum(os.path.islink(os.path.join(root, f)) for f in (*dirs, *files))
+    return {"names": sorted(names), "links": links}
+
+
+def _left_out_words(vault: Path) -> str:
+    got = left_out(vault)
+    names, links = got["names"], got["links"]
+    said = [", ".join(f"“{n}”" for n in names[:6]) + (f" and {len(names) - 6} more" if len(names) > 6 else "")
+            + f", which {'is' if len(names) == 1 else 'are'} in your library's folder beside the ones research brain keeps"] if names else []
+    if links:
+        said.append(f"{links} link{'' if links == 1 else 's'} (what a link points at is somewhere else)")
+    return f"Also not in the file: {'; and '.join(said)}." if said else ""
 
 
 def plan_export(vault: Path, include_pdfs: bool = True, include_online: bool = False, copies: int = 1,

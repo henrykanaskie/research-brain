@@ -1119,7 +1119,7 @@
     one.input.addEventListener('input', fresh);
     two.input.addEventListener('input', () => { err.textContent = ''; });
     fresh();
-    const text = [w.contains, w.pdfs, w.not_included, w.readable].filter(Boolean)
+    const text = [w.contains, w.pdfs, w.not_included, w.beside, w.readable].filter(Boolean)
       .map((t) => el('p', { class: 'modal-text', text: t }));
     return askDialog({
       title: w.title, okLabel: 'Export', focus: one.input, body: [...text, one.row, two.row, note, err],

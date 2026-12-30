@@ -510,3 +510,9 @@ def test_a_backup_reads_a_part_of_what_is_stored_in_turn_and_says_so(lib, tmp_pa
         assert r["checked_files"] == 1 and r["checked_bytes"] == objects[n - 1].stat().st_size and not r["verified"]
         assert objects[n - 1].stat().st_mtime > 1000 and objects[n].stat().st_mtime < 1000
         assert S.read_manifest(Path(r["store"]), r["id"])["verified"] is False
+
+
+def test_files_of_yours_that_a_backup_leaves_out_are_counted(lib, tmp_path):
+    (lib.roots["documents"] / "Notes" / "data.tmp").write_text("a file of mine")
+    r = S.run(lib, _dest(tmp_path))
+    assert r["left_out"]["temporary"] == 1  # state/writing.tmp is the app's own

@@ -286,8 +286,10 @@
       if (st.reachable === false) kids.push(el('p', { class: 'ls-p', id: 'bk-skip', text: `The folder can’t be reached right now (is the drive connected?). Nothing is wrong: the backup is made when it is back.${st.skipped ? ` Last tried ${when(st.skipped.at)}.` : ''}` }));
       if (st.error && st.reachable !== false) kids.push(el('p', { class: 'ls-p bk-warn', id: 'bk-error', text: `The last backup (${when(st.error.at)}) was not made. ${st.error.why}` }));
       if (st.same_volume) kids.push(p('This folder is on the same drive as your library. If that drive fails, both are lost. A folder on another drive is safer.', 'bk-warn'));
-      if (last && last.left_out && (last.left_out.online_only || last.left_out.unreadable)) {
-        kids.push(p([last.left_out.online_only ? `${count(last.left_out.online_only, 'file')} only in the cloud (not downloaded) ${last.left_out.online_only === 1 ? 'was' : 'were'} not copied.` : '',
+      const out = (last && last.left_out) || {};
+      if (out.links || out.temporary || out.online_only || out.unreadable) {
+        kids.push(p([out.links ? `${count(out.links, 'link')} in your folders ${out.links === 1 ? 'was' : 'were'} not followed: what a link points at is somewhere else and is not in the backup.` : '',
+          out.temporary ? `${count(out.temporary, 'file')} with a name ending in .tmp, .lock or .partial ${out.temporary === 1 ? 'was' : 'were'} not copied.` : '',last.left_out.online_only ? `${count(last.left_out.online_only, 'file')} only in the cloud (not downloaded) ${last.left_out.online_only === 1 ? 'was' : 'were'} not copied.` : '',
           last.left_out.unreadable ? `${count(last.left_out.unreadable, 'file or folder', 'files or folders')} could not be read and ${last.left_out.unreadable === 1 ? 'was' : 'were'} not copied.` : ''].filter(Boolean).join(' '), last.left_out.unreadable ? 'bk-warn' : ''));
       }
       const some = (files) => files.slice(0, 5).map((f) => f.replace(/^[^/]*\//, '')).join(', ') + (files.length > 5 ? ` and ${files.length - 5} more` : '');

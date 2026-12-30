@@ -442,3 +442,20 @@ def test_cli_export_warns_and_encrypts_and_import_asks(dirs):
     assert (dirs / "data" / "profiles" / "laptop2" / "Notes" / "a.md").exists()
     log = (dirs / "data" / "storage.log").read_text(encoding="utf-8")
     assert PASS not in log and "encrypted=yes" in log
+
+
+def test_what_lies_beside_the_library_s_own_folders_is_said_before_an_export(dirs, monkeypatch):
+    """The zip holds the library's folders; what else you keep there was left out without a word."""
+    c, _ = client(monkeypatch, vault=dirs / "v")
+    from research_brain import server
+    assert c.get("/api/vault/export/plan").json()["warning"]["beside"] == ""
+    root = server.store.docs
+    (root / "Inbox.md").write_text("mine")
+    (root / "Drafts").mkdir()
+    (root / "Notes").mkdir(exist_ok=True)
+    try:
+        (root / "Notes" / "Shared.md").symlink_to(root / "Inbox.md")
+    except OSError:
+        pytest.skip("this computer makes no links")
+    said = c.get("/api/vault/export/plan").json()["warning"]["beside"]
+    assert "“Drafts”, “Inbox.md”, which are in your library's folder beside" in said and "1 link (what" in said

@@ -281,8 +281,8 @@ New migrations are added to `MIGRATIONS` and must be idempotent.
 - **Whole-library zip.** Use *Settings › Library settings › Export library*,
   `GET /api/vault/export`, or `research-brain export lib.zip`. The zip holds notes, PDFs (optional),
   text, state, memory, topics, your citation styles, research directions, the connections an AI found and a
-  manifest (app version, format version, counts), and leaves out derived folders, the trash, earlier versions of
-  notes, animations made in a chat and exported websites (a backup holds all of these but the last). The export first says what the file holds and offers an optional passphrase: with
+  manifest (app version, format version, counts), and leaves out links, what you keep beside the library's own folders, derived folders, the trash, earlier versions of
+  notes, animations made in a chat and exported websites (a backup holds all of these but the last). The export first says what the file holds, names what lies beside the library's folders and is left out, and offers an optional passphrase: with
   one the file is encrypted (`.rbvault`; `research-brain export lib.rbvault --encrypt`; the format is in
   SECURITY.md) and a forgotten passphrase cannot be recovered. On the new laptop, run **Import a library
   file** (or `research-brain import lib.zip --profile laptop`); an encrypted file asks for its passphrase.

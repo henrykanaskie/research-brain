@@ -334,7 +334,11 @@ def _walk(root: Path, others: list[Path], counts: dict, skip_top=SKIP_TOP):
                     continue
                 stack.append((sub, Path(e.path)))
             elif is_file:
-                if name in SKIP_NAMES or name.endswith(SKIP_SUFFIXES):
+                if name in SKIP_NAMES:
+                    continue
+                if name.endswith(SKIP_SUFFIXES):
+                    if not name.startswith(".") and rel.split("/")[0] not in ("state", "text", ".index", "memory", "cards"):
+                        counts["temporary"] += 1  # not one the app was writing: it may be yours
                     continue
                 yield sub, e
 
@@ -719,7 +723,7 @@ def _run(lib: Library, dest: Path, started: dt.datetime, progress) -> dict:
             except (BackupError, KeyError, TypeError):
                 prev = {}
         trusted = {f["sha256"] for f in prev.values()}   # bytes a checked snapshot lists
-        counts = {"links": 0, "unreadable": 0, "online_only": 0, "changed_while_reading": 0}
+        counts = {"links": 0, "temporary": 0, "unreadable": 0, "online_only": 0, "changed_while_reading": 0}
         from .acquire import cloud_only
         entries, new, copied_files, copied_bytes, total = [], [], 0, 0, 0
         roots = {k: _resolve(v) for k, v in lib.roots.items()}
