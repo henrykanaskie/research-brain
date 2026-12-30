@@ -122,6 +122,104 @@ def test_a_note_being_renamed_is_there_once_under_one_name(lib, title):
 STEP = r"^(write|rename|remove) (?!.*unfinished).*/vault/(?!\.index|\.versions)"  # what the library is made of (the index is made again)
 
 
+def test_a_paper_being_deleted_is_whole_or_gone(lib):
+    """A deleted paper is its note, PDF, text, highlights, idea cards and the links to it. Stopped in between, the paper
+    was there without its highlights or PDF, or its cards and links stayed after it, and nothing said so."""
+    def prepare():
+        nid = lib.paper("Sheath physics", "Ions enter the sheath at the Bohm speed.")
+        other = lib.ask("POST", "/api/notes", {"type": "note", "title": "Thoughts"})["id"]
+        lib.ask("POST", f"/api/notes/{other}/link", {"target": nid})
+        return nid, other
+
+    def check(ids):
+        nid, other = ids
+        assert not [str(p) for p in lib.vault.rglob("*") if nid in p.name and ".trash" not in p.parts and p.is_file()]
+        assert lib.files("Papers") == [] and lib.files("Highlights") == []
+        assert lib.ask("GET", f"/api/notes/{other}")["links"] == []
+        assert lib.told("deleting “Sheath physics”")
+        assert sorted(p.suffix for p in lib.vault.glob(f".trash/{nid}-2*/*") if p.suffix in (".md", ".pdf", ".txt")) == [".md", ".pdf", ".txt"]
+    lib.at_each_step(prepare, STEP, lambda ids: ("DELETE", f"/api/notes/{ids[0]}"), check, steps=(1, 3, 5, 7, 9, 11, 13))
+
+
+def test_a_paper_being_brought_back_is_all_there(lib):
+    def prepare():
+        nid = lib.paper("Sheath physics", "Ions enter the sheath at the Bohm speed.")
+        return nid, lib.ask("DELETE", f"/api/notes/{nid}")["restore"]["token"]
+
+    def check(ids):
+        n = lib.ask("GET", f"/api/notes/{ids[0]}")
+        assert n["has_pdf"] and n["has_text"] and len(n["fragments"]) == 1
+        assert len(lib.ask("GET", f"/api/papers/{ids[0]}/cards")["cards"]) == 1 and lib.told("bringing back")
+    lib.at_each_step(prepare, STEP, lambda ids: ("POST", "/api/notes/restore", {"token": ids[1]}), check, steps=(1, 2, 3, 4, 6, 8))
+
+
+def test_a_renamed_note_takes_the_links_to_it_along(lib):
+    def prepare():
+        nid = lib.ask("POST", "/api/notes", {"type": "note", "title": "Old name"})["id"]
+        return nid, [lib.ask("POST", "/api/notes", {"type": "note", "title": f"N{i}", "body": "see [[Old name]]"})["id"] for i in range(3)]
+
+    def check(ids):
+        title = lib.ask("GET", f"/api/notes/{ids[0]}")["title"]
+        bodies = {lib.ask("GET", f"/api/notes/{i}")["body"] for i in ids[1]}
+        assert bodies == {f"see [[{title}]]"}, bodies
+    lib.at_each_step(prepare, r"(rename|remove) .*/Notes/", lambda ids: ("PUT", f"/api/notes/{ids[0]}", {"title": "New name"}), check)
+
+
+def test_regions_being_changed_or_put_back_are_all_there(lib):
+    """Undo took every region's file away and then copied the old ones back. Stopped in between, they were in the
+    library's trash and nowhere on the map."""
+    def prepare():
+        p = [lib.ask("POST", "/api/notes", {"type": "paper", "title": f"Paper {i}"})["id"] for i in range(4)]
+        old = [lib.ask("POST", "/api/topics", {"name": n, "members": m})["slug"] for n, m in (("One", p[:2]), ("Two", p[2:]))]
+        return p, old, [{"name": "Both", "ids": p}]
+
+    def regions():
+        return {t["name"]: t["count"] for t in lib.ask("GET", "/api/topics")}
+
+    def as_before(_ids):
+        assert regions() == {"One": 2, "Two": 2} and lib.told("changing your regions")
+    change = lambda ids: ("POST", "/api/topics/reorganize", {"ids": ids[0], "replace": ids[1], "groups": ids[2]})
+    at = r"(rename|remove) .*/Topics/"
+    lib.at_each_step(prepare, at, change, as_before)
+
+    def changed():
+        ids = prepare()
+        return lib.ask(*change(ids))["undo"]
+    shutil.rmtree(lib.vault)
+    shutil.rmtree(lib.tmp / "seed")
+    lib.at_each_step(changed, at, lambda token: ("POST", "/api/topics/reorganize/undo", {"token": token}), as_before)
+
+
+def test_the_papers_folder_being_moved_takes_every_pdf_along(lib):
+    to = lib.tmp / "PDFs elsewhere"
+
+    def prepare():
+        return [lib.paper(f"Paper about {w}", f"{w} is what this one is about.") for w in ("sheaths", "thrusters")]
+
+    def check(ids):
+        assert all(lib.ask("GET", f"/api/notes/{i}")["has_pdf"] for i in ids)
+        assert sorted(p.name for p in to.glob("*.pdf")) == sorted(f"{i}.pdf" for i in ids) and lib.told("moving your PDFs")
+        shutil.rmtree(to)
+    lib.at_each_step(prepare, r"rename .*PDFs elsewhere|/state/\.papers\.json", lambda _: ("PUT", "/api/papers-folder", {"folder": str(to)}), check)
+
+
+def test_two_copies_of_a_paper_being_joined(lib):
+    def prepare():
+        a = lib.ask("POST", "/api/notes", {"type": "paper", "title": "Sheath physics", "body": "about a"})["id"]
+        b = lib.paper("Sheath physics again", "Ions enter the sheath at the Bohm speed.", body="about b")
+        lib.ask("POST", "/api/notes", {"type": "note", "title": "Thoughts", "body": "[[Sheath physics again]]"})
+        return a, b
+
+    def check(ids):
+        a, b = ids
+        n = lib.ask("GET", f"/api/notes/{a}")
+        assert n["body"].count("about a") == n["body"].count("about b") == 1 and n["has_pdf"] and n["has_text"]
+        assert len(n["fragments"]) == 1 and len(lib.ask("GET", f"/api/papers/{a}/cards")["cards"]) == 1
+        assert a in lib.ask("GET", "/api/notes/thoughts")["body"]
+        assert len(lib.files("Papers")) == 1 and lib.told("joining two copies")
+    lib.at_each_step(prepare, STEP, lambda ids: ("POST", f"/api/notes/{ids[0]}/merge-duplicate", {"from": ids[1]}), check, steps=(2, 5, 8, 11, 14, 17, 20))
+
+
 def test_an_imported_pdf_is_never_there_unread(lib):
     """The PDF was stored before its text. Stopped in between, the paper had a PDF nobody had read, and adding the file
     again said that it is in the library already."""
@@ -146,3 +244,13 @@ def test_an_imported_pdf_is_never_there_unread(lib):
             assert len(notes) == 1, notes
             got = lib.ask("GET", "/api/notes/" + lib.add_pdf(pdf))
             assert got["has_pdf"] and got["has_text"]
+
+
+def test_a_library_with_a_record_nobody_can_read_opens(lib):
+    """What a newer version was doing, or a file that is no record: the app opens and says so once."""
+    (lib.vault / "state").mkdir(parents=True, exist_ok=True)
+    (lib.vault / "state" / "unfinished.json").write_text(json.dumps({"a": ["something new", {"x": 1}], "b": 3}), encoding="utf-8")
+    with lib.open() as lib.srv:
+        assert lib.told("something new")
+    with lib.open() as lib.srv:
+        assert not lib.told("something new")

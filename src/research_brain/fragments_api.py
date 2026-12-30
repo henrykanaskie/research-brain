@@ -10,7 +10,7 @@ from urllib.parse import unquote, urlsplit
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel
 
-from . import cloudfetch, metadata, netgate, paperlink, pdfmerge, privacy, scholar, urlfetch, versions
+from . import cloudfetch, fsio, metadata, netgate, paperlink, pdfmerge, privacy, scholar, unfinished, urlfetch, versions
 from .acquire import sha256_file
 from .pdftext import extract, guess_title, why_unreadable
 from .review import Review
@@ -166,10 +166,10 @@ def install(app: FastAPI, *, store, get_note, with_extras, match_url, engagement
             f = _fragment(fid)
             linked = [x for x in f["links"] if store.exists(x)]
             schedules = Review(store).schedules([fid])
-            dest = store.delete(fid)
+            with unfinished.doing(store, "delete", nid=fid, title=f["title"], kids=[], pdf=""):
+                dest = store.delete(fid)
             token = dest.name
-            (dest / "restore.json").write_text(json.dumps(
-                {"id": fid, "links": linked, "review": schedules}), encoding="utf-8")
+            fsio.write_atomic(dest / "restore.json", json.dumps({"id": fid, "links": linked, "review": schedules}))
         fragments_changed(f["parent"], fid)
         with eng_lock:
             data = engagement()

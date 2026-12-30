@@ -1,17 +1,13 @@
 """Regions, topics, queues, and subsections API routes, mounted by server.py."""
 from __future__ import annotations
 
-import datetime as _dt
 import re
-import shutil
-import uuid as _uuid
-from pathlib import Path
 
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
-from . import applog, placing, regions as regions_mod, scholar, subsections as subsections_mod, topics as topics_mod
+from . import applog, placing, region_edit, regions as regions_mod, scholar, subsections as subsections_mod, topics as topics_mod
 
 
 class TopicPatch(BaseModel):
@@ -76,14 +72,6 @@ class SubsectionIn(BaseModel):
 def install(app: FastAPI, *, store, index, embedder, graph_data, get_note, with_extras,
             import_meta, topic_call) -> None:
     """Mount topics/reorganize, regions, queue, park, and subsections routes on `app`."""
-    def _topics_snapshot() -> tuple[str, Path]:
-        token = _dt.datetime.now().strftime("%Y%m%d-%H%M%S") + "-" + _uuid.uuid4().hex[:6]
-        dest = Path(store.trash_dir) / f"topics-before-reorganize-{token}"
-        dest.mkdir(parents=True, exist_ok=True)
-        for f in topics_mod.topics_dir(store).glob("*.md"):
-            shutil.copy2(f, dest / f.name)
-        return token, dest
-
     def _set_main_region(nid: str, slug: str | None) -> dict:
         with store.lock:
             n = get_note(nid)
@@ -116,8 +104,7 @@ def install(app: FastAPI, *, store, index, embedder, graph_data, get_note, with_
             pool.update(mem)
         if not groups:
             raise HTTPException(400, "There are no regions to make.")
-        with topics_mod._lock:
-            token, _ = _topics_snapshot()
+        with topics_mod._lock, region_edit.changing(store, {}, subs=False) as token:
             replace = [s for s in dict.fromkeys(body.replace) if s in known]
             for s in replace:
                 topics_mod.remove_notes(store, s, pool)
@@ -150,19 +137,7 @@ def install(app: FastAPI, *, store, index, embedder, graph_data, get_note, with_
     @app.post("/api/topics/reorganize/undo")
     def api_topics_reorganize_undo(body: ReorgUndoIn):
         """Put every topic back the way it was before that reorganizing (topics made since then go too)."""
-        if not re.fullmatch(r"[0-9-]+-[0-9a-f]{6}", body.token or ""):
-            raise HTTPException(400, "That can't be undone.")
-        src = Path(store.trash_dir) / f"topics-before-reorganize-{body.token}"
-        if not src.is_dir():
-            raise HTTPException(404, "That can't be undone any more.")
-        with topics_mod._lock:
-            d = topics_mod.topics_dir(store)
-            _topics_snapshot()
-            for f in d.glob("*.md"):
-                f.unlink()
-            for f in src.glob("*.md"):
-                shutil.copy2(f, d / f.name)
-        return {"ok": True, "topics": len(list(d.glob("*.md")))}
+        return region_edit.undo(store, body.token)
 
     @app.get("/api/topics/suggest")
     def api_topic_suggest():

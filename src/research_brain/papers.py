@@ -25,13 +25,14 @@ bytes match a library PDF can be trashed through this, and only inside your home
 """
 from __future__ import annotations
 
+import errno
 import json
 import os
 import shutil
 import threading
 from pathlib import Path
 
-from . import fsio
+from . import fsio, unfinished
 
 REMOVED = "Removed from library"
 CONFIG = "papers.json"
@@ -171,6 +172,28 @@ def move_folder(store, new: str) -> dict:
     names, a folder inside the library's own state, a folder of papers you follow (or one around it), or a
     path that can't be created. plan_move() says beforehand what this will do."""
     dest = _dest(store, new)
+    with unfinished.doing(store, "papers folder", to=str(dest)):
+        return _move_folder(store, dest)
+
+
+def _move(src: Path, dest: Path) -> None:
+    """A PDF to its new place; to another disk through a copy under another name, so that half a PDF never has its name."""
+    try:
+        fsio.replace(src, dest)
+    except OSError as e:
+        if e.errno != errno.EXDEV:
+            raise
+        part = dest.with_name(f".{dest.name}.part")
+        try:
+            shutil.copy2(src, part)
+            fsio.replace(part, dest)
+        except BaseException:
+            part.unlink(missing_ok=True)
+            raise
+        src.unlink()
+
+
+def _move_folder(store, dest: Path) -> dict:
     default = default_folder(store.root).resolve()
     with _lock, store.lock:
         old = Path(store.pdf_dir)
@@ -188,21 +211,25 @@ def move_folder(store, new: str) -> dict:
         if other_disk:  # moving to another disk copies every PDF: there must be room for all of them first
             from . import diskspace
             diskspace.ensure_room(dest, sum(p.stat().st_size for p in pdfs), f"your {len(pdfs)} PDFs")
-        moved = 0
-        for p in pdfs:
-            target = dest / p.name
-            if target.exists():  # the same bytes are already there
-                p.unlink()
-            else:
-                shutil.move(str(p), target)
-            moved += 1
+        twins = [p for p in pdfs if (dest / p.name).exists()]  # the same bytes are already there
         removed = old / REMOVED
         if removed.is_dir():
             (dest / REMOVED).mkdir(exist_ok=True)
-            for p in removed.glob("*.pdf"):
-                if not (dest / REMOVED / p.name).exists():
-                    shutil.move(str(p), dest / REMOVED / p.name)
-        _write_json(_state(store.root) / CONFIG, {**fsio.load_json(_state(store.root) / CONFIG), "folder": "" if dest == default else str(dest)})
+        moved = []
+        try:
+            for p in [*pdfs, *removed.glob("*.pdf")]:
+                target = dest / p.relative_to(old)
+                if not target.exists():
+                    _move(p, target)
+                    moved.append((p, target))
+            _write_json(_state(store.root) / CONFIG, {**fsio.load_json(_state(store.root) / CONFIG), "folder": "" if dest == default else str(dest)})
+        except OSError:  # the drive filled up or went away: the ones already there come back
+            for p, target in moved:
+                _move(target, p)
+            raise
+        for p in twins:
+            p.unlink()
+        moved = len(pdfs)
         store.pdf_dir = dest
         try:  # an emptied default folder can go; a chosen one stays
             if old.resolve() == default:

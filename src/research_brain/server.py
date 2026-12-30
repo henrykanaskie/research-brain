@@ -4,6 +4,7 @@ Run:  ./run.sh   (or: python -m uvicorn app.server:app --host 127.0.0.1 --port 8
 """
 from __future__ import annotations
 
+import contextlib
 import difflib
 import hashlib
 import json
@@ -40,6 +41,7 @@ from .pdftext import PdfLimit, extract, guess_title, why_unreadable
 from . import placing
 from . import programs_api
 from . import safety_api
+from . import unfinished
 from . import region_edit
 from . import subsections as subsections_mod
 from . import duplicates
@@ -1870,16 +1872,19 @@ def api_update_note(nid: str, body: dict):
             return stale
         idx0 = index() if "title" in body else None  # wikilink map *before* the rename
         before = _wiki(idx0) if idx0 is not None else None
-        try:
-            note = store.update(nid, body)
-        except ValueError as e:  # e.g. an unknown reading status
-            if isinstance(e, FrontmatterError):
-                raise
-            raise HTTPException(400, str(e))
-        weeks_api.status_changed(old, note)  # read, reading, answered: the weekly memory's log, while it is on
+        # other notes say [[Old title]]: they are changed with it
+        named = before is not None and body["title"] != old["title"] and before["title_refs"].get(_title_key(old["title"]), set()) - {nid}
         rewritten = []
-        if before is not None and note["title"] != old["title"]:
-            rewritten = _rewrite_title_links(nid, old["title"], note["title"], before, idx0["by_id"])
+        with unfinished.doing(store, "rename", nid=nid, old=old["title"]) if named else contextlib.nullcontext():
+            try:
+                note = store.update(nid, body)
+            except ValueError as e:  # e.g. an unknown reading status
+                if isinstance(e, FrontmatterError):
+                    raise
+                raise HTTPException(400, str(e))
+            if named and note["title"] != old["title"]:
+                rewritten = _rewrite_title_links(nid, old["title"], note["title"], before, idx0["by_id"])
+        weeks_api.status_changed(old, note)  # read, reading, answered: the weekly memory's log, while it is on
     out = _with_extras(note)
     if rewritten:
         out["rewritten"] = rewritten  # notes whose [[Old title]] links now say [[New title]]
@@ -1897,8 +1902,13 @@ def api_delete_note(nid: str, pdf: str = ""):
     counts, where a kept PDF went, which file in one of your own folders of papers was its PDF). Not when its PDF
     went to the computer's Trash (the app can't take a file back out of it)."""
     note = _get(nid)
-    privacy.private_ids()  # one that was never looked at while it was private is remembered as private too
     kids = store.children(nid)
+    with unfinished.doing(store, "delete", nid=nid, title=note["title"], kids=[k["id"] for k in kids], pdf=pdf):
+        return _delete_note(nid, note, kids, pdf)
+
+
+def _delete_note(nid: str, note: dict, kids: list[dict], pdf: str) -> dict:
+    privacy.private_ids()  # one that was never looked at while it was private is remembered as private too
     gone = {nid, *(k["id"] for k in kids)}
     info = {"id": nid, "type": note["type"], "links": [x for x in note["links"] if store.exists(x)], "children": [],
             "regions": [t["slug"] for t in topics_mod.topics_for(store, nid)],
@@ -1929,13 +1939,29 @@ def api_delete_note(nid: str, pdf: str = ""):
     ev_new = sorted(f.name for f in store.trash_dir.glob(f"question-evidence-{nid}-*.json") if f.name not in ev_before)
     if ev_new:  # a question's evidence went to the trash with it (app/questions.py drop, a store listener)
         info["evidence"] = ev_new[-1]
+    if cards_file := _forget(nid, gone):
+        info["cards"] = cards_file
+    out = {"ok": True, **pdf_out}
+    if pdf_out.get("pdf") != "trash":
+        try:
+            fsio.write_atomic(dest / "restore.json", json.dumps(info))
+            out["restore"] = {"token": dest.name}
+        except OSError as e:
+            print(f"[research_brain] no undo for the deleted {nid}: {applog.why(e)}")
+    return out
+
+
+def _forget(nid: str, gone) -> str:
+    """What the library keeps about a deleted note (and its highlights, `gone`) outside their own files: the idea cards'
+    name in the trash, or ""."""
+    cards_file = ""
     try:  # a paper's idea cards go to the trash with it (app/cards.py)
         from . import cards as _cards
         before = {f.name for f in store.trash_dir.glob(f"{nid}-cards-*.json")}
         _cards.card_store().trash(nid, store.trash_dir)
         new = sorted(f.name for f in store.trash_dir.glob(f"{nid}-cards-*.json") if f.name not in before)
         if new:
-            info["cards"] = new[-1]
+            cards_file = new[-1]
     except Exception as e:
         print(f"[research_brain] couldn't move the cards of {nid} to the trash: {applog.why(e)}")
     with _eng_lock:  # a later note that reuses this id must not inherit its open count
@@ -1943,14 +1969,7 @@ def api_delete_note(nid: str, pdf: str = ""):
         if gone & set(data):
             store.save_json("engagement.json", {k: v for k, v in data.items() if k not in gone})
             _eng_rev[0] += 1
-    out = {"ok": True, **pdf_out}
-    if pdf_out.get("pdf") != "trash":
-        try:
-            (dest / "restore.json").write_text(json.dumps(info), encoding="utf-8")
-            out["restore"] = {"token": dest.name}
-        except OSError as e:
-            print(f"[research_brain] no undo for the deleted {nid}: {applog.why(e)}")
-    return out
+    return cards_file
 
 
 class NoteRestoreIn(BaseModel):
@@ -1987,7 +2006,12 @@ def api_restore_note(body: NoteRestoreIn):
 
     The token only ever names a folder Store.delete made right inside this library's .trash, and everything goes
     back to the one place it came from (the note's own id), never over a file that is there."""
-    tok = body.token or ""
+    with unfinished.doing(store, "restore", token=body.token or ""):
+        return _restore_note(body.token or "")
+
+
+def _restore_note(tok: str, again: bool = False) -> dict:
+    """again: it was cut short, so the note itself may be back already (app/unfinished.py)."""
     if not re.fullmatch(rf"{_NOTE_ID}-{_TRASH_STAMP}", tok):
         raise HTTPException(400, "Unknown undo token")
     gone = HTTPException(404, "That note is no longer in the trash")
@@ -2008,7 +2032,7 @@ def api_restore_note(body: NoteRestoreIn):
         src = d / f"{nid}.md"
         if src.is_symlink() or not src.is_file():
             raise gone
-        if store.exists(nid):
+        if store.exists(nid) and not again:
             raise HTTPException(409, "A note with that id exists again")
         note = store._parse(nid, src.read_text(encoding="utf-8"))
         if note["type"] == "fragment":
@@ -2101,16 +2125,16 @@ def api_restore_note(body: NoteRestoreIn):
                 sp = ai_summary_mod._path(store.root, nid)
                 if not sp.exists():
                     sp.parent.mkdir(parents=True, exist_ok=True)
-                    sp.write_text(info["ai_summary"], encoding="utf-8")
+                    fsio.write_atomic(sp, info["ai_summary"])
             except OSError:
                 pass
-        shutil.rmtree(d, ignore_errors=True)
-    reviewer.give_back(info.get("review"))
+        reviewer.give_back(info.get("review"))
     eng = {k: v for k, v in (info.get("engagement") or {}).items() if store.exists(k)}
     if eng:
         with _eng_lock:
             store.save_json("engagement.json", {**_engagement(), **eng})
             _eng_rev[0] += 1
+    shutil.rmtree(d, ignore_errors=True)  # last: with it everything above can be done again
     if text_back:
         store._notify("text", nid)
     for k in info.get("children") or []:
@@ -7507,6 +7531,58 @@ async def _static_cache(request: Request, call_next):
             and v == _static_token(path[len("/static/"):])):
         response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
     return response
+
+
+# ---------------------------------------------------------------- what the last run was stopped in the middle of (app/unfinished.py)
+# after everything that keeps something about a paper is installed
+STOPPED = "research brain was stopped while it was "
+
+
+def _finish_delete(nid: str, title: str, kids: list[str], pdf: str) -> str:
+    if store.exists(nid):
+        api_delete_note(nid, pdf)
+    else:
+        store._notify("deleted", nid)
+        _forget(nid, {nid, *kids})
+    return f"{STOPPED}deleting “{title}”. That is finished now. What it deleted is in the library's .trash folder."
+
+
+def _finish_restore(token: str) -> str:
+    try:
+        return f"{STOPPED}bringing back “{_restore_note(token, again=True)['title']}”. That is finished now."
+    except HTTPException:
+        return ""  # it was not begun, or all of it was back
+
+
+def _finish_rename(nid: str, old: str) -> str:
+    note, idx = store.get(nid), index()
+    wiki = _wiki(idx)
+    before = {**wiki, "titles": {_title_key(old): nid, **wiki["titles"]}}
+    if note["title"] == old or not _rewrite_title_links(nid, old, note["title"], before, idx["by_id"]):
+        return ""
+    return f"{STOPPED}renaming “{old}” to “{note['title']}”. The links to it in your other notes say the new title now."
+
+
+def _finish_merge(a_id: str, b_id: str, title: str) -> str:
+    if store.exists(b_id):
+        pdfmerge.merge(a_id, b_id, duplicate=True)
+    else:
+        _forget(b_id, {b_id})
+    return f"{STOPPED}joining two copies of “{title}”. That is finished now."
+
+
+def _finish_regions(token: str) -> str:
+    region_edit.undo(store, token)
+    return f"{STOPPED}changing your regions. They are as they were before that change: make it again if you still want it."
+
+
+def _finish_papers_folder(to: str) -> str:
+    papers_mod.move_folder(store, to)
+    return f"{STOPPED}moving your PDFs to {to}. That is finished now."
+
+
+unfinished.finish(store, {"delete": _finish_delete, "restore": _finish_restore, "rename": _finish_rename,
+                          "merge": _finish_merge, "regions": _finish_regions, "papers folder": _finish_papers_folder})
 
 
 app.mount("/static", StaticFiles(directory=STATIC), name="static")

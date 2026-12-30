@@ -40,11 +40,13 @@ import json
 import re
 import shutil
 import uuid
+from contextlib import contextmanager
 from pathlib import Path
 
 from fastapi import HTTPException
 from pydantic import BaseModel
 
+from . import fsio, unfinished
 from . import regions as regions_mod
 from . import subsections as SUB
 from . import topics as T
@@ -455,14 +457,28 @@ def check(store, changes: list[dict], regions: list[dict] | None = None) -> list
     return out
 
 
-def _snapshot(store, mains: dict[str, str | None]) -> str:
+@contextmanager
+def changing(store, mains: dict[str, str | None], subs: bool = True):
+    """Region changes that take several files: how it was is put aside first, for Undo (its token), and it is that again
+    when the app stops, or something fails, before the last file."""
+    token = _snapshot(store, mains, subs)
+    with unfinished.doing(store, "regions", token=token):
+        try:
+            yield token
+        except Exception:
+            _put_back(store, token)
+            raise
+
+
+def _snapshot(store, mains: dict[str, str | None], subs: bool = True) -> str:
     token = dt.datetime.now().strftime("%Y%m%d-%H%M%S") + "-" + uuid.uuid4().hex[:6]
     dest = Path(store.trash_dir) / f"topics-before-reorganize-{token}"  # same as Reorganize's: its undo works too
     dest.mkdir(parents=True, exist_ok=True)
     for f in T.topics_dir(store).glob("*.md"):
         shutil.copy2(f, dest / f.name)
     (dest / "main-regions.json").write_text(json.dumps(mains), encoding="utf-8")
-    (dest / SUB.FILE).write_text(json.dumps(SUB.load(store), ensure_ascii=False), encoding="utf-8")
+    if subs:
+        (dest / SUB.FILE).write_text(json.dumps(SUB.load(store), ensure_ascii=False), encoding="utf-8")
     return token
 
 
@@ -525,8 +541,7 @@ def apply(store, changes: list[dict]) -> dict:
     if not todo:
         raise HTTPException(400, "Nothing here can be done: " + "; ".join(r["problem"] for r in rows if r["problem"]))
     touched = {i for r in todo for i in r.get("ids", [])}
-    with T._lock:
-        token = _snapshot(store, {i: _main_of(store, i) for i in touched})
+    with T._lock, changing(store, {i: _main_of(store, i) for i in touched}) as token:
         done, made = [], {}
         for r in todo:
             if r["op"] in SUB_OPS:
@@ -581,16 +596,23 @@ def apply(store, changes: list[dict]) -> dict:
 def undo(store, token: str) -> dict:
     if not re.fullmatch(r"[0-9-]+-[0-9a-f]{6}", token or ""):
         raise HTTPException(400, "That can't be undone.")
-    src = Path(store.trash_dir) / f"topics-before-reorganize-{token}"
-    if not src.is_dir():
+    if not (Path(store.trash_dir) / f"topics-before-reorganize-{token}").is_dir():
         raise HTTPException(404, "That can't be undone any more.")
+    with T._lock, unfinished.doing(store, "regions", token=token):
+        _snapshot(store, {})  # what it looked like after, in case
+        _put_back(store, token)
+    return {"ok": True, "topics": len(list(T.topics_dir(store).glob("*.md")))}
+
+
+def _put_back(store, token: str) -> None:
+    src = Path(store.trash_dir) / f"topics-before-reorganize-{token}"
     with T._lock:
         d = T.topics_dir(store)
-        _snapshot(store, {})  # what it looked like after, in case
-        for f in d.glob("*.md"):
-            f.unlink()
         for f in src.glob("*.md"):
-            shutil.copy2(f, d / f.name)
+            fsio.write_atomic(d / f.name, f.read_bytes())
+        for f in d.glob("*.md"):  # made since
+            if not (src / f.name).exists():
+                f.unlink()
         try:
             mains = json.loads((src / "main-regions.json").read_text(encoding="utf-8"))
         except (OSError, ValueError):
@@ -607,7 +629,6 @@ def undo(store, token: str) -> dict:
                 _set_main(store, nid, slug)
             except KeyError:
                 pass
-    return {"ok": True}
 
 
 def install(app, *, store, publish=None, regions=None):

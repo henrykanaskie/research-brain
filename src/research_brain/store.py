@@ -690,18 +690,6 @@ class Store:
                     break
                 except FileExistsError:
                     dest, i = self.trash_dir / f"{nid}-{stamp}-{i}", i + 1
-            src = self.note_path(nid)
-            shutil.move(str(src), dest / f"{nid}.md")
-            self.layout.forget(nid)
-            try:  # a highlights folder left empty goes too
-                if note["type"] == "fragment" and src.parent != self.layout.type_dir("fragment") \
-                        and not any(src.parent.iterdir()):
-                    src.parent.rmdir()
-            except OSError:
-                pass
-            self.rev += 1
-            if self.meta is not None:
-                self.meta.remove(nid)
             if self.is_linked(nid):  # your own file stays where it is, and isn't added back (app/linked.py)
                 self.links.unlink(nid, ignore=True)
                 own = (self.text_path(nid),)
@@ -720,6 +708,19 @@ class Store:
                         continue  # never rewrite a file we couldn't parse
                     o["links"] = [x for x in o["links"] if x != nid]
                     self.save(o)
+            # its own file last: until then it is a note that is still there, whose deletion can be done again
+            src = self.note_path(nid)
+            shutil.move(str(src), dest / f"{nid}.md")
+            self.layout.forget(nid)
+            try:  # a highlights folder left empty goes too
+                if note["type"] == "fragment" and src.parent != self.layout.type_dir("fragment") \
+                        and not any(src.parent.iterdir()):
+                    src.parent.rmdir()
+            except OSError:
+                pass
+            self.rev += 1
+            if self.meta is not None:
+                self.meta.remove(nid)
         self._notify("deleted", nid)
         return dest
 

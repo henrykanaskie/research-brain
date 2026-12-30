@@ -1,4 +1,6 @@
 """One copy of each PDF, in one folder you can find (app/papers.py)."""
+import errno
+
 import pytest
 
 from test_api import client, make_pdf  # noqa: F401  (fixture)
@@ -100,6 +102,39 @@ def test_move_the_papers_folder(client, home, tmp_path):
             res = call()
             assert res.status_code == 400 and "follow" in res.json()["detail"], (bad, res.text)
     assert (second / f"{a['id']}.pdf").exists() and trashed == []
+
+
+def test_a_papers_folder_move_that_fails_leaves_every_pdf_where_it_was(client, home, monkeypatch):
+    """The new drive filled up after the first PDF: that one was in the new folder, which the library did not know of, and
+    the paper had no PDF any more."""
+    from research_brain import fsio, server
+    ids = [client.post("/api/import/pdf", files={"file": (f"{w}.pdf", _pdf(f"A study of {w} in plasma physics"), "application/pdf")}).json()["id"]
+           for w in ("sheaths", "thrusters")]
+    dest, real, n = home[0] / "Documents" / "New", fsio.replace, [0]
+
+    def full(src, dst):
+        if str(dst).startswith(str(dest)):
+            n[0] += 1
+            if n[0] == 2:
+                raise OSError(errno.ENOSPC, "No space left on device")
+        return real(src, dst)
+    monkeypatch.setattr(fsio, "replace", full)
+    assert client.put("/api/papers-folder", json={"folder": str(dest)}).status_code == 400
+    assert n[0] == 2 and list(dest.glob("*.pdf")) == []
+    assert all(client.get(f"/api/notes/{i}").json()["has_pdf"] for i in ids)
+    monkeypatch.undo()
+    assert not (server.store.root / "state" / "unfinished.json").exists()
+
+
+def test_a_paper_can_be_deleted_from_a_full_disk(client, home, monkeypatch):
+    from research_brain import fsio
+    nid = client.post("/api/import/pdf", files={"file": ("a.pdf", _pdf(), "application/pdf")}).json()["id"]
+
+    def full(*a, **kw):
+        raise OSError(errno.ENOSPC, "No space left on device")
+    monkeypatch.setattr(fsio, "write_atomic", full)
+    assert client.delete(f"/api/notes/{nid}").status_code == 200
+    assert client.get(f"/api/notes/{nid}").status_code == 404
 
 
 def test_delete_keeps_or_trashes_the_pdf(client, home):

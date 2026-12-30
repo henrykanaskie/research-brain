@@ -30,7 +30,7 @@ from pathlib import Path
 from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
-from . import applog, fsio, privacy
+from . import applog, fsio, privacy, unfinished
 
 
 class TakeIn(BaseModel):
@@ -174,6 +174,11 @@ def _paper(nid: str) -> dict:
 
 # ---------------------------------------------------------------- the merge
 def merge(a_id: str, b_id: str, duplicate: bool = False) -> dict:
+    with unfinished.doing(ctx.store, "merge", a_id=a_id, b_id=b_id, title=_paper(a_id)["title"]):
+        return _merge(a_id, b_id, duplicate)
+
+
+def _merge(a_id: str, b_id: str, duplicate: bool) -> dict:
     """Paper b folded into paper a. Without `duplicate`: a has no PDF and takes b's. With it (the same paper twice,
     app/duplicates.py): a keeps its own PDF if it has one, and b's is set aside (a stored one goes to Removed from
     library/, one in your folders stays where it is and isn't followed any more), else a takes b's."""
@@ -188,6 +193,9 @@ def merge(a_id: str, b_id: str, duplicate: bool = False) -> dict:
         a_pdf, b_pdf = store.pdf_path(a_id), store.pdf_path(b_id)
         a_has = store.is_linked(a_id) or a_pdf.is_file()
         b_linked = store.links.data()["files"].get(b_id) if store.is_linked(b_id) else None
+        if b_linked and b_linked == store.links.data()["files"].get(a_id):  # a merge that was cut short: it is a's already
+            store.links.unlink(b_id)
+            b_linked = None
         b_has = bool(b_linked) or b_pdf.is_file()
         if a_has and not duplicate:
             raise HTTPException(409, f"“{a['title']}” already has a PDF. Remove it first, or keep both papers.")
@@ -235,7 +243,7 @@ def merge(a_id: str, b_id: str, duplicate: bool = False) -> dict:
             if a.get(k) in BLANK and b.get(k) not in BLANK:
                 a[k] = b[k]
         a["tags"] = list(dict.fromkeys([*(a.get("tags") or []), *(b.get("tags") or [])]))
-        if (b.get("body") or "").strip():
+        if (b.get("body") or "").strip() not in (a.get("body") or ""):  # (there already: a merge that was cut short)
             a["body"] = (a["body"].rstrip() + "\n\n" + b["body"].strip()) if (a.get("body") or "").strip() else b["body"]
         if b.get("status") and a.get("status") in ("", "to-read") and b["status"] != "to-read":
             a["status"] = b["status"]
@@ -437,8 +445,8 @@ def _move_cards(a_id: str, b_id: str) -> int:
         ad = cs.load(a_id)
         if ad.get("_unreadable"):
             return 0
-        for card in bd["cards"]:
-            ad["cards"].append({**card, "paper": a_id})
+        have = {card.get("id") for card in ad["cards"]}
+        ad["cards"] += [{**card, "paper": a_id} for card in bd["cards"] if card.get("id") not in have]
         ad["extractions"] = [*(ad.get("extractions") or []), *(bd.get("extractions") or [])]
         cs.save(a_id, ad)
         cs.save(b_id, {"cards": [], "extractions": []})
