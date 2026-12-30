@@ -1622,6 +1622,8 @@ def _notices() -> list[dict]:
                         f"It counts as private, and nothing is saved over it. Open it to {'look at its Versions' if n.get('_lost') else 'put this text back in its file'}, "
                         f"or put back an earlier copy of {store.note_path(n['id'])}, from a backup or your cloud service.", n["id"]) for n in store.torn()]
     now += topics_mod.unread(store)
+    with contextlib.suppress(OSError):  # (can't be opened just now: Memory says so)
+        now += [said] if (said := memory.about_wiped()) else []
     if held := [p for p in store.layout.unread if p.suffix == ".md"]:
         names = ", ".join(f"“{p.name}”" for p in held[:5]) + (f" and {len(held) - 5} more" if len(held) > 5 else "")
         now.append(f"{'A note' if len(held) == 1 else f'{len(held)} notes'} can't be opened just now: {names}. Another program may "

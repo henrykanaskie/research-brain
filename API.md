@@ -1467,7 +1467,7 @@ The paths the sections above don't describe. Bodies are JSON unless it says othe
 
 | Method | Path | What |
 | --- | --- | --- |
-| GET | `/api/memory/about` | What the AI remembers about you, and whether it is on |
+| GET | `/api/memory/about` | What the AI remembers about you, and whether it is on; `error` says so when its file was emptied or cut short |
 | POST | `/api/memory/about` | `{text}`: add something |
 | PUT | `/api/memory/about/{item_id}` | `{text}` |
 | DELETE | `/api/memory/about/{item_id}` | Forget it |

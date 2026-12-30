@@ -476,6 +476,17 @@ class Memory:
             self._write("findings.md", dump_findings(keep, summary))
 
     # ---- about you (memory across chats)
+    def about_wiped(self, raw: str | None = None) -> str:
+        """What to tell you when about.md is there and holds nothing any more, or the start of its first lines, or "". (The app
+        writes those first lines also when nothing is remembered.)"""
+        raw = self.read("about.md") if raw is None else raw
+        left = raw.replace("\r\n", "\n").strip("\ufeff\0 \t\r\n")
+        if left == ABOUT_HEAD.strip() or not ABOUT_HEAD.startswith(left) or not (raw or os.path.lexists(self._path("about.md"))):
+            return ""
+        return (f"What the AI remembers about you is not in its file any more: {self._path('about.md')} was emptied or cut short, by a full "
+                "disk or a sync program, say. Put back an earlier copy of it, from a backup or your cloud service. To start anew, add "
+                "something under About you in Memory. Until then chats add nothing to it.")
+
     def about(self) -> dict:
         """{"on": bool, "items": [{id, date, text}]} (oldest first)."""
         from . import privacy
@@ -493,7 +504,8 @@ class Memory:
         if off != self._noted_off:
             self._noted_off = off
             privacy.note_folder(self.root.parent, ABOUT_OFF, off)
-        return {"on": not off, "items": items, "max": ABOUT_MAX, "full": len(items) >= ABOUT_MAX}
+        out = {"on": not off, "items": items, "max": ABOUT_MAX, "full": len(items) >= ABOUT_MAX}
+        return {**out, "error": said} if (said := self.about_wiped(raw)) else out
 
     def _write_about(self, on: bool, items: list[dict]) -> None:
         body = ABOUT_HEAD + ("" if on else "<!-- off -->\n") + "\n" + "".join(
@@ -514,6 +526,8 @@ class Memory:
             raise MemoryError("that comes from a private note; private notes stay out of memory")
         with self._locked():
             a = self.about()
+            if auto and a.get("error"):
+                raise MemoryError(a["error"])
             if any(_norm(i["text"]) == _norm(clean) or (auto and _similar(i["text"], clean)) for i in a["items"]):
                 raise MemoryError("already remembered")
             if auto and len(a["items"]) >= ABOUT_MAX:
