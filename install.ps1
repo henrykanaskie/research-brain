@@ -154,6 +154,11 @@ $DataDir = if ($env:RB_DATA_DIR) { $env:RB_DATA_DIR } else { Join-Path $env:APPD
 $BinDir = Join-Path $env:USERPROFILE ".local\bin"
 New-Item -ItemType Directory -Path $BinDir -Force | Out-Null
 $CmdPath = Join-Path $BinDir "research-brain.cmd"
+# versions before 2.9 were put there with `uv tool install`: that copy goes, or its research-brain.exe is run instead of this one
+if ($UvBin) {
+  $Tools = ((Native { & $UvBin tool dir 2>$null }) -join "").Trim()
+  if ($Tools -and (Test-Path (Join-Path $Tools "research-brain"))) { Native { & $UvBin tool uninstall research-brain 2>&1 | Out-Null } }
+}
 $ShimPath = Join-Path $DataDir "app\bin\shim.py"
 # (cmd.exe reads this file in the PC's own code page: a user name in other letters came out as ?, so these folders go in by name)
 function ByVar($p) {

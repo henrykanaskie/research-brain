@@ -285,3 +285,16 @@ def test_install_sh_says_how_the_command_is_found(release, named_in, says):
     r = release.run(PATH=path)
     assert r.returncode == 0, r.stderr
     assert (says in r.stdout and "~/.local/bin/research-brain open" in r.stdout) if says else "~/.local/bin" not in r.stdout
+
+
+def test_install_sh_takes_the_place_of_a_copy_that_uv_put_there(release):
+    """The command was a link into that copy: writing through it put the new one in the old one's folder."""
+    old = release.home_ / "tools" / "research-brain" / "bin" / "research-brain"
+    old.parent.mkdir(parents=True)
+    old.write_text("old", encoding="utf-8")
+    command = release.home_ / ".local" / "bin" / "research-brain"
+    command.parent.mkdir(parents=True)
+    command.symlink_to(old)
+    r = release.run()
+    assert r.returncode == 0, r.stderr
+    assert not command.is_symlink() and "shim.py" in command.read_text(encoding="utf-8") and old.read_text(encoding="utf-8") == "old"

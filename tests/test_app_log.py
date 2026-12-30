@@ -79,7 +79,7 @@ def test_errors_are_logged_by_kind_and_place():
 
 # what you typed in a terminal answers you there; and an error of the window itself (its title bar, the taskbar) has
 # nothing of yours in it, except for files dropped on it
-ANSWERS_YOU = {"cli.py", "launcher.py", "update_run.py"}
+ANSWERS_YOU = {"cli.py", "launcher.py", "uninstall.py", "uninstall_run.py", "update_run.py"}
 WINDOW = {"macwindow.py", "winwindow.py"}
 
 

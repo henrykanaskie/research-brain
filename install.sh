@@ -139,6 +139,11 @@ fi
 
 mkdir -p "$HOME/.local/bin"
 WRAPPER="$HOME/.local/bin/research-brain"
+# versions before 2.9 were put there with `uv tool install`: that copy goes, with its command, which is a link into it
+if [ -n "$UV_BIN" ] && [ -d "$("$UV_BIN" tool dir 2>/dev/null)/research-brain" ]; then
+  "$UV_BIN" tool uninstall research-brain >/dev/null 2>&1 || true
+fi
+rm -f "$WRAPPER"
 cat > "$WRAPPER" <<EOF
 #!/bin/sh
 if [ -n "\${RB_DATA_DIR:-}" ]; then APP_DIR="\$RB_DATA_DIR/app"; else APP_DIR="$DATA_DIR/app"; fi

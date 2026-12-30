@@ -4,6 +4,7 @@
     research-brain open                  open it like an app: starts it if needed, stops after its windows close
     research-brain link                    print a one-time address that opens it in any browser on this computer
     research-brain install-app [--remove] add it to the Dock/Launchpad (macOS), Start menu or app menu
+    research-brain uninstall             remove the program (your library stays)
     research-brain serve [--port P] [--vault DIR | --profile NAME] [--no-open]
     research-brain --version
     research-brain where                 print the data folder and the library this would use
@@ -421,6 +422,11 @@ def cmd_move_legacy(a) -> int:
     return 0
 
 
+def cmd_uninstall(a) -> int:
+    from . import uninstall
+    return uninstall.cmd_uninstall(a)
+
+
 def cmd_update(a) -> int:
     from . import slots, updates
     if a.source is not None:
@@ -526,6 +532,10 @@ def build_parser() -> argparse.ArgumentParser:
     ia.add_argument("--remove", action="store_true", help="take the entry away again")
     ia.set_defaults(fn=launcher.cmd_install_app)
 
+    un = sub.add_parser("uninstall", help="remove research brain from this computer (your library stays)")
+    un.add_argument("--port", type=int, default=int(os.environ.get("RB_PORT", "8765")))
+    un.set_defaults(fn=cmd_uninstall)
+
     w = sub.add_parser("where", help="print the data folder and which library would be used")
     lib_opts(w)
     w.set_defaults(fn=cmd_where)
@@ -600,7 +610,7 @@ def main(argv: list[str] | None = None) -> int:
         print(e.at_start() if a.cmd in ("serve", "open") else f"This was not done: {e}", file=sys.stderr)
         return 1
     except OSError as e:   # a full disk, a folder that may not be written in
-        if a.cmd not in ("export", "import", "restore", "backup"):
+        if a.cmd not in ("export", "import", "restore", "backup", "uninstall"):
             raise
         from . import diskspace
         print(f"{a.cmd}: " + (str(e) if isinstance(e, diskspace.DiskFull) else "This was not done: the disk is full. Free up some "

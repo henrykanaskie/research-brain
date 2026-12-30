@@ -336,6 +336,7 @@ research-brain export FILE.zip [--no-pdfs]
 research-brain export FILE.rbvault --encrypt [--no-pdfs]   asks for a passphrase, encrypts the file
 research-brain import FILE --profile NAME                  a zip or an encrypted export
 research-brain move-legacy-vault
+research-brain uninstall                                   takes the program away; the library stays
 ```
 
 `serve` supervises the server process. When the app asks for a restart (a profile switch, or moving

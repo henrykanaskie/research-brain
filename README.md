@@ -514,11 +514,19 @@ On Windows that happens when you next sign in; on a Mac when you open the app. T
 
 ## Uninstalling
 
-1. Quit research brain.
-2. In Terminal (PowerShell on Windows), run `research-brain install-app --remove`.
-3. Then run `uv tool uninstall research-brain`.
+1. Quit research brain, or close its windows and wait 3 minutes.
+2. In Terminal (PowerShell on Windows), run `research-brain uninstall`.
 
-Your library is kept, in case you reinstall.
+Your library and settings are kept, in case you reinstall.
+
+<details>
+<summary>If that doesn't work</summary>
+
+- *invalid choice: 'uninstall'*: your version is from before this command. Update it, or run a newer installer, then try again.
+- *command not found*: open a new terminal. On a Mac or Linux you can also run `~/.local/bin/research-brain uninstall`.
+- It was cut short, or could not delete everything: run the installer again, then `research-brain uninstall`.
+- *a folder of yours … is in the program's own folder*: move that folder out first. research brain never deletes it.
+</details>
 
 <details>
 <summary>Delete your library too</summary>
@@ -533,9 +541,16 @@ Your library is kept, in case you reinstall.
 <details>
 <summary>What stays behind</summary>
 
-The first command removes the app from your Applications or Start menu; the second removes the program (about
-175 MB). The installer tool, uv, and its Python (about 100 MB together) stay, as other programs may use them; uv's
-own documentation says how to remove them. `uv cache clean` frees the installer's download cache.
+The command removes the app from your Applications, Start menu or app menu, the nightly backup if you set it up with
+`research-brain backup --schedule` (a line you put in `crontab` yourself stays), and the program (about 250 MB, more
+after updates). These stay:
+
+- Your library, its settings and the log, in the data folder named above.
+- What you added in Settings (Manim, TinyTeX, voices, Python for code): `manim-venv`, `tinytex`, `voice` and `pyodide` in
+  the data folder. The command names those you have, and you can delete them.
+- The installer tool, uv, and its Python (about 150 MB together), as other programs may use them; uv's own documentation
+  says how to remove them. `uv cache clean` frees the installer's download cache.
+- The Chrome extension: remove it in `chrome://extensions`.
 </details>
 
 ## If something goes wrong

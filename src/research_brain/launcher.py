@@ -12,7 +12,8 @@
 `research-brain install-app` adds the entry: on macOS an app in /Applications, or ~/Applications when
 /Applications isn't writable ("research brain.app",
 made on this computer, so Gatekeeper has nothing to quarantine and no developer account is needed); on
-Windows a Start-menu shortcut; on Linux an app-menu entry. `--remove` takes it away again.
+Windows a Start-menu shortcut; on Linux an app-menu entry. `--remove` takes it away again (`research-brain uninstall`,
+app/uninstall.py, the whole program).
 """
 from __future__ import annotations
 
@@ -417,9 +418,13 @@ def _mac_app(remove: bool) -> str:
             [Path("/Applications"), Path.home() / "Applications"]
         for d in dirs:
             app = d / f"{APP_NAME}.app"
-            if app.exists():
-                shutil.rmtree(app, ignore_errors=True)
-                gone.append(str(app))
+            if app.is_symlink():
+                app.unlink()
+            elif app.exists():
+                shutil.rmtree(app)
+            else:
+                continue
+            gone.append(str(app))
         return "Removed " + ", ".join(gone) if gone else "There was no research brain app to remove."
     last_err: OSError | None = None
     for d in _mac_dirs():
@@ -736,4 +741,7 @@ def cmd_install_app(a) -> int:
         print(f"Couldn't {'remove' if a.remove else 'add'} the app entry: {e}", file=sys.stderr)
         return 1
     print(msg)
+    from . import slots
+    if a.remove and slots.is_slot_install():
+        print("The program itself is still installed: research-brain uninstall removes it.")
     return 0

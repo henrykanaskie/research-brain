@@ -83,13 +83,14 @@ For admins, `research-brain update` installs the newest release from GitHub, or 
 `install.sh` / `install.ps1` get uv if it's missing (`RB_NO_UV=1` skips that): one exact version, written in both
 scripts with the SHA-256 of its installer script, which is checked before it is run (to move to a newer uv, change the
 version and the hash in both, from the `uv-installer.sh` and `uv-installer.ps1` of that uv release). In a release
-folder they check the wheel and `constraints.txt` against the SHA-256 values in `latest.json` first. Then they install with
-`uv tool install --python 3.12`: 3.12 is what the pins in `constraints.txt` are built and tested for, and
-uv downloads it if the computer doesn't have it. Without uv they fall back to pipx, then to a private
-virtualenv, and only apply the pins on Python 3.12 or newer, since older Pythons have no wheels for them
-(the first Python 3.10 on the PATH would otherwise mean compiling numpy from source).
-`research-brain update` reinstalls with whichever of these installed it; on Windows it finishes in a new
-window, because the running `research-brain.exe` can't replace itself.
+folder they check the wheel and `constraints.txt` against the SHA-256 values in `latest.json` first. Then they put the
+version in a folder of its own under the data folder's `app/`, with a Python 3.12 environment for its packages
+(`src/research_brain/slots.py`), and write the `research-brain` command to `~/.local/bin`. `install.sh` downloads uv with
+curl or wget. Without uv the installers use a Python 3.10 or newer that is there, and stop with what to install when
+there is none that can make an environment. A copy from before 2.9 (`uv tool install`) is removed.
+
+`research-brain uninstall` (`src/research_brain/uninstall.py`) takes all of that away again. What it may delete is a list
+of names in `src/research_brain/uninstall_run.py`: a new kind of file in `app/` has to be added there.
 
 ## The update signing key
 
