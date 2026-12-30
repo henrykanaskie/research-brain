@@ -132,7 +132,8 @@ def test_the_page_says_when_no_sandbox_can_hold_a_video_script(ctx, server, tmp_
     note = ("There is no sandbox around the script on this computer: it is checked first, but one that gets past the check can "
             "read your files and reach the internet. Installing bubblewrap adds one (sudo apt install bubblewrap).")
     blocked = "The sandbox is installed, but this system does not let it start (bwrap: Permission denied). On Ubuntu, AppArmor stops it."
-    ctx.route("**/api/manim/status", lambda r: r.fulfill(json={"ready": True, "has_latex": True, "sandbox": "", "sandbox_note": note}))
+    manim = {"ready": True, "has_latex": True, "sandbox": "", "sandbox_note": note}
+    ctx.route("**/api/manim/status", lambda r: r.fulfill(json=manim))
     ctx.route("**/api/video/studio/status", lambda r: r.fulfill(json={
         "enabled": True, "active_agent": "claude", "active_name": "Claude Code", "supported": True, "sandboxed": True,
         "sandbox_missing": [], "sandbox_blocked": blocked, "supported_backends": ["claude"], "model": "opus",
@@ -145,6 +146,9 @@ def test_the_page_says_when_no_sandbox_can_hold_a_video_script(ctx, server, tmp_
       d.append(window.RBBlocks.get('manim').draw('class Fall(Scene):\\n    pass')); document.body.append(d); }""")
     expect(page.locator("#probe")).to_contain_text(note)
     page.locator("#probe").screenshot(path=str(tmp_path / "manim.png"))
+    manim.update(sandbox="bubblewrap", sandbox_note="")            # it was installed, or let start
+    page.locator("#probe").get_by_role("button", name="Check again").click()
+    expect(page.locator("#probe")).not_to_contain_text(note)
     page.evaluate("window.__rbVideoStudio.open('A bouncing ball')")
     sheet = page.get_by_role("dialog", name="Agent Video Studio")
     expect(sheet).to_contain_text(blocked)

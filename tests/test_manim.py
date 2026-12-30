@@ -252,6 +252,19 @@ def test_the_tools_never_open_the_home_folder(tmp_path, monkeypatch):
     assert manim_api._tool_dirs(env) == [str((home / "bin").resolve())]
 
 
+@pytest.mark.skipif(manim_api.os.name == "nt", reason="the stand-in bubblewrap is a script with a #! line")
+def test_a_bubblewrap_that_is_let_start_is_used_without_a_restart(tmp_path, monkeypatch):
+    """The first answer was kept until the app was closed: Check again went on saying that there is no sandbox."""
+    box, bwrap = manim_api.renderbox, tmp_path / "bwrap"
+    bwrap.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
+    bwrap.chmod(0o755)
+    monkeypatch.setattr(box.sys, "platform", "linux")
+    monkeypatch.setattr(box.programs, "find", lambda name, *a, **k: str(bwrap))
+    assert box.kind() == "" and "does not let it start" in box.missing_note()
+    bwrap.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+    assert box.kind() == "bubblewrap" and box.missing_note() == ""
+
+
 @pytest.mark.parametrize("platform, bwrap, says", [
     ("win32", "", "Windows"), ("linux", "", "bubblewrap"), ("linux", "/usr/bin/bwrap", "does not let it start"), ("darwin", "", "")])
 def test_the_status_says_in_words_when_nothing_holds_a_script(monkeypatch, platform, bwrap, says):

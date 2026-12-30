@@ -14,7 +14,6 @@ kind() says which one is used here ("" for none).
 """
 from __future__ import annotations
 
-import functools
 import os
 import subprocess
 import sys
@@ -56,13 +55,20 @@ def _bwrap() -> str:
     return exe if exe and _bwrap_works(exe) else ""
 
 
-@functools.lru_cache(maxsize=4)
+_bwrap_started: set[str] = set()  # the ones seen starting (a failure is tried again: it can be put right)
+
+
 def _bwrap_works(exe: str) -> bool:
     """False on a system that has bwrap and forbids the user namespaces it needs."""
+    if exe in _bwrap_started:
+        return True
     try:
-        return subprocess.run([exe, "--ro-bind", "/", "/", "--unshare-all", "true"], capture_output=True, timeout=10).returncode == 0
+        if subprocess.run([exe, "--ro-bind", "/", "/", "--unshare-all", "true"], capture_output=True, timeout=10).returncode:
+            return False
     except (OSError, subprocess.SubprocessError):
         return False
+    _bwrap_started.add(exe)
+    return True
 
 
 def kind() -> str:
