@@ -1533,15 +1533,51 @@ _STARTED = f"{time.time():.3f}"
 _HELD_SINCE: dict[str, float] = {}  # what can't be opened just now, and since when: told again when it happens again
 
 
+def _other_copies() -> list[tuple[Path, Path]]:
+    """(a second copy, the file it is one of) among the regions and what the app remembers: only names of plain small
+    letters are read there, so "reg (conflicted copy).md" beside "reg.md" was never seen."""
+    out = []
+    for folder in (topics_mod.topics_dir(store), memory.root):
+        files = sorted(folder.glob("*.md"))
+        own = [p for p in files if re.fullmatch(r"[a-z0-9][a-z0-9-]*", p.stem)]
+        for p in files:
+            of = [o for o in own if re.match(re.escape(o.stem) + r"[^a-z0-9]", p.stem)] if p not in own else []
+            if of:
+                out.append((p, max(of, key=lambda o: len(o.stem))))
+    return out
+
+
+_COPIES_LOCK = threading.Lock()
+
+
+def _copies_since(paths: list[str]) -> dict[str, float]:
+    """When each second copy was first seen. Kept with the library, so that it is told once, and again when a copy of the
+    same name turns up after that one was dealt with."""
+    with _COPIES_LOCK:
+        was = store.load_json("copies-seen.json")
+        since = {p: was.get(p) or time.time() for p in paths}
+        if since != was:
+            try:
+                store.save_json("copies-seen.json", since)
+            except OSError as e:  # told again after a restart, then
+                print(f"[research_brain] couldn't keep which copies were told: {applog.why(e)}")
+        return since
+
+
 def _notices() -> list[dict]:
     """What happened to the library's files outside the app that you have to know of: {id, text, note}. Each happening has
     an id of its own (the same words a second time are a second happening); the window tells each id once."""
-    copies = store.layout.copies
-    lasting = [f"“{copy.name}” is a second copy of the note in “{own.name}”, made by a sync program or by hand. research brain shows "
-           f"“{own.name}” and leaves the copy as it is. Open the copy to see what differs. To have it as a note of its own, "
-           "delete the line that starts with id: at its top." for copy, own in copies[:3]]
+    copies = [(copy, f"“{copy.name}” is a second copy of the note in “{own.name}”, made by a sync program or by hand. research brain "
+                     f"shows “{own.name}” and leaves the copy as it is. Open the copy to see what differs. To have it as a note of its "
+                     "own, delete the line that starts with id: at its top.") for copy, own in store.layout.copies]
+    copies += [(copy, f"“{copy.name}” is a second copy of “{own.name}” in the folder “{own.parent.name}”, made by a sync program or by "
+                      f"hand. research brain uses “{own.name}” and leaves the copy as it is. Open both in a text editor, copy what you "
+                      f"miss into “{own.name}”, then delete the copy.") for copy, own in _other_copies()]
+    since = _copies_since([str(copy) for copy, _ in copies])
+    lasting = [(f"{since[str(copy)]} {copy.name}", text) for copy, text in copies[:3]]
     if len(copies) > 3:
-        lasting.append(f"{len(copies) - 3} more notes have a second copy: " + ", ".join(f"“{c.name}”" for c, _ in copies[3:10]))
+        lasting.append((" ".join(str(since[str(c)]) for c, _ in copies[3:]), f"{len(copies) - 3} more files have a second copy: "
+                        + ", ".join(f"“{c.name}”" for c, _ in copies[3:10])))
     now = [n for n in (privacy.on_hold(),) if n]
     if held := store.layout.unread:
         names = ", ".join(f"“{p.name}”" for p in held[:5]) + (f" and {len(held) - 5} more" if len(held) > 5 else "")
@@ -1550,8 +1586,8 @@ def _notices() -> list[dict]:
     for gone in _HELD_SINCE.keys() - set(now):
         _HELD_SINCE.pop(gone, None)
     if said := snapshots.overdue(VAULT):
-        lasting.append(said)
-    out = [(n, n) for n in lasting] + [(f"{_HELD_SINCE.setdefault(n, time.time())} {n}", n) for n in now]
+        lasting.append((said, said))
+    out = lasting + [(f"{_HELD_SINCE.setdefault(n, time.time())} {n}", n) for n in now]
     for where, told in (("f", fsio.NOTICES), ("s", store.notices)):
         out += [(n if getattr(n, "once", False) else f"{_STARTED} {where}{i}", n) for i, n in enumerate(told)]
     return [{"id": i, "text": str(n), "note": getattr(n, "note", "")} for i, n in out]

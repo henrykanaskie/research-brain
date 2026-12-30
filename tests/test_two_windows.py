@@ -102,6 +102,33 @@ def test_an_idea_card_is_not_saved_over(client):
     assert client.patch(url, json={"text": "other", "was": r.json()["rev"]}).json()["text"] == "other"
 
 
+def test_a_second_copy_is_told_once_each_time_there_is_one(client, tmp_path):
+    from research_brain import server
+    client.post("/api/notes", json={"type": "note", "title": "Plan", "body": "mine"})
+    client.post("/api/topics", json={"name": "Reg", "description": "mine"})
+    client.post("/api/memory/about", json={"text": "I study one thing"})
+
+    def told():
+        server.store.layout.scan()
+        return {t["id"]: t["text"] for t in client.get("/api/status").json()["told"] if "second copy" in t["text"]}
+    assert told() == {}
+    for own, name in (("Plan.md", "Plan 2.md"), ("reg.md", "reg (conflicted copy).md"), ("about.md", "about-DESKTOP-1.md")):
+        own = next(server.VAULT.rglob(own))
+        copy = own.with_name(name)
+        copy.write_text(own.read_text(encoding="utf-8"), encoding="utf-8")
+        one = told()
+        assert len(one) == 1 and f"“{name}” is a second copy of" in str(one) and f"“{own.name}”" in str(one)
+        copy.write_text(copy.read_text(encoding="utf-8") + "\nlooked at\n", encoding="utf-8")
+        assert told() == one             # still that one
+        copy.unlink()
+        assert told() == {}
+        copy.write_text(own.read_text(encoding="utf-8"), encoding="utf-8")
+        again = told()
+        assert list(again.values()) == list(one.values()) and list(again) != list(one)
+        copy.unlink()
+        assert told() == {}
+
+
 def test_two_programs_that_write_the_same_memory_file_at_once_both_finish(tmp_path, monkeypatch):
     """Where there is no lock between programs (Windows), each writes under a name of its own before it swaps its file in."""
     from research_brain import fsio, memory
