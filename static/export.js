@@ -128,7 +128,7 @@
   async function run() {
     closeViewMenu();
     const sel = selection();
-    if (sel.search && !sel.ids.length) { toast(rb.nothing('Nothing matches that search, so there is nothing to export.')); return; }
+    if (sel.search && !sel.ids.length) { toast(rb.nothingFound(', so there is nothing to export')); return; }
     if (!sel.search && !sel.count) { toast(rb.nothing('Your library is empty. Add a paper or note first.')); return; }
     const opts = await dialog(sel);
     if (!opts) return;

@@ -57,3 +57,19 @@ def test_the_list_on_a_phone_has_them_too(ctx, server, notes):
     page = _open(ctx, server, notes, width=390)
     page.locator("#m-search").fill("xylograph")
     expect(page.locator("#m-list")).to_contain_text("Drift of the second probe")
+
+
+def test_it_does_not_say_that_nothing_matches_before_it_knows(ctx, server, notes):
+    page = _open(ctx, server, notes)
+    held, toast = [], page.locator("#toasts, .toast").last
+    page.route("**/api/search?**", lambda r: held.append(r))
+    box = page.locator("#search-input")
+    box.fill("millimetres")
+    page.wait_for_timeout(400)
+    box.press("ArrowDown")
+    expect(toast).to_contain_text("Still searching")
+    held.pop().abort()
+    page.wait_for_function("window.__rb.nothingFound().includes('could not be searched just now')")
+    page.unroute("**/api/search?**")
+    box.fill("no such word at all")
+    page.wait_for_function("window.__rb.nothingFound() === 'Nothing matches that search.'")
