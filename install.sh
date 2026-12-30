@@ -161,10 +161,14 @@ fi
 if [ -n "$OTHER" ]; then
   echo "  The research-brain command and the app's icon open this copy from now on. The one in $OTHER opens with:"
   echo "    RB_DATA_DIR=\"$OTHER\" research-brain open"
-  if grep -qs "^ExecStart=.*/research-brain\"\{0,1\} backup" "${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/research-brain-backup.service"; then
-    echo "  Its nightly backup would now run for this copy. To put that right, run:"
-    echo "    RB_DATA_DIR=\"$OTHER\" research-brain backup --schedule"
-  fi
+fi
+TIMER="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/research-brain-backup.service"
+if [ -n "$OTHER" ] && grep -qs "^ExecStart=.*/research-brain\"\{0,1\} backup" "$TIMER"; then  # (set up by an earlier version)
+  echo "  The nightly backup you set up runs for the copy that has the command: this one, now. To have it back up the one in"
+  echo "  $OTHER, first update that one, then run:"
+  echo "    RB_DATA_DIR=\"$OTHER\" research-brain backup --schedule"
+elif grep -qsF "$DATA_DIR/app/bin/shim.py" "$TIMER"; then  # this copy's: with the Python that is there now
+  "$WRAPPER" backup --schedule >/dev/null 2>&1 || echo "  ! The nightly backup could not be renewed. Run: research-brain backup --schedule"
 fi
 export PATH="$HOME/.local/bin:$PATH"
 

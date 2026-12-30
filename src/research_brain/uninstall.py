@@ -96,7 +96,7 @@ def _starts(command: Path) -> str:
     except OSError:
         return ""
     m = re.search(r'"([^"]*)[\\/]bin[\\/]shim\.py"' if os.name == "nt" else r'APP_DIR="(/[^"]*)"', text)
-    return _same(os.path.expandvars(m[1]) if os.name == "nt" else m[1]) if m and "shim.py" in text else ""
+    return (os.path.expandvars(m[1]) if os.name == "nt" else m[1]) if m and "shim.py" in text else ""
 
 
 def _uv_tool() -> tuple[list[str], str]:
@@ -193,10 +193,10 @@ def cmd_uninstall(a) -> int:
         said += "\nPrograms you added in Settings are left too. If you don't want them, delete:\n  " + "\n  ".join(extras)
     bin_ = Path.home() / ".local" / "bin"
     command, kept = bin_ / ("research-brain.cmd" if os.name == "nt" else "research-brain"), bin_ / KEPT
-    files = [str(f) for f in (command, kept) if _starts(f) == _same(app)]
+    files = [str(f) for f in (command, kept) if (there := _starts(f)) and _same(there) == _same(app)]
     ours = str(command) in files
     other = _starts(kept if ours else command)
-    if other == _same(app) or not other or not (Path(other) / "current.json").is_file():
+    if not other or _same(other) == _same(app) or not (Path(other) / "current.json").is_file():
         other = None
     else:
         data = os.path.dirname(other)

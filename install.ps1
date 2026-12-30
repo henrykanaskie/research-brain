@@ -172,7 +172,8 @@ try {
     Write-Host "  The research-brain command and the Start menu entry open this copy from now on. The one in $Other opens with:"
     Write-Host "    `$env:RB_DATA_DIR = `"$Other`"; research-brain open"
     if ((Native { schtasks /Query /TN "research brain backup" /XML 2>$null }) -match "research-brain\.cmd") {
-      Write-Host "  Its nightly backup would now run for this copy. To put that right, run:"
+      Write-Host "  The nightly backup you set up runs for the copy that has the command: this one, now. To have it back up the one in"
+      Write-Host "  $Other, first update that one, then run:"
       Write-Host "    `$env:RB_DATA_DIR = `"$Other`"; research-brain backup --schedule"
     }
   }

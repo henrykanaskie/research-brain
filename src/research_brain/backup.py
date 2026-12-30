@@ -109,6 +109,11 @@ def scheduled() -> str:
     return text.replace("%%", "%").replace("$$", "$")
 
 
+def _quoted(word: str) -> str:
+    """As systemd reads it."""
+    return '"' + word.replace("\\", "\\\\").replace('"', '\\"').replace("%", "%%").replace("$", "$$") + '"'
+
+
 def _units() -> Path:
     return Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "systemd" / "user"
 
@@ -145,7 +150,7 @@ def schedule(enable: bool = True) -> str:
         units.mkdir(parents=True, exist_ok=True)
         (units / "research-brain-backup.service").write_text(
             "[Unit]\nDescription=research brain library snapshot\n\n[Service]\nType=oneshot\n"
-            f"ExecStart={subprocess.list2cmdline(cmd).replace('%', '%%').replace('$', '$$')}\n", encoding="utf-8", newline="\n")
+            f"ExecStart={' '.join(map(_quoted, cmd))}\n", encoding="utf-8", newline="\n")
         (units / "research-brain-backup.timer").write_text(
             "[Unit]\nDescription=Nightly research brain library snapshot\n\n[Timer]\nOnCalendar=*-*-* 02:30\n"
             "Persistent=true\n\n[Install]\nWantedBy=timers.target\n", encoding="utf-8", newline="\n")

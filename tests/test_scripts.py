@@ -333,6 +333,27 @@ def test_a_second_copy_that_can_not_be_finished_leaves_the_first_ones_command(re
     (units / "research-brain-backup.service").write_text(f"[Service]\nExecStart={command} backup\n", encoding="utf-8")
     r = release.run(RB_DATA_DIR=second)
     assert r.returncode == 0 and f'RB_DATA_DIR="{release.data_}" research-brain backup --schedule' in r.stdout, r.stderr
+    assert "first update that one" in r.stdout and "Its nightly backup" not in r.stdout  # (whose it was is not known)
+
+
+@pytest.mark.parametrize("whose", ["its own", "the other's"])
+def test_running_the_installer_again_puts_its_nightly_backup_right(release, whose):
+    """The timer names the Python too, and an upgrade of the system can take that one away."""
+    import zipfile
+    whl = release.folder / "research_brain-9.9.9-py3-none-any.whl"
+    with zipfile.ZipFile(whl) as z:
+        files = {n: z.read(n) for n in z.namelist()}
+    files["research_brain/cli.py"] = b"import os, sys; open(os.environ['HOME'] + '/asked', 'a').write(' '.join(sys.argv[1:]) + ';'); print('research_brain 9.9.9')\n"
+    with zipfile.ZipFile(whl, "w") as z:
+        for n, b in files.items():
+            z.writestr(n, b)
+    units = release.home_ / ".config" / "systemd" / "user"
+    units.mkdir(parents=True)
+    app = release.data_ if whose == "its own" else release.home_ / "elsewhere"
+    (units / "research-brain-backup.service").write_text(f'[Service]\nExecStart="/gone/python3.12" "{app}/app/bin/shim.py" "backup"\n', encoding="utf-8")
+    r = release.run()
+    assert r.returncode == 0, r.stderr
+    assert ("backup --schedule" in (release.home_ / "asked").read_text(encoding="utf-8")) == (whose == "its own")
 
 
 def test_install_sh_refuses_a_folder_that_its_command_can_not_name(release):
