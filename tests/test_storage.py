@@ -459,7 +459,7 @@ def test_zip_import_refuses_slip_symlinks_and_bombs_and_unwraps_a_folder(tmp_pat
     for i, bad in enumerate(["../evil.md", "notes/../../evil.md", "/abs/notes/a.md", "C:/x/notes/a.md",
                              "notes\\..\\..\\evil.md"]):
         z = _zip(tmp_path / f"bad{i}.zip", [("notes/a.md", "x"), (bad, "pwned")])
-        with pytest.raises(vaultzip.ZipImportError):
+        with pytest.raises(vaultzip.ZipImportError, match=r"not made by the app, or was changed.*Nothing was imported\.$"):
             vaultzip.import_zip(z, tmp_path / "t")
             pytest.fail(f"zip slip entry {bad!r} was accepted")
         assert not (tmp_path / "evil.md").exists() and not (tmp_path / "t").exists(), f"zip slip entry {bad!r}"

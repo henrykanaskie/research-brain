@@ -79,7 +79,7 @@ def test_a_file_of_a_library_zip_lands_in_its_folder_whatever_its_name_says(scra
         zf.writestr("Notes/D:/x.md" if os.name == "nt" else "Notes/../../x.md", "x")
     if os.name != "nt":
         monkeypatch.setattr(vaultzip, "_safe_name", vaultzip.PurePosixPath)
-    with pytest.raises(vaultzip.ZipImportError, match="escapes the folder"):
+    with pytest.raises(vaultzip.ZipImportError, match="belongs outside the library"):
         vaultzip.import_zip(z, scratch / "profile")
     assert _files(scratch) == ["hostile.zip"]
 

@@ -75,7 +75,8 @@ MAX_RATIO = 200  # uncompressed / compressed, per entry over 1 MB
 
 class ZipImportError(ValueError):
     def __init__(self, message: str, status: int = 400):
-        super().__init__(message)
+        # (a zip is taken in whole or not at all: import_zip unpacks beside the library and moves it in at the end)
+        super().__init__(message.rstrip(".") + ". Nothing was imported.")
         self.status = status
 
 
@@ -234,14 +235,14 @@ def export_zip(vault: Path, dest: Path, include_pdfs: bool = True, include_onlin
 # ---------------------------------------------------------------- import
 def _safe_name(name: str) -> PurePosixPath:
     if not name or "\x00" in name:
-        raise ZipImportError(f"Unsafe path in the zip: {name!r}")
+        raise ZipImportError(f"This zip was not made by the app, or was changed: it has a file with an unsafe path ({name!r})")
     # judged as Windows reads it too, but a backslash is an ordinary character in the name of a file of a Mac or Linux:
     # refusing it kept such a library from being moved at all
     slashed = name.replace("\\", "/")
     if slashed.startswith("/") or slashed[1:2] == ":":
-        raise ZipImportError(f"Absolute path in the zip: {name!r}")
+        raise ZipImportError(f"This zip was not made by the app, or was changed: it has a file with a full path ({name!r})")
     if ".." in PurePosixPath(slashed).parts:
-        raise ZipImportError(f"Path escapes the folder: {name!r}")
+        raise ZipImportError(f"This zip was not made by the app, or was changed: it has a file that belongs outside the library ({name!r})")
     return PurePosixPath(name)
 
 
@@ -361,7 +362,7 @@ def import_zip(src: Path, target: Path) -> dict:
                 try:
                     dest = (tmp / Path(*rel.parts)).resolve()
                     if tmp not in dest.parents:
-                        raise ZipImportError(f"Path escapes the folder: {info.filename!r}")
+                        raise ZipImportError(f"This zip was not made by the app, or was changed: it has a file that belongs outside the library ({info.filename!r})")
                     dest.parent.mkdir(parents=True, exist_ok=True)
                     with zf.open(info) as r, _new_file(dest, numbers) as w:
                         n = 0
@@ -380,12 +381,11 @@ def import_zip(src: Path, target: Path) -> dict:
                 except OSError as e:  # (a name longer than this disk takes; a full disk is said by the app itself)
                     if diskspace.is_disk_full(e):
                         raise
-                    raise ZipImportError(f"{_shown(info.filename)} can't be saved on this computer ({e.strerror or e}). "
-                                         "Nothing was imported.") from e
+                    raise ZipImportError(f"{_shown(info.filename)} can't be saved on this computer ({e.strerror or e})") from e
                 except Exception as e:  # what zipfile and its decompressors raise, each its own kind
                     why = ("is protected with a password, which research brain can't ask for" if info.flag_bits & 1
                            else "is damaged in the zip, or packed in a way research brain can't read")
-                    raise ZipImportError(f"{_shown(info.filename)} {why}. Nothing was imported.") from e
+                    raise ZipImportError(f"{_shown(info.filename)} {why}") from e
                 written += 1
             confirm_again(tmp / "state")
             if target.exists():
