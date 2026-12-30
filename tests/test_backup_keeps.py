@@ -111,3 +111,30 @@ def test_deleting_and_renaming_in_a_small_library_is_no_reason_to_stop(lib, tmp_
     (lib.vault / ".trash" / "n0-1").mkdir(parents=True)       # deleted in the app: it is in the trash
     (_docs(lib) / "Notes" / "another title.md").rename(lib.vault / ".trash" / "n0-1" / "n0.md")
     assert _run(lib, tmp_path, 2)["ok"]
+
+
+# ---------------------------------------------------------------- what can't be seen just now
+def test_what_is_in_a_folder_that_cannot_be_listed_stays_in_the_backup(lib, tmp_path, monkeypatch):
+    first = _run(lib, tmp_path)
+    real = os.scandir
+
+    def scandir(p):
+        if str(p).endswith(f"docs{os.sep}Notes"):
+            raise PermissionError(13, "Permission denied")
+        return real(p)
+    monkeypatch.setattr(S.os, "scandir", scandir)
+    for days in (1, 9, 40, 70):
+        r = _run(lib, tmp_path, days)
+        got = _listed(r["store"], r["id"])
+        assert got["documents/Notes/n0.md"]["kept_from"] == first["id"] and r["left_out"]["kept"] == 5
+    assert S.verify(Path(r["store"]), r["id"])["ok"]
+
+
+def test_a_pdf_that_became_online_only_stays_in_the_backup(lib, tmp_path, monkeypatch):
+    first = _run(lib, tmp_path)
+    inode = (_docs(lib) / "PDFs" / "p0.pdf").stat().st_ino
+    monkeypatch.setattr(acquire, "cloud_only", lambda st: st.st_ino == inode)
+    for days in (1, 9, 40, 70):
+        r = _run(lib, tmp_path, days)
+    assert _listed(r["store"], r["id"])["documents/PDFs/p0.pdf"]["kept_from"] == first["id"]
+    assert r["left_out"]["online_only"] == 1 and r["left_out"]["kept"] == 1

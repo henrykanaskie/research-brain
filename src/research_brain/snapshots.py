@@ -317,16 +317,14 @@ def set_choice(lib: Library, choice: str) -> dict:
 
 # ---------------------------------------------------------------- reading the library
 def _is_link(entry) -> bool:
-    try:
-        if entry.is_symlink():
-            return True
-        junction = getattr(entry, "is_junction", None)   # Python 3.12
-        if junction is not None:
-            return bool(junction())
-        st = entry.stat(follow_symlinks=False)
-        return bool(getattr(st, "st_file_attributes", 0) & 0x400)  # a reparse point (junction) on Windows
-    except OSError:
+    """(Raises OSError when it can't be told.)"""
+    if entry.is_symlink():
         return True
+    junction = getattr(entry, "is_junction", None)   # Python 3.12
+    if junction is not None:
+        return bool(junction())
+    st = entry.stat(follow_symlinks=False)
+    return bool(getattr(st, "st_file_attributes", 0) & 0x400)  # a reparse point (junction) on Windows
 
 
 def _same(a, b) -> bool:
@@ -337,9 +335,10 @@ def _same(a, b) -> bool:
     return a == b
 
 
-def _walk(root: Path, others: list[Path], counts: dict, skip_top=SKIP_TOP):
+def _walk(root: Path, others: list[Path], counts: dict, unseen: list[str], skip_top=SKIP_TOP):
     """Every regular file under `root` as (relative path with "/", os.DirEntry), never through a link and never
-    into another backed-up folder (it has its own turn). Of the library's .index only stateshape.IN_INDEX."""
+    into another backed-up folder (it has its own turn). Of the library's .index only stateshape.IN_INDEX. unseen
+    gets the relative path of each folder that can't be listed: what is in it is there and not known."""
     base = fsio.long(root, always=True)
     stack = [("", base)]
     while stack:
@@ -348,20 +347,22 @@ def _walk(root: Path, others: list[Path], counts: dict, skip_top=SKIP_TOP):
             entries = sorted(os.scandir(d), key=lambda e: e.name)
         except OSError:
             counts["unreadable"] += 1
+            unseen.append(rel)
             continue
         for e in entries:
             name = e.name
             if rel == ".index" and skip_top is SKIP_TOP and name not in stateshape.IN_INDEX:
                 continue
             sub = f"{rel}/{name}" if rel else name
-            if _is_link(e):
-                counts["links"] += 1
-                continue
             try:
+                if _is_link(e):
+                    counts["links"] += 1
+                    continue
                 is_dir = e.is_dir(follow_symlinks=False)
                 is_file = e.is_file(follow_symlinks=False)
             except OSError:
                 counts["unreadable"] += 1
+                unseen.append(sub)
                 continue
             if is_dir:
                 if (not rel and name in skip_top) or name == "__pycache__":
@@ -765,20 +766,29 @@ def _run(lib: Library, dest: Path, started: dt.datetime, progress) -> dict:
         base = next((m for _sid, m in _lists(store) if m), {"files": []})
         prev = {(f["root"], f["path"]): f for f in base["files"]}
         trusted = {f["sha256"] for f in prev.values()}   # bytes a checked snapshot lists
-        counts = {"links": 0, "temporary": 0, "unreadable": 0, "online_only": 0, "changed_while_reading": 0}
+        counts = {"links": 0, "temporary": 0, "unreadable": 0, "online_only": 0, "changed_while_reading": 0, "kept": 0}
         from .acquire import cloud_only
         entries, new, copied_files, copied_bytes, total = [], [], 0, 0, 0
         here = set()   # (folder, path) of every file there is
+
+        def keep(old: dict | None) -> None:
+            """What is there and can't be read now: the copy the last backup made stays listed, so thinning the old
+            backups never drops the only copy of it."""
+            if old and _have(store, old["sha256"], old["size"]):
+                entries.append({**old, "kept_from": old.get("kept_from") or base["id"]})
+                counts["kept"] += 1
         roots = {k: _resolve(v) for k, v in lib.roots.items()}
         for rname, root in lib.roots.items():
             others = [r for k, r in roots.items() if k != rname]
-            for rel, e in _walk(root, others, counts, SKIP_TOP if _same(root, lib.vault) else SKIP_TOP_OTHER):
+            unseen: list[str] = []
+            for rel, e in _walk(root, others, counts, unseen, SKIP_TOP if _same(root, lib.vault) else SKIP_TOP_OTHER):
                 old = prev.get((rname, rel))
                 here.add((rname, rel))
                 try:
                     st = e.stat(follow_symlinks=False)
                     if cloud_only(st):
                         counts["online_only"] += 1
+                        keep(old)
                         continue
                     if (old and st.st_size >= BIG and old.get("size") == st.st_size and old.get("mtime_ns") == st.st_mtime_ns
                             and _have(store, old["sha256"], st.st_size)):
@@ -800,17 +810,18 @@ def _run(lib: Library, dest: Path, started: dt.datetime, progress) -> dict:
                 except FileNotFoundError:
                     continue  # deleted or renamed while the backup ran: the next one has it
                 except OSError:
-                    # a file that can't be read now (Windows: another program has it locked). The copy the last
-                    # backup made stays listed, so thinning the old backups never drops the only copy of it.
-                    counts["unreadable"] += 1
-                    if old and _have(store, old["sha256"], old.get("size", -1)):
-                        entries.append({**old, "kept_from": base["id"]})
-                        total += old["size"]
+                    counts["unreadable"] += 1   # (Windows: another program has it locked)
+                    keep(old)
                     continue
                 entries.append({"root": rname, "path": rel, "size": size, "mtime_ns": st.st_mtime_ns, "sha256": sha})
                 total += size
                 if progress and len(entries) % 50 == 0:
                     progress({"files": len(entries), "bytes": total, "copied_bytes": copied_bytes})
+            for (r, rel), old in prev.items():
+                if r == rname and (r, rel) not in here and any(rel == u or rel.startswith(f"{u}/") for u in unseen):
+                    here.add((r, rel))
+                    keep(old)
+        total = sum(f["size"] for f in entries)
         _there(lib)   # (and none of them went away meanwhile)
         _emptied(lib, base, prev, here, {f["sha256"] for f in entries})
         # read back what this run wrote, from the destination, before anything says the backup exists
