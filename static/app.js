@@ -6297,8 +6297,8 @@
     if (!unsaved()) { close(); return; }
     const title = (S.cur && S.cur.title) || 'This note';
     const choice = await confirmDialog(`Save “${truncate(title, 50)}” before closing?`,
-      S.saveErr ? `The last save didn’t go through (${S.saveErr}). Your changes are still here.` : 'Some of your changes haven’t been saved yet.',
-      'Save and close', 'Close without saving');
+      S.saveErr ? `The last save didn’t go through. ${S.saveErr.replace(/[^.!?]$/, '$&.')} Your changes are still here.` : 'Some of your changes haven’t been saved yet.',
+      'Save and close', 'Close without saving', { danger: 'alt' });
     if (choice === 'alt') { dropText(); close(); return; }
     if (choice !== true) return;  // keep editing
     if (await saveNow()) close();
