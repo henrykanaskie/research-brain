@@ -312,6 +312,7 @@ def test_nothing_is_saved_into_another_library_opened_under_a_window(ctx, server
     server.crash()
     server.start()  # its own again, with the window still open
     _wait_body(page, server, nid, "a thought of the first library")
+    page.wait_for_function("!window.__rb.unsaved()")  # (the window has heard that it is saved, too)
     server.crash()
     server.start("other")
     ta.fill("another thought of it")
