@@ -95,8 +95,8 @@ def _path(store):
 
 def _pairs(store) -> set[tuple[str, str]]:
     try:
-        data = json.loads(fsio.read_text(_path(store)))
-    except (OSError, ValueError):
+        data = fsio.load_json(_path(store))
+    except OSError:
         return set()
     return {tuple(sorted(p)) for p in data.get("pairs", []) if isinstance(p, list) and len(p) == 2}
 

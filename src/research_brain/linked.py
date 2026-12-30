@@ -79,7 +79,7 @@ class Links:
                     try:
                         d = fsio.load_json(self.path)
                     except OSError:
-                        d = {}
+                        d, stamp = {}, None  # read again the next time
                 d.setdefault("folders", [])
                 d.setdefault("files", {})
                 d.setdefault("ignored", {})

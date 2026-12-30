@@ -38,9 +38,9 @@ def _file(store) -> Path:
 
 def _load(store) -> dict | None:
     try:
-        raw = json.loads(_file(store).read_text(encoding="utf-8"))
-        return raw if isinstance(raw, dict) and isinstance(raw.get("seen"), list) else None
-    except (OSError, ValueError):
+        raw = fsio.load_json(_file(store))
+        return raw if isinstance(raw.get("seen"), list) else None
+    except OSError:
         return None
 
 

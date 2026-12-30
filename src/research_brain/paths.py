@@ -106,22 +106,12 @@ def load_settings(strict: bool = False) -> dict:
 
 
 def write_json_atomic(path: Path, data) -> None:
+    from . import fsio as _fsio
     path.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=str(path.parent))
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
-            json.dump(data, f, ensure_ascii=False, indent=1)
-            f.flush()
-            os.fsync(f.fileno())
-        from . import fsio as _fsio
-        _fsio.replace(tmp, path)
-    except BaseException:
-        try:
-            os.unlink(tmp)
-        except OSError:
-            pass
-        raise
-    _fsio.fsync_dir(path.parent)  # the rename itself, so the new file is still there after a power cut
+    text = json.dumps(data, ensure_ascii=False, indent=1)
+    fd, tmp = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=str(path.parent))  # (only you may read it)
+    os.close(fd)
+    _fsio.write_atomic(path, text, tmp)
 
 
 # One writer at a time: requests run on a thread pool, and two saves at once (the citation style while the page

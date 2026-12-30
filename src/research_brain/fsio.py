@@ -7,6 +7,7 @@ os.replace never waits.
 """
 from __future__ import annotations
 
+import errno
 import json
 import math
 import os
@@ -51,12 +52,19 @@ def fsync_dir(path) -> None:
         os.close(fd)
 
 
+_UNREAD: set[str] = set()  # files that are there and could not be opened when load_json last tried
+
+
 def write_atomic(path, data, tmp=None) -> None:
     """Write text (UTF-8, "\n" line ends) or bytes to `path` so that after a crash or a power cut the file is
     either the whole old one or the whole new one: written beside it under another name (`tmp`), flushed to the
     disk (fsync), swapped in (replace, retried on Windows), and then the folder's entry is flushed too
-    (fsync_dir). A failed write leaves the old file and no temporary one."""
+    (fsync_dir). A failed write leaves the old file and no temporary one. Refused for a file load_json could not
+    open just before (a cloud file that isn't on this computer yet, one another program holds): what was read from it
+    was nothing, and that would take the place of all that is in it."""
     path = long(path)
+    if str(path) in _UNREAD:
+        raise OSError(errno.EBUSY, "it could not be read", str(path))
     tmp = long(tmp) if tmp is not None else path.with_name(f".{path.name}.tmp")
     raw = data.encode("utf-8") if isinstance(data, str) else data
     try:
@@ -162,13 +170,21 @@ def whole_characters(value):
 def load_json(path, kind=dict):
     """What a JSON file of the library holds, for a reader whose caller may save it again: `kind()` when the file
     is missing. A damaged one, or one holding something other than a `kind`, is set aside first (set_aside), so that
-    save can't replace it. One that can't be opened just now raises OSError."""
+    save can't replace it. One that can't be opened just now raises OSError, and write_atomic leaves it as it is until it
+    could be read."""
+    key = str(long(path))
     try:
-        data = json.loads(read_text(path))
+        text = read_text(path)
+    except (FileNotFoundError, ValueError):
+        text = None
+    except OSError:
+        _UNREAD.add(key)
+        raise
+    _UNREAD.discard(key)
+    try:
+        data = json.loads(text) if text is not None else None
         if isinstance(data, kind):
             return data
-    except FileNotFoundError:
-        return kind()
     except (ValueError, RecursionError):  # (lists in lists without end)
         pass
     with _ASIDE:  # another thread may have set it aside and saved a good one since: look again

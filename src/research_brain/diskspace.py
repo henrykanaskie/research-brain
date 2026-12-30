@@ -23,6 +23,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+from . import fsio
+
 MB = 1 << 20
 MIN_FREE = int(os.environ.get("RB_MIN_FREE_MB", "300")) * MB   # what adding a PDF always leaves free
 LOW = int(os.environ.get("RB_LOW_SPACE_MB", "1024")) * MB      # below this, the app warns
@@ -70,6 +72,17 @@ def ensure_room(path: Path, need: int, what: str = "this PDF") -> None:
     raise DiskFull(f"Not enough space on this computer for {what}: {human(free)} free, and research brain always "
                    f"leaves {human(MIN_FREE)}. Free up some space (or keep your PDFs in OneDrive: README, "
                    "Short on disk space?), then try again.")
+
+
+def not_saved(e: OSError) -> str:
+    """What a file that could not be written, or read, is to the person who was saving or opening something."""
+    p = Path(fsio.plain(os.fsdecode(e.filename)))
+    folder = _existing(p if p.is_dir() else p.parent)
+    if e.errno in (errno.EACCES, errno.EPERM, errno.EROFS) and not (os.access(folder, os.W_OK) and e.errno != errno.EROFS):
+        return (f"This was not saved: research brain may not write in {folder}. It is read-only, or it belongs to someone "
+                "else. What you typed is still in the window: make the folder writable and save again, or copy it.")
+    return (f"This was not done: {p.name} can't be opened just now. Another program may be using it, or your cloud folder "
+            "has not downloaded it yet. Nothing in it was changed. Try again in a moment.")
 
 
 def is_disk_full(exc: BaseException) -> bool:

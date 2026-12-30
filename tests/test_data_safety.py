@@ -16,12 +16,14 @@ from __future__ import annotations
 
 import asyncio
 import datetime as dt
+import errno
 import io
 import json
 import os
 import threading
 import tracemalloc
 import zipfile
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -684,3 +686,49 @@ def test_properties_too_large_to_read_back_are_not_saved(client, srv):
     assert kept["body"] == "mine" and not kept.get("summary")
     assert client.put(f"/api/notes/{n['id']}", json={"summary": "x" * 900_000}).status_code == 200
     assert len(srv.store.get(n["id"])["summary"]) == 900_000
+
+
+# ---------------------------------------------------------------- a file that is there and can't be opened just now
+@pytest.fixture()
+def held(srv, monkeypatch):
+    """held(name): files of that name can't be read, as a cloud folder's before it has them or one a program holds."""
+    names, real = set(), srv.fsio._read_once
+
+    def read(path, encoding="utf-8"):
+        if Path(path).name in names:
+            raise OSError(errno.ETIMEDOUT, "Operation timed out", str(path))
+        return real(path, encoding)
+    monkeypatch.setattr(srv.fsio, "_read_once", read)
+    return names
+
+
+
+
+@pytest.mark.parametrize("name", ["library.json", "ui.json", "engagement.json", "not-duplicates", "style.json"])
+def test_what_is_in_a_file_that_cannot_be_read_just_now_is_not_replaced(client, srv, held, name):
+    """It counted as an empty one, and the next save wrote that over everything in it."""
+    from research_brain import duplicates, slides
+    s = srv.store
+    chat = lambda w: client.put("/api/chats/library", json={"messages": [{"role": "user", "content": w}, {"role": "assistant", "content": "a"}]})
+    save = {"library.json": chat,
+            "ui.json": lambda w: client.put("/api/ui-state", json={"state": {w: 1}}),
+            "engagement.json": lambda w: s.save_json("engagement.json", {**s.load_json("engagement.json"), w: 1}),
+            "not-duplicates": lambda w: duplicates.not_same(s, w, "b"),
+            "style.json": lambda w: slides.save_style({"footer": w})}[name]
+    save("first")
+    f = {"library.json": lambda: s.root / "state" / "chats" / "library.json", "ui.json": lambda: s.root / "state" / "ui.json",
+         "engagement.json": lambda: s._json_path("engagement.json"), "not-duplicates": lambda: duplicates._path(s),
+         "style.json": lambda: slides.style_dir() / "style.json"}[name]()
+    before = f.read_bytes()
+    assert b"first" in before
+    held.add(f.name)
+    try:
+        r = save("second")
+    except OSError:
+        pass
+    else:
+        assert not hasattr(r, "status_code") or r.status_code == 503 and "can't be opened just now" in r.json()["detail"]
+    assert f.read_bytes() == before
+    held.clear()
+    save("third")
+    assert b"third" in f.read_bytes()

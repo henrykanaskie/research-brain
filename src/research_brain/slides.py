@@ -977,9 +977,8 @@ def _logo_path() -> Path:
 def load_style() -> dict:
     """Your style: accent colours, title and body fonts, a footer line, whether new decks use it, and the logo."""
     try:
-        d = json.loads((style_dir() / "style.json").read_text(encoding="utf-8"))
-        d = d if isinstance(d, dict) else {}
-    except (OSError, ValueError):
+        d = fsio.load_json(style_dir() / "style.json")
+    except OSError:
         d = {}
     hexok = lambda v: v if isinstance(v, str) and re.fullmatch(r"#[0-9a-fA-F]{6}", v) else ""
     out = {"accent": hexok(d.get("accent")), "accent2": hexok(d.get("accent2")),
