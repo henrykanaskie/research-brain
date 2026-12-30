@@ -265,13 +265,14 @@ class MetaIndex:
         """{id: (mtime_ns, size)} of every note file (app/layout.py: readable folders, ids from the files)."""
         return self.store.layout.scan()
 
-    def _asset_names(self) -> tuple[frozenset, frozenset]:
-        def names(d: Path, ext: str) -> frozenset:
+    def _asset_names(self) -> tuple[frozenset, frozenset | None]:
+        """The ids that have a PDF, and those that have a text (None while the folder of texts can't be opened: as before)."""
+        def names(d: Path, ext: str) -> frozenset | None:
             try:
                 with os.scandir(d) as it:
                     return frozenset(e.name[:-len(ext)] for e in it if e.name.endswith(ext))
-            except OSError:
-                return frozenset()
+            except OSError as e:
+                return None if ext == ".txt" and not isinstance(e, FileNotFoundError) else frozenset()
         pdfs = names(self.store.pdf_dir, ".pdf")
         links = getattr(self.store, "links", None)
         if links is not None:  # PDFs in your own folders of papers (app/linked.py) that are there right now
@@ -331,7 +332,8 @@ class MetaIndex:
                     pdfs, texts = assets
                     for n in self.notes.values():
                         n["has_pdf"] = n["id"] in pdfs
-                        n["has_text"] = n["id"] in texts
+                        if texts is not None:
+                            n["has_text"] = n["id"] in texts
                         if n["has_pdf"]:
                             n["source"] = "pdf"  # a PDF attached to a linked paper upgrades it
                         elif n.get("source") == "pdf":

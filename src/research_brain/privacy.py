@@ -84,6 +84,7 @@ SETTINGS_FILE = "privacy.json"
 LOG_FILE = "ai_log.jsonl"
 REPLY_FILE = "ai_replies.jsonl"
 SEEN_FILE = "private_seen.json"  # what was private when last seen: {id: the names links use for it}, see _rebuild()
+CARDS_AWAY = "cards/ is away"  # in the list of what the library has (note_had), while the folder of private idea cards is not there
 UNKNOWN = "?"  # in it, once it was damaged or lost: there were more, and which is not known
 LOG_MAX_BYTES = int(os.environ.get("RB_AI_LOG_MAX_BYTES", str(5 * 1024 * 1024)))
 DEFAULT_PRIVATE = ("fragment", "note", "question")
@@ -164,14 +165,28 @@ def _had(state: Path, name: str) -> bool:
 
 def _mark(state: Path, name: str) -> None:
     """Remember in meta.json that the library has the state file `name`."""
+    note_had(state, lambda had: had if name in had else [*had, name])
+
+
+def note_had(state: Path, change) -> None:
+    """Change the list in meta.json of what the library has (change: the list -> the new one)."""
     from . import paths
     p = state / "meta.json"
     try:
         meta = paths.read_known(p)
-        if "schema" in meta and name not in (had := _strings(meta.get("had"))):
-            paths.write_json_atomic(p, {**meta, "had": [*had, name]})
+        if "schema" in meta and (now := change(had := _strings(meta.get("had")))) != had:
+            paths.write_json_atomic(p, {**meta, "had": now})
     except OSError as e:  # the next time it is read or saved
-        print(f"[research_brain] privacy: couldn't note in meta.json that there is a {name}: {type(e).__name__}")
+        print(f"[research_brain] privacy: couldn't note in meta.json what the library has: {type(e).__name__}")
+
+
+def cards_had(root: Path) -> list[str]:
+    """The papers whose files had private idea cards in them when last read (_private_cards)."""
+    from . import paths
+    try:
+        return [n[6:-5] for n in _strings(paths.read_known(Path(root) / "state" / "meta.json").get("had")) if n.startswith("cards/") and n != CARDS_AWAY]
+    except OSError:
+        return []
 
 
 def settings() -> dict:
@@ -189,9 +204,10 @@ def settings() -> dict:
         return dict(out, private_by_default=list(out["private_by_default"]))
 
 
-def cards_unread() -> str:
-    """What to tell you while the idea cards of a paper can't be read, or "" (as of the last look: this one doesn't wait)."""
-    return _index.get("cards_why", "")
+def unread() -> str:
+    """What to tell you while idea cards, or the text of a private paper, can't be read, or "" (as of the last look: this one
+    doesn't wait)."""
+    return _index.get("unread", "")
 
 
 def on_hold() -> str:
@@ -647,15 +663,26 @@ _LINK_SPAN_RE = re.compile(r"\[\[[^\[\]\n]*\]\]")
 
 
 def _fulltext_file(nid: str):
-    """(path, version) of an item's own extracted text (text/<id>.txt), or (None, 0)."""
+    """(path, version) of an item's own extracted text (text/<id>.txt), or (None, 0). Raises OSError when there may be one that
+    can't be opened just now."""
     if _store is None:
         return None, 0
+    from . import fsio
     try:
         p = _store.text_path(nid)
         st = p.stat()
         return p, (st.st_mtime_ns, st.st_size)
-    except (KeyError, OSError):
+    except KeyError:
         return None, 0
+    except FileNotFoundError:
+        if fsio.evicted(p):
+            raise OSError(errno.EBUSY, "it is not downloaded", str(p)) from None
+        return None, 0
+
+
+def _text_unread(e: OSError) -> str:
+    return (f"The text of a private paper can't be opened just now: {e.filename}. Another program may be using it, or your cloud folder "
+            "has not downloaded it yet. Until it can be read, nothing goes to an AI.")
 
 
 def _cheap_key():
@@ -706,18 +733,34 @@ def _cards_sig() -> str:
         return ""
 
 
-def _private_cards(private_notes: set) -> list[dict] | str:
-    """Idea cards that are private; or, when the cards of a paper couldn't be read, why (then the check fails closed)."""
-    from . import cards
+def _private_cards(private_notes: set, notes: dict | None = None) -> list[dict] | str:
+    """Idea cards that are private; or, when the cards of a paper couldn't be read, or its file had private ones and is gone,
+    why (then the check fails closed). notes: the library's, by id."""
+    from . import cards, paths
     if getattr(cards, "_cs", None) is None:  # no idea cards here (not set up): nothing to check
         return []
     try:
         cs = cards.card_store()
-        found = [cs.load(pid) for pid in cs.papers()]
-        if why := next(filter(None, map(cs.why, found)), ""):
+        found = {pid: cs.load(pid) for pid in cs.papers()}
+        mine = {pid: [c for c in d["cards"] if c.get("private") or pid in private_notes] for pid, d in found.items()}
+        notes = notes or {}
+        had, folder, away = cards_had(cs.root), os.path.lexists(cs.dir), _had(_state_dir(), CARDS_AWAY)
+        # (a new empty folder where there was none: you made it, as FolderGone says to, to go on without them)
+        gone = [pid for pid in had if pid in notes and pid not in found] if found or not folder or not away else []
+        # (a damaged file is not kept in the list: once it is deleted, as CardStore.why says to, its cards start anew)
+        now = sorted({*gone, *(pid for pid, its in mine.items() if its), *(p for p in had if found.get(p, {}).get("_unreadable") == "held")})
+        if notes and (now != had or away != (bool(gone) and not folder)):
+            note_had(_state_dir(), lambda all_: [n for n in all_ if not n.startswith("cards/")] + [f"cards/{pid}.json" for pid in now]
+                     + ([] if folder or not gone else [CARDS_AWAY]))
+        if why := next(filter(None, map(cs.why, found.values())), ""):
             return why
-        return [c for d in found for c in d["cards"]
-                if c.get("private") or str(c.get("paper") or "") in private_notes]
+        if gone and not folder:
+            return str(paths.FolderGone(cs.dir))
+        if gone:
+            return (f"The file with the idea cards of “{notes[gone[0]].get('title')}” is not there any more: {cs.path(gone[0])}. Private "
+                    "ones were in it. Put it back, from a backup or your cloud service. To go on without them, add an idea card to that "
+                    "paper: its cards start anew." + (f" The same goes for {len(gone) - 1} more." if len(gone) > 1 else ""))
+        return [c for its in mine.values() for c in its]
     except Exception as e:
         print(f"[research_brain] privacy: couldn't read the idea cards: {applog.why(e)}")
         return "Your idea cards can't be read just now."
@@ -812,14 +855,20 @@ def _rebuild(key) -> None:
     links: dict[str, str] = {}  # titles, and every other name a link can use
     names: dict[str, list[str]] = {}  # to be remembered, see _load_seen
     keep: dict = {}
+    unread = ""  # why the words of something private are not known, for a person
     stems = layout.names() if layout is not None else {}
     for nid in () if held else sorted(private):  # (nothing is sent meanwhile, so there is nothing to compare)
         n = by_id[nid]
         parent_private = str(n.get("parent") or "") in private
-        own, version = _fulltext_file(nid) if n.get("has_text") or n.get("type") == "paper" else (None, 0)
         item_text = _item_text(n, parent_private)
-        ck = (hash(item_text), version)  # by the words themselves: other programs don't touch `updated`
         hit = _item_cache.get(nid)
+        try:
+            own, version = _fulltext_file(nid) if n.get("has_text") or n.get("type") == "paper" else (None, 0)
+        except OSError as e:  # its words as they were last read; when they never were, fail closed
+            own, version = None, hit[0][1] if hit and hit[0] else None
+            if version is None and (n.get("has_text") or n.get("has_pdf")):
+                failed, unread = True, _text_unread(e)
+        ck = (hash(item_text), version)  # by the words themselves: other programs don't touch `updated`
         if hit and hit[0] == ck:
             hs = hit[1]
         else:
@@ -829,7 +878,7 @@ def _rebuild(key) -> None:
                     hs.update(_shingle_hashes(_counted(own.read_text(encoding="utf-8", errors="ignore")), True))
                 except OSError as e:  # fail closed: its words can't be told apart just now
                     print(f"[research_brain] privacy: couldn't read the text of a private item: {type(e).__name__}")
-                    failed, ck = True, None
+                    failed, ck, unread = True, None, _text_unread(e)
             hs = frozenset(hs)
         keep[nid] = (ck, hs)
         for h in hs:
@@ -840,10 +889,9 @@ def _rebuild(key) -> None:
             [tk] + [x for x in _link_names(n, stems.get(nid, "")) + seen.get(nid, []) if x]))[:MAX_NAMES]
     # private idea cards (written by hand, or on a private paper) are fingerprinted too, so the guard
     # backs up the cards module's own filters
-    cards_found = _private_cards(private | set(gone))
-    cards_why = ""
+    cards_found = _private_cards(private | set(gone), {} if failed else by_id)
     if isinstance(cards_found, str):
-        cards_why, failed, cards_found = f"{cards_found} Until then nothing goes to an AI: some may be private.", True, []
+        unread, failed, cards_found = f"{cards_found} Until then nothing goes to an AI: some may be private.", True, []
     for c in cards_found:
         cid = str(c.get("id") or "")
         if not cid:
@@ -855,7 +903,10 @@ def _rebuild(key) -> None:
         names[cid] = []
         bare.add(cid)
     from . import cards
-    known = by_id.keys() | (cards.card_store().ids() if getattr(cards, "_cs", None) is not None else set())
+    try:
+        known = by_id.keys() | (cards.card_store().ids() if getattr(cards, "_cs", None) is not None else set())
+    except OSError:  # (their folder can't be opened, so nothing is sent)
+        known = by_id.keys()
     names.update({i: v for i, v in seen.items() if i not in known})
     if names != seen and not failed:
         _save_seen(names)
@@ -904,14 +955,17 @@ def _rebuild(key) -> None:
     _index = {"key": key, "cheap": _cheap_key(), "private": frozenset(private), "shingles": shingles,
               "bare": frozenset(bare), "titles": titles, "links": links, "all_links": all_links, "all_ids": frozenset(by_id), "by_id": by_id,
               "cards": {str(c.get("id") or ""): c for c in cards_found}, "documents": {},
-              "types": {str(n.get("type") or "note") for n in by_id.values()}, "failed": failed, "why": why or cards_why, "cards_why": cards_why, "unknown": unknown, "known": known}
+              "types": {str(n.get("type") or "note") for n in by_id.values()}, "failed": failed, "why": why or unread, "unread": unread, "unknown": unknown, "known": known}
 
 
 # ---------------------------------------------------------------- the check
 def _document(idx: dict, pid: str) -> frozenset:
     """The indexed shingles that stand in the document of a paper: its title, its abstract and the text read from its pages,
     not what you wrote about it. Kept until the index is made again or the text is another one."""
-    path, version = _fulltext_file(pid)
+    try:
+        path, version = _fulltext_file(pid)
+    except OSError:  # its words count as private ones then
+        path, version = None, None
     hit = idx["documents"].get(pid)
     if hit and hit[0] == version:
         return hit[1]

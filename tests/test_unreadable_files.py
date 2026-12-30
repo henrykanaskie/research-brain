@@ -963,3 +963,103 @@ def test_a_note_deleted_by_hand_goes_from_the_list_while_another_can_not_be_open
         s.all()
         files[3].unlink()
         assert {ids[2], ids[3]} <= {n["id"] for n in s.all()}
+
+
+# ---------------------------------------------------------------- private idea cards, and the text of a private paper, that are gone
+def _private_card(client, srv, monkeypatch, title="Sheaths"):
+    monkeypatch.setattr(srv.privacy, "RECHECK_SECONDS", 0.0)
+    paper = client.post("/api/notes", json={"type": "paper", "title": title}).json()["id"]
+    client.post(f"/api/papers/{paper}/cards", json={"kind": "claim", "text": WHOLE, "private": True})
+    srv.privacy.guard_prompt("What is a plasma?", None)
+    return paper, srv.store.root / "cards" / f"{paper}.json"
+
+
+@pytest.mark.parametrize("start", [False, True])
+@pytest.mark.parametrize("gone", ["folder", "file"])
+def test_private_idea_cards_that_are_gone_hold_what_goes_to_the_ai(client, srv, monkeypatch, gone, start):
+    """The words of a private one went along in what is sent, and nothing was said."""
+    privacy = srv.privacy
+    paper, f = _private_card(client, srv, monkeypatch)
+    other, g = _private_card(client, srv, monkeypatch, "Nozzles")
+    was = f.parent if gone == "folder" else f
+    away = was.with_name("away")
+    was.rename(away)
+    if start:
+        privacy.configure(srv.store)
+    for text in ("What is a plasma?", WHOLE):
+        with pytest.raises(privacy.PrivacyError, match="is not there"):
+            privacy.guard_prompt(text, None)
+    assert str(was) in notices(client) and "nothing goes to an AI" in notices(client)
+    if gone == "folder":  # as for notes: no new one of its name is made, until you make it
+        assert client.post(f"/api/papers/{paper}/cards", json={"kind": "claim", "text": "New"}).status_code == 503 and not was.exists()
+    away.rename(was)
+    privacy.guard_prompt("What is a plasma?", None)
+    with pytest.raises(privacy.PrivacyError, match="includes private notes"):
+        privacy.guard_prompt(WHOLE, None)
+    assert "idea cards" not in notices(client)
+    was.rename(away)  # and going on without them, as the message says
+    with pytest.raises(privacy.PrivacyError, match="make a new folder" if gone == "folder" else "add an idea card to that paper"):
+        privacy.guard_prompt("What is a plasma?", None)
+    if gone == "folder":
+        was.mkdir()
+    else:
+        assert client.post(f"/api/papers/{paper}/cards", json={"kind": "claim", "text": "New"}).status_code < 300
+    privacy.guard_prompt("What is a plasma?", None)
+    assert "idea cards" not in notices(client)
+
+
+def test_idea_cards_that_were_deleted_hold_nothing(client, srv, monkeypatch):
+    """In the app, with their paper, a damaged file as its message says to, or ones that were never private."""
+    ask = lambda: srv.privacy.guard_prompt("What is a plasma?", None)  # noqa: E731
+    paper, f = _private_card(client, srv, monkeypatch)
+    f.write_text("{", encoding="utf-8")
+    with pytest.raises(srv.privacy.PrivacyError, match="If there is none, delete it"):
+        ask()
+    f.unlink()
+    ask()
+    client.post(f"/api/papers/{paper}/cards", json={"kind": "claim", "text": "Private", "private": True})
+    ask()
+    token = client.delete(f"/api/notes/{paper}").json()["restore"]["token"]
+    ask()
+    client.post("/api/notes/restore", json={"token": token})
+    assert f.exists()
+    ask()
+    f.unlink()
+    with pytest.raises(srv.privacy.PrivacyError):
+        ask()
+    client.delete(f"/api/notes/{paper}")
+    ask()
+    shared = client.post("/api/notes", json={"type": "paper", "title": "Walls"}).json()["id"]
+    client.post(f"/api/papers/{shared}/cards", json={"kind": "claim", "text": "Shared", "private": False})
+    ask()
+    __import__("shutil").rmtree(f.parent)
+    ask()
+    assert not notices(client)
+
+
+def test_the_text_of_a_private_paper_that_cannot_be_opened_holds_what_goes_to_the_ai_until_its_words_are_known(client, srv, monkeypatch):
+    nid, _ = _locked_paper(client, srv, monkeypatch)
+    words = "Rubidium feedlines corrode slowly around hafnium orifice plates because sodium vapour migrates through sintered alumina during prolonged standby periods"
+    text = srv.store.text_path(nid)
+    text.write_text(words, encoding="utf-8")
+    real, shut = Path.stat, [True]
+
+    def stat(self, *a, **k):
+        if shut and self == text:
+            raise PermissionError(errno.EACCES, "Permission denied", str(self))
+        return real(self, *a, **k)
+    monkeypatch.setattr(Path, "stat", stat)
+    monkeypatch.setattr(srv.store, "text_path", lambda i, f=srv.store.text_path: type("P", (type(text),), {"exists": lambda self: True})(f(i)))
+    srv.privacy.configure(srv.store)
+    with pytest.raises(srv.privacy.PrivacyError, match="text of a private paper can't be opened"):
+        srv.privacy.guard_prompt(words, None)
+    assert str(text) in notices(client)
+    shut.clear()
+    with pytest.raises(srv.privacy.PrivacyError, match="includes private notes"):
+        srv.privacy.guard_prompt(words, None)
+    srv.privacy.guard_prompt("What is a plasma?", None)
+    shut.append(True)  # known by now: only what copies it is held
+    srv.store.rev += 1
+    srv.privacy.guard_prompt("What is a plasma?", None)
+    with pytest.raises(srv.privacy.PrivacyError, match="includes private notes"):
+        srv.privacy.guard_prompt(words, None)

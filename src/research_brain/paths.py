@@ -205,9 +205,10 @@ class FolderGone(Unreadable):
 
     def __init__(self, path: Path):
         super().__init__(path, held=True)
+        self.what = {"cards": "idea cards", "PDFs": "PDFs"}.get(self.path.name, "notes or regions")
 
     def __str__(self) -> str:
-        return (f"The folder {self.path}, where research brain had notes or regions of yours, is not there. A cloud folder or a disk may "
+        return (f"The folder {self.path}, where research brain had {self.what} of yours, is not there. A cloud folder or a disk may "
                 "not be connected: put it back. To go on without what was in it, make a new folder of that name there.")
 
 

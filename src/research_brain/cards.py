@@ -39,7 +39,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import applog, fsio, versions
+from . import applog, fsio, paths, versions
 from . import units
 from .textvec import dots
 
@@ -483,7 +483,11 @@ class CardStore:
         with self.lock:
             if data.get("_unreadable"):
                 raise ValueError(f"cards/{pid}.json can't be read; fix or remove it first (nothing was changed)")
-            self.dir.mkdir(parents=True, exist_ok=True)
+            if not self.dir.exists():
+                from . import privacy
+                if privacy.cards_had(self.root):  # (no empty one is made in its place, which would hide that they are gone)
+                    raise paths.FolderGone(self.dir)
+                self.dir.mkdir(parents=True, exist_ok=True)
             body = {"paper": pid, "cards": data.get("cards") or [], "extractions": (data.get("extractions") or [])[-10:]}
             fsio.write_atomic(self.path(pid), json.dumps(body, ensure_ascii=False, indent=1) + "\n")
             self.rev += 1

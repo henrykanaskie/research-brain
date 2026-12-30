@@ -644,7 +644,8 @@ Three smaller ways are not the library itself, but can carry words of it:
   program holding it): everything counts as private, papers too, nothing goes to an AI and web search is off. The app says so,
   and your own settings hold again as soon as the file can be read. A damaged one is kept beside the new one, in which every
   kind is private by default. When the file is gone although this library had one (`state/meta.json` notes that), it is the
-  same until it is back or you choose your permissions again in Settings, Permissions. A note whose own file can't be opened keeps the lock it had when it was last read.
+  same until it is back or you choose your permissions again in Settings, Permissions. A note whose own file can't be opened keeps the lock it had when it was last read;
+  so does one that iCloud Drive has taken off the computer on macOS 11 to 13, where a hidden `.Name.md.icloud` takes its place.
 - The same holds for all notes in a folder that can't be opened. When a folder that held notes disappears while the app
   runs (a cloud folder that is not connected any more), nothing goes to an AI until it is back or you make a new one.
   The app says which folder it is.
@@ -653,7 +654,10 @@ Three smaller ways are not the library itself, but can carry words of it:
   that you put in the folder yourself is an ordinary note. A locked note that loses all its properties stays locked until
   you unlock it.
 - While the file with a paper's idea cards can't be opened, or is damaged, nothing goes to an AI: some may be private. The app
-  says which file, and it lifts once the file is back or deleted.
+  says which file. The same when a file that had private ones in it (`state/meta.json` notes which had), or the whole folder, is
+  gone, until it is back or you start anew: with a card added to that paper, or a new folder. A damaged file that you delete
+  because there is no earlier copy holds nothing back.
+- While the text read from a private paper's PDF can't be opened, and its words were not read before, nothing goes to an AI.
 - While the app's own `settings.json` can't be read, Offline counts as on, and nothing is sent to an AI: which one you chose
   is not known then. When it was damaged, or is gone although there was one, that stays so until you choose your AI again;
   Offline stays on until you turn it off.
