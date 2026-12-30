@@ -193,9 +193,13 @@ def test_a_stopped_answer_whose_reader_has_gone_is_closed_by_the_stop(cli, monke
             return False
 
     def answer():
-        for piece in s.turn("FAKE-SLOW tell me everything", heartbeat=0.2):
-            if piece:
-                yield "data: " + json.dumps({"text": piece}) + "\n\n"
+        turn = s.turn("FAKE-SLOW tell me everything", heartbeat=0.2)
+        try:
+            for piece in turn:
+                if piece:
+                    yield "data: " + json.dumps({"text": piece}) + "\n\n"
+        finally:
+            turn.close()  # as the app's own answer does: Python 3.12.3 closes it only when it is freed
     body = srv._sse(answer(), Reader()).body_iterator
     loop = asyncio.new_event_loop()
     try:
