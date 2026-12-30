@@ -94,6 +94,24 @@ def test_damaged_permissions_do_not_become_the_open_defaults(client, srv):
     assert "paper" in privacy.settings()["private_by_default"]
 
 
+def test_damaged_permissions_that_arrive_while_they_are_looked_for_are_not_the_open_defaults(client, srv, monkeypatch):
+    """A sync program puts them there between the look whether there are any and the reading."""
+    from research_brain import fsio
+    privacy, real, came = srv.privacy, fsio.load_json, []
+    f = srv.store.root / "state" / "privacy.json"
+    assert not f.exists()  # a new library
+
+    def arrives(p, *a):
+        if p == f and not came:
+            came.append(1)
+            f.write_text('{"private_by_default": ["pap', encoding="utf-8")
+        return real(p, *a)
+    monkeypatch.setattr(fsio, "load_json", arrives)
+    privacy.configure(srv.store)
+    assert privacy.settings()["private_by_default"] == sorted(privacy.KNOWN_KINDS) and came
+    assert "were damaged" in notices(client)
+
+
 def test_permissions_that_are_gone_hold_everything_until_they_are_back_or_chosen_again(client, srv, monkeypatch):
     """At a start without the file the open defaults held, and the file was not read when it was back."""
     privacy = srv.privacy

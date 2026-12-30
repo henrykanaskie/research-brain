@@ -282,8 +282,8 @@ def _read_settings() -> dict:
     if not there and (_settings_file or _had(d, SETTINGS_FILE)):  # (meta.json may have gone with it)
         raise FileNotFoundError(errno.ENOENT, "it is not there any more", str(p))
     data = fsio.load_json(p)
-    if there and not p.exists():
-        data = dict(CLOSED, defaults=DEFAULTS_VERSION)
+    if not p.exists() and (there or _had(d, SETTINGS_FILE)):  # (or it came, damaged, since the look above)
+        there, data = True, dict(CLOSED, defaults=DEFAULTS_VERSION)
         from .paths import write_json_atomic
         write_json_atomic(p, data)
         getattr(_store, "notices", []).append(
