@@ -282,13 +282,29 @@ def test_stop_pressed_as_the_progress_changes_still_stops(srv, slow_second_page,
         page.wait_for_load_state("networkidle")  # (its page drawn again with the text of page 1)
         page.locator("#ocr-line [data-act=ocr-stop]").hover()
         page.mouse.down()
-        with page.expect_response(lambda r: r.url.endswith(f"/api/ocr/paper/{nid}")):
-            pass  # the next answer comes while the button is down
-        page.wait_for_timeout(200)
+        page.wait_for_timeout(2000)  # an answer comes while the button is down (one that has just come is held till it is up, and no other)
         page.mouse.up()
         expect(page.locator("#ocr-line [data-act=ocr-start]")).to_have_text("Recognise the rest", timeout=15000)
         assert _call(srv.base, "GET", f"/api/ocr/paper/{nid}")["missing"] == [2]
         assert not page.errors, page.errors
+        b.close()
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_the_progress_goes_on_after_an_answer_that_failed(srv, slow_second_page, engine):
+    nid = _paper(srv, srv.root, f"blip-{engine}.pdf", f"Interrupted scan for {engine}")
+    with sync_playwright() as pw:
+        b, page = _open(pw, engine, srv)
+        page.evaluate("(id) => window.__rb.openNote(id)", nid)
+        page.locator("#ocr-line [data-act=ocr-start]").click()
+        expect(page.locator("#ocr-line")).to_contain_text("Page 2 of 2", timeout=30000)
+        url = f"**/api/ocr/paper/{nid}"
+        with page.expect_event("requestfailed", lambda r: r.url.endswith(nid)):
+            page.route(url, lambda r: r.abort())
+        with page.expect_response(lambda r: r.url.endswith(f"/api/ocr/paper/{nid}"), timeout=10000):  # it asks again
+            page.unroute(url)
+        page.locator("#ocr-line [data-act=ocr-stop]").click()
+        expect(page.locator("#ocr-line [data-act=ocr-start]")).to_have_text("Recognise the rest", timeout=15000)
         b.close()
 
 

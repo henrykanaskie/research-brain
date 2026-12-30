@@ -76,7 +76,7 @@
         const st = await call('GET', url(n.id));
         await window.RB.pressEnd();  // (this comes round every 700 ms while it runs, and Stop is on the line)
         paint(st);
-      } catch { /* the line stays as it is */ }
+      } catch { if (was) again(3000); /* the line stays as it is, and it asks again while text is read */ }
     }
     async function act(method, btn) {
       btn.disabled = true;
