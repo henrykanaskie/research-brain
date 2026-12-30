@@ -1221,7 +1221,7 @@
     const el = $('#status');
     try {
       const st = await api('GET', '/api/status');
-      const back = !S.online || (S.status && S.status.vault !== st.vault);  // (also when it was away too shortly to be missed)
+      const back = !S.online || S.notThere;  // (also when it was away too shortly to be missed)
       S.status = st; S.online = true;
       if (!Drafts.lib && st.vault) Drafts.open(st.vault);
       // it was not there for a while: what could not be saved meanwhile is saved now (into the library it was typed in)
@@ -6407,7 +6407,7 @@
         const send = { ...patch, base_revs: S.cur.revs, tags_was: S.cur.tagsWas, library: Drafts.lib };
         if (S.forceSave) { send.force = true; S.forceSave = false; }
         const updated = await api('PUT', `/api/notes/${encodeURIComponent(id)}`, send);
-        S.saveErr = null;
+        S.saveErr = null; S.notThere = false;
         S.gone = null;
         S.inflight = null;
         if (S.cur && S.cur.id === id) {
@@ -6430,6 +6430,7 @@
         // restore patch so nothing is lost; retry on next edit or click
         if (S.cur && S.cur.id === id) S.patch = { ...patch, ...S.patch };
         S.saveErr = e.message;
+        S.notThere = !e.status || /^research brain has another library open/.test(e.message);  // research brain, or this library in it
         setSaveInd('err', 'Not saved');
         if (e.status === 409 && e.data && e.data.code === 'stale_note' && window.__rbSafety) { staleSave(id, e.data); throw e; }
         if (e.status === 404 && S.cur && S.cur.id === id) {
@@ -10841,7 +10842,7 @@
     setInterval(loadStatus, 30000);
     if (window.RBEvents) {  // at once when research brain stops, and when it is there again
       window.RBEvents.on('down', loadStatus);
-      window.RBEvents.onLive(() => { if (!S.online) loadStatus(); });
+      window.RBEvents.onLive(() => { if (!S.online || S.notThere) loadStatus(); });
     }
     // refresh when returning to the tab (e.g. after clipping from the browser extension / viewer)
     document.addEventListener('visibilitychange', () => {
