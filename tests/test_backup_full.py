@@ -465,3 +465,48 @@ def test_ui_state_keeps_the_figure_target(client):
     assert client.put("/api/ui-state", json={"state": {"figTarget": tgt}}).json()["state"]["figTarget"] == tgt
     assert client.get("/api/ui-state").json()["state"]["figTarget"] == tgt
     assert json.loads((Path(client.srv.store.root) / "state" / "ui.json").read_text())["figTarget"] == tgt
+
+
+# ---------------------------------------------------------------- what was stored long ago goes bad on the drive
+def _spoil(store: Path, sha: str) -> Path:
+    p = store / "objects" / sha[:2] / sha
+    os.chmod(p, 0o600)
+    p.write_bytes(b"x" + p.read_bytes()[1:])  # as long as it was: only reading it can tell
+    os.utime(p, (1, 1))
+    return p
+
+
+def test_a_stored_file_gone_bad_is_found_and_made_again_from_the_library(lib, tmp_path):
+    first = S.run(lib, _dest(tmp_path))
+    store = Path(first["store"])
+    sha = next(f["sha256"] for f in S.read_manifest(store, first["id"])["files"] if f["path"] == "PDFs/paper-a.pdf")
+    p = _spoil(store, sha)
+    r = S.run(lib, _dest(tmp_path), now=S._now() + S.dt.timedelta(days=1))
+    assert r["ok"] and r["mended"] == ["documents/PDFs/paper-a.pdf"] and r["damaged"] == [] and r["verified"]
+    assert hashlib.sha256(p.read_bytes()).hexdigest() == sha and not list(p.parent.glob("*.bad"))
+    assert S.verify(store, r["id"])["ok"] and S.verify(store, first["id"])["ok"]
+    assert "paper-a.pdf" in S.fsio.NOTICES[-1] and "may be failing" in S.fsio.NOTICES[-1]
+
+
+def test_a_stored_file_gone_bad_that_the_library_no_longer_has_is_said(lib, tmp_path):
+    first = S.run(lib, _dest(tmp_path))
+    store = Path(first["store"])
+    sha = next(f["sha256"] for f in S.read_manifest(store, first["id"])["files"] if f["path"] == "PDFs/paper-a.pdf")
+    _spoil(store, sha)
+    (lib.roots["documents"] / "PDFs" / "paper-a.pdf").unlink()
+    r = S.run(lib, _dest(tmp_path), now=S._now() + S.dt.timedelta(days=1))
+    assert r["ok"] and r["mended"] == [] and r["damaged"] == ["documents/PDFs/paper-a.pdf"]
+
+
+def test_a_backup_reads_a_part_of_what_is_stored_in_turn_and_says_so(lib, tmp_path, monkeypatch):
+    first = S.run(lib, _dest(tmp_path))
+    assert first["checked_files"] == 0 and first["verified"]  # all of it was new, and read back
+    monkeypatch.setattr(S, "CHECK", 1)
+    objects = [p for p in (Path(first["store"]) / "objects").glob("??/*")]
+    for i, p in enumerate(objects):
+        os.utime(p, (i + 1, i + 1))
+    for n in (1, 2):
+        r = S.run(lib, _dest(tmp_path), now=S._now() + S.dt.timedelta(days=n))
+        assert r["checked_files"] == 1 and r["checked_bytes"] == objects[n - 1].stat().st_size and not r["verified"]
+        assert objects[n - 1].stat().st_mtime > 1000 and objects[n].stat().st_mtime < 1000
+        assert S.read_manifest(Path(r["store"]), r["id"])["verified"] is False

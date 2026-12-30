@@ -278,7 +278,7 @@
       const facts = el('dl', { class: 'bk-facts' });
       const fact = (k, v, id) => facts.append(el('dt', { text: k }), el('dd', { id }, v));
       fact('Folder', st.destination, 'bk-dest');
-      fact('Last backup', last ? `${when(last.at).replace(/^./, (c) => c.toUpperCase())}: ${count(last.files, 'file')}, ${size(last.bytes)} (${size(last.copied_bytes)} new or changed). Every copied file was checked.` : 'None yet.', 'bk-last');
+      fact('Last backup', last ? `${when(last.at).replace(/^./, (c) => c.toUpperCase())}: ${count(last.files, 'file')}, ${size(last.bytes)} (${size(last.copied_bytes)} new or changed). Every copied file was read back and checked${last.checked_files ? `, and ${count(last.checked_files, 'file')} from earlier backups (${size(last.checked_bytes)}) read again` : ''}.` : 'None yet.', 'bk-last');
       if (last) fact('Kept', `${count(last.snapshots, 'backup')}, ${size(last.store_bytes)} in the folder: one a day for a week, one a week for a month, one a month after that.`, 'bk-kept');
       fact('Next backup', run ? `Running now: ${Number(run.files || 0).toLocaleString()} files read, ${size(run.copied_bytes)} copied…`
         : st.reachable === false ? 'When the folder can be reached again.' : st.due ? 'Within the next minute or so.' : `${when(st.next).replace(/^./, (c) => c.toUpperCase())}, if research brain is open then; otherwise soon after it next starts.`, 'bk-next');
@@ -290,6 +290,9 @@
         kids.push(p([last.left_out.online_only ? `${count(last.left_out.online_only, 'file')} only in the cloud (not downloaded) ${last.left_out.online_only === 1 ? 'was' : 'were'} not copied.` : '',
           last.left_out.unreadable ? `${count(last.left_out.unreadable, 'file or folder', 'files or folders')} could not be read and ${last.left_out.unreadable === 1 ? 'was' : 'were'} not copied.` : ''].filter(Boolean).join(' '), last.left_out.unreadable ? 'bk-warn' : ''));
       }
+      const some = (files) => files.slice(0, 5).map((f) => f.replace(/^[^/]*\//, '')).join(', ') + (files.length > 5 ? ` and ${files.length - 5} more` : '');
+      if (last && (last.mended || []).length) kids.push(p(`Some of what the backup held had gone bad and was copied again from your library: ${some(last.mended)}. The drive may be failing.`, 'bk-warn'));
+      if (last && (last.damaged || []).length) kids.push(p(`The backup has no good copy left of: ${some(last.damaged)}. The drive may be failing: choose a folder on another one.`, 'bk-warn'));
       const now = el('button', { type: 'button', class: 'btn btn-primary', id: 'bk-now', text: run ? 'Backing up…' : 'Back up now', disabled: !!run || st.reachable === false, onclick: async () => {
         now.disabled = true; now.textContent = 'Backing up…';
         try { await call('POST', '/api/backup/run'); await sleep(150); paint(await call('GET', '/api/backup')); watch(st.last ? st.last.id : null); }

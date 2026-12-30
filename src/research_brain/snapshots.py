@@ -22,8 +22,10 @@ How it is kept, in <destination>/research brain backups/<library name>-<id>/:
 A file whose bytes are already in objects/ is never copied again, so a second backup copies only what changed
 (a PDF is copied once, however many snapshots list it, and a renamed file costs nothing). A large file with the
 same size and time as in the last snapshot is not even read. After writing, every file copied in this run is read
-back from the destination and its hash compared, before the manifest is written: a snapshot folder that exists is
-a whole, checked one. Old snapshots are then thinned: one a day for a week, one a week for a month, one a month
+back from the destination and its hash compared, before the manifest is written. Of what earlier runs stored, each run
+reads CHECK bytes again, the ones not read for the longest time first (an object's own time says when it was last read
+and right). One that has gone bad is copied again from the library when the library still has it; the report and a notice
+name it either way. "verified" is true only when everything the snapshot lists was read in that run. Old snapshots are then thinned: one a day for a week, one a week for a month, one a month
 after that; bytes no snapshot lists any more are deleted.
 
 Nothing is ever written inside the library by a backup (its settings, state/backup.json, are the app's own). A
@@ -70,6 +72,7 @@ CONFIG = "backup.json"            # <library>/state/backup.json
 EVERY = 24 * 3600                 # a backup a day
 RETRY = 3600                      # after a skipped or failed one, try again this much later
 ASK_AGAIN = 7 * 24 * 3600         # "not now": ask again after a week
+CHECK = 1 << 29                   # how much of what was stored before is read again by each backup
 BIG = 1 << 20                     # files this large are not read again when their size and time are unchanged
 LOCK_STALE = 6 * 3600
 SKIP_TOP = {".git", "exports", "backups", "__pycache__"}  # at the top of the library folder (the app's own)
@@ -770,6 +773,7 @@ def _run(lib: Library, dest: Path, started: dt.datetime, progress) -> dict:
                     pass
                 raise BackupError("A file read back from the backup folder was not what was written to it. The drive "
                                   "may be failing. This backup was not kept; the earlier ones are untouched.")
+        checked = _check_stored(lib, store, entries, {sha for sha, _ in new})
         missing = [f for f in entries if not _have(store, f["sha256"], f["size"])]
         if missing:
             raise BackupError(f"{len(missing)} file(s) are missing from the backup folder after writing. "
@@ -784,7 +788,7 @@ def _run(lib: Library, dest: Path, started: dt.datetime, progress) -> dict:
         try:
             work.mkdir(parents=True)
             browsable = _link_tree(store, work / "files", entries)
-            sid = _finish(store, work, sid, started, lib, browsable, entries, total, counts)
+            sid = _finish(store, work, sid, started, lib, browsable, entries, total, counts, checked)
         except BaseException:   # the drive filled up while the list was written: no half snapshot folder stays
             try:
                 _rmtree(work)
@@ -796,20 +800,95 @@ def _run(lib: Library, dest: Path, started: dt.datetime, progress) -> dict:
             "ok": True, "id": sid, "at": _iso(started), "destination": str(dest), "store": str(store),
             "files": len(entries), "bytes": total, "copied_files": copied_files, "copied_bytes": copied_bytes,
             "unchanged_files": len(entries) - copied_files, "left_out": counts, "browsable": browsable,
-            "verified": True, "removed": pruned["removed"], "freed": pruned["freed"],
+            **checked, "removed": pruned["removed"], "freed": pruned["freed"],
             "snapshots": len(snapshot_ids(store)), "store_bytes": store_bytes(store),
             "seconds": round(time.monotonic() - t0, 2),
         }
 
 
-def _finish(store: Path, work: Path, sid: str, started, lib, browsable: bool, entries: list, total: int, counts: dict) -> str:
+def _check_stored(lib: Library, store: Path, entries: list[dict], new: set[str]) -> dict:
+    """Read some of what earlier backups stored again: {"checked_files", "checked_bytes", "verified", "mended": [files copied
+    again from the library], "damaged": [files that are bad in the backup and not in the library as they were]}."""
+    names: dict[str, list] = {}
+    for f in entries:
+        names.setdefault(f["sha256"], []).append(f)
+    stored = []
+    for p in (store / "objects").glob("[0-9a-f][0-9a-f]/*"):
+        try:
+            if p.name not in new:
+                stored.append((p.stat().st_mtime_ns, p.name, p))
+        except OSError:
+            continue
+    out = {"checked_files": 0, "checked_bytes": 0, "verified": True, "mended": [], "damaged": []}
+    bad: list[str] = []
+    for _at, sha, p in sorted(stored):
+        if out["checked_bytes"] >= CHECK:
+            if sha in names:
+                out["verified"] = False
+            continue
+        out["checked_files"] += 1
+        out["checked_bytes"] += p.stat().st_size
+        try:
+            right = _hash_file(p) == sha
+        except OSError:
+            right = False
+        if right:
+            try:
+                os.utime(p)
+            except OSError:
+                pass  # (it is read again next time)
+        elif sha in names and _mend(lib, store, p, sha, names[sha]):
+            out["mended"].append(f"{names[sha][0]['root']}/{names[sha][0]['path']}")
+        else:
+            bad.append(sha)
+    if bad:
+        out["verified"] = out["verified"] and not any(sha in names for sha in bad)
+        for sid in snapshot_ids(store):   # what the older backups called them
+            try:
+                for f in read_manifest(store, sid, check=False)["files"]:
+                    names.setdefault(f["sha256"], []).append(f)
+            except (BackupError, KeyError, TypeError):
+                continue
+        out["damaged"] = sorted({f"{f['root']}/{f['path']}" for sha in bad for f in names.get(sha, [])})
+    if out["mended"] or out["damaged"]:
+        def some(files):
+            return ", ".join(f.split("/", 1)[1] for f in files[:5]) + (f" and {len(files) - 5} more" if len(files) > 5 else "")
+        fsio.NOTICES.append(fsio.Notice(
+            "The drive of your backup may be failing: some of what it held had gone bad."
+            + (f" Copied again from your library: {some(out['mended'])}." if out["mended"] else "")
+            + (f" No good copy is left in the backup of: {some(out['damaged'])}. Look whether your library still has them, and choose "
+               "another folder in Settings, Library, Backup." if out["damaged"] else ""), once=True))
+    return out
+
+
+def _mend(lib: Library, store: Path, bad: Path, sha: str, files: list[dict]) -> bool:
+    """A stored file that is no longer what its name says, copied again from the library if it is still the same there."""
+    aside = bad.with_name(f"{sha}.bad")
+    try:
+        os.chmod(bad, 0o600)
+        fsio.replace(bad, aside)
+    except OSError:
+        return False
+    for f in files:
+        try:
+            if _copy_in(store, fsio.long(lib.roots[f["root"]] / f["path"]))[0] == sha:
+                aside.unlink()
+                return True
+        except OSError:
+            continue
+    fsio.replace(aside, bad)
+    return False
+
+
+def _finish(store: Path, work: Path, sid: str, started, lib, browsable: bool, entries: list, total: int, counts: dict,
+            checked: dict) -> str:
     """Write the manifest and its checksum into the work folder, then give the folder its name: the one step
     that makes a snapshot exist. Before it there is no snapshot; after it there is a whole one."""
     manifest = {
         "format": FORMAT, "id": sid, "at": _iso(started), "app_version": __version__, "library": lib.name,
         "roots": {k: fsio.plain(v) for k, v in lib.roots.items()}, "browsable": browsable,
         "totals": {"files": len(entries), "bytes": total},
-        "left_out": counts, "verified": True, "files": entries,
+        "left_out": counts, "verified": checked["verified"], "files": entries,
     }
     raw = json.dumps(manifest, ensure_ascii=False, indent=0).encode("utf-8")
     fsio.write_atomic(work / "manifest.json", raw)

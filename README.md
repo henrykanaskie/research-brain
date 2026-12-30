@@ -871,7 +871,9 @@ another drive is best (an external drive, or a folder a sync service keeps a cop
   is not connected, the backup is skipped and made when it is back.
 - **How much room:** each file is stored once, so a PDF is copied only the first time. Old backups are thinned to
   one a day for a week, one a week for a month, and one a month after that.
-- **Checked:** every backup lists each file with a SHA-256 checksum and reads back what it copied. A backup that
+- **Checked:** every backup lists each file with a SHA-256 checksum and reads back what it copied, and some of
+  what earlier backups copied (up to 512 MB each time, in turn). A copy that has gone bad is made again from your library,
+  and you are told that the drive may be failing. A backup that
   was cut off (the drive filled up, the app was closed) is never listed as a backup.
 - **Restore:** **Settings › Library › Backup › Restore** puts a backup into a new, empty folder, never over the
   library you are using, and compares every restored file with its checksum. Without the app:

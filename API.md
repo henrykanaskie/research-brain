@@ -769,7 +769,10 @@ snapshot a day while the app runs. Settings live in `vault/state/backup.json`.
   "running": {"what":"backup","since","files","bytes","copied_bytes"}|null, "job": the last restore|null}`.
   A report: `{"ok","id","at","destination","store","files","bytes","copied_files","copied_bytes","unchanged_files",
   "left_out": {"links","unreadable","online_only","changed_while_reading"},"browsable","verified","removed": [ids],
-  "freed","snapshots","store_bytes","seconds"}`.
+  "freed","snapshots","store_bytes","seconds","checked_files","checked_bytes","mended": [files],"damaged": [files]}`.
+  `checked_*`: how much of what earlier backups stored was read again (at most 512 MB, the longest unread first);
+  `mended` were bad and copied again from the library, `damaged` are bad and not in the library any more. `verified`: all
+  of what this backup lists was read in this run.
 - `PUT /api/backup` `{"destination": "/absolute/folder"}` → the state plus `"warning"` (set when the folder is on the
   library's drive). 400: not absolute, a file, can't be made, or inside the library, documents or papers folder.
   `{"choice": "off"}`: don't back up. `{"choice": "later"}`: ask again in a week.
