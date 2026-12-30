@@ -10,7 +10,7 @@ from urllib.parse import unquote, urlsplit
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel
 
-from . import cloudfetch, fsio, metadata, netgate, paperlink, pdfmerge, privacy, scholar, unfinished, urlfetch, versions
+from . import cloudfetch, metadata, netgate, paperlink, pdfmerge, privacy, scholar, unfinished, urlfetch, versions
 from .acquire import sha256_file
 from .pdftext import extract, guess_title, why_unreadable
 from .review import Review
@@ -166,17 +166,15 @@ def install(app: FastAPI, *, store, get_note, with_extras, match_url, engagement
             f = _fragment(fid)
             linked = [x for x in f["links"] if store.exists(x)]
             schedules = Review(store).schedules([fid])
-            with unfinished.doing(store, "delete", nid=fid, title=f["title"], kids=[], pdf=""):
-                dest = store.delete(fid)
-            token = dest.name
-            fsio.write_atomic(dest / "restore.json", json.dumps({"id": fid, "links": linked, "review": schedules}))
+            with unfinished.doing(store, "delete", nid=fid, title=f["title"], kids=[], pdf="") as job:
+                dest = store.delete(fid, {"id": fid, "links": linked, "review": schedules}, job)
         fragments_changed(f["parent"], fid)
         with eng_lock:
             data = engagement()
             if fid in data:
                 store.save_json("engagement.json", {k: v for k, v in data.items() if k != fid})
                 eng_rev[0] += 1
-        return {"deleted": fid, "restore": {"token": token}}
+        return {"deleted": fid, **({"restore": {"token": dest.name}} if (dest / "restore.json").is_file() else {})}
 
     @app.post("/api/fragments/restore", status_code=201)
     def api_restore_fragment(body: FragmentRestoreIn):

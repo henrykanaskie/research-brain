@@ -174,11 +174,11 @@ def _paper(nid: str) -> dict:
 
 # ---------------------------------------------------------------- the merge
 def merge(a_id: str, b_id: str, duplicate: bool = False) -> dict:
-    with unfinished.doing(ctx.store, "merge", a_id=a_id, b_id=b_id, title=_paper(a_id)["title"]):
-        return _merge(a_id, b_id, duplicate)
+    with unfinished.doing(ctx.store, "merge", a_id=a_id, b_id=b_id, title=_paper(a_id)["title"]) as job:
+        return _merge(a_id, b_id, duplicate, job)
 
 
-def _merge(a_id: str, b_id: str, duplicate: bool) -> dict:
+def _merge(a_id: str, b_id: str, duplicate: bool, job) -> dict:
     """Paper b folded into paper a. Without `duplicate`: a has no PDF and takes b's. With it (the same paper twice,
     app/duplicates.py): a keeps its own PDF if it has one, and b's is set aside (a stored one goes to Removed from
     library/, one in your folders stays where it is and isn't followed any more), else a takes b's."""
@@ -204,6 +204,7 @@ def _merge(a_id: str, b_id: str, duplicate: bool) -> dict:
         private = privacy.is_private(a) or privacy.is_private(b)
         privacy.private_ids()  # b is remembered as private when it goes (as in api_delete_note)
         before = _safe(ctx.wiki, None)  # [[wikilinks]] as they resolve now (b still there)
+        job.half = True
 
         set_aside = None
         if a_has and b_has:  # the same paper twice, each with a PDF: a's stays, b's is put aside
@@ -293,7 +294,7 @@ def _merge(a_id: str, b_id: str, duplicate: bool) -> dict:
         # last: b itself (to the trash, as a deleted note). Its PDF and children are a's now.
         if b_linked:
             store.links.unlink(b_id)  # not "ignore": the file is followed, as a's
-        store.delete(b_id)
+        store.delete(b_id, job=job)
         _safe(lambda: _trash_cards(b_id), None)
     out = ctx.with_extras(store.get(a_id))
     out["merged"] = {"from": b_id, "title": b["title"], **moved, **({"set_aside": set_aside} if set_aside else {})}
@@ -303,6 +304,8 @@ def _merge(a_id: str, b_id: str, duplicate: bool) -> dict:
 def _safe(fn, default):
     try:
         return fn()
+    except OSError:  # it can't be written, or read, just now: the merge is finished later, and nothing of b is gone yet
+        raise
     except Exception as e:  # one side table that can't be updated must not stop the merge
         print(f"[research_brain] PDF merge: {getattr(fn, '__name__', 'step')} failed: {applog.why(e)}")
         return default

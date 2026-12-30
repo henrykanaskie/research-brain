@@ -200,7 +200,7 @@ def _move_folder(store, dest: Path) -> dict:
                     fsio.move(p, target)
                     moved.append((p, target))
             _write_json(_state(store.root) / CONFIG, {**fsio.load_json(_state(store.root) / CONFIG), "folder": "" if dest == default else str(dest)})
-        except OSError:  # the drive filled up or went away: the ones already there come back
+        except OSError:  # the drive filled up or went away: the ones already there come back, and nothing is left to do
             for p, target in moved:
                 fsio.move(target, p)
             raise
@@ -259,13 +259,14 @@ def find_by_hash(store, sha: str) -> str | None:
 
 
 # ---------------------------------------------------------------- removing a paper's PDF
-def remove_pdf(store, nid: str, mode: str) -> dict:
-    """Before deleting note `nid`: keep its PDF (moved to Removed from library/) or send it to the Trash. A PDF in
-    one of your own folders of papers (app/linked.py) is never moved or deleted, whichever was asked."""
+def remove_pdf(store, nid: str, mode: str, p: Path | None = None, home: Path | None = None) -> dict:
+    """The PDF of a note that is deleted (p: where the library's .trash has it by now): kept (moved to Removed from
+    library/) or sent to the Trash. A PDF in one of your own folders of papers (app/linked.py) is never moved or deleted,
+    whichever was asked. home: where it was; it goes to the Trash from there, so that Put Back brings it back there."""
     if getattr(store, "is_linked", None) and store.is_linked(nid):
         from .fsio import plain
         return {"pdf": "left", "path": plain(store.pdf_path(nid))}
-    p = store.pdf_path(nid)
+    p = p or store.pdf_path(nid)
     if not p.is_file():
         return {"pdf": None}
     if mode == "keep":
@@ -279,13 +280,17 @@ def remove_pdf(store, nid: str, mode: str) -> dict:
         fsio.move(p, dest)
         return {"pdf": "kept", "path": str(dest)}
     if mode == "trash":
+        at = home if home and not home.exists() else p
         try:
             from send2trash import send2trash
-            send2trash(str(p))
-            where = "trash"
+            if at != p:
+                fsio.move(p, at)
+            send2trash(str(at))
         except Exception:  # no system Trash (a server, a container): keep it restorable in the library's .trash
+            if at != p and at.exists():
+                fsio.move(at, p)
             return {"pdf": "library-trash"}
-        return {"pdf": where}
+        return {"pdf": "trash"}
     raise ValueError("pdf must be keep or trash")
 
 

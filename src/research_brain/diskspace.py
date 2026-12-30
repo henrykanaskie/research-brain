@@ -5,7 +5,8 @@ found online) first checks that the disk it goes to keeps MIN_FREE after it; if 
 with a message saying how much is left, instead of filling the disk. A write that still fails because the
 disk is full (another program filled it meanwhile) answers 507 with the same kind of message (server.py
 middleware), and never leaves a half-written file: notes are written to a temporary file and swapped in, so the
-old version stays whole. /api/status reports the free space so the app can warn before it gets that far.
+old version stays whole. Work that takes several files and is stopped halfway by it says so (app/unfinished.py CutShort).
+Deleting works on a full disk. /api/status reports the free space so the app can warn before it gets that far.
 
 PDFs in the cloud. A papers folder inside OneDrive (or iCloud Drive, Dropbox, Google Drive, Box) can keep its
 PDFs online only, downloaded when you open one (README: Short on disk space?). "Keep new PDFs online only"

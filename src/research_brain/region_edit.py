@@ -462,11 +462,13 @@ def changing(store, mains: dict[str, str | None], subs: bool = True):
     """Region changes that take several files: how it was is put aside first, for Undo (its token), and it is that again
     when the app stops, or something fails, before the last file."""
     token = _snapshot(store, mains, subs)
-    with unfinished.doing(store, "regions", token=token):
+    with unfinished.doing(store, "regions", token=token) as job:
         try:
             yield token
         except Exception:
+            job.half = True
             _put_back(store, token)
+            job.half = False
             raise
 
 
@@ -598,8 +600,9 @@ def undo(store, token: str) -> dict:
         raise HTTPException(400, "That can't be undone.")
     if not (Path(store.trash_dir) / f"topics-before-reorganize-{token}").is_dir():
         raise HTTPException(404, "That can't be undone any more.")
-    with T._lock, unfinished.doing(store, "regions", token=token):
+    with T._lock, unfinished.doing(store, "regions", token=token) as job:
         _snapshot(store, {})  # what it looked like after, in case
+        job.half = True
         _put_back(store, token)
     return {"ok": True, "topics": len(list(T.topics_dir(store).glob("*.md")))}
 
@@ -608,20 +611,14 @@ def _put_back(store, token: str) -> None:
     src = Path(store.trash_dir) / f"topics-before-reorganize-{token}"
     with T._lock:
         d = T.topics_dir(store)
+        mains = fsio.load_json(src / "main-regions.json")
+        subs = fsio.load_json(src / SUB.FILE, list) if (src / SUB.FILE).exists() else None
         for f in src.glob("*.md"):
             fsio.write_atomic(d / f.name, f.read_bytes())
         for f in d.glob("*.md"):  # made since
             if not (src / f.name).exists():
                 f.unlink()
-        try:
-            mains = json.loads((src / "main-regions.json").read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            mains = {}
-        try:  # (put aside before subsections existed: left as they are)
-            subs = json.loads((src / SUB.FILE).read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            subs = None
-        if isinstance(subs, list):
+        if subs is not None:  # (put aside before subsections existed: left as they are)
             with SUB._lock:
                 SUB.save(store, subs)
         for nid, slug in mains.items():

@@ -170,6 +170,8 @@ async def _disk_full(request: Request, call_next):
     try:
         return await call_next(request)
     except Exception as e:
+        if isinstance(e, unfinished.CutShort):
+            return JSONResponse({"detail": str(e)}, status_code=507 if diskspace.is_disk_full(e) else 503)
         if isinstance(e, diskspace.DiskFull):
             return JSONResponse({"detail": str(e), "disk_full": True}, status_code=507)
         if diskspace.is_disk_full(e):
@@ -1886,13 +1888,14 @@ def api_update_note(nid: str, body: dict):
         # other notes say [[Old title]]: they are changed with it
         named = before is not None and body["title"] != old["title"] and before["title_refs"].get(_title_key(old["title"]), set()) - {nid}
         rewritten = []
-        with unfinished.doing(store, "rename", nid=nid, old=old["title"]) if named else contextlib.nullcontext():
+        with unfinished.doing(store, "rename", nid=nid, old=old["title"]) if named else contextlib.nullcontext(unfinished.Job()) as job:
             try:
                 note = store.update(nid, body)
             except ValueError as e:  # e.g. an unknown reading status
                 if isinstance(e, FrontmatterError):
                     raise
                 raise HTTPException(400, str(e))
+            job.half = True
             if named and note["title"] != old["title"]:
                 rewritten = _rewrite_title_links(nid, old["title"], note["title"], before, idx0["by_id"])
         weeks_api.status_changed(old, note)  # read, reading, answered: the weekly memory's log, while it is on
@@ -1914,14 +1917,16 @@ def api_delete_note(nid: str, pdf: str = ""):
     went to the computer's Trash (the app can't take a file back out of it)."""
     note = _get(nid)
     kids = store.children(nid)
-    with unfinished.doing(store, "delete", nid=nid, title=note["title"], kids=[k["id"] for k in kids], pdf=pdf):
-        return _delete_note(nid, note, kids, pdf)
+    with unfinished.doing(store, "delete", nid=nid, title=note["title"], kids=[k["id"] for k in kids], pdf=pdf) as job:
+        return _delete_note(nid, note, kids, pdf, job)
 
 
-def _delete_note(nid: str, note: dict, kids: list[dict], pdf: str) -> dict:
+def _delete_note(nid: str, note: dict, kids: list[dict], pdf: str, job) -> dict:
+    if pdf not in ("", "keep", "trash"):
+        raise HTTPException(400, "pdf must be keep or trash")
     privacy.private_ids()  # one that was never looked at while it was private is remembered as private too
     gone = {nid, *(k["id"] for k in kids)}
-    info = {"id": nid, "type": note["type"], "links": [x for x in note["links"] if store.exists(x)], "children": [],
+    info = {"id": nid, "type": note["type"], "links": [x for x in note["links"] if store.exists(x)],
             "regions": [t["slug"] for t in topics_mod.topics_for(store, nid)],
             "subsections": [s["id"] for s in subsections_mod.load(store) if nid in s["members"]],
             "engagement": {k: v for k, v in _engagement().items() if k in gone}, "review": reviewer.schedules(gone)}
@@ -1934,19 +1939,14 @@ def _delete_note(nid: str, note: dict, kids: list[dict], pdf: str) -> dict:
             info["ai_summary"] = sp.read_text(encoding="utf-8")
     except (OSError, KeyError, ValueError):
         pass
-    pdf_out = {}
-    if pdf:
-        try:
-            pdf_out = papers_mod.remove_pdf(store, nid, pdf)
-        except ValueError as e:
-            raise HTTPException(400, str(e))
+    pdf_out = papers_mod.remove_pdf(store, nid, pdf) if pdf and "linked" in info else {}
+    ev_before = {f.name for f in store.trash_dir.glob(f"question-evidence-{nid}-*.json")}
+    home = store.pdf_path(nid)
+    dest = store.delete(nid, info, job)
+    if pdf and "linked" not in info:
+        pdf_out = _pdf_out(nid, pdf, dest, home)
     if pdf_out.get("pdf") == "kept":
         info["pdf_kept"] = pdf_out.get("path")
-    for k in kids:  # each highlight to its own trash folder, remembered (store.delete would do the same, unnamed)
-        k_links = [x for x in k["links"] if x != nid and store.exists(x)]
-        info["children"].append({"id": k["id"], "folder": store.delete(k["id"]).name, "links": k_links})
-    ev_before = {f.name for f in store.trash_dir.glob(f"question-evidence-{nid}-*.json")}
-    dest = store.delete(nid)
     ev_new = sorted(f.name for f in store.trash_dir.glob(f"question-evidence-{nid}-*.json") if f.name not in ev_before)
     if ev_new:  # a question's evidence went to the trash with it (app/questions.py drop, a store listener)
         info["evidence"] = ev_new[-1]
@@ -1960,6 +1960,15 @@ def _delete_note(nid: str, note: dict, kids: list[dict], pdf: str) -> dict:
         except OSError as e:
             print(f"[research_brain] no undo for the deleted {nid}: {applog.why(e)}")
     return out
+
+
+def _pdf_out(nid: str, pdf: str, folder: Path, home: Path | None = None) -> dict:
+    """The PDF of a note that has gone to `folder` in the library's .trash, to where you wanted it."""
+    try:
+        return papers_mod.remove_pdf(store, nid, pdf, folder / f"{nid}.pdf", home)
+    except OSError as e:
+        print(f"[research_brain] the PDF of {nid} stays in the library's .trash: {applog.why(e)}")
+        return {"pdf": "library-trash"}
 
 
 def _forget(nid: str, gone) -> str:
@@ -1978,8 +1987,11 @@ def _forget(nid: str, gone) -> str:
     with _eng_lock:  # a later note that reuses this id must not inherit its open count
         data = _engagement()
         if gone & set(data):
-            store.save_json("engagement.json", {k: v for k, v in data.items() if k not in gone})
-            _eng_rev[0] += 1
+            try:
+                store.save_json("engagement.json", {k: v for k, v in data.items() if k not in gone})
+                _eng_rev[0] += 1
+            except OSError as e:
+                print(f"[research_brain] the open counts of {nid} are still there: {applog.why(e)}")
     return cards_file
 
 
@@ -2017,11 +2029,11 @@ def api_restore_note(body: NoteRestoreIn):
 
     The token only ever names a folder Store.delete made right inside this library's .trash, and everything goes
     back to the one place it came from (the note's own id), never over a file that is there."""
-    with unfinished.doing(store, "restore", token=body.token or ""):
-        return _restore_note(body.token or "")
+    with unfinished.doing(store, "restore", token=body.token or "") as job:
+        return _restore_note(body.token or "", job)
 
 
-def _restore_note(tok: str, again: bool = False) -> dict:
+def _restore_note(tok: str, job, again: bool = False) -> dict:
     """again: it was cut short, so the note itself may be back already (app/unfinished.py)."""
     if not re.fullmatch(rf"{_NOTE_ID}-{_TRASH_STAMP}", tok):
         raise HTTPException(400, "Unknown undo token")
@@ -2050,6 +2062,7 @@ def _restore_note(tok: str, again: bool = False) -> dict:
             return api_restore_fragment(FragmentRestoreIn(token=tok))
         if note.get("_yaml_error"):  # saving it would erase its properties: it stays in the trash, nothing moved
             raise HTTPException(409, "That note's file has properties that can't be read. It is still in the library's .trash folder.")
+        job.half = True
         # its PDF (from its trash folder, or from "Removed from library" if it was kept) and what was read from it
         missing = []
         kept, kp = info.get("pdf_kept"), None
@@ -7559,13 +7572,17 @@ async def _static_cache(request: Request, call_next):
 
 # ---------------------------------------------------------------- what the last run was stopped in the middle of (app/unfinished.py)
 # after everything that keeps something about a paper is installed
-STOPPED = "research brain was stopped while it was "
+STOPPED = "The last time, research brain did not get to the end of "
 
 
 def _finish_delete(nid: str, title: str, kids: list[str], pdf: str) -> str:
     if store.exists(nid):
         api_delete_note(nid, pdf)
     else:
+        folders = [d for d in sorted(store.trash_dir.glob(f"{nid}-*")) if _trash_folder(d.name, nid)]
+        if pdf and folders:
+            _pdf_out(nid, pdf, folders[-1])
+        store.unlink_gone([nid, *kids])
         store._notify("deleted", nid)
         _forget(nid, {nid, *kids})
     return f"{STOPPED}deleting “{title}”. That is finished now. What it deleted is in the library's .trash folder."
@@ -7573,7 +7590,7 @@ def _finish_delete(nid: str, title: str, kids: list[str], pdf: str) -> str:
 
 def _finish_restore(token: str) -> str:
     try:
-        return f"{STOPPED}bringing back “{_restore_note(token, again=True)['title']}”. That is finished now."
+        return f"{STOPPED}bringing back “{_restore_note(token, unfinished.Job(), again=True)['title']}”. That is finished now."
     except HTTPException:
         return ""  # it was not begun, or all of it was back
 
@@ -7591,6 +7608,7 @@ def _finish_merge(a_id: str, b_id: str, title: str) -> str:
     if store.exists(b_id):
         pdfmerge.merge(a_id, b_id, duplicate=True)
     else:
+        store.unlink_gone([b_id])
         _forget(b_id, {b_id})
     return f"{STOPPED}joining two copies of “{title}”. That is finished now."
 

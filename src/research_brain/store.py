@@ -21,7 +21,6 @@ import datetime as dt
 import errno
 import json
 import math
-import os
 import re
 import threading
 import unicodedata
@@ -695,56 +694,87 @@ class Store:
         kids.sort(key=lambda n: (n["page"] if n["page"] is not None else 10**6, n["created"]))
         return kids
 
-    def delete(self, nid: str) -> Path:
-        """Move the note (its children first) to a folder of its own in the library's .trash. Returns that folder."""
+    def delete(self, nid: str, info: dict | None = None, job=None) -> Path:
+        """Move the note, and its highlights, each to a folder of its own in the library's .trash. Returns the note's.
+        All of it or nothing: when a file can't be moved, the ones that were are put back. Moving takes no room, so this
+        works on a full disk too. What has to be written (the links other notes have to it) comes after; when that can't be,
+        `job` (app/unfinished.py) says that it is still to do. info: what Undo has to know; it gets "children" (their
+        folders and links) and is kept as restore.json in the note's folder."""
         with self.lock:
-            for kid in self.children(nid):
-                self.delete(kid["id"])
-            note = self.get(nid)
-            stamp = dt.datetime.now().strftime("%Y%m%d-%H%M%S")
-            # A folder of its own, even when the same id was deleted earlier in this second (a highlight's id is
-            # reused once it's gone): sharing one, the second file replaced the first, and its Undo had no folder.
-            self.trash_dir.mkdir(parents=True, exist_ok=True)
-            dest, i = self.trash_dir / f"{nid}-{stamp}", 2
-            while True:
-                try:
-                    dest.mkdir()
-                    break
-                except FileExistsError:
-                    dest, i = self.trash_dir / f"{nid}-{stamp}-{i}", i + 1
-            if self.is_linked(nid):  # your own file stays where it is, and isn't added back (app/linked.py)
-                self.links.unlink(nid, ignore=True)
-                own = (self.text_path(nid),)
-            else:
-                own = (self.pdf_path(nid), self.text_path(nid))
-            own += (self.text_path(nid).with_name(f"{nid}.ocr.json"),)  # its recognised pages (app/ocr.py)
-            own += (self.text_path(nid).with_name(f"{nid}.items.json"),)  # its tables and equations (app/pdfitems.py)
-            own += (self.text_path(nid).with_name(f"{nid}.figs.json"),)  # its figures (app/slides_paperfig.py)
-            for p in own:
-                if p.exists():
-                    fsio.move(p, dest / p.name)
-            for other in note["links"]:
-                if self.exists(other):
-                    o = self.get(other)
-                    if o.get("_yaml_error"):
-                        continue  # never rewrite a file we couldn't parse
-                    o["links"] = [x for x in o["links"] if x != nid]
-                    self.save(o)
-            # its own file last: until then it is a note that is still there, whose deletion can be done again
-            src = self.note_path(nid)
-            fsio.move(src, dest / f"{nid}.md")
-            self.layout.forget(nid)
-            try:  # a highlights folder left empty goes too
-                if note["type"] == "fragment" and src.parent != self.layout.type_dir("fragment") \
-                        and not any(src.parent.iterdir()):
-                    src.parent.rmdir()
-            except OSError:
-                pass
+            ids = [k["id"] for k in self.children(nid)] + [nid]
+            notes = {i: self.get(i) for i in ids}
+            made, moved = {}, []
+            try:
+                for i in ids:
+                    made[i] = self._trash_folder(i)
+                if info is not None:
+                    info["children"] = [{"id": i, "folder": made[i].name,
+                                         "links": [x for x in notes[i]["links"] if x != nid and self.exists(x)]} for i in ids[:-1]]
+                    try:
+                        fsio.write_atomic(made[nid] / "restore.json", json.dumps(info))
+                    except OSError as e:
+                        print(f"[research_brain] no undo for the deleted {nid}: {applog.why(e)}")
+                for i in ids:
+                    text = self.text_path(i)
+                    own = [] if self.is_linked(i) else [self.pdf_path(i)]  # (your own file stays where it is: app/linked.py)
+                    # with what was read from it: recognised pages (app/ocr.py), tables and equations (app/pdfitems.py),
+                    # figures (app/slides_paperfig.py)
+                    own += [text, *(text.with_name(f"{i}.{x}.json") for x in ("ocr", "items", "figs"))]
+                    # its own file last: until then it is a note that is still there, whose deletion can be done again
+                    for p, to in [(p, made[i] / p.name) for p in own if p.exists()] + [(self.note_path(i), made[i] / f"{i}.md")]:
+                        fsio.move(p, to)
+                        moved.append((p, to))
+            except BaseException:
+                for p, to in reversed(moved):
+                    fsio.move(to, p)
+                for d in made.values():
+                    fsio.remove_tree(d)
+                raise
+            for i in ids:
+                self.layout.forget(i)
+                if self.meta is not None:
+                    self.meta.remove(i)
+            for p in {p.parent for p, to in moved if to.suffix == ".md"} - {self.layout.type_dir("fragment")}:
+                try:  # a highlights folder left empty goes too
+                    if p.parent == self.layout.type_dir("fragment") and not any(p.iterdir()):
+                        p.rmdir()
+                except OSError:
+                    pass
             self.rev += 1
-            if self.meta is not None:
-                self.meta.remove(nid)
-        self._notify("deleted", nid)
-        return dest
+            try:
+                self.unlink_gone(ids, {x for n in notes.values() for x in n["links"]})
+            except OSError as e:
+                print(f"[research_brain] the links to {nid} are still to be taken out: {applog.why(e)}")
+                if job is not None:
+                    job.later = True
+        for i in ids:
+            self._notify("deleted", i)
+        return made[nid]
+
+    def unlink_gone(self, gone: list[str], among=None) -> None:
+        """Take deleted notes out of the links of the others (`among`, when it is known which) and of your folders of papers."""
+        for i in gone:
+            if self.is_linked(i):
+                self.links.unlink(i, ignore=True)
+        for other in [n["id"] for n in self.all() if set(gone) & set(n["links"])] if among is None else sorted(among - set(gone)):
+            if self.exists(other):
+                o = self.get(other)
+                if not o.get("_yaml_error"):  # never rewrite a file we couldn't parse
+                    o["links"] = [x for x in o["links"] if x not in gone]
+                    self.save(o)
+
+    def _trash_folder(self, nid: str) -> Path:
+        """A new folder in the trash, even when the same id was deleted earlier in this second (a highlight's id is reused
+        once it's gone): sharing one, the second file replaced the first, and its Undo had no folder."""
+        self.trash_dir.mkdir(parents=True, exist_ok=True)
+        stamp = dt.datetime.now().strftime("%Y%m%d-%H%M%S")
+        dest, i = self.trash_dir / f"{nid}-{stamp}", 2
+        while True:
+            try:
+                dest.mkdir()
+                return dest
+            except FileExistsError:
+                dest, i = self.trash_dir / f"{nid}-{stamp}-{i}", i + 1
 
     def link(self, a: str, b: str) -> dict:
         if a == b:
