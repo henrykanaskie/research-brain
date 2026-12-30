@@ -4,6 +4,7 @@ finished file's name.
 
 Run:  .venv/bin/python -m pytest -q tests/test_killed_moving.py
 """
+import errno
 import json
 import os
 import re
@@ -15,6 +16,7 @@ from pathlib import Path
 
 import pytest
 
+from research_brain import fsio
 from test_killed_midway import Library
 
 HERE = Path(__file__).parent
@@ -195,3 +197,20 @@ def test_a_website_export_cut_off_is_not_in_the_list_of_exports(tmp_path):
         assert all(re.search("All of it", (p / "index.html").read_text(encoding="utf-8")) for p in done)
         with lib.open() as lib.srv:
             assert Path(lib.ask("POST", "/api/export", {"title": "All of it"})["index"]).is_file()
+
+
+def test_a_file_that_cannot_be_written_to_moves_to_another_disk_too(tmp_path, monkeypatch):
+    """A PDF marked read-only (as some downloads are): its copy is flushed to the disk, which needs it open for writing."""
+    src, dst, real = tmp_path / "a.pdf", tmp_path / "other" / "a.pdf", os.replace
+    src.write_bytes(b"%PDF-1.4 what it says")
+    dst.parent.mkdir()
+    src.chmod(0o444)
+
+    def replace(a, b, **k):
+        if Path(a).parent != Path(b).parent:
+            raise OSError(errno.EXDEV, "Cross-device link")
+        return real(a, b, **k)
+    monkeypatch.setattr(os, "replace", replace)
+    fsio.move(src, dst)
+    assert dst.read_bytes() == b"%PDF-1.4 what it says" and not os.access(dst, os.W_OK)
+    assert sorted(p.name for p in tmp_path.rglob("*")) == ["a.pdf", "other"]

@@ -47,14 +47,17 @@ def move(src, dst) -> None:
             raise
     part = dst.with_name(f".{dst.name}.part")
     try:
-        shutil.copy2(src, part)
+        shutil.copyfile(src, part)
         with open(part, "rb+") as f:
             os.fsync(f.fileno())
+        shutil.copystat(src, part)  # (after that: a read-only file's copy could not be opened)
         replace(part, dst)
     except BaseException:
         part.unlink(missing_ok=True)
         raise
     fsync_dir(dst.parent)
+    if WINDOWS:  # where a read-only file can't be deleted
+        os.chmod(src, 0o600)
     src.unlink()
 
 
