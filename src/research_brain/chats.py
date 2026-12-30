@@ -437,7 +437,9 @@ def merge(kept: list[dict], mine: list[dict], seen) -> list[dict] | None:
         if k in stay:
             at = stay.index(k) + 1
         elif k not in seen or not shared or i < shared[0]:  # (seen and gone: the other window changed it, or took it out)
-            if not shared or i > shared[-1]:
+            if i and m["role"] == "assistant" and own[i - 1] in stay:  # an answer goes under its question
+                at = stay.index(own[i - 1]) + 1
+            elif not shared or i > shared[-1]:
                 at = len(out)
             out.insert(at, m)
             stay.insert(at, k)

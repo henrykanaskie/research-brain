@@ -1251,6 +1251,10 @@ manifest and its service worker, which caches `/static/` only).
   Cmd/Ctrl+B, I; Cmd/Ctrl+Shift+H highlight, Cmd/Ctrl+Shift+X checkbox. The note body has a formatting bar.
   Checkboxes tick in the reading view.
 
+## ADDED: A question is kept as it is sent (static/app.js saveAsked, static/viewer.html)
+- `PUT /api/chats/{key}` is sent with the question before it is answered, and again with the answer. A `user` message that
+  no `assistant` message follows has no answer: the chat shows it with Ask again and doesn't send it with the next question.
+
 ## ADDED: The chat opens on the conversation just left, or on a new one (src/research_brain/chats.py put_away)
 - `POST /api/chats/{key}/put-away` → `{"key": "<key>~<stamp>"}` (`""` when there was nothing to keep): the
   conversation under `key` becomes an earlier one (Past chats), whole and with the time it was last used, and `key`

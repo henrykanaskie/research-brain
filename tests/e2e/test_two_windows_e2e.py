@@ -166,7 +166,11 @@ def test_one_conversation_in_two_windows_keeps_what_both_asked(ctx, server):
     expect(b.locator("#chat-log .msg.user")).to_have_count(2)
     _ask(a, "and one more")
     expect(a.locator("#chat-log .msg.user")).to_have_count(3)
-    kept = _call(server["base"], "GET", "/api/chats/library")[1]["messages"]
+    for _ in range(50):  # (the question is saved when it is sent, and once more with its answer)
+        kept = _call(server["base"], "GET", "/api/chats/library")[1]["messages"]
+        if kept[-1]["role"] == "assistant" and kept[-2]["content"] == "and one more":
+            break
+        a.wait_for_timeout(100)
     assert sorted(m["content"] for m in kept if m["role"] == "user") == ["and one more", "asked in the first window", "asked in the second window"]
     assert len(kept) == 6
     assert not a.errors + b.errors, a.errors + b.errors

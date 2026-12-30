@@ -195,6 +195,7 @@
     const kind = modeNow(opts) === 'deep' ? 'topic' : 'novelty';
     const msg = { role: 'assistant', mode: 'novelty', kind, depth: 'thorough', stage: 'plan', text, start: Date.now(), content: '' };
     S.chat.push({ role: 'user', content: text }, msg);
+    if (rb.saveAsked) rb.saveAsked(text);  // as it is asked (static/app.js)
     if (rb.chatSent) rb.chatSent();  // your message glides to the top (static/app.js)
     rb.renderChat();
     try {

@@ -161,10 +161,11 @@
   async function send(question, { fast: f } = {}) {
     if (S.chatBusy) return;
     if (rb.claudeBlocked && rb.claudeBlocked()) return;
-    const history = S.chat.filter((m) => !m.pending && !m.error && !m.failed).map((m) => ({ role: m.role, content: m.content, ...rb.drewOn(m) }));
+    const history = S.chat.filter((m) => !m.pending && !m.error && !rb.unanswered(m)).map((m) => ({ role: m.role, content: m.content, ...rb.drewOn(m) }));
     const userMsg = { role: 'user', content: question };
     const msg = { role: 'assistant', mode: 'research', pending: true, start: Date.now(), steps: [], live: '', question };
     S.chat.push(userMsg, msg);
+    rb.saveAsked(question);  // as it is asked (static/app.js)
     S.chatBusy = true;
     // Stop (the button, Esc: app.js stopChat) ends the research; what was written so far stays, marked Stopped
     const ctl = window.AbortController ? new AbortController() : null;
@@ -212,7 +213,7 @@
         return;
       }
       if (rb.usageHeld && rb.usageHeld(e)) {  // held back at the plan warning: back in the box, not an error
-        S.chat.splice(S.chat.indexOf(userMsg), 2);
+        rb.takeOut(S.chat.indexOf(msg) - 1); rb.persistChat();
         const ta = $('#chat-input');
         if (ta) { ta.value = ta.value.trim() ? `${question}\n${ta.value}` : question; ta.dispatchEvent(new Event('input')); }
         toast(rb.usageNote(e), 'info', { ms: 8000 });
@@ -220,7 +221,7 @@
       }
       userMsg.failed = true;
       Object.assign(msg, { pending: false, error: true, live: '', content: e.message });
-      toastErr(e, "Research couldn't finish");
+      if ($('#chat').hidden) toastErr(e, "Research couldn't finish");
     } finally {
       S.chatBusy = false; S.chatStop = null; S.chatStopped = false;
       rb.renderChat();
@@ -305,7 +306,7 @@
   function retry(i) {
     const m = S.chat[i];
     if (!m || !m.error || S.chatBusy) return;
-    S.chat.splice(i - 1, 2);
+    rb.takeOut(i - 1);
     send(m.question);
   }
 

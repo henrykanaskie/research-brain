@@ -8613,7 +8613,7 @@
   }
   function savePaperThread(id, thread) {
     S.chatThreads[id] = thread;
-    const keep = thread.filter((m, i, a) => !m.pending && !m.error && !m.failed && !(a[i + 1] && a[i + 1].error)).slice(-PAPER_THREAD_MAX)
+    const keep = thread.filter((m) => !m.pending && !m.error).slice(-PAPER_THREAD_MAX)
       .map((m) => ({ role: m.role, content: m.content, ...(m.sel ? { sel: m.sel } : {}), ...(m.sources ? { sources: m.sources } : {}), ...(m.views ? { views: m.views } : {}), ...(m.given ? { given: m.given } : {}),
         ...(m.regionEdit ? { regionEdit: m.regionEdit } : {}), ...(m.citecheck ? { citecheck: m.citecheck } : {}),
         ...(m.cut ? { cut: true } : {}), ...(m.stopped ? { stopped: true } : {}), ...((m.notes || []).length ? { notes: m.notes } : {}), ...(m.withheld ? { withheld: m.withheld } : {}), ...(m.sent ? { sent: m.sent } : {}), ...(m.left_out ? { left_out: m.left_out } : {}), ...(m.week ? { week: m.week } : {}), ...(m.weeks ? { weeks: m.weeks } : {}),
@@ -8637,9 +8637,29 @@
     if (S.chatTopics && S.chatTopics.length) return S.chatTopics.map((t) => t.name).join(', ');
     return 'Whole library';
   }
-  // a novelty check (static/novelty.js) is kept once it has started: its run id brings the report back
-  const kept = (thread) => thread.filter((m, i, a) => !m.pending && !m.error && !m.failed && !(a[i + 1] && a[i + 1].error) && m.mode !== 'research'
-      && !(m.mode === 'novelty' && !m.novelty) && !(m.role === 'user' && a[i + 1] && a[i + 1].mode === 'novelty' && !a[i + 1].novelty));
+  // a novelty check (static/novelty.js) is kept once it has started: its run id brings the report back. A question is kept
+  // from the moment it is asked, with or without an answer (unanswered)
+  const kept = (thread) => thread.filter((m) => !m.pending && !m.error && m.mode !== 'research' && !(m.mode === 'novelty' && !m.novelty));
+  /** A question that nothing follows: the app stopped or the window was closed while its answer was written, or it failed. */
+  const unanswered = (m) => { const next = S.chat[S.chat.indexOf(m) + 1]; return m.role === 'user' && (m.failed || !next || next.role === 'user'); };
+  // questions asked here that are not yet saved with their conversation: until they are, they stay with what is being typed
+  const asked = new Set();
+  /** What is in the box, the questions waiting for their turn and those not saved yet, kept in this browser (Drafts). */
+  function keepBox() { const text = [...asked, ...S.chatQueue, $('#chat-input').value].filter((x) => x.trim()).join('\n\n'); Drafts.set('chat', text ? { text } : null); }
+  /** A question and what was drawn under it go out of the conversation: back into the box, or to be asked again. */
+  function takeOut(i, n = 2) {
+    if (i < 0) return;  // (another conversation is open by now)
+    for (const m of S.chat.splice(i, n)) asked.delete(m.content);
+    if (S.chatPaper) savePaperThread(S.chatPaper.id, S.chat);
+  }
+  /** The question just put in the conversation is saved with it, not only once it is answered. A conversation that is still
+   *  being fetched, to be shown or put away, goes first (restoreChat). */
+  function saveAsked(question) {
+    asked.add(question); keepBox();
+    const thread = S.chat, key = chatKey(), title = chatTitle();
+    if (S.chatPaper) savePaperThread(S.chatPaper.id, thread);
+    restoring.then(() => { if (S.chat === thread) persistChat(key, thread, title); });
+  }
   const keepable = (thread) => kept(thread)
     .map((m) => ({ role: m.role, content: m.content, ...(m.sel ? { sel: m.sel } : {}), ...(m.sources ? { sources: m.sources } : {}), ...(m.views ? { views: m.views } : {}), ...(m.given ? { given: m.given } : {}), ...(m.novelty ? { novelty: m.novelty } : {}), ...(m.intent ? { intent: m.intent } : {}), ...(m.make ? { make: m.make } : {}),
       ...(m.regionEdit ? { regionEdit: m.regionEdit } : {}),  // Apply or Dismiss on its region changes (static/regionedit.js)
@@ -8662,10 +8682,13 @@
         chatSeen[key] = d.seen;
         if (key === chatKey()) S.chatSummarised = !!d.summary;
         if (d.merged && S.chatThreads[key] === thread) takeMerged(thread, d.merged, sent);
+        if (mine.filter((m) => asked.delete(m.content)).length) keepBox();
         return true;
       })
       .catch((e) => {
         console.warn('could not save the conversation', e);
+        // (research brain is not there: a question that goes unanswered says so in the conversation)
+        if (!e.status && (S.chatBusy || (S.chat.length && S.chat[S.chat.length - 1].error))) return;
         if (chatSaveErr !== e.message) toastErr(e, mine.length ? 'This conversation could not be saved. It stays here until you close the window' : 'The conversation kept here before was not put away');
         chatSaveErr = e.message;
       });
@@ -8674,6 +8697,7 @@
   const sameMsg = (a, b) => a.role === b.role && String(a.content || '').trim() === String(b.content || '').trim();
   function takeMerged(thread, all, sent) {
     const mine = thread.slice(), had = mine.length;
+    const now = mine.findIndex((m) => m.pending), q = now > 0 ? mine[now - 1] : null;  // being answered: the two stay together
     const next = all.map((m) => {
       const i = mine.findIndex((x) => sameMsg(x, m));
       if (i < 0) return { ...m, passages: [] };
@@ -8681,6 +8705,8 @@
       return mine.splice(i, 1)[0];
     });
     thread.splice(0, thread.length, ...next, ...mine.filter((m) => !sent.has(m)));  // (one just asked, or never kept)
+    const at = q ? thread.indexOf(q) : -1;
+    if (at >= 0) { thread.splice(at, 1); thread.splice(thread.findIndex((m) => m.pending), 0, q); }
     if (thread !== S.chat) return;
     if (S.chatPaper) savePaperThread(S.chatPaper.id, S.chat);
     renderChat();
@@ -8691,8 +8717,9 @@
    *  chats and the chat opens on a new conversation (it opened on whatever was last asked, however long ago: "a
    *  random chat"). One picked in Past chats opens however old it is (chatPicked). A paper keeps its conversation. */
   const CHAT_RECENT_S = 3600;
-  let chatPicked = '';
-  async function restoreChat(key) {
+  let chatPicked = '', restoring = Promise.resolve();
+  const restoreChat = (key) => { const p = restoreNow(key); restoring = Promise.all([restoring, p]); return p; };
+  async function restoreNow(key) {
     if (S.chatThreads[key] && S.chatThreads[key].length) return;
     const gen = S.chatGen || 0;
     try {
@@ -8989,7 +9016,7 @@
     // its frame would be loaded again and what you had done in it lost (test_pages_e2e: Count: 1 back to Count: 0)
     const around = holdsPage(m) ? '' : [S.nodes.size, headSig(m)].join('\u0001');
     return [chatEpoch, i, around,
-      window.__rbRegionEdit ? 1 : 0, window.RBCopy ? 1 : 0, S.chatGeneral ? 1 : 0, S.chatPaper ? S.chatPaper.id : '', body].join('\u0001');
+      m.role === 'user' && unanswered(m) ? 1 : 0, window.__rbRegionEdit ? 1 : 0, window.RBCopy ? 1 : 0, S.chatGeneral ? 1 : 0, S.chatPaper ? S.chatPaper.id : '', body].join('\u0001');
   }
   /** Make parent's children exactly `kids`, moving or adding only what differs (kept nodes stay put). */
   function reconcileKids(parent, kids) {
@@ -9094,7 +9121,9 @@
           })) : null,
           (m.imagesDropped && !(m.images || []).length) ? h('div', { class: 'msg-images-note', text: imagesNote(m.imagesDropped) }) : null,
           h('div', { class: 'msg-body md', html: renderMD(m.content) }),
-          m.make && window.__rbMake ? h('div', { class: 'msg-make', text: `asked for ${window.__rbMake.article(m.make)}` }) : null));
+          m.make && window.__rbMake ? h('div', { class: 'msg-make', text: `asked for ${window.__rbMake.article(m.make)}` }) : null,
+          !m.failed && unanswered(m) ? h('div', { class: 'msg-unanswered' }, h('span', { text: 'No answer was saved.' }),
+            h('button', { class: 'btn btn-sm needs-claude', type: 'button', text: 'Ask again', onclick: () => askAgain(m) })) : null));
       } else if (m.pending && m.live) { // streaming: the answer so far (re-rendered by sendChat)
         const mkMode = m.make ? 'make' : (m.mode || '');
         kids.push(h('div', { class: 'msg assistant' }, h('div', { class: 'machine streaming', 'aria-live': 'polite' },
@@ -9154,7 +9183,7 @@
       h('div', { class: 'msg-queued' }, h('span', { class: 'lbl', text: i ? `Queued (${i + 1})` : `Queued: sends when ${ai()} finishes` }),
         h('button', { class: 'btn btn-text btn-sm', type: 'button', text: 'Edit', title: 'Take it back into the box to change it',
           onclick: () => { const [x] = S.chatQueue.splice(i, 1); const ta = $('#chat-input'); ta.value = ta.value.trim() ? `${x}\n${ta.value}` : x; ta.dispatchEvent(new Event('input')); ta.focus(); renderChat(); } }),
-        h('button', { class: 'btn btn-text btn-sm', type: 'button', text: 'Remove', title: 'Don’t send this', onclick: () => { S.chatQueue.splice(i, 1); renderChat(); } })),
+        h('button', { class: 'btn btn-text btn-sm', type: 'button', text: 'Remove', title: 'Don’t send this', onclick: () => { S.chatQueue.splice(i, 1); keepBox(); renderChat(); } })),
       h('div', { class: 'msg-body md', html: renderMD(q) }))));
     const keepTop = chatLog.scrollTop;
     const anchor = chatFollow ? null : chatAnchor();
@@ -9419,7 +9448,7 @@
   /** The conversation as the agent is sent it (each message as it is fingerprinted for compacting,
    *  app/compaction.py). With refs, also the chat messages they come from, in the same order. */
   function chatHistory(refs = false, upto = S.chat.length) {
-    const msgs = S.chat.slice(0, upto).filter((m) => !m.pending && !m.error && !m.failed);
+    const msgs = S.chat.slice(0, upto).filter((m) => !m.pending && !m.error && !unanswered(m));
     const history = msgs.map((m) => {
       let content = m.sel ? `[about the passage on p. ${m.sel.page}: "${String(m.sel.text).slice(0, 300)}"]\n${m.content}`
         : m.stopped ? `${m.content} [the user stopped this answer here]`
@@ -9507,13 +9536,13 @@
       // Georgia 36 pt": the newest deck's fonts and sizes (static/slidetext.js). Not with images or in voice mode.
       if (!opts.voice && !(opts.images && opts.images.length) && window.RBSlideText) {
         const mk = opts.make != null ? opts.make : (window.__rbMake && window.__rbMake.get ? window.__rbMake.get() : '');
-        if (await window.RBSlideText.convert(question, mk)) return;
-        if (!mk && await window.RBSlideText.fromChat(question)) return;
+        if (await window.RBSlideText.convert(question, mk)) { keepBox(); return; }
+        if (!mk && await window.RBSlideText.fromChat(question)) { keepBox(); return; }
       }
       // "make it look more professional": only a different look for what was made, applied here with no AI
       // (static/looks.js, app/looks.py). Not with images, a picked format or in voice mode.
       if (!opts.voice && !(opts.images && opts.images.length) && !opts.make && !(window.__rbMake && window.__rbMake.get())
-        && window.RBLooks && await window.RBLooks.fromChat(question)) return;
+        && window.RBLooks && await window.RBLooks.fromChat(question)) { keepBox(); return; }
       emit('asked', { voice: !!opts.voice });
     }
     // images you pasted, dropped or attached (static/chatimg.js) go with a Quick answer, whatever the mode
@@ -9532,6 +9561,7 @@
     // the format picked in the composer (static/makepicker.js: Chart, Diagram, Page, Slides, Python), sent as `make`
     const make = round ? (asked && asked.make) || '' : opts.make != null ? opts.make : (!opts.voice && window.__rbMake ? window.__rbMake.take() || (window.__rbMake.asked ? window.__rbMake.asked(question) : '') : '');
     if (!round) {
+      if (S.chat.includes(opts.again)) takeOut(S.chat.indexOf(opts.again), 1);
       const otherMode = (window.__rbNovelty && window.__rbNovelty.wants(opts)) || (!S.chatGeneral && !S.chatPaper && !S.chatTopics && window.__rbResearch && window.__rbResearch.wants(opts));
       if (images.length && !opts.voice && otherMode) toast('Images go with Quick answers, so this one is answered in Quick mode.', 'info');
       // a make chooses how much to read itself (app/intent.py make_level); Novelty and Deep research don't run for it
@@ -9557,7 +9587,10 @@
     const pending = round || { role: 'assistant', pending: true, start: Date.now(), web: !!(S.chatWeb && S.webAllowed && (S.chatGeneral || !($('#btn-chat-web') || {}).hidden)) };  // the globe, in any scope where it shows
     // a second look the AI asked for may search the web (General, when Settings allow it: app/libctx.py [[web:]])
     if (round) Object.assign(round, { pending: true, start: Date.now(), web: !!(S.chatGeneral && opts.more && opts.more.web && S.webAllowed) });
-    else S.chat.push(userMsg, pending);
+    else {
+      S.chat.push(userMsg, pending);
+      saveAsked(question);
+    }
     S.chatBusy = true;
     S.chatStopped = false;
     // Stop (the button, Esc; stopChat) and voice mode cutting in when you talk over the answer (static/voice.js):
@@ -9649,7 +9682,7 @@
         return;
       }
       if (usageHeld(e)) {  // you chose Stop at the plan warning (or the limit is reached): nothing failed, it wasn't sent
-        S.chat.splice(S.chat.indexOf(userMsg), 2);
+        takeOut(S.chat.indexOf(pending) - 1);
         S.chatBusy = false;
         renderChat();
         const ta = $('#chat-input');
@@ -9659,7 +9692,7 @@
         return;
       }
       if (e.status === 409 && e.data && e.data.code === 'compact_required') {  // nearly as long as the AI holds: ask first
-        S.chat.splice(S.chat.indexOf(userMsg), 2);
+        takeOut(S.chat.indexOf(pending) - 1);
         S.chatBusy = false;
         renderChat();
         if (window.__rbCompact) setTimeout(() => window.__rbCompact.required(question, opts, e.data), 0);
@@ -9667,7 +9700,7 @@
         return;
       }
       if (e.status === 409 && (S.chatGeneral || pending.web)) {  // your own writing + web search: confirm once (Settings keep it)
-        S.chat.splice(S.chat.indexOf(userMsg), 2);
+        takeOut(S.chat.indexOf(pending) - 1);
         S.chatBusy = false;
         unqueueChat();
         renderChat();
@@ -9679,13 +9712,13 @@
           setTimeout(() => sendChat(question, opts), 0);  // after this call's cleanup (finally) has run
           return;
         }
-        const ta = $('#chat-input'); if (ta && !ta.value) ta.value = question;
+        const ta = $('#chat-input'); if (ta && !ta.value) { ta.value = question; ta.dispatchEvent(new Event('input')); }
         return;
       }
       userMsg.failed = true;
       delete pending.live;
       Object.assign(pending, { pending: false, error: true, content: e.message, question, ...(images.length ? { sendImages: images } : {}) });
-      toastErr(e, `${AI()} couldn't answer`);
+      if ($('#chat').hidden) toastErr(e, `${AI()} couldn't answer`);  // (else it is said under the question)
     } finally {
       S.chatBusy = false; S.chatStop = null; S.chatStopped = false;
       if (S.chatPaper) savePaperThread(S.chatPaper.id, S.chat);
@@ -9735,8 +9768,21 @@
     const m = S.chat[i];
     if (!m || !m.error || S.chatBusy) return;
     const q = m.question, images = m.sendImages;
-    S.chat.splice(i - 1, 2); // drop failed user+error pair
+    takeOut(i - 1);  // the question that failed and the error
     sendChat(q, images ? { images } : {});
+  }
+  /** A question that has no answer, asked again (it is in the conversation once, at its end now). Its images were not kept. */
+  function askAgain(m) {
+    if (S.chatBusy) { toast(`Wait for ${ai()} to finish the current answer first.`, 'info'); return; }
+    if (claudeBlocked()) return;
+    const q = m.sel ? `${m.content}\n\nThis is about the passage on p. ${m.sel.page}: “${m.sel.text}”` : m.content;
+    if (!m.imagesDropped) { sendChat(q, { again: m, ...(m.make ? { make: m.make } : {}) }); return; }
+    const ta = $('#chat-input');
+    ta.value = ta.value.trim() ? `${q}\n${ta.value}` : q;
+    takeOut(S.chat.indexOf(m), 1);
+    ta.dispatchEvent(new Event('input')); ta.focus();
+    persistChat(); renderChat();
+    toast(`The question is back in the box. ${m.imagesDropped === 1 ? 'Its image was' : 'Its images were'} not kept: attach ${m.imagesDropped === 1 ? 'it' : 'them'} again, then send.`, 'info');
   }
 
   $('#chat-form').addEventListener('submit', (e) => {
@@ -9753,10 +9799,9 @@
     if (window.__rbChatFiles && window.__rbChatFiles.busy()) { toast('Still reading your PDF…', 'info'); return; }
     const images = hasImages ? CI.take() : [];
     const q = ta.value.trim() ? ta.value : 'Look at the image' + (images.length === 1 ? '' : 's') + ' I attached.'; ta.value = ''; ta.style.height = '';
-    Drafts.set('chat', null);  // sent: no longer a question being typed
     $('#chat-preview').innerHTML = '';
     if (S.chatBusy) {  // still answering: queue it, sent once the answer finishes (chatDone)
-      S.chatQueue.push(q.trim());
+      S.chatQueue.push(q.trim()); keepBox();
       renderChat();  // under the answer; the view stays with the answer being written (Jump to latest shows it)
       return;
     }
@@ -9777,7 +9822,7 @@
   void chatLE;
   $('#chat-input').addEventListener('input', (e) => { const t = e.target; t.style.height = 'auto'; t.style.height = Math.min(160, t.scrollHeight + 2) + 'px'; });
   // A question being typed (Drafts) is back in the box the next time the app opens, until it is sent or deleted.
-  $('#chat-input').addEventListener('input', () => firstStatus.then(() => { const text = $('#chat-input').value; Drafts.set('chat', text ? { text } : null); }));
+  $('#chat-input').addEventListener('input', () => firstStatus.then(keepBox));
   firstStatus.then(async () => {
     const ta = $('#chat-input'), [name, kept] = (await Drafts.left('chat')).pop() || [];  // the last one, if windows left more
     if (!name || ta.value) return;
@@ -9789,7 +9834,7 @@
     S.chatGen = (S.chatGen || 0) + 1;  // a remembered conversation still loading (restoreChat) doesn't come back
     const had = keepable(S.chat).length;
     if (!await archiveChat()) return;
-    S.chat = []; S.chatSummarised = false; if (S.chatPaper) savePaperThread(S.chatPaper.id, S.chat); persistChat();
+    S.chat = []; asked.clear(); S.chatSummarised = false; if (S.chatPaper) savePaperThread(S.chatPaper.id, S.chat); persistChat();
     // a new conversation starts with nothing attached: what you attached (papers, notes, questions, regions) and
     // images waiting in the question box went with the last one
     S.chatAttach = []; saveAttach(); renderAttachChips();
@@ -10797,7 +10842,7 @@
     rerenderCritique() { const s = S.cur && $('#summary-sec', pbody); if (s && s.__refresh) s.__refresh(); },
     // static/topics.js: run fn(note, panelBody) after every panel render; queueSave patches the open note
     onPanelRender(fn) { (S.panelHooks || (S.panelHooks = [])).push(fn); if (S.cur && !panel.hidden) fn(S.cur, pbody); },
-    queueSave, centerOn, closePanel, persistChat, Drafts, offerKept,
+    queueSave, centerOn, closePanel, persistChat, saveAsked, unanswered, takeOut, Drafts, offerKept,
     // static/questions.js: a note type with its own panel ({label, render(note) -> nodes}) and the parts it reuses
     registerRenderer(type, r) { (S.renderers || (S.renderers = {}))[type] = r; if (S.cur && S.cur.type === type && !panel.hidden) renderPanel(); },
     titleField, unreadableNote, changedElsewhere, changedNow, section, renderTags, renderBacklinks, renderLinked, renderDanger, renderMD, autosize, renderPanel,

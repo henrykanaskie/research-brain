@@ -277,6 +277,8 @@ body.ask-tab #title{opacity:1}
 .am.ai .txt .katex-display{overflow-x:auto;overflow-y:hidden}
 .am.wait .txt{color:var(--ink-2);font:italic 14px var(--serif)}
 .am.err .txt{color:var(--red);border-left-color:var(--red);font:13px/1.5 var(--sans)}
+.am .none{margin-top:6px;font-size:12.5px;color:var(--ink-2)}
+.am .none .retry{margin-left:6px;height:26px;line-height:24px;padding:0 10px;border-color:var(--rule)}
 .am.err .retry{margin-top:6px;height:26px;line-height:24px;padding:0 10px;border-color:var(--rule)}
 .cite{font:500 11.5px/1.4 var(--sans);color:var(--ink-2);background:color-mix(in srgb,var(--ink) 5.5%,transparent);border:1px solid color-mix(in srgb,var(--ink) 11%,transparent);border-radius:5px;padding:1px 6px;margin:0 1px;cursor:pointer;text-decoration:none;white-space:nowrap;transition:background .12s,border-color .12s,color .12s}
 .cite:hover{color:var(--red);background:color-mix(in srgb,var(--red) 9%,transparent);border-color:color-mix(in srgb,var(--red) 35%,transparent);text-decoration:none}
@@ -1741,11 +1743,13 @@ function loadThread() {
   return ASK.thread.filter((m) => !m.pending);
 }
 function saveThread() {
-  // a question whose answer failed isn't kept: "Try again" asks it afresh
-  const keep = ASK.thread.filter((m, i, a) => !m.pending && !m.error && !(m.role === "user" && a[i + 1] && a[i + 1].error)).slice(-THREAD_MAX)
+  // a question is kept from the moment it is asked, with or without an answer (unanswered)
+  const keep = ASK.thread.filter((m) => !m.pending && !m.error).slice(-THREAD_MAX)
     .map((m) => ({ role: m.role, content: m.content, ...(m.sel ? { sel: m.sel } : {}), ...(m.sources ? { sources: m.sources } : {}), ...(m.views ? { views: m.views } : {}), ...(m.sent ? { sent: m.sent } : {}), ...(m.citecheck ? { citecheck: m.citecheck } : {}) }));
   try { keep.length ? localStorage.setItem(THREAD_KEY(), JSON.stringify(keep)) : localStorage.removeItem(THREAD_KEY()); } catch { }
 }
+/** A question that nothing follows: the window was closed or the app stopped while its answer was written, or it failed. */
+const unanswered = (m, i) => m.role === "user" && (!ASK.thread[i + 1] || ASK.thread[i + 1].role === "user" || !!ASK.thread[i + 1].error);
 window.addEventListener("storage", (e) => { if (e.key === THREAD_KEY() && !ASK.busy) { ASK.thread = loadThread(); renderAsk(); } });
 
 const TABS = ["notes", "focus", "ask"];
@@ -1929,7 +1933,7 @@ function renderAsk() {
     </div>`;
   } else {
     const html = ASK.thread.map((m, i) => {
-      if (m.role === "user") return `<div class="am you"><div class="who">You${m.sel ? ` · selection on p.&nbsp;${esc(m.sel.page)}` : ""}</div>${m.sel ? `<div class="sel-q">${esc(m.sel.text)}</div>` : ""}<div class="txt">${esc(m.content)}</div></div>`;
+      if (m.role === "user") return `<div class="am you"><div class="who">You${m.sel ? ` · selection on p.&nbsp;${esc(m.sel.page)}` : ""}</div>${m.sel ? `<div class="sel-q">${esc(m.sel.text)}</div>` : ""}<div class="txt">${esc(m.content)}</div>${unanswered(m, i) && !ASK.thread[i + 1]?.error ? `<div class="none">No answer was saved. <button type="button" class="btn retry" data-again="${i}">Ask again</button></div>` : ""}</div>`;
       if (m.error) return `<div class="am ai err"><div class="who">${m.offline ? "research brain" : esc(cap(ASK.ai))}</div><div class="txt">${esc(m.content)}</div><button type="button" class="btn retry" data-retry="${i}">Try again</button></div>`;
       if (m.pending && !m.live) return `<div class="am ai wait"><div class="who">${esc(cap(ASK.ai))}</div><div class="txt">is reading the paper…</div></div>`;
       // a finished answer: Copy (the whole answer as Markdown, one click; static/codeblocks.js copies it)
@@ -1979,7 +1983,13 @@ askLog.addEventListener("click", (e) => {
   const q = e.target.closest("[data-q]");
   if (q) { send(q.dataset.q); return; }
   const r = e.target.closest("[data-retry]");
-  if (r) { const i = +r.dataset.retry, m = ASK.thread[i]; ASK.thread.splice(i - 1, 2); send(m.question, m.sel); return; }
+  if (r) { const i = +r.dataset.retry, m = ASK.thread[i]; ASK.thread.splice(i - 1, 2); saveThread(); send(m.question, m.sel); return; }
+  const again = e.target.closest("[data-again]");
+  if (again) {
+    if (ASK.busy) { toast(`${ASK.ai} is still answering`); return; }
+    if (ASK.ok === false) { toast(ASK.why, true); return; }
+    const [m] = ASK.thread.splice(+again.dataset.again, 1); saveThread(); send(m.content, m.sel || null); return;
+  }
   const c = e.target.closest("[data-copy]");
   // readable text by default (math as Unicode), the ⌄ for Markdown or Word (static/codeblocks.js, static/copytext.js)
   if (c && window.RBCopy) { const m = ASK.thread[+c.dataset.copy]; if (m) (window.RBCopy.copyAnswer || window.RBCopy.copy)(String(m.content || "").trim(), c.closest(".am").querySelector(".txt")).then((ok) => window.RBCopy.flash(c, ok)); return; }
@@ -2052,10 +2062,11 @@ async function send(question, sel = ASK.sel) {
   if (!question || ASK.busy) return;
   if (ASK.ok === false) { toast(ASK.why, true); return; }
   ASK.thread = loadThread();   // pick up anything said about this paper in the graph meanwhile
-  const history = ASK.thread.filter((m) => !m.error).map((m) => ({ role: m.role, content: m.sel ? `[about the passage on p. ${m.sel.page}: "${m.sel.text.slice(0, 300)}"]\n${m.content}` : m.content }));
+  const history = ASK.thread.filter((m, i) => !m.error && !unanswered(m, i)).map((m) => ({ role: m.role, content: m.sel ? `[about the passage on p. ${m.sel.page}: "${m.sel.text.slice(0, 300)}"]\n${m.content}` : m.content }));
   const userMsg = { role: "user", content: question, ...(sel ? { sel: { text: sel.text, page: sel.page } } : {}) };
   const pending = { role: "assistant", pending: true, live: "" };
   ASK.thread.push(userMsg, pending);
+  saveThread();  // as it is asked
   ASK.sel = null; ASK.busy = true;
   askFollow = true;  // a new question: follow its answer (scroll up at any time to stay where you are)
   renderAsk();

@@ -525,6 +525,17 @@ def test_the_same_words_said_again_are_a_message_of_their_own():
     assert chats.merge(start + [q("yes"), a("two")], start + [q("yes"), a("two")], seen) is None
 
 
+def test_an_answer_goes_under_its_question_when_another_window_asked_meanwhile():
+    """A question is saved as it is asked (static/app.js saveAsked), so another window's can come after it before it is answered."""
+    from research_brain import chats
+    q, a = (lambda t: {"role": "user", "content": t}), (lambda t: {"role": "assistant", "content": t})
+    mine, theirs = [q("mine")], [q("theirs"), a("to theirs")]
+    got = chats.merge(mine + theirs, mine + [a("to mine")], chats.marks(mine))
+    assert got == [q("mine"), a("to mine"), *theirs]
+    got = chats.merge(mine + theirs, mine + [a("to mine"), q("more"), a("to more")], chats.marks(mine))
+    assert got == [q("mine"), a("to mine"), *theirs, q("more"), a("to more")]
+
+
 def test_what_each_window_did_to_a_message_is_kept():
     """A pin in one window took away the one another window had put on another message."""
     from research_brain import chats
