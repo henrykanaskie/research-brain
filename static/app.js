@@ -6182,7 +6182,7 @@
     indexNote(note);
     // the note already open, read again (clicked in a list while it was open): what was changed while it was being
     // read is kept and saved. It was thrown away, so a status chosen in that moment silently went back.
-    const fresh = !S.cur || S.cur.id !== id;
+    const fresh = !S.cur || S.cur.id !== id || S.cur._yaml_error;  // (one that can be read again: its kept text comes back)
     S.cur = withMine(note);
     S.saveErr = null;
     renderPanel();
@@ -6225,10 +6225,11 @@
       await window.RB.pressEnd();
       if (seq !== openSeq || !S.cur || S.cur.id !== id) return;
       indexNote(note);
-      const top = pbody.scrollTop;
+      const top = pbody.scrollTop, mended = S.cur._yaml_error && !note._yaml_error;
       S.cur = withMine(note);
       renderPanel();
       if (keepScroll) pbody.scrollTop = top;
+      if (mended) await bringBack(id);
     } catch (e) { toastErr(e); }
   }
 
@@ -6258,12 +6259,13 @@
       const dirty = unsaved();
       b.hidden = !dirty && state !== 'saving';
       b.disabled = !dirty;
-      b.textContent = state === 'err' ? 'Try again' : 'Save';
+      b.textContent = state !== 'err' ? 'Save' : torn() ? 'Put back' : 'Try again';  // (a longer one has no room on a phone)
+      b.title = state === 'err' && torn() ? 'Put this text back in its file, with what you typed' : 'Save now';
     }
     tellWindow();
   }
   $('#save-indicator').addEventListener('click', () => { if (S.saveErr) { S.saveErr = null; doSave(); } });
-  $('#btn-save').addEventListener('click', () => saveNow());
+  $('#btn-save').addEventListener('click', () => (torn() ? putBack() : saveNow()));
 
   /** Edits not yet safely on disk: waiting for the autosave, on their way, or a save that failed. */
   function unsaved() {
@@ -6278,6 +6280,23 @@
     if (S.staleAsk) await S.staleAsk;  // keep mine or theirs: answered first
     if (unsaved()) return false;
     setSaveInd('', 'Saved');
+    return true;
+  }
+  /** Whether the file of the note open here was wiped or cut short, so that saving it is refused until its text is put back. */
+  const torn = () => !!S.cur && S.torn === S.cur.id;
+  /** Writes the note as it was last read to its file again, and then what you typed since: true once all of it is on disk. */
+  async function putBack() {
+    const id = S.cur.id, more = unsaved();
+    try { await api('POST', `/api/notes/${encodeURIComponent(id)}/put-back`); }
+    catch (e) { toastErr(e, 'Couldn’t put it back'); return false; }
+    if (!S.cur || S.cur.id !== id) return true;
+    S.torn = null;
+    if (S.tornToast) S.tornToast.remove();
+    if (!(await saveNow())) return false;
+    if (S.cur && S.cur.id === id && S.cur._yaml_error) await reloadCur();  // (and what a closed window kept: bringBack)
+    if (!(await saveNow())) return false;
+    toast(more ? 'The text is back in its file, with what you typed since.' : 'The text is back in its file.', 'ok');
+    loadStatus();
     return true;
   }
   /** research brain's own Mac window asks before it closes while something is unsaved (app/macwindow.py):
@@ -6307,10 +6326,10 @@
     const title = (S.cur && S.cur.title) || 'This note';
     const choice = await confirmDialog(`Save “${truncate(title, 50)}” before closing?`,
       S.saveErr ? `The last save didn’t go through. ${S.saveErr.replace(/[^.!?]$/, '$&.')} Your changes are still here.` : 'Some of your changes haven’t been saved yet.',
-      'Save and close', 'Close without saving', { danger: 'alt' });
+      torn() ? 'Put it back and close' : 'Save and close', 'Close without saving', { danger: 'alt' });
     if (choice === 'alt') { dropText(); close(); return; }
     if (choice !== true) return;  // keep editing
-    if (await saveNow()) close();
+    if (await (torn() ? putBack() : saveNow())) close();
     else toast('Still not saved, so research brain stayed open. Try again, or copy your text somewhere safe.', 'error', { ms: 10000 });
   }
 
@@ -6417,7 +6436,7 @@
         if (S.forceSave) { send.force = true; S.forceSave = false; }
         const updated = await api('PUT', `/api/notes/${encodeURIComponent(id)}`, send);
         S.saveErr = null; S.notThere = false;
-        S.gone = null;
+        S.gone = S.torn = null;
         S.inflight = null;
         if (S.cur && S.cur.id === id) {
           // what this save wrote is what the next one starts from. The rest isn't: another window's change to it isn't shown here yet
@@ -6440,6 +6459,8 @@
         if (S.cur && S.cur.id === id) S.patch = { ...patch, ...S.patch };
         S.saveErr = e.message;
         S.notThere = !e.status || /^research brain has another library open/.test(e.message);  // research brain, or this library in it
+        S.torn = e.data && e.data.code === 'torn_note' && !e.data.lost ? id : null;
+        if (torn()) S.saveErr = `“${truncate(S.cur.title || id, 50)}” can’t be saved: ${e.data.why}. “Put this text back” writes the note to its file again, with what you typed; what the file holds now is kept in the library’s .trash folder.`;
         setSaveInd('err', 'Not saved');
         if (e.status === 409 && e.data && e.data.code === 'stale_note' && window.__rbSafety) { staleSave(id, e.data); throw e; }
         if (e.status === 404 && S.cur && S.cur.id === id) {
@@ -6447,6 +6468,11 @@
           if (S.goneToast) S.goneToast.remove();  // one, however often it is tried
           S.goneToast = toast(`Save failed. “${truncate(S.cur.title || id, 50)}” is not in the library any more: its file was moved or deleted. What you wrote is still here.`, 'error',
             { ms: 20000, action: { label: 'Save as a new note', fn: () => { if (S.cur && S.cur.id === id) saveAsNew(); } } });
+          throw e;
+        }
+        if (torn()) {
+          if (S.tornToast) S.tornToast.remove();
+          S.tornToast = toast(S.saveErr, 'error', { ms: 20000, action: { label: 'Put this text back', fn: () => { if (torn()) putBack(); } } });
           throw e;
         }
         toastErr(e, 'Save failed');
@@ -6520,10 +6546,10 @@
       const gone = S.cur && S.gone === S.cur.id;
       const choice = await confirmDialog(`“${truncate(title, 50)}” isn’t saved`,
         gone ? 'It is not in the library any more: its file was moved or deleted. What you wrote is still here.'
-          : `The save didn’t go through. ${S.saveErr ? S.saveErr.replace(/[^.!?]$/, '$&.') + ' ' : ''}Your changes are still here.`, gone ? 'Save as a new note' : 'Try again', 'Discard changes', { danger: 'alt' });
+          : `The save didn’t go through. ${S.saveErr ? S.saveErr.replace(/[^.!?]$/, '$&.') + ' ' : ''}Your changes are still here.`, gone ? 'Save as a new note' : torn() ? 'Put this text back' : 'Try again', 'Discard changes', { danger: 'alt' });
       if (choice === 'alt') { dropText(); setSaveInd('', ''); return true; }
       if (choice !== true) return false;  // stay on it
-      if (await (gone ? saveAsNew(false) : saveNow())) return true;
+      if (await (gone ? saveAsNew(false) : torn() ? putBack() : saveNow())) return true;
     }
     return true;
   }
@@ -6589,8 +6615,7 @@
     h('div', { class: 'actions' }, n._lost ? null : h('button', { class: 'btn btn-primary put-back', type: 'button', text: 'Put this text back', onclick: async (e) => {
       const b = e.currentTarget;
       b.disabled = true;
-      try { await api('POST', `/api/notes/${encodeURIComponent(n.id)}/put-back`); await reloadCur(); toast('The text is back in its file.', 'ok'); }
-      catch (err) { b.disabled = false; toastErr(err, 'Couldn’t put it back'); }
+      if (!(await putBack())) b.disabled = false;
     } }), h('button', { class: 'btn', type: 'button', text: 'Versions', onclick: () => window.__rbSafety && window.__rbSafety.openVersions(n.id) })));
 
   /** The line at the top of a note, paper or region whose file has properties that can't be read (app/store.py
@@ -6599,7 +6624,9 @@
     `This ${what} can’t be read: ${why}. Nothing is saved over it. Put back an earlier copy of the file, from a backup or your cloud service, or delete the ${what}: `, h('span', { class: 'file', text: file })) : h('div', { class: 'dup-box unreadable', role: 'note' },
     `Its properties can’t be read (${why}), so it can’t be changed here. To mend it, open its file in a text editor: `, h('span', { class: 'file', text: file }));
   function renderUnreadable(n) {
-    return [unreadableNote(n._yaml_error, n.file, n._torn && n),
+    const kept = h('div', { class: 'dup-box', role: 'note', hidden: !Object.keys(S.patch).length, text: 'What you typed in it since is not in the file. It is kept in this browser, and comes back once the note can be read again.' });
+    Drafts.left('note.' + n.id).then((left) => { if (left.length) kept.hidden = false; }).catch(() => {});
+    return [unreadableNote(n._yaml_error, n.file, n._torn && n), kept,
       h('div', { class: 'title-wrap' }, h('div', { class: 'title-view', text: n.title })),
       n.has_pdf ? h('div', { class: 'actions' }, h('a', { class: 'btn', href: `/viewer/${encodeURIComponent(n.id)}`, target: '_blank', rel: 'noopener' }, 'Open in viewer')) : null,
       section('Notes', null, n.body ? mdEl(n.body) : h('div', { class: 'empty-list', text: 'Nothing is written in it.' })),

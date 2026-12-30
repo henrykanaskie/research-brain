@@ -212,7 +212,7 @@ async def _changed_elsewhere(request: Request, exc: safety_api.versions.Changed)
 @app.exception_handler(FrontmatterError)
 async def _frontmatter_error(request: Request, exc: FrontmatterError):
     # a hand-edited note whose YAML doesn't parse: refuse to overwrite it (that would erase its properties)
-    return JSONResponse({"detail": str(exc)}, status_code=409)
+    return JSONResponse({"detail": str(exc), **exc.info}, status_code=409)
 
 
 # ---------------------------------------------------------------- how much of the AI plan is left (app/planlimits.py)

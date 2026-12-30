@@ -116,6 +116,53 @@ def test_the_text_of_a_wiped_note_is_put_back_with_one_click_or_from_its_version
     assert "The first text." in file.read_text(encoding="utf-8")
 
 
+@pytest.mark.parametrize("where", ["message", "header", "leaving", "window"])
+def test_typing_on_in_a_note_whose_file_was_wiped_ends_on_the_disk_with_one_click(page, srv, where):
+    """The save failed with "open the note and click Put this text back", and the open note had no such button."""
+    send = lambda m, url, data: getattr(page.request, m)(srv.base + url, data=data, headers={"Origin": srv.base}).json()  # noqa: E731
+    name = f"Typed {where} {page.context.browser.browser_type.name}"
+    nid = send("post", "/api/notes", {"type": "note", "title": name, "body": "The first text."})["id"]
+    other = send("post", "/api/notes", {"type": "note", "title": f"Other {name}", "body": "x"})["id"]
+    file, panel = srv.vault / "Notes" / f"{name}.md", page.locator("#panel")
+    page.on("dialog", lambda d: d.accept())
+    page.goto(srv.base + f"/#note={nid}")
+    expect(panel.locator(".title-input")).to_have_value(name)
+    body = panel.locator("textarea.body-field")
+    edit = lambda: body.is_visible() or panel.locator(".section[data-sec='Notes'] .seg button", has_text="Edit").click()  # noqa: E731
+    edit()
+    file.write_bytes(b"\0" * 300)
+    body.press("Control+End")
+    body.press_sequentially(" A new paragraph.")
+    toast = page.locator(".toast.error")
+    expect(toast).to_contain_text("can’t be saved: its file holds zeros where it was")
+    if where == "message":
+        toast.get_by_role("button", name="Put this text back").click()
+    elif where == "header":
+        panel.locator("#btn-save", has_text="Put back").click()
+    elif where == "leaving":
+        page.evaluate("id => { window.__rb.openNote(id) }", other)
+        page.locator("#modal-ok", has_text="Put this text back").click()
+        expect(panel.locator(".title-input")).to_have_value(f"Other {name}")
+    else:  # the window is closed, and opened again
+        page.reload()
+        note = panel.locator(".unreadable")
+        expect(panel).to_contain_text("What you typed in it since is not in the file")
+        note.get_by_role("button", name="Put this text back").click()
+        expect(body).to_have_value("The first text. A new paragraph.")
+    expect(page.locator(".toast", has_text="The text is back in its file")).to_be_visible()
+    expect(page.locator(".toast.error")).to_have_count(0)
+    text = file.read_text(encoding="utf-8")
+    assert "The first text. A new paragraph." in text and f"id: {nid}" in text
+    if where != "leaving":
+        expect(panel.locator("#save-indicator")).to_have_text("Saved")
+        edit()
+        body.press("Control+End")
+        body.press_sequentially(" And more.")
+        page.wait_for_timeout(1500)
+        assert "A new paragraph. And more." in file.read_text(encoding="utf-8")
+    expect(page.locator("#notice", has_text=name)).to_have_count(0)
+
+
 def test_a_region_whose_file_cant_be_read_says_so_and_takes_no_typing(page, srv):
     nid = page.request.post(srv.base + "/api/notes", data={"type": "note", "title": "In the region"},
                             headers={"Origin": srv.base}).json()["id"]

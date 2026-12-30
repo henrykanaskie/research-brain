@@ -123,6 +123,16 @@ def set_private(note: dict, value: Any) -> None:
 class FrontmatterError(ValueError):
     """A note file's YAML frontmatter can't be parsed (hand-edited), and writing it back would erase it; or a save
     would make it too large to be read again."""
+    info: dict = {}  # more for the window that asked, beside the words
+
+
+class TornNote(FrontmatterError):
+    """The note's file was wiped or cut short: nothing is saved over it (Store.put_back)."""
+
+    def __init__(self, note: dict, path):
+        super().__init__(f"“{note['title']}” can't be changed: {note['_yaml_error']}. Put back an earlier copy of {path}, from a backup or "
+                         f"your cloud service, or open the note again and click {'Versions' if note.get('_lost') else 'Put this text back'}.")
+        self.info = {"code": "torn_note", "why": note["_yaml_error"], "lost": bool(note.get("_lost"))}
 
 
 MAX_FRONTMATTER_BYTES = 1 << 20  # 1 MB of YAML is far beyond any real note (long critiques included)
@@ -641,9 +651,7 @@ class Store:
         size of its file as `note` was read from it (_seen): when a sync program has written it since, that is kept."""
         with self.lock:
             if note.get("_torn"):
-                raise FrontmatterError(f"“{note['title']}” can't be changed: {note['_yaml_error']}. Put back an earlier copy of "
-                                       f"{self.note_path(note['id'])}, from a backup or your cloud service, or open the note and click "
-                                       f"{'Versions' if note.get('_lost') else 'Put this text back'}.")
+                raise TornNote(note, self.note_path(note["id"]))
             if note.get("_yaml_error"):
                 raise FrontmatterError(f"{self.note_path(note['id']).name} has invalid frontmatter ({note['_yaml_error']}). "
                                        "Fix the file in a text editor; saving now would erase its properties.")
