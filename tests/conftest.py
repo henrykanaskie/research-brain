@@ -5,8 +5,10 @@ watchdog does the same. Use @pytest.mark.timeout(N) to change one test's limit.
 """
 from __future__ import annotations
 
+import atexit
 import faulthandler
 import os
+import shutil
 import sys
 import tempfile
 from pathlib import Path
@@ -28,7 +30,9 @@ os.environ.setdefault("RB_REGION_AI", "0")
 # No AI check of titles and authors after imports (app/details.py) unless a test calls it.
 os.environ.setdefault("RB_DETAILS_AUTO", "0")
 # Never read or write the real per-user data folder (settings.json, profiles, storage.log) from tests.
-os.environ.setdefault("RB_DATA_DIR", tempfile.mkdtemp(prefix="rb-test-data-"))
+if "RB_DATA_DIR" not in os.environ:
+    os.environ["RB_DATA_DIR"] = tempfile.mkdtemp(prefix="rb-test-data-")
+    atexit.register(shutil.rmtree, os.environ["RB_DATA_DIR"], ignore_errors=True)  # (5,300 of them had gathered in two days)
 os.environ.setdefault("RB_LEGACY_VAULT", os.path.join(os.environ["RB_DATA_DIR"], "no-legacy-vault"))
 # The stand-in AI and the small embedder, as in CI (.github/workflows/tests.yml): what this computer has set up decides
 # nothing. A test of the real choice clears them (rb_app.load_server(fake=False)).
