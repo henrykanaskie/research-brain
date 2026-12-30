@@ -81,6 +81,24 @@ def test_closing_a_window_with_a_long_text_put_off_keeps_it(ctx, server):
     assert not a.errors, a.errors
 
 
+def test_closing_a_window_before_it_knows_that_the_file_is_gone_keeps_the_rest_of_the_note_too(ctx, server):
+    """The new note had the text, and none of the tags, authors and summary."""
+    nid = _note(server, "Moved unseen", "v0", tags=["kept"], summary="In short.", private=True)
+    a, b = _page(ctx, server), _page(ctx, server)
+    _open(b, nid)
+    _body(b)
+    _file(server, "Moved unseen").unlink()
+    b.route("**/api/notes/" + nid, lambda r: r.abort() if "leaving" not in (r.request.post_data or "") else r.continue_())
+    _body(b).fill("typed, and closed at once")
+    b.on("dialog", lambda d: d.accept())
+    b.close(run_before_unload=True)
+    a.evaluate("window.__rb.loadStatus()")
+    a.wait_for_timeout(1500)
+    n = next(n for n in _call(server["base"], "GET", "/api/graph")[1]["nodes"] if n["title"] == "Moved unseen")
+    n = _call(server["base"], "GET", f"/api/notes/{n['id']}")[1]
+    assert (n["body"].strip(), n["tags"], n["summary"]) == ("typed, and closed at once", ["kept"], "In short.")
+
+
 def test_closing_a_window_on_a_note_whose_file_is_gone_keeps_the_text_as_a_new_note(ctx, server):
     nid = _note(server, "Moved away", "v0", tags=["kept"], private=True)
     a, b = _page(ctx, server), _page(ctx, server)

@@ -153,8 +153,8 @@
     return `Request failed (HTTP ${status})`;
   }
   const NOT_THERE = 'research brain is not answering: it was closed, or it stopped. Open it again; anything you typed stays in this window';
-  async function api(method, path, body) {
-    const opt = { method, headers: {} };
+  async function api(method, path, body, more = {}) {
+    const opt = { ...more, method, headers: {} };
     if (body !== undefined) { opt.headers['Content-Type'] = 'application/json'; opt.body = JSON.stringify(body); }
     let res;
     try { res = await fetch(path, opt); }
@@ -6527,10 +6527,12 @@
     // somewhere else is not saved over, and this text is kept under Versions
     const cur = S.cur, mine = { ...(S.inflight || {}), ...S.patch };
     if (Object.keys(mine).length) {
-      // else_new: with no file of it any more, it becomes a new note (all of it, once that is known)
-      const body = new Blob([JSON.stringify({ ...mine, base_revs: cur.revs, tags_was: cur.tagsWas, leaving: S.inflight || {}, library: Drafts.lib, kept_as: Drafts.sent('note.' + cur.id),
-        else_new: S.gone === cur.id ? asNew(cur) : asNew(cur, ['type', 'title', 'parent', 'private', 'quote', 'locator', 'page']) })], { type: 'application/json' });
+      // else_new: with no file of it any more, it becomes a new note
+      const keptAs = Drafts.sent('note.' + cur.id);
+      const put = (rest) => new Blob([JSON.stringify({ ...mine, base_revs: cur.revs, tags_was: cur.tagsWas, leaving: S.inflight || {}, library: Drafts.lib, kept_as: keptAs, else_new: rest })], { type: 'application/json' });
+      let body = put(asNew(cur));
       // a keepalive request outlives the page, and carries at most 64 KB: a longer one goes while the question is open
+      if (body.size >= 60000 && S.gone !== cur.id) body = put(asNew(cur, NOTE_FIELDS.filter((k) => !['body', 'summary', 'abstract', 'answer'].includes(k))));
       fetch(`/api/notes/${encodeURIComponent(cur.id)}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body, keepalive: body.size < 60000 })
         .then((r) => (r.ok ? r.json() : null)).then((d) => {
           if (!d || S.cur !== cur) return;  // you stayed: what was written is what the next save starts from
