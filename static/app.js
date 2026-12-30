@@ -214,6 +214,7 @@
     let res;
     try { res = await fetch(path, opt); }
     catch (e) {
+      if (e.name === 'AbortError') throw e;  // you pressed Stop (static/slow.js)
       if (S.online && path !== '/api/status') loadStatus();  // the dot says so at once
       throw new Error(NOT_THERE);
     }
@@ -817,7 +818,7 @@
     return d.reached ? `Not sent: your ${d.name || 'AI'} ${String(d.label || 'plan').toLowerCase()} limit is reached${at ? `. It resets at ${at}` : ''}.`
       : `Not sent, so the rest of your ${d.name || 'AI'} ${String(d.label || 'plan').toLowerCase()} is kept${at ? ` (it resets at ${at})` : ''}. Send again to go ahead.`;
   }
-  const toastErr = (e, prefix) => (usageHeld(e) ? toast(usageNote(e), 'info', { ms: 8000 })
+  const toastErr = (e, prefix) => (usageHeld(e) ? toast(usageNote(e), 'info', { ms: 8000 }) : e && e.name === 'AbortError' ? toast('Stopped.')
     : toast((prefix ? prefix + '. ' : '') + (e && e.message ? e.message : String(e)), 'error'));
 
   function task(name) {
@@ -1221,6 +1222,7 @@
     const el = $('#status');
     try {
       const st = await api('GET', '/api/status');
+      if (S.unloaded === 'failed') refreshGraph();
       const back = !S.online || S.notThere;  // (also when it was away too shortly to be missed)
       S.status = st; S.online = true;
       if (!Drafts.lib && st.vault) Drafts.open(st.vault);
@@ -4912,6 +4914,7 @@
       if (!graphNext) graphNext = graphReq.then(() => { graphNext = null; return refreshGraph(); });
       return graphNext;
     }
+    S.unloaded = '';
     graphReq = (async () => {
       try {
         let g = await api('GET', '/api/graph');
@@ -4923,7 +4926,12 @@
         }
         mergeGraph(g);
       } catch (e) {
-        toastErr(e, 'Could not load the graph');
+        if (S.loaded) { toastErr(e, 'Could not load the graph'); return; }
+        S.unloaded = e.name === 'AbortError' ? 'stopped' : 'failed';  // loaded again when you search in it, or once research brain is there (loadStatus)
+        updateSearch();
+        emit('graph', { added: [] });
+        if (S.unloadedToast) S.unloadedToast.remove();
+        S.unloadedToast = toast(`Your library is not loaded${S.unloaded === 'stopped' ? ', as you stopped it' : `. ${e.message}`}.`, 'error', { ms: 30000, action: { label: 'Load again', fn: refreshGraph } });
       } finally {
         graphReq = null;
       }
@@ -6065,7 +6073,7 @@
     return 0;
   }
   /** What an empty list is called: `none`, or that the library has not come in yet (a large one takes a while). */
-  const nothing = (none) => (S.loaded ? none : 'Your library is still loading. Try again in a moment.');
+  const nothing = (none) => (S.loaded ? none : S.unloaded ? 'Your library is not loaded.' : 'Your library is still loading. Try again in a moment.');
   function updateSearch(fromInput = true) {
     const q = S.search.trim().toLowerCase();
     S.matches = new Set();
@@ -6080,7 +6088,7 @@
       S.ranked = ranked.map((r) => r.n);
       for (const r of ranked) S.matches.add(hostOf(r.n.id));
     }
-    $('#search-count').textContent = !q ? '' : S.loaded ? String(S.matches.size) : 'loading';
+    $('#search-count').textContent = !q ? '' : S.loaded ? String(S.matches.size) : S.unloaded ? 'not loaded' : 'loading';
     kick(300);
     if (fromInput && fg && q && S.matches.size && S.matches.size <= 3) {
       /* gentle: don't move camera while typing */
@@ -10430,6 +10438,7 @@
   searchInput.addEventListener('input', () => {
     S.search = searchInput.value;
     clearTimeout(searchT);
+    if (S.unloaded) refreshGraph();
     if (S.nodes.size > 3000) searchT = setTimeout(() => updateSearch(), 150); else updateSearch();
   });
   searchInput.addEventListener('keydown', (e) => {

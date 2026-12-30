@@ -217,7 +217,7 @@
         onclick: () => window.__rbDirections && window.__rbDirections.open('question', n.id, n.title) });
       box.replaceChildren(h('div', { class: 'sec-head' }, h('span', { class: 'sec-title', text: 'AI' })),
         h('div', { class: 'oq-tools' }, btn, dir),
-        ai.available ? null : h('div', { class: 'oq-ai-off', text: `Not available: ${ai.reason || 'this question is private.'}` }), out);
+        ...(ai.available ? [] : [h('div', { class: 'oq-ai-off', text: `Not available: ${ai.reason || 'this question is private.'}` })]), out);
     };
     return box;
   }
