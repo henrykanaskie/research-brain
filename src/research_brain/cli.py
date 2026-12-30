@@ -232,15 +232,19 @@ def cmd_restore(a) -> int:
     snaps = snapshots.snapshots(stores[0])
     if a.list or not a.into:
         for sn in snaps:
-            print(f"{sn['id']}  {sn['files']} files  {snapshots.human(sn['bytes'])}")
+            print(f"{sn['id']}  " + ("damaged: its list of files can't be trusted" if sn.get("damaged") else
+                                     f"{sn['files']} files  {snapshots.human(sn['bytes'])}"))
         if not a.list:
             print("restore: give --into NEWDIR (a new, empty folder).", file=sys.stderr)
         return 0 if a.list else 1
     if not snaps:
         print("restore: no backups in that folder.", file=sys.stderr)
         return 1
+    newest = next((sn["id"] for sn in snaps if not sn.get("damaged")), snaps[0]["id"])
+    if not a.snapshot and newest != snaps[0]["id"]:
+        print(f"The newest backup, {snaps[0]['id']}, is damaged. The newest whole one is {newest}.", file=sys.stderr)
     try:
-        r = snapshots.restore(stores[0], a.snapshot or snaps[0]["id"], a.into)
+        r = snapshots.restore(stores[0], a.snapshot or newest, a.into)
     except snapshots.BackupError as e:
         print(f"restore: {e}", file=sys.stderr)
         return 1

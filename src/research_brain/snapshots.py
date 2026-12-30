@@ -543,32 +543,30 @@ def _manifest_path(store: Path, snap_id: str) -> Path:
     return store / "snapshots" / snap_id / "manifest.json"
 
 
-def read_manifest(store: Path, snap_id: str, check: bool = True) -> dict:
-    """A snapshot's manifest. check: its own SHA-256 (manifest.sha256) must match, and every entry must be well
+def read_manifest(store: Path, snap_id: str) -> dict:
+    """A snapshot's manifest. Its own SHA-256 (manifest.sha256) must match, and every entry must be well
     formed (a path that stays inside its folder, a real hash): the drive is not trusted more than that."""
     p = _manifest_path(store, snap_id)
     try:
         raw = p.read_bytes()
     except OSError:
         raise BackupError(f"The backup {snap_id} can't be read.")
-    if check:
-        try:
-            want = (p.parent / "manifest.sha256").read_text(encoding="ascii").split()[0]
-        except (OSError, IndexError, ValueError):
-            raise BackupError(f"The backup {snap_id} has no checksum for its list of files, so it can't be trusted.")
-        if hashlib.sha256(raw).hexdigest() != want:
-            raise BackupError(f"The list of files of the backup {snap_id} is damaged (its checksum doesn't match).")
+    try:
+        want = (p.parent / "manifest.sha256").read_text(encoding="ascii").split()[0]
+    except (OSError, IndexError, ValueError):
+        raise BackupError(f"The backup {snap_id} has no checksum for its list of files, so it can't be trusted.")
+    if hashlib.sha256(raw).hexdigest() != want:
+        raise BackupError(f"The list of files of the backup {snap_id} is damaged (its checksum doesn't match).")
     try:
         m = json.loads(raw)
         files = m["files"]
         assert isinstance(files, list)
     except (ValueError, KeyError, AssertionError, TypeError):
         raise BackupError(f"The list of files of the backup {snap_id} is damaged.")
-    if check:
-        for f in files:
-            if (not isinstance(f, dict) or f.get("root") not in ROOTS or not _safe_rel(str(f.get("path", "")))
-                    or not _SHA_RE.fullmatch(str(f.get("sha256", ""))) or not isinstance(f.get("size"), int)):
-                raise BackupError(f"The backup {snap_id} lists a file it should not ({str(f.get('path'))[:80]!r}).")
+    for f in files:
+        if (not isinstance(f, dict) or f.get("root") not in ROOTS or not _safe_rel(str(f.get("path", "")))
+                or not _SHA_RE.fullmatch(str(f.get("sha256", ""))) or not isinstance(f.get("size"), int)):
+            raise BackupError(f"The backup {snap_id} lists a file it should not ({str(f)[:80]!r}).")
     return m
 
 
@@ -601,10 +599,8 @@ def _lists(store: Path):
 
 def snapshots(store: Path) -> list[dict]:
     out = []
-    for sid in snapshot_ids(store):
-        try:
-            m = read_manifest(store, sid, check=False)
-        except BackupError:
+    for sid, m in _lists(store):
+        if m is None:
             out.append({"id": sid, "at": "", "files": 0, "bytes": 0, "damaged": True})
             continue
         t = m.get("totals") or {}
@@ -648,18 +644,28 @@ def _rmtree(p: Path) -> None:
 
 
 def prune(store: Path, now: dt.datetime | None = None) -> dict:
-    """Delete the snapshots keep_ids() lets go, then the bytes no snapshot lists any more. Call with the lock held."""
-    ids = snapshot_ids(store)
-    keep = keep_ids(ids, now)
-    gone = [s for s in ids if s not in keep]
+    """Delete the snapshots keep_ids() lets go, then the bytes no snapshot lists any more. Call with the lock held.
+    Only a list that checks out is acted on: a damaged one takes no other's place, stays, and may stand for anything
+    that is stored, so no bytes are deleted while there is one."""
+    whole, damaged = [], []
+    for sid, m in _lists(store):
+        (damaged if m is None else whole).append(sid)
+    keep = keep_ids(whole, now)
+    gone = [s for s in whole if s not in keep]
     for sid in gone:
         _rmtree(store / "snapshots" / sid)
+    out = {"removed": gone, "freed": 0, "damaged_lists": damaged}
+    if damaged:
+        _tell("The list of files of an earlier backup is damaged, so research brain can't tell what belongs to it and deletes "
+              "nothing that was stored until that is settled. Your newer backups are not affected. The drive may be failing. If "
+              "you don't need the damaged backup, delete its folder: " + ", ".join(str(store / "snapshots" / s) for s in damaged[:3])
+              + (f" and {len(damaged) - 3} more there" if len(damaged) > 3 else "") + ".")
+        return out
     used: set[str] = set()
-    for sid in snapshot_ids(store):
-        try:
-            used.update(f["sha256"] for f in read_manifest(store, sid, check=False)["files"])
-        except (BackupError, KeyError, TypeError):
-            return {"removed": gone, "freed": 0}  # a manifest that can't be read: delete no bytes at all
+    for _sid, m in _lists(store):
+        if m is None:
+            return out
+        used.update(f["sha256"] for f in m["files"])
     freed = 0
     objects = store / "objects"
     try:
@@ -686,7 +692,13 @@ def prune(store: Path, now: dt.datetime | None = None) -> dict:
                 _rmtree(d)
     except OSError:
         pass
-    return {"removed": gone, "freed": freed}
+    return {**out, "freed": freed}
+
+
+def _tell(text: str) -> None:
+    """Told once in the window for as long as it says the same (server.py _notices)."""
+    if text not in fsio.NOTICES:
+        fsio.NOTICES.append(fsio.Notice(text, once=True))
 
 
 def store_bytes(store: Path) -> int:
@@ -775,7 +787,7 @@ def _run(lib: Library, dest: Path, started: dt.datetime, progress) -> dict:
             """What is there and can't be read now: the copy the last backup made stays listed, so thinning the old
             backups never drops the only copy of it."""
             if old and _have(store, old["sha256"], old["size"]):
-                entries.append({**old, "kept_from": old.get("kept_from") or base["id"]})
+                entries.append({**old, "kept_from": old.get("kept_from") or base.get("id", "")})
                 counts["kept"] += 1
         roots = {k: _resolve(v) for k, v in lib.roots.items()}
         done, ever = set(), set()   # what was dealt with, whatever came of it; what was listed at any look
@@ -880,12 +892,19 @@ def _run(lib: Library, dest: Path, started: dt.datetime, progress) -> dict:
             except OSError:
                 pass
             raise
-        pruned = {"removed": [], "freed": 0} if vanished else prune(store, started)
+        try:
+            read_manifest(store, sid)
+        except BackupError:
+            _rmtree(store / "snapshots" / sid)
+            raise BackupError("The list of files read back from the backup folder was not what was written to it. The drive "
+                              "may be failing. This backup was not kept; the earlier ones are untouched.")
+        pruned = {"removed": [], "freed": 0, "damaged_lists": []} if vanished else prune(store, started)
         return {
             "ok": True, "id": sid, "at": _iso(started), "destination": str(dest), "store": str(store),
             "files": len(entries), "bytes": total, "copied_files": copied_files, "copied_bytes": copied_bytes,
             "unchanged_files": len(entries) - copied_files, "left_out": counts, "browsable": browsable,
             **checked, "removed": pruned["removed"], "freed": pruned["freed"],
+            "damaged_lists": pruned["damaged_lists"],
             "snapshots": len(snapshot_ids(store)), "store_bytes": store_bytes(store),
             "seconds": round(time.monotonic() - t0, 2),
         }
@@ -928,12 +947,9 @@ def _check_stored(lib: Library, store: Path, entries: list[dict], new: set[str])
             bad.append(sha)
     if bad:
         out["verified"] = out["verified"] and not any(sha in names for sha in bad)
-        for sid in snapshot_ids(store):   # what the older backups called them
-            try:
-                for f in read_manifest(store, sid, check=False)["files"]:
-                    names.setdefault(f["sha256"], []).append(f)
-            except (BackupError, KeyError, TypeError):
-                continue
+        for _sid, m in _lists(store):   # what the older backups called them
+            for f in m["files"] if m else ():
+                names.setdefault(f["sha256"], []).append(f)
         out["damaged"] = sorted({f"{f['root']}/{f['path']}" for sha in bad for f in names.get(sha, [])})
     if out["mended"] or out["damaged"]:
         def some(files):

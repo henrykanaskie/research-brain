@@ -170,3 +170,72 @@ def test_a_note_whose_name_never_stands_still_keeps_its_last_copy(lib, tmp_path,
     r = _run(lib, tmp_path, 0, 1)
     assert "documents/Notes/n1.md" in _listed(r["store"], r["id"]) and r["left_out"]["changed_while_reading"] >= 1
     assert r["removed"] == []
+
+
+# ---------------------------------------------------------------- thinning acts only on lists that check out
+def _list(store, sid) -> Path:
+    p = Path(store) / "snapshots" / sid / "manifest.json"
+    os.chmod(p, 0o600)
+    return p
+
+
+def test_a_wrong_hash_in_an_older_list_deletes_nothing_and_is_said(lib, tmp_path):
+    first = _run(lib, tmp_path)
+    store, old = Path(first["store"]), _sha("note 0 v1")
+    (_docs(lib) / "Notes" / "n0.md").write_text("note 0 v2")
+    m = _list(store, first["id"])
+    m.write_text(m.read_text().replace(old, old[:-1] + ("0" if old[-1] != "0" else "1")))
+    r = _run(lib, tmp_path, 1)
+    assert S._obj(store, old).exists() and r["damaged_lists"] == [first["id"]]
+    assert [s.get("damaged", False) for s in S.snapshots(store)] == [False, True]
+    _run(lib, tmp_path, 2)
+    said = [n for n in fsio.NOTICES if "list of files" in n]
+    assert len(said) == 1 and str(store / "snapshots" / first["id"]) in said[0]
+    shutil.rmtree(store / "snapshots" / first["id"])          # what it says to do: then the thinning goes on
+    r = _run(lib, tmp_path, 3)
+    assert r["damaged_lists"] == [] and not S._obj(store, old).exists()
+
+
+def test_a_damaged_list_takes_no_whole_backups_place(lib, tmp_path):
+    first, second = _run(lib, tmp_path), _run(lib, tmp_path, 1)   # one week
+    (_docs(lib) / "Notes" / "n0.md").unlink()
+    m = _list(first["store"], second["id"])
+    m.write_text(m.read_text()[:-40])
+    r = _run(lib, tmp_path, 12)
+    assert first["id"] not in r["removed"] and "documents/Notes/n0.md" in _listed(first["store"], first["id"])
+
+
+def test_the_newest_list_being_damaged_the_one_before_says_what_there_was(lib, tmp_path):
+    first, second = _run(lib, tmp_path), _run(lib, tmp_path, 1)
+    m = _list(first["store"], second["id"])
+    m.write_text(m.read_text()[:-40])
+    shutil.rmtree(_docs(lib) / "Notes")
+    shutil.rmtree(_docs(lib) / "PDFs")
+    with pytest.raises(S.BackupError):
+        _run(lib, tmp_path, 2)
+    assert first["id"] in S.snapshot_ids(Path(first["store"]))
+
+
+def test_a_list_that_does_not_read_back_right_is_not_kept(lib, tmp_path, monkeypatch):
+    first = _run(lib, tmp_path)
+    real = fsio.replace
+
+    def replace(a, b, *more, **k):
+        real(a, b, *more, **k)
+        if Path(b).parent.name == "snapshots":               # the drive wrote something else than it was given
+            m = Path(b) / "manifest.json"
+            m.write_bytes(m.read_bytes()[:-1] + b"#")
+    monkeypatch.setattr(fsio, "replace", replace)
+    with pytest.raises(S.BackupError, match="not what was written"):
+        _run(lib, tmp_path, 0, 5)
+    assert S.snapshot_ids(Path(first["store"])) == [first["id"]]
+
+
+def test_restoring_without_naming_a_backup_takes_the_newest_whole_one(lib, tmp_path, capsys):
+    from research_brain import cli
+    first, second = _run(lib, tmp_path), _run(lib, tmp_path, 1)
+    m = _list(first["store"], second["id"])
+    m.write_text(m.read_text()[:-40])
+    assert cli.main(["restore", "--from", str(tmp_path / "drive"), "--into", str(tmp_path / "back")]) == 0
+    said = capsys.readouterr()
+    assert first["id"] in said.out and "damaged" in said.err

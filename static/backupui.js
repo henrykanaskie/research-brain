@@ -183,15 +183,17 @@
           el('p', { class: 'ns-text', text: data.reachable ? 'There are no backups in the backup folder yet. Make one with Back up now.' : 'The backup folder can’t be reached right now. Connect the drive it is on, then try again.' }),
           el('div', { class: 'ns-actions' }, close)];
       }
-      const list = el('ul', { class: 'bk-snaps' }, data.snapshots.map((s, i) => el('li', {}, el('label', {},
-        el('input', { type: 'radio', name: 'bk-snap', value: s.id, checked: i === 0 }),
-        el('span', { text: s.damaged ? `${s.id} (its list of files can’t be read)` : when(s.at).replace(/^./, (c) => c.toUpperCase()) }),
+      const whole = data.snapshots.find((s) => !s.damaged);
+      const list = el('ul', { class: 'bk-snaps' }, data.snapshots.map((s) => el('li', {}, el('label', {},
+        el('input', { type: 'radio', name: 'bk-snap', value: s.id, checked: s === whole, disabled: !!s.damaged }),
+        el('span', { text: s.damaged ? `${s.id} (damaged: its list of files can’t be trusted, so it can’t be restored)` : when(s.at).replace(/^./, (c) => c.toUpperCase()) }),
         el('small', { text: s.damaged ? '' : `${count(s.files, 'file')}, ${size(s.bytes)}` })))));
       const f = folderField('bk-restore-into', 'Choose a new, empty folder to restore into', 'A new, empty folder', say);
       const go = el('button', { type: 'button', class: 'btn btn-primary', id: 'bk-restore-go', text: 'Restore into this folder', onclick: async () => {
         const snap = (list.querySelector('input:checked') || {}).value;
         const into = f.input.value.trim();
         if (!into) { say('Choose a new, empty folder first, or paste its path into the box.', true); f.input.focus(); return; }
+        if (!snap) { say('None of these backups can be restored: their lists of files are damaged.', true); return; }
         go.disabled = true; running = true; out.replaceChildren();
         try {
           await call('POST', '/api/backup/restore', { snapshot: snap, into });
@@ -295,6 +297,7 @@
       const some = (files) => files.slice(0, 5).map((f) => f.replace(/^[^/]*\//, '')).join(', ') + (files.length > 5 ? ` and ${files.length - 5} more` : '');
       if (last && (last.mended || []).length) kids.push(p(`Some of what the backup held had gone bad and was copied again from your library: ${some(last.mended)}. The drive may be failing.`, 'bk-warn'));
       if (last && (last.damaged || []).length) kids.push(p(`The backup has no good copy left of: ${some(last.damaged)}. The drive may be failing: choose a folder on another one.`, 'bk-warn'));
+      if (last && (last.damaged_lists || []).length) kids.push(p(`The list of files of ${count(last.damaged_lists.length, 'earlier backup')} is damaged (${last.damaged_lists.join(', ')}). Nothing stored is deleted while it is there. If you don’t need it, delete its folder in ${st.store}, snapshots.`, 'bk-warn'));
       const now = el('button', { type: 'button', class: 'btn btn-primary', id: 'bk-now', text: run ? 'Backing up…' : 'Back up now', disabled: !!run || st.reachable === false, onclick: async () => {
         now.disabled = true; now.textContent = 'Backing up…';
         try { await call('POST', '/api/backup/run'); await sleep(150); paint(await call('GET', '/api/backup')); watch(st.last ? st.last.id : null); }
