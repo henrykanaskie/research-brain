@@ -1892,9 +1892,28 @@ def api_create_note(body: NoteIn):
     return _with_extras(store.create(data))
 
 
+def _left_behind(nid: str, body: dict) -> dict:
+    """The text of a window that was closed, of a note whose file was moved or deleted meanwhile: nobody is there to be
+    asked, so it becomes a new note, and the app says so. else_new: the rest of the note, as that window had it."""
+    rest = body.get("else_new") if isinstance(body.get("else_new"), dict) else {}
+    typed = {k: v for k, v in body.items() if k in safety_api.versions.FIELDS}
+    if not typed:
+        raise HTTPException(404, f"No note with id '{nid}'")
+    new = {"private": True, **rest, **typed}  # (not known whether it was private: it is)
+    if new.get("type") == "fragment" and not store.exists(new.get("parent") or ""):  # its paper is gone too
+        new = {**new, "type": "note", "parent": "", "body": f"> {new.get('quote') or ''}\n\n{new.get('body') or ''}"}
+    note = api_create_note(NoteIn(**new))
+    store.notices.append(fsio.Notice(f"“{note['title']}” was not in the library any more (its file was moved or deleted) when a "
+                                     "window with text of yours in it was closed. That text is kept: it is a new note now.", note["id"]))
+    return {"new_note": note["id"]}
+
+
 @app.put("/api/notes/{nid}")
 def api_update_note(nid: str, body: dict):
     with store.lock:
+        if isinstance(body.get("leaving"), dict) and not store.exists(nid) and not store.layout.unread:
+            return _left_behind(nid, body)
+        body.pop("else_new", None)
         old = _get(nid)
         stale = safety_api.guard_save(old, body)  # based on an older version than the one on disk: 409, nothing saved
         if stale is not None:

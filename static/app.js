@@ -6094,9 +6094,10 @@
     } catch (e) { toastErr(e); }
   }
 
-  function closePanel() {
+  async function closePanel() {
     if (panel.hidden) return;
-    flushSave();
+    const seq = openSeq;
+    if (unsaved() && (!(await leaveNote()) || seq !== openSeq || panel.hidden)) return;
     const cur = S.cur;
     setPanelOpen(false);
     S.selected = null; kick(300);
@@ -6136,6 +6137,7 @@
     S.saveErr = null; S.staleLater = 0;
     await flushSave();
     if (S.saving) await S.saving.catch(() => {});
+    if (S.staleAsk) await S.staleAsk;  // keep mine or theirs: answered first
     if (unsaved()) return false;
     setSaveInd('', 'Saved');
     return true;
@@ -6254,6 +6256,7 @@
       const pick = await window.__rbSafety.staleChoice(S.cur, info, { ...S.patch });
       if (!S.cur || S.cur.id !== id) return;
       if (pick === 'mine') {
+        S.staleAsk = null;
         S.forceSave = true;
         if (await saveNow()) toast('Saved your version. The other one is under Versions.', 'ok');
       } else if (pick === 'theirs') {
@@ -6268,26 +6271,41 @@
   }
   /** The note open here has no file any more (moved or deleted somewhere else): what is in the panel, with what
    *  you typed, becomes a new note. True once it is on disk. */
+  const NOTE_FIELDS = ['type', 'title', 'body', 'summary', 'abstract', 'answer', 'quote', 'parent', 'locator', 'page', 'authors', 'year', 'venue', 'url',
+    'tags', 'status', 'saved_because', 'private', 'question_status'];
+  const asNew = (cur, keys = NOTE_FIELDS) => Object.fromEntries(keys.filter((k) => cur[k] != null && cur[k] !== '').map((k) => [k, cur[k]]));
   async function saveAsNew(open = true) {
-    const cur = S.cur, note = {};
-    for (const k of ['type', 'title', 'body', 'summary', 'abstract', 'answer', 'quote', 'parent', 'locator', 'page', 'authors', 'year', 'venue', 'url',
-      'tags', 'status', 'saved_because', 'private', 'question_status']) if (cur[k] != null && cur[k] !== '') note[k] = cur[k];
     let made;
-    try { made = await api('POST', '/api/notes', note); } catch (e) { toastErr(e, 'Couldn’t save it as a new note'); return false; }
+    try { made = await api('POST', '/api/notes', asNew(S.cur)); } catch (e) { toastErr(e, 'Couldn’t save it as a new note'); return false; }
+    await savedAsNew(made.id, open);
+    return true;
+  }
+  async function savedAsNew(id, open = true) {
     clearTimeout(S.saveTimer); S.saveTimer = null; S.patch = {}; S.saveErr = null; S.gone = null; S.cur = null;
     await refreshGraph();
-    if (open) await openNote(made.id, { center: true });
-    toast('Saved as a new note.', 'ok', open ? {} : { action: { label: 'Open', fn: () => openNote(made.id, { center: true }) } });
-    return true;
+    if (open) await openNote(id, { center: true });
+    toast('Saved as a new note.', 'ok', open ? {} : { action: { label: 'Open', fn: () => openNote(id, { center: true }) } });
   }
   async function flushSave() {
     if (S.saveTimer || Object.keys(S.patch).length) await doSave();
     else if (S.saving) await S.saving.catch(() => {});
   }
-  /** Before leaving a note: save it, and if that fails, ask rather than lose the edits. True: go on. */
-  async function leaveNote() {
+  /** Before leaving a note: save it, and if that fails, ask rather than lose the edits. True: go on. One question at a
+   *  time, however often it is asked: when the note was changed somewhere else, which text to keep is the question. */
+  let leaving = null;
+  function leaveNote() {
+    leaving = leaving || leaveNow().finally(() => { leaving = null; });
+    return leaving;
+  }
+  async function leaveNow() {
+    S.staleLater = 0;
     await flushSave();
+    if (S.staleAsk) await S.staleAsk;
     while (unsaved()) {
+      if (S.staleLater) {  // "Decide later": then it stays where you can see it
+        toast(`“${truncate((S.cur && S.cur.title) || 'This note', 50)}” stays open, as your text in it is not saved yet. Save asks again which one to keep.`, 'info', { ms: 8000 });
+        return false;
+      }
       const title = (S.cur && S.cur.title) || 'this note';
       const gone = S.cur && S.gone === S.cur.id;
       const choice = await confirmDialog(`“${truncate(title, 50)}” isn’t saved`,
@@ -6309,12 +6327,18 @@
     if (!unsaved()) return;
     // what it was based on, as every save says (doSave), and what this window is still sending: a note that was changed
     // somewhere else is not saved over, and this text is kept under Versions
-    const mine = { ...(S.inflight || {}), ...S.patch };
-    const body = JSON.stringify({ ...mine, base_revs: S.cur.revs, tags_was: S.cur.tagsWas, leaving: S.inflight || {} });
-    if (Object.keys(mine).length && body.length < 60000) {  // a keepalive request carries at most 64 KB
-      try {
-        fetch(`/api/notes/${encodeURIComponent(S.cur.id)}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body, keepalive: true }).catch(() => {});
-      } catch { /* the page is going */ }
+    const cur = S.cur, mine = { ...(S.inflight || {}), ...S.patch };
+    if (Object.keys(mine).length) {
+      // else_new: with no file of it any more, it becomes a new note (all of it, once that is known)
+      const body = new Blob([JSON.stringify({ ...mine, base_revs: cur.revs, tags_was: cur.tagsWas, leaving: S.inflight || {},
+        else_new: S.gone === cur.id ? asNew(cur) : asNew(cur, ['type', 'title', 'parent', 'private']) })], { type: 'application/json' });
+      // a keepalive request outlives the page, and carries at most 64 KB: a longer one goes while the question is open
+      fetch(`/api/notes/${encodeURIComponent(cur.id)}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body, keepalive: body.size < 60000 })
+        .then((r) => (r.ok ? r.json() : null)).then((d) => {
+          if (!d || S.cur !== cur) return;  // you stayed: what was written is what the next save starts from
+          for (const k of Object.keys(mine)) if (d.revs && k in d.revs) cur.revs[k] = d.revs[k];
+          if (d.new_note && Object.keys(S.patch).every((k) => S.patch[k] === mine[k])) savedAsNew(d.new_note);
+        }).catch(() => {});
     }
     e.preventDefault();
     e.returnValue = '';

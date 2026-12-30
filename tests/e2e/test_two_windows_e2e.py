@@ -63,6 +63,82 @@ def test_closing_a_window_with_unsaved_text_keeps_what_another_window_saved(ctx,
     assert not a.errors, a.errors
 
 
+def test_closing_a_window_with_a_long_text_put_off_keeps_it(ctx, server):
+    """"Decide later" on a text of more than 64 KB, and the window closed: it was nowhere any more."""
+    nid = _note(server, "Two long windows", "as first written")
+    a, b = _page(ctx, server), _page(ctx, server)
+    for p in (a, b):
+        _open(p, nid)
+    _body(a).fill("from the first window")
+    _wait_body(a, server, nid, "from the first window")
+    _body(b).fill("A long text. " * 6000)
+    b.locator("#ns-later").click()
+    b.on("dialog", lambda d: d.accept())
+    b.close(run_before_unload=True)
+    a.wait_for_timeout(1500)
+    v = _call(server["base"], "GET", f"/api/notes/{nid}/versions")[1]["versions"][0]
+    assert v["why"] == "Your text, not saved" and v["words"] == 18000
+    assert not a.errors, a.errors
+
+
+def test_closing_a_window_on_a_note_whose_file_is_gone_keeps_the_text_as_a_new_note(ctx, server):
+    nid = _note(server, "Moved away", "v0", tags=["kept"], private=True)
+    a, b = _page(ctx, server), _page(ctx, server)
+    _open(b, nid)
+    _body(b)
+    _file(server, "Moved away").unlink()
+    _body(b).fill("an hour of work")
+    expect(b.locator(".toast", has_text="is not in the library any more")).to_be_visible()
+    b.on("dialog", lambda d: d.accept())
+    b.close(run_before_unload=True)
+    a.wait_for_timeout(1500)
+    a.evaluate("window.__rb.loadStatus()")
+    expect(a.locator(".toast", has_text="it is a new note now")).to_contain_text("“Moved away”")
+    ids = [n["id"] for n in _call(server["base"], "GET", "/api/graph")[1]["nodes"] if n["title"] == "Moved away"]
+    assert len(ids) == 1
+    n = _call(server["base"], "GET", f"/api/notes/{ids[0]}")[1]
+    assert (n["body"].strip(), n["tags"], n["private"]) == ("an hour of work", ["kept"], True)
+
+
+def test_leaving_a_note_changed_somewhere_else_asks_one_thing(ctx, server):
+    """Two questions lay on top of each other, and the lower one offered to throw away what the upper one had just saved."""
+    nid, other = _note(server, "Asked once", "v0"), _note(server, "The other one", "o")
+    b = _page(ctx, server)
+    ask, box = b.get_by_role("dialog", name="This note was changed somewhere else"), b.locator("#modal")
+
+    def clash(text):
+        _open(b, nid)
+        _body(b)
+        _call(server["base"], "PUT", f"/api/notes/{nid}", {"body": f"elsewhere, before {text}"})
+        _body(b).fill(text)
+
+    def on(title):
+        expect(b.locator("#panel .title-input")).to_have_value(title)
+    clash("one")
+    b.evaluate("id => { window.__rb.openNote(id); }", other)
+    expect(ask).to_be_visible()
+    b.wait_for_timeout(500)
+    expect(box).to_be_hidden()
+    ask.get_by_role("button", name="Decide later").click()
+    expect(b.locator(".toast", has_text="“Asked once” stays open")).to_be_visible()
+    on("Asked once")
+    expect(_body(b)).to_have_value("one")
+    b.evaluate("() => { window.__rb.closePanel(); }")          # the panel does not close over it either
+    ask.get_by_role("button", name="Decide later").click()
+    expect(b.locator("#panel")).to_be_visible()
+    b.evaluate("id => { window.__rb.openNote(id); }", other)
+    ask.get_by_role("button", name="Keep mine").click()
+    on("The other one")
+    expect(box).to_be_hidden()
+    assert _call(server["base"], "GET", f"/api/notes/{nid}")[1]["body"].strip() == "one"
+    clash("two")
+    b.evaluate("() => { window.__rb.closePanel(); }")
+    ask.get_by_role("button", name="Take theirs").click()
+    expect(b.locator("#panel")).to_be_hidden()
+    assert _call(server["base"], "GET", f"/api/notes/{nid}")[1]["body"].strip() == "elsewhere, before two"
+    assert not b.errors, b.errors
+
+
 def _chat(page):
     page.evaluate("localStorage.setItem('rb.chatMode', JSON.stringify('quick'))")
     page.locator("#btn-chat").click()

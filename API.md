@@ -90,6 +90,9 @@ own origin, trades a one-time code from `POST /api/extension/code` for its key, 
   text on disk}, revs, updated}` and nothing is saved. With `"force": true` the save goes through and what was
   on disk is kept as a version first. Without `base_revs` a save is not checked (as before). With `tags`, send the
   ones it started from as `tags_was`: what was added and taken away is done to the tags that are there now.
+  A window that closes sends `leaving` (the fields of its save still on the way) and `else_new` (the note's other fields):
+  a refused save is then kept as a version, and with no file of the note any more the text becomes a new
+  note, `{"new_note": id}`. Both are said in `/api/status` `told`.
 - Versions of a note's text (`src/research_brain/versions.py`; the newest 20 per note, in `<library>/.versions/`):
   `GET /api/notes/{id}/versions` → `{versions: [{id, at, why, title, chars, words, preview}], keep}`;
   `GET /api/notes/{id}/versions/{vid}` → `{id, at, why, title, body, tags}`;

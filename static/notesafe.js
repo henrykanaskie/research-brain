@@ -100,11 +100,11 @@
         el('button', { type: 'button', class: 'btn', id: 'ns-theirs', text: 'Take theirs', onclick: () => done('theirs') }),
         el('button', { type: 'button', class: 'btn btn-primary', id: 'ns-mine', 'data-first': true, text: 'Keep mine', onclick: () => done('mine') })),
     ]);
-    if (pick === 'theirs') {  // my text first, as a version: giving it up must be undoable
+    if (pick !== 'mine') {  // my text, as a version: giving it up must be undoable, and put off, the window may be closed before it is saved
       const keep = {}; for (const k of fields) keep[k] = mine[k];
       try { await call('POST', `/api/notes/${encodeURIComponent(note.id)}/versions`, { fields: keep }); }
       catch (e) {
-        const r = rb(); if (r && r.toast) r.toast(`Your text couldn’t be kept as a version (${e.message}), so it stays here unsaved.`, 'error', { ms: 10000 });
+        const r = rb(); if (pick && r && r.toast) r.toast(`Your text couldn’t be kept as a version (${e.message}), so it stays here unsaved.`, 'error', { ms: 10000 });
         return null;
       }
     }
