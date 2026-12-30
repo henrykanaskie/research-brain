@@ -16,7 +16,8 @@ the ideas you mark private never leave it.
 
 ## Install it (no coding needed)
 
-Download **research-brain-installer-….zip**, then follow the steps for your computer.
+Download **research-brain-installer-….zip** from the [Releases page](https://github.com/henrykanaskie/research-brain/releases/latest)
+(under **Assets**), then follow the steps for your computer.
 
 <details>
 <summary>What you need</summary>
@@ -562,7 +563,8 @@ own documentation says how to remove them. `uv cache clean` frees the installer'
 
 ## Sharing research brain with others
 
-1. Download **`research-brain-installer-<version>.zip`** from the release page.
+1. Download **`research-brain-installer-<version>.zip`** from the
+   [Releases page](https://github.com/henrykanaskie/research-brain/releases/latest).
 2. Upload the zip, not unzipped, to a shared folder (OneDrive, SharePoint, Google Drive, Box…).
 3. Tell people to download it and follow [Install it](#install-it-no-coding-needed).
 4. For new versions, upload the newer zip and tell people to run its installer the same way.
