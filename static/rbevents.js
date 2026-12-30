@@ -12,6 +12,7 @@
  *   RBEvents.on('down', fn)  the stream broke off (research brain was closed, or crashed); it is opened again by itself
  *   RBEvents.live            the stream is connected
  *   RBEvents.close()         this tab stops listening (research brain stopped); the other tabs carry on
+ *   RBEvents.open()          it listens again (research brain is there again)
  *
  * Every event the server sends goes to every tab (app/live.py): an event meant for one tab (`viewer-goto`) names
  * it, and the tab checks (static/viewerlink.js).
@@ -130,6 +131,12 @@
       closed = true;
       live = false;
       if (SHARED) abdicate(); else shut();
+    },
+    /** listens again after close() */
+    open() {
+      if (!closed) return;
+      closed = false;
+      if (SHARED) { elect(); chan.postMessage({ t: 'want', types: [...handlers.keys()] }); chan.postMessage({ t: 'state?' }); } else open();
     },
   };
 

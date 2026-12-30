@@ -278,7 +278,33 @@
       d.id = 'rb-stopped'; d.className = 'rb-stopped'; d.setAttribute('role', 'status');
       d.innerHTML = '<div><b>research brain has stopped.</b> Open it again from its icon, or run <code>research-brain open</code>.</div>';
       document.body.appendChild(d);
+      whenThereAgain(d);
     }, 400);
+  }
+  /** What covers the window goes once research brain is there again with this window's library. With another one (you changed
+   *  the library in another window) it says so: what is in this window belongs to its own. */
+  async function whenThereAgain(d) {
+    const own = window.RBDrafts ? window.RBDrafts.lib : '';
+    for (let said = ''; d.isConnected;) {
+      await new Promise((r) => setTimeout(r, 2000));
+      const st = await fetch('/api/status', { cache: 'no-store' }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+      if (!st || !st.vault) continue;
+      if (!own || st.vault === own) {
+        d.remove();
+        if (window.RBEvents) window.RBEvents.open(); else connect();
+        if (rb()) { rb().loadStatus(); rb().refreshGraph(); }
+        return;
+      }
+      if (said === st.vault) continue;
+      said = st.vault;
+      const box = document.createElement('div'), b = document.createElement('b'), go = document.createElement('button');
+      b.textContent = 'research brain has another library open now.';
+      go.type = 'button'; go.className = 'btn btn-primary'; go.textContent = 'Show the library that is open'; go.style.marginTop = '14px';
+      go.onclick = () => location.reload();
+      box.style.maxWidth = '46em';
+      box.append(b, ` This window shows the one in ${own}. Anything you typed here and did not save is kept, and is there again when that library is opened.`, document.createElement('br'), go);
+      d.replaceChildren(box);
+    }
   }
   window.__rbStopped = stopped;
 

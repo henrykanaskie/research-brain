@@ -353,6 +353,26 @@ def test_a_window_left_open_does_not_save_its_conversation_into_another_library(
     page.wait_for_function("async () => (await (await fetch('/api/chats/library')).json()).messages.some((m) => m.content === 'asked with another one open')")
 
 
+def test_the_cover_over_a_window_goes_when_research_brain_is_there_again(ctx, server):
+    page = _page(ctx, server)
+    page.wait_for_function("window.RBEvents.live")
+    server.crash()
+    page.evaluate("window.__rbStopped()")
+    cover = page.locator("#rb-stopped")
+    expect(cover).to_contain_text("research brain has stopped")
+    server.start("other")
+    expect(cover).to_contain_text("another library open now")
+    server.crash()
+    server.start()
+    expect(cover).to_have_count(0, timeout=10000)
+    page.wait_for_function("window.RBEvents.live")
+    server.crash()
+    page.evaluate("window.__rbStopped()")
+    server.start("other")
+    page.get_by_role("button", name="Show the library that is open").click()
+    page.wait_for_function("window.RBDrafts && window.RBDrafts.lib.endsWith('other')")
+
+
 def test_a_note_on_evidence_is_saved_once_research_brain_is_there_again(ctx, server):
     text = "The plume divergence of a krypton thruster grows with discharge voltage and background pressure."
     _call(server.base, "POST", "/api/notes", {"type": "note", "title": "Plume divergence", "body": text})
