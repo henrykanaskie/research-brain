@@ -314,3 +314,20 @@ jobs:
           Get-Content "$u\.local\bin\research-brain.cmd"
           $v = & "$u\.local\bin\research-brain.cmd" --version
           if ($v -notmatch [regex]::Escape($env:RBV)) { throw "installed $v, expected $env:RBV" }
+      - name: Uninstall, and find everything but the program still there
+        shell: powershell
+        run: |
+          $env:Path = [Environment]::GetEnvironmentVariable("Path", "User") + ";" + $env:Path
+          $env:RB_NO_ALERT = "1"
+          $data = "$env:APPDATA\research_brain"; $command = "$env:USERPROFILE\.local\bin\research-brain.cmd"
+          $start = "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\research brain.lnk"
+          $mine = "$env:USERPROFILE\Documents\research brain\mine.md"
+          New-Item -ItemType Directory -Force -Path (Split-Path $mine) | Out-Null
+          Set-Content $mine "a note of mine"; Set-Content "$data\mine.txt" "a file of mine"
+          research-brain install-app
+          foreach ($f in "$data\app", $command, $start) { if (-not (Test-Path $f)) { throw "not there before: $f" } }
+          research-brain uninstall
+          if ($LASTEXITCODE -ne 0) { throw "uninstall failed: $LASTEXITCODE" }
+          for ($i = 0; $i -lt 90 -and ((Test-Path "$data\app") -or (Test-Path $command) -or (Test-Path $start)); $i++) { Start-Sleep 1 }
+          foreach ($f in "$data\app", $command, $start) { if (Test-Path $f) { Get-ChildItem -Recurse -Depth 2 $f; throw "still there: $f" } }
+          foreach ($f in $mine, "$data\mine.txt") { if (-not (Test-Path $f)) { throw "gone: $f" } }
