@@ -322,3 +322,30 @@ def test_the_window_is_told(monkeypatch, tmp_path):
         told = [n for n in c.get("/api/status").json()["told"] if "backed up since" in n["text"]]
         assert len(told) == 1 and told == [n for n in c.get("/api/status").json()["told"] if "backed up since" in n["text"]]
         assert c.get("/api/backup").json()["overdue"] == told[0]["text"]
+
+
+# ---------------------------------------------------------------- a drive that is away
+def test_the_folder_an_unplugged_drive_leaves_behind_is_not_the_drive(lib, tmp_path, monkeypatch):
+    """Linux: the folder a drive was mounted on stays when the drive is gone, and is then on the computer's own disk."""
+    away = []
+    monkeypatch.setattr(S, "same_volume", lambda a, b: bool(away))
+    S.set_destination(lib, tmp_path / "drive")
+    S.run(lib)
+    shutil.move(tmp_path / "drive", tmp_path / "unplugged")
+    (tmp_path / "drive" / S.FOLDER).mkdir(parents=True)
+    away.append(True)
+    with pytest.raises(S.Skipped, match="drive"):
+        S.run(lib)
+    assert S.status(lib)["reachable"] is False and not list((tmp_path / "drive" / S.FOLDER).iterdir())
+    S.set_destination(lib, tmp_path / "drive")               # chosen again: it is meant
+    assert S.run(lib)["ok"]
+
+
+def test_a_drive_that_goes_away_during_a_backup_gets_none_made_in_its_place(lib, tmp_path, monkeypatch):
+    away, real = [], S._check_stored
+    monkeypatch.setattr(S, "same_volume", lambda a, b: bool(away))
+    monkeypatch.setattr(S, "_check_stored", lambda *a: (away.append(True), real(*a))[1])
+    S.set_destination(lib, tmp_path / "drive")
+    with pytest.raises(S.Skipped, match="went away"):
+        S.run(lib)
+    assert S.snapshot_ids(S.store_dir(lib, tmp_path / "drive")) == [] and S.status(lib)["skipped"]

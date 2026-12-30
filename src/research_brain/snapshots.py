@@ -304,7 +304,7 @@ def set_destination(lib: Library, dest) -> dict:
             d.mkdir(parents=True)
         except OSError as e:
             raise BackupError(f"That folder doesn't exist and couldn't be made ({e.strerror or e}).")
-    save_config(lib.vault, {"choice": "set", "destination": info["path"], "ask_after": None, "skipped": None, "error": None})
+    save_config(lib.vault, {"choice": "set", "destination": info["path"], "elsewhere": not info["same_volume"], "ask_after": None, "skipped": None, "error": None})
     return info
 
 
@@ -721,6 +721,15 @@ def reachable(dest) -> bool:
         return False
 
 
+def _drive_away(lib: Library, cfg: dict, dest) -> bool:
+    """The folder is there and its drive is not: on Linux the folder a drive was mounted on stays when the drive is
+    gone, and is then an ordinary one on this computer's own disk. The backup folder was on another drive when it was
+    chosen or last used, is on the library's drive now, and has none of the backups in it. (Choosing it again takes it.)"""
+    known = cfg.get("elsewhere") if "elsewhere" in cfg else (cfg.get("last") or {}).get("same_volume") is False
+    return bool(known and str(dest) == cfg.get("destination") and same_volume(dest, lib.vault)
+                and not snapshot_ids(store_dir(lib, dest)))
+
+
 def run(lib: Library, dest=None, *, now: dt.datetime | None = None, progress=None, remember: bool = True) -> dict:
     """Back the library up to `dest` (default: the folder set in Settings). Returns the report, also kept as
     "last" in state/backup.json. Raises Skipped when the folder can't be reached, BackupError when the backup
@@ -733,8 +742,12 @@ def run(lib: Library, dest=None, *, now: dt.datetime | None = None, progress=Non
         if not reachable(info["path"]):
             raise Skipped(f"The backup folder {info['path']} can't be reached (is the drive connected?). "
                           "Nothing was backed up; research brain tries again later.")
+        if _drive_away(lib, cfg, dest):
+            raise Skipped(f"The drive of the backup folder {info['path']} is not connected: what is there now is an empty folder on "
+                          "this computer's own drive. Nothing was backed up; research brain tries again later. To use that "
+                          "folder all the same, choose it again in Settings, Library, Backup.")
         _there(lib)
-        report = _run(lib, Path(info["path"]), started, progress)
+        report = _run(lib, Path(info["path"]), started, progress, info["same_volume"])
         report["same_volume"] = info["same_volume"]
     except Busy:
         raise
@@ -748,7 +761,7 @@ def run(lib: Library, dest=None, *, now: dt.datetime | None = None, progress=Non
         raise
     except (_DestError, OSError) as e:
         e = e.err if isinstance(e, _DestError) else e
-        gone = not reachable(dest)
+        gone = not reachable(dest) or _drive_away(lib, cfg, dest)
         full = e.errno in (errno.ENOSPC, errno.EDQUOT) or getattr(e, "winerror", None) in (39, 112)
         msg = (f"The backup folder {dest} went away during the backup. Nothing was kept from this run." if gone
                else f"The drive of the backup folder {dest} is full. Nothing was kept from this run; the earlier "
@@ -759,11 +772,12 @@ def run(lib: Library, dest=None, *, now: dt.datetime | None = None, progress=Non
             save_config(lib.vault, {"skipped": why if gone else None, "error": None if gone else why, "last_try": _iso(started)})
         raise (Skipped(msg) if gone else BackupError(msg)) from e
     if remember:
-        save_config(lib.vault, {"last": report, "last_try": _iso(started), "skipped": None, "error": None})
+        known = {"elsewhere": not info["same_volume"]} if str(dest) == cfg.get("destination") else {}
+        save_config(lib.vault, {**known, "last": report, "last_try": _iso(started), "skipped": None, "error": None})
     return report
 
 
-def _run(lib: Library, dest: Path, started: dt.datetime, progress) -> dict:
+def _run(lib: Library, dest: Path, started: dt.datetime, progress, same: bool) -> dict:
     t0 = time.monotonic()
     store = store_dir(lib, dest)
     for sub in ("objects", "snapshots"):
@@ -878,6 +892,8 @@ def _run(lib: Library, dest: Path, started: dt.datetime, progress) -> dict:
         if missing:
             raise BackupError(f"{len(missing)} file(s) are missing from the backup folder after writing. "
                               "This backup was not kept; the earlier ones are untouched.")
+        if same_volume(dest, lib.vault) != same:   # the drive went away meanwhile, and its folder is an ordinary one now
+            raise _DestError(OSError(errno.ENODEV, "the drive went away"))
         sid = started.strftime("%Y%m%d-%H%M%S")
         n = 2
         while (store / "snapshots" / sid).exists():
@@ -1263,7 +1279,7 @@ def status(lib: Library, notes: int | None = None) -> dict:
     due = next_run(cfg, now)
     out = {
         "choice": choice, "destination": dest, "ask": ask, "every_hours": EVERY // 3600,
-        "reachable": reachable(dest) if dest else None,
+        "reachable": reachable(dest) and not _drive_away(lib, cfg, dest) if dest else None,
         "same_volume": bool(dest) and same_volume(dest, lib.vault),
         "last": cfg.get("last") if choice == "set" else None,
         "skipped": cfg.get("skipped") if choice == "set" else None,

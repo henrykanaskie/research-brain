@@ -107,7 +107,7 @@ def _store_dir() -> Path:
 def api_snapshots():
     store = _store_dir()
     return {"snapshots": snapshots.snapshots(store), "store": str(store),
-            "reachable": snapshots.reachable(snapshots.load_config(ctx.store.root).get("destination"))}
+            "reachable": snapshots.status(_lib())["reachable"]}
 
 
 class RestoreIn(BaseModel):
