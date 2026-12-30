@@ -206,6 +206,7 @@
       msg.problem = rb.errText ? rb.errText(e) : e.message;
     }
     rb.renderChat();
+    if (rb.answerSaved) rb.answerSaved();
   }
 
   async function start(msg, btn) {

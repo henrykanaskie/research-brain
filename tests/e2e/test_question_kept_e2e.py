@@ -174,3 +174,65 @@ def test_a_question_that_was_not_sent_is_in_the_box_and_not_in_the_conversation(
     page = _chat(ctx, server)
     expect(page.locator("#chat-input")).to_have_value(Q)
     expect(page.locator("#chat-log .msg.user")).to_have_count(1)
+
+
+def test_a_question_being_answered_in_another_window_is_not_offered_again(ctx, server):
+    a = _chat(ctx, server)
+    _being_answered(a, server)
+    b = _chat(ctx, server)
+    said = b.locator("#chat-log .msg.user", has_text=Q).locator(".msg-unanswered")
+    expect(said).to_have_text("It is being answered in another window.")
+    a.evaluate("window.__release()")
+    _answered(b, 1)  # drawn there as it is saved
+    expect(said).to_have_count(0)
+    a.wait_for_timeout(500)
+    assert [r for r, _ in _kept(server)] == ["user", "assistant"]
+    _being_answered(a, server, "One more?")
+    c = _chat(ctx, server)
+    expect(c.locator(".msg-unanswered")).to_have_text("It is being answered in another window.")
+    a.close()  # and one whose window goes can be asked again
+    expect(c.locator(".msg-unanswered")).to_contain_text("No answer was saved.")
+    c.get_by_role("button", name="Ask again").click()
+    _answered(c, 2)
+    c.wait_for_timeout(500)
+    assert _asked(server) == [Q, "One more?"]
+
+
+def test_a_question_about_a_paper_is_answered_in_one_window(ctx, server, paper):
+    pid = paper["id"]
+    a = _chat(ctx, server)
+    a.evaluate("id => window.__rb.chatAboutPaper(id)", pid)
+    a.wait_for_function("window.__rb.S.chatPaper")
+    v = ctx.new_page()
+    v.goto(f"{server['base']}/viewer/{pid}")
+    v.locator("#tabAsk").click()
+    v.wait_for_function("window.RBDrafts.lib")
+    _being_answered(a, server, key=f"paper-{pid}")
+    expect(v.locator("#askLog .none")).to_have_text("It is being answered in another window.")
+    a.evaluate("window.__release()")
+    expect(v.locator("#askLog .am.ai")).to_have_count(1)
+    expect(v.locator("#askLog .none")).to_have_count(0)
+    _answered(a, 1)
+    v.evaluate(HOLD)  # and the other way round
+    v.locator("#askInput").fill("Asked beside the PDF")
+    v.locator("#askSend").click()
+    expect(a.locator(".msg-unanswered")).to_have_text("It is being answered in another window.")
+    v.evaluate("window.__release()")
+    _answered(a, 2)
+    expect(a.locator(".msg-unanswered")).to_have_count(0)
+
+
+def test_an_answer_another_window_has_by_now_is_not_asked_for_again(ctx, server):
+    a = _chat(ctx, server)
+    _being_answered(a, server)
+    a.close()
+    b, c = _chat(ctx, server), _chat(ctx, server)
+    for p in (b, c):
+        expect(p.get_by_role("button", name="Ask again")).to_be_visible()
+    b.get_by_role("button", name="Ask again").click()
+    _answered(b, 1)
+    b.wait_for_timeout(500)
+    c.get_by_role("button", name="Ask again").click()
+    _answered(c, 1)
+    c.wait_for_timeout(500)
+    assert [r for r, _ in _kept(server)] == ["user", "assistant"]

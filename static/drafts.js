@@ -15,6 +15,9 @@
   const held = async () => { try { return (await navigator.locks.query()).held.filter((l) => l.mode === 'exclusive').map((l) => l.name); } catch { return []; } };  // (not known at this address)
   const same = (a, b) => a.role === b.role && String(a.content || '').trim() === String(b.content || '').trim();
   let opened = () => {};
+  // a question being answered is a lock that its window holds: another one can see it, and learns when it is over
+  const lockOf = (thread, question) => `rb.answering.${Drafts.lib}/${thread}/${String(question).trim()}`;
+  const mine = new Map(), others = new Map(), looking = new Set();
   const Drafts = {
     lib: '',
     ready: new Promise((r) => { opened = r; }),  // once the library is known
@@ -59,6 +62,37 @@
     open(lib) {
       Drafts.lib = lib;
       opened();
+    },
+
+    /** This window has a question answered: held until the function it returns is called, or the window is gone. */
+    answering(thread, question) {
+      const name = lockOf(thread, question);
+      let over;
+      const until = new Promise((r) => { over = r; });
+      mine.set(name, (mine.get(name) || 0) + 1);
+      const gone = () => { if (mine.get(name) > 1) mine.set(name, mine.get(name) - 1); else mine.delete(name); };
+      let lock = until;
+      try { lock = navigator.locks.request(name, () => until); } catch { /* not at this address */ }
+      lock = lock.catch(() => {}).then(gone);
+      return () => { over(); return lock; };
+    },
+    isElsewhere: async (thread, question) => { const name = lockOf(thread, question); return !mine.has(name) && (await held()).includes(name); },
+    /** Whether a question without an answer is being answered in another window: undefined until that is known. changed(over)
+     *  is called when it is another by then; `over`: the other window is done with it. */
+    elsewhere(thread, question, changed) {
+      const name = lockOf(thread, question);
+      if (mine.has(name)) return undefined;
+      if (!looking.has(name)) {
+        looking.add(name);
+        Drafts.isElsewhere(thread, question).then((now) => {
+          looking.delete(name);
+          if (others.get(name) === now) return;
+          others.set(name, now);
+          changed(false);
+          if (now) navigator.locks.request(name, { mode: 'shared' }, () => {}).then(() => { others.set(name, false); changed(true); }).catch(() => {});
+        });
+      }
+      return others.get(name);
     },
 
     /** What an earlier version kept of a paper here without saying of which library: its conversation, and a question being

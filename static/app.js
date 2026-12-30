@@ -8688,11 +8688,25 @@
     for (const m of S.chat.splice(i, n)) asked.delete(m.content);
     if (S.chatPaper) savePaperThread(S.chatPaper.id, S.chat);
   }
+  /** Tells the other windows that the question asked here has its answer, or gets none: its conversation is saved. */
+  let answered = null;
+  function answerSaved() {
+    const over = answered;
+    answered = null;
+    if (over) chatSaving.then(over).then(() => { if (S.chat.some(unanswered)) renderChat(); });
+  }
+  /** A question that nothing follows here: null while that is not known, else what is said of it. One that is being answered
+   *  in another window is not asked again here; its answer is shown once it is saved. */
+  const noAnswer = (m) => ({ true: 'It is being answered in another window.', false: 'No answer was saved.' })[Drafts.elsewhere(chatKey(), m.content, (over) => {
+    if (over && !S.chatBusy && S.chat.includes(m)) persistChat().then(renderChat); else renderChat();
+  })] || null;
   /** The question just put in the conversation is saved with it, not only once it is answered. A conversation that is still
    *  being fetched, to be shown or put away, goes first (restoreChat). */
   function saveAsked(question) {
     asked.add(question); keepBox();
     const thread = S.chat, key = chatKey(), title = chatTitle();
+    if (answered) answered();
+    answered = Drafts.answering(key, question);
     if (S.chatPaper) savePaperThread(S.chatPaper.id, thread);
     restoring.then(() => { if (S.chat === thread) persistChat(key, thread, title); });
   }
@@ -9057,7 +9071,7 @@
     // its frame would be loaded again and what you had done in it lost (test_pages_e2e: Count: 1 back to Count: 0)
     const around = holdsPage(m) ? '' : [S.nodes.size, headSig(m)].join('\u0001');
     return [chatEpoch, i, around,
-      m.role === 'user' && unanswered(m) ? 1 : 0, window.__rbRegionEdit ? 1 : 0, window.RBCopy ? 1 : 0, S.chatGeneral ? 1 : 0, S.chatPaper ? S.chatPaper.id : '', body].join('\u0001');
+      m.role === 'user' && unanswered(m) ? noAnswer(m) || 1 : 0, window.__rbRegionEdit ? 1 : 0, window.RBCopy ? 1 : 0, S.chatGeneral ? 1 : 0, S.chatPaper ? S.chatPaper.id : '', body].join('\u0001');
   }
   /** Make parent's children exactly `kids`, moving or adding only what differs (kept nodes stay put). */
   function reconcileKids(parent, kids) {
@@ -9163,8 +9177,8 @@
           (m.imagesDropped && !(m.images || []).length) ? h('div', { class: 'msg-images-note', text: imagesNote(m.imagesDropped) }) : null,
           h('div', { class: 'msg-body md', html: renderMD(m.content) }),
           m.make && window.__rbMake ? h('div', { class: 'msg-make', text: `asked for ${window.__rbMake.article(m.make)}` }) : null,
-          !m.failed && unanswered(m) ? h('div', { class: 'msg-unanswered' }, h('span', { text: 'No answer was saved.' }),
-            h('button', { class: 'btn btn-sm needs-claude', type: 'button', text: 'Ask again', onclick: () => askAgain(m) })) : null));
+          !m.failed && unanswered(m) && noAnswer(m) ? h('div', { class: 'msg-unanswered' }, h('span', { text: noAnswer(m) }),
+            /another/.test(noAnswer(m)) ? null : h('button', { class: 'btn btn-sm needs-claude', type: 'button', text: 'Ask again', onclick: () => askAgain(m) })) : null));
       } else if (m.pending && m.live) { // streaming: the answer so far (re-rendered by sendChat)
         const mkMode = m.make ? 'make' : (m.mode || '');
         kids.push(h('div', { class: 'msg assistant' }, h('div', { class: 'machine streaming', 'aria-live': 'polite' },
@@ -9782,11 +9796,15 @@
       if (m && q && q.role === 'user' && !m.cut && !m.error) {
         m.notes = [...(m.notes || []), ...(next.reads ? [...next.reads.map(readNote), ...moreNotes(next.more)] : next.views.map(viewNote))].slice(0, 6);
         renderChat();
-        setTimeout(() => { if (!S.chatBusy) sendChat(q.content, next.reads ? { reads: next.reads, more: next.more, showRound: true, round: m } : { views: next.views, showRound: true, round: m }); }, 0);
+        setTimeout(() => {
+          if (!S.chatBusy) sendChat(q.content, next.reads ? { reads: next.reads, more: next.more, showRound: true, round: m } : { views: next.views, showRound: true, round: m });
+          if (!S.chatBusy) answerSaved();  // (it could not go on)
+        }, 0);
         return;
       }
       S.chatReadNext = null; S.chatShowNext = null;
     }
+    answerSaved();
     if (!S.chatQueue.length) return;
     const last = S.chat[S.chat.length - 1];
     if (last && (last.error || last.cut)) { unqueueChat(); renderChat(); return; }
@@ -9813,9 +9831,14 @@
     sendChat(q, images ? { images } : {});
   }
   /** A question that has no answer, asked again (it is in the conversation once, at its end now). Its images were not kept. */
-  function askAgain(m) {
+  async function askAgain(m) {
     if (S.chatBusy) { toast(`Wait for ${ai()} to finish the current answer first.`, 'info'); return; }
     if (claudeBlocked()) return;
+    // another window may have it answered by now, or just be at it
+    if (await Drafts.isElsewhere(chatKey(), m.content)) { renderChat(); return; }
+    await persistChat();
+    if (S.chatBusy || !S.chat.includes(m)) return;
+    if (!unanswered(m)) { renderChat(); return; }
     const q = m.sel ? `${m.content}\n\nThis is about the passage on p. ${m.sel.page}: “${m.sel.text}”` : m.content;
     if (!m.imagesDropped) { sendChat(q, { again: m, ...(m.make ? { make: m.make } : {}) }); return; }
     const ta = $('#chat-input');
@@ -10885,7 +10908,7 @@
     rerenderCritique() { const s = S.cur && $('#summary-sec', pbody); if (s && s.__refresh) s.__refresh(); },
     // static/topics.js: run fn(note, panelBody) after every panel render; queueSave patches the open note
     onPanelRender(fn) { (S.panelHooks || (S.panelHooks = [])).push(fn); if (S.cur && !panel.hidden) fn(S.cur, pbody); },
-    queueSave, centerOn, closePanel, persistChat, saveAsked, unanswered, takeOut, Drafts, offerKept,
+    queueSave, centerOn, closePanel, persistChat, saveAsked, answerSaved, unanswered, takeOut, Drafts, offerKept,
     // static/questions.js: a note type with its own panel ({label, render(note) -> nodes}) and the parts it reuses
     registerRenderer(type, r) { (S.renderers || (S.renderers = {}))[type] = r; if (S.cur && S.cur.type === type && !panel.hidden) renderPanel(); },
     titleField, unreadableNote, changedElsewhere, changedNow, section, renderTags, renderBacklinks, renderLinked, renderDanger, renderMD, autosize, renderPanel,

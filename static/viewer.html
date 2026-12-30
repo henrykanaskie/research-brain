@@ -1873,6 +1873,8 @@ async function askBefore() {
 }
 /** A question that nothing follows: the window was closed or the app stopped while its answer was written, or it failed. */
 const unanswered = (m, i) => m.role === "user" && (!ASK.thread[i + 1] || ASK.thread[i + 1].role === "user" || !!ASK.thread[i + 1].error);
+/** null while that is not known, else what is said of it (static/app.js noAnswer) */
+const noAnswer = (m) => ({ true: "It is being answered in another window.", false: "No answer was saved." })[Drafts.elsewhere(`paper-${ID}`, m.content, () => { if (!ASK.busy) { ASK.thread = loadThread(); renderAsk(); } })] || null;
 window.addEventListener("storage", (e) => { if (e.key === THREAD_KEY() && !ASK.busy) { ASK.thread = loadThread(); renderAsk(); } });
 
 const TABS = ["notes", "focus", "ask"];
@@ -2057,7 +2059,7 @@ function renderAsk() {
     </div>`;
   } else {
     const html = ASK.thread.map((m, i) => {
-      if (m.role === "user") return `<div class="am you"><div class="who">You${m.sel ? ` · selection on p.&nbsp;${esc(m.sel.page)}` : ""}</div>${m.sel ? `<div class="sel-q">${esc(m.sel.text)}</div>` : ""}<div class="txt">${esc(m.content)}</div>${unanswered(m, i) && !ASK.thread[i + 1]?.error ? `<div class="none">No answer was saved. <button type="button" class="btn retry" data-again="${i}">Ask again</button></div>` : ""}</div>`;
+      if (m.role === "user") return `<div class="am you"><div class="who">You${m.sel ? ` · selection on p.&nbsp;${esc(m.sel.page)}` : ""}</div>${m.sel ? `<div class="sel-q">${esc(m.sel.text)}</div>` : ""}<div class="txt">${esc(m.content)}</div>${unanswered(m, i) && !ASK.thread[i + 1]?.error && noAnswer(m) ? `<div class="none">${noAnswer(m)}${/another/.test(noAnswer(m)) ? "" : ` <button type="button" class="btn retry" data-again="${i}">Ask again</button>`}</div>` : ""}</div>`;
       if (m.error) return `<div class="am ai err"><div class="who">${m.offline ? "research brain" : esc(cap(ASK.ai))}</div><div class="txt">${esc(m.content)}</div><button type="button" class="btn retry" data-retry="${i}">Try again</button></div>`;
       if (m.pending && !m.live) return `<div class="am ai wait"><div class="who">${esc(cap(ASK.ai))}</div><div class="txt">is reading the paper…</div></div>`;
       // a finished answer: Copy (the whole answer as Markdown, one click; static/codeblocks.js copies it)
@@ -2112,7 +2114,13 @@ askLog.addEventListener("click", (e) => {
   if (again) {
     if (ASK.busy) { toast(`${ASK.ai} is still answering`); return; }
     if (ASK.ok === false) { toast(ASK.why, true); return; }
-    const [m] = ASK.thread.splice(+again.dataset.again, 1); saveThread(); send(m.content, m.sel || null); return;
+    const m = ASK.thread[+again.dataset.again];
+    Drafts.isElsewhere(`paper-${ID}`, m.content).then((there) => {
+      const i = ASK.thread.indexOf(m);
+      if (there || ASK.busy || i < 0) { renderAsk(); return; }
+      ASK.thread.splice(i, 1); saveThread(); send(m.content, m.sel || null);
+    });
+    return;
   }
   const c = e.target.closest("[data-copy]");
   // readable text by default (math as Unicode), the ⌄ for Markdown or Word (static/codeblocks.js, static/copytext.js)
@@ -2190,6 +2198,7 @@ async function send(question, sel = ASK.sel) {
   const userMsg = { role: "user", content: question, ...(sel ? { sel: { text: sel.text, page: sel.page } } : {}) };
   const pending = { role: "assistant", pending: true, live: "" };
   ASK.thread.push(userMsg, pending);
+  const answered = Drafts.answering(`paper-${ID}`, question);
   saveThread();  // as it is asked
   ASK.sel = null; ASK.busy = true;
   askFollow = true;  // a new question: follow its answer (scroll up at any time to stay where you are)
@@ -2216,6 +2225,7 @@ async function send(question, sel = ASK.sel) {
     if (raf) cancelAnimationFrame(raf);
     ASK.busy = false;
     saveThread(); renderAsk();
+    answered().then(renderAsk);
   }
 }
 $("#askForm").addEventListener("submit", (e) => {
