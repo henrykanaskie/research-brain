@@ -1522,7 +1522,7 @@ def _notices() -> list[str]:
            "delete the line that starts with id: at its top." for copy, own in copies[:3]]
     if len(copies) > 3:
         out.append(f"{len(copies) - 3} more notes have a second copy: " + ", ".join(f"“{c.name}”" for c, _ in copies[3:10]))
-    return out
+    return out + store.notices
 
 
 @app.get("/api/status")

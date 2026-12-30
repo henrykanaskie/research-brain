@@ -251,6 +251,7 @@ class Store:
         self.layout.scan()
         self.lock = threading.RLock()
         self.rev = 0  # bumped on every write; part of the index signature
+        self.notices: list[str] = []  # what you have to know of and no window was there to say (GET /api/status)
         self.listeners: list = []  # fn(kind, note_id) after save/delete (see listen())
         # SQLite metadata/FTS index (app/meta.py): serves all()/find_duplicate()/signature() without
         # re-reading every file. None or .ok False -> the file-reading code below is used instead.

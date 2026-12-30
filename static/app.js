@@ -6222,8 +6222,11 @@
   // this far (askBeforeClose).
   window.addEventListener('beforeunload', (e) => {
     if (!unsaved()) return;
-    const body = JSON.stringify({ ...(S.inflight || {}), ...S.patch });
-    if (body !== '{}' && body.length < 60000) {  // a keepalive request carries at most 64 KB
+    // what it was based on, as every save says (doSave), and what this window is still sending: a note that was changed
+    // somewhere else is not saved over, and this text is kept under Versions
+    const mine = { ...(S.inflight || {}), ...S.patch };
+    const body = JSON.stringify({ ...mine, base_revs: S.cur.revs, leaving: S.inflight || {} });
+    if (Object.keys(mine).length && body.length < 60000) {  // a keepalive request carries at most 64 KB
       try {
         fetch(`/api/notes/${encodeURIComponent(S.cur.id)}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body, keepalive: true }).catch(() => {});
       } catch { /* the page is going */ }

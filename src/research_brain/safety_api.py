@@ -59,9 +59,17 @@ def api_set_offline(body: OnIn):
 
 # ---------------------------------------------------------------- stale saves
 def guard_save(old: dict, body: dict):
-    """None when the save may go on; else the 409 answer. Takes "base_revs" and "force" out of `body`."""
-    base, force = body.pop("base_revs", None), bool(body.pop("force", False))
+    """None when the save may go on; else the 409 answer. Takes "base_revs", "force" and "leaving" out of `body`.
+    leaving: sent by a window as it closes (static/app.js beforeunload), the fields of its save that was still on its
+    way. Nobody is there to be asked, so its text is kept as a version, and the app says so (/api/status notices)."""
+    base, force, leaving = body.pop("base_revs", None), bool(body.pop("force", False)), body.pop("leaving", None)
     fields = versions.stale(old, body, base)
+    if isinstance(leaving, dict):
+        fields = [k for k in fields if k not in leaving or versions.rev(leaving[k]) != versions.rev(old.get(k))]
+        if fields:
+            versions.keep_text(ctx.store, old["id"], body)
+            ctx.store.notices.append(f"“{old['title']}” was changed somewhere else while a window with text of yours was closed. "
+                                     "That text was not saved over it: it is under Versions, at the foot of the note.")
     if not fields:
         return None
     if force:  # "keep mine": what is on disk now is kept as a version, then overwritten
