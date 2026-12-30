@@ -318,6 +318,7 @@ def _walls():
         "a paper's headings": lambda: libctx.headings(lines),
         "the AI's requests": lambda: libctx.strip_markers("[[" + spaces),
         "a paper for deep research": lambda: deepsearch._clip(lines),
+        "an article from the browser": lambda: storage_api._clean_text(spaces, "pdf"),
         "what the AI asks to read": lambda: (libctx.READ_RE.search("[[read: " + spaces), libctx.MORE_RE.search("[[search: " + spaces),
                                              pdfvision.SHOW_RE.search("[[show: " + spaces)),
     }

@@ -573,7 +573,7 @@ def _clean_text(t: str, kind: str) -> str:
         t = _SECTION_FIX_RE.sub(lambda m: f"[[section {_line(m.group(1), 200)}]]" if _line(m.group(1), 200) else "", t)
     else:
         t = _SECTION_MARK_RE.sub("", t)
-    t = re.sub(r"[ \t]+\n", "\n", t)
+    t = re.sub(r"(?<![ \t])[ \t]+\n", "\n", t)
     t = re.sub(r"\n{3,}", "\n\n", t)
     return t.strip()
 
