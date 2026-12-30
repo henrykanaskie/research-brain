@@ -185,7 +185,7 @@ def test_settings_shows_the_state_and_back_up_now_makes_a_snapshot_and_restore_c
     expect(sec).to_contain_text("same drive")                      # the test folder is on the library's drive: said, not refused
     sec.locator("#bk-now").click()
     expect(sec.locator("#bk-last")).to_contain_text("Today at")
-    expect(sec.locator("#bk-last")).to_contain_text("Every copied file was checked")
+    expect(sec.locator("#bk-last")).to_contain_text("Every copied file was read back and checked.")
     expect(sec.locator("#bk-next")).to_contain_text("Tomorrow at")
     expect(sec.locator("#bk-kept")).to_contain_text("1 backup,")
     _shot(page, "backup-3-settings-on")
@@ -243,4 +243,41 @@ def test_choosing_a_folder_in_the_question_sets_it_and_backs_up(ctx, server):
     page.wait_for_function("window.__rbBackup")
     page.wait_for_timeout(3500)
     expect(page.locator(ASK)).to_have_count(0)
+    assert not page.errors, page.errors
+
+
+def test_backups_that_are_not_made_are_said_on_the_page_and_a_damaged_one_is_not_offered(ctx, server):
+    _forget(server)
+    drive = server["tmp"] / "a-drive"
+    drive.mkdir()
+    _call(server["base"], "PUT", "/api/backup", {"destination": str(drive)})
+    _call(server["base"], "POST", "/api/backup/run")
+    st = _until(server, lambda s: s["last"] and not s["running"])
+    damaged = Path(st["store"]) / "snapshots" / "20990101-000000"       # newer than the whole one, its list cut short
+    damaged.mkdir()
+    (damaged / "manifest.json").write_text('{"files": [')
+    page = _page(ctx, server)
+    page.evaluate("window.__rbSettings.open('backup')")
+    sec = page.locator("#ls-backup")
+    sec.locator("#bk-restore").click()
+    snaps = page.locator(".bk-snaps li")
+    expect(snaps).to_have_count(2)
+    expect(snaps.nth(0)).to_contain_text("damaged")
+    expect(snaps.nth(0).locator("input")).to_be_disabled()
+    expect(snaps.nth(1).locator("input")).to_be_checked()
+    # the drive is away and the last backup is 100 days old
+    cfg = server["vault"] / "state" / "backup.json"
+    d = json.loads(cfg.read_text())
+    now = dt.datetime.now().astimezone()
+    d["last"]["at"] = (now - dt.timedelta(days=100)).isoformat(timespec="seconds")
+    d["skipped"] = {"at": now.isoformat(timespec="seconds"), "why": "The backup folder can't be reached."}
+    cfg.write_text(json.dumps(d))
+    drive.rename(server["tmp"] / "a-drive-unplugged")
+    page.reload()
+    expect(page.locator("body")).to_contain_text("Your library has not been backed up since")
+    page.wait_for_function("window.__rbBackup && window.__rbSettings")
+    page.evaluate("window.__rbSettings.open('backup')")
+    expect(page.locator("#bk-skip")).to_contain_text("The newest backup is from")
+    expect(page.locator("#bk-skip")).not_to_contain_text("Nothing is wrong")
+    _shot(page, "backup-5-not-made")
     assert not page.errors, page.errors

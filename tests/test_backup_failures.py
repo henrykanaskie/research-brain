@@ -156,7 +156,7 @@ S.run(lib, sys.argv[2])
 
 
 def _killed_backup(lib, dest):
-    env = {**os.environ, "PYTHONPATH": str(ROOT)}
+    env = {**os.environ, "PYTHONPATH": str(ROOT / "src")}
     env.pop("RB_DOCUMENTS_DIR", None)
     p = subprocess.run([sys.executable, "-c", textwrap.dedent(KILLED), str(lib.vault), str(dest)], env=env, cwd=ROOT,
                        capture_output=True, text=True, timeout=120)

@@ -753,7 +753,7 @@ def run(lib: Library, dest=None, *, now: dt.datetime | None = None, progress=Non
             raise Skipped(f"The backup folder {info['path']} can't be reached (is the drive connected?). "
                           "Nothing was backed up; research brain tries again later.")
         if _drive_away(lib, cfg, dest):
-            raise Skipped(f"The drive of the backup folder {info['path']} is not connected: what is there now is an empty folder on "
+            raise Skipped(f"The drive of the backup folder {info['path']} is not connected: what is there now is an ordinary folder on "
                           "this computer's own drive. Nothing was backed up; research brain tries again later. To use that "
                           "folder all the same, choose it again in Settings, Library, Backup.")
         _there(lib)
