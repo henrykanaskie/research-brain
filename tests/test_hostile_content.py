@@ -286,7 +286,7 @@ def test_every_place_that_takes_a_file_has_its_limit(scratch, tmp_path, monkeypa
                     take(raw.encode())
     monkeypatch.setattr(zotero, "MAX_PDF_BYTES", 1000)
     kept = []
-    taker = SimpleNamespace(put_pdf=lambda nid, src, copy: kept.append(src.name), write_text=lambda nid, text: None)
+    taker = SimpleNamespace(add_pdf=lambda nid, src, text, copy: kept.append(src.name))
     for name, text in (("big", big), ("small", small)):
         (tmp_path / f"{name}.pdf").write_text("%PDF-1.4\n" + text)
         zotero._copy_pdf(taker, "a", tmp_path / f"{name}.pdf")
