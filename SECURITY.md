@@ -92,7 +92,8 @@ the token keeps out everything on the computer that isn't yours.
   `<expiry>.<nonce>.<HMAC-SHA256 made with the token>`, good for 90 seconds and for one use; `/enter` sets the
   cookie and redirects to the page (only ever a path of this app). research brain's own window (Mac and Windows),
   the Chrome window `research-brain open` uses, `run.sh`, and links the window hands to your browser (the PDF
-  viewer) all go this way. `research-brain link` prints such an address for any browser you choose.
+  viewer) all go this way. `research-brain link` prints such an address for any browser you choose, and
+  `research-brain open` does where there is no screen or browser (a server, over SSH).
 - **Typing `http://127.0.0.1:8765` by hand** in a browser with no cookie shows the short page. Its button asks the
   server to open research brain in your default browser itself (`POST /api/local/unlock`). The server runs as
   you, so the window opens in your session; the answer to whoever pressed the button holds nothing. It opens at

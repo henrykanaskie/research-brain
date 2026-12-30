@@ -15,8 +15,9 @@ from test_api import client  # noqa: F401  (fixture)
 @pytest.fixture(autouse=True)
 def _browser_window(monkeypatch):
     """Tests use the browser path unless they ask for the native Mac window (app/macwindow.py): never pop
-    up a real window."""
+    up a real window. And there is a screen, also where the tests run without one."""
     monkeypatch.setenv("RB_APP_WINDOW", "browser")
+    monkeypatch.setenv("DISPLAY", ":99")
 
 
 class _Running:
@@ -178,6 +179,32 @@ def test_the_window_is_the_native_mac_one_a_chromium_app_or_the_browser(monkeypa
     monkeypatch.setattr(launcher, "open_window", lambda url: pytest.fail("no Chrome window on a Mac"))
     assert launcher.cmd_open(types.SimpleNamespace(port=8799, profile="")) == 0
     assert ran[0][0] == "http://127.0.0.1:8799" and callable(ran[0][1])
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="Windows and macOS always have a screen and a browser")
+@pytest.mark.parametrize("lacks", ["screen", "browser"])
+def test_open_without_a_screen_or_a_browser_prints_the_address(monkeypatch, tmp_path, capsys, lacks):
+    from research_brain import cli, launcher
+    monkeypatch.setenv("RB_DATA_DIR", str(tmp_path))
+    monkeypatch.delenv("BROWSER", raising=False)
+    monkeypatch.setattr(launcher, "_status_ok", lambda url, timeout=1.0: True)
+    monkeypatch.setattr(launcher, "_chromium", lambda: None if lacks == "browser" else "/usr/bin/chromium")
+    monkeypatch.setattr(launcher.subprocess, "Popen", lambda *a, **k: pytest.fail("a window nobody sees"))
+    if lacks == "screen":
+        monkeypatch.delenv("DISPLAY")
+        monkeypatch.delenv("WAYLAND_DISPLAY", raising=False)
+        monkeypatch.setattr(launcher.webbrowser, "open", lambda u: pytest.fail("a browser in the terminal"))
+    else:
+        def none(*a):
+            raise launcher.webbrowser.Error("could not locate runnable browser")
+        monkeypatch.setattr(launcher.webbrowser, "get", none)
+    assert cli.main(["open", "--port", "8799"]) == 0
+    said = capsys.readouterr().out
+    assert "no screen or browser" in said and "http://127.0.0.1:8799/enter?t=" in said and "ssh -L 8799:127.0.0.1:8799" in said
+    # the same for research-brain itself, when it is running already
+    monkeypatch.setattr(cli, "_port_in_use", lambda host, port: True)
+    assert cli.main(["serve", "--port", "8799"]) == 0
+    assert "http://127.0.0.1:8799/enter?t=" in capsys.readouterr().out
 
 
 @pytest.mark.skipif(not sys.platform.startswith("linux"), reason="the Linux app menu")

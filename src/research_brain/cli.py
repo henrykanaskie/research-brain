@@ -35,7 +35,6 @@ import tempfile
 import threading
 import time
 import urllib.request
-import webbrowser
 from pathlib import Path
 
 from . import __version__, localauth, paths
@@ -61,12 +60,18 @@ def _claude_hint() -> None:
           "Pick one in View > Library settings > AI agent.")
 
 
+def _open_browser(url: str) -> None:
+    from . import launcher
+    if not launcher.open_browser(localauth.entry_url(url)):  # /enter signs the browser in (app/localauth.py)
+        print(launcher.no_window(url), flush=True)
+
+
 def _open_when_ready(url: str) -> None:
     def run():
         for _ in range(120):
             try:
                 with urllib.request.urlopen(url + "/api/status", timeout=1):
-                    webbrowser.open(localauth.entry_url(url))  # /enter signs the browser in (app/localauth.py)
+                    _open_browser(url)
                     return
             except OSError:
                 time.sleep(0.5)
@@ -104,7 +109,7 @@ def cmd_serve(a) -> int:
     if _port_in_use(HOST, port):
         print(f"Port {port} is already in use; research_brain may already be running: {url}")
         if not a.no_open:
-            webbrowser.open(localauth.entry_url(url))
+            _open_browser(url)
         return 0
     _claude_hint()
     restart_file = Path(tempfile.mkdtemp(prefix="rb_sup_")) / "restart.json"
@@ -392,7 +397,13 @@ def cmd_import(a) -> int:
 def cmd_link(a) -> int:
     """A one-time address (good for 90 seconds) that signs a browser on this computer in: research brain answers
     only browsers it opened itself (app/localauth.py), and this is how you open it in one of your choosing."""
-    print(localauth.entry_url(f"http://{HOST}:{a.port}", a.path))
+    from . import launcher
+    url = f"http://{HOST}:{a.port}"
+    if not launcher._status_ok(url, 5):
+        print("research brain is not running, so there is no address to open. Start it with research-brain open, or with "
+              "research-brain serve --no-open, which goes on until you press Ctrl+C. Then run this again.", file=sys.stderr)
+        return 1
+    print(localauth.entry_url(url, a.path))
     return 0
 
 

@@ -92,7 +92,15 @@ research brain keeps that folder up to date. A university-managed Chrome may not
 
 1. Unzip it and open a terminal in the folder it makes.
 2. Run `bash install.sh`.
-3. Later, open it from your app menu.
+3. Later, open it from your app menu, or with `research-brain open` in a new terminal.
+
+<details>
+<summary>On a computer without a screen (over SSH)</summary>
+
+Connect with `ssh -L 8765:127.0.0.1:8765 you@that-computer`, run `research-brain open` there, and open the address it
+prints in the browser in front of you, within 90 seconds. `research-brain link` prints a new one. It stops when no window
+has been open for 3 minutes; `research-brain serve --no-open` keeps it running until you press Ctrl+C.
+</details>
 
 <details>
 <summary>Add the Chrome extension (optional)</summary>

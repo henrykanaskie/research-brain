@@ -66,8 +66,40 @@ def _chromium() -> str | None:
     return None
 
 
+def _no_screen() -> bool:
+    """Linux without a display (a server, SSH), or without any browser. $BROWSER is taken at its word."""
+    if os.name == "nt" or sys.platform == "darwin" or os.environ.get("BROWSER"):
+        return False
+    if not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
+        return True
+    if _chromium():
+        return False
+    try:
+        webbrowser.get()
+    except webbrowser.Error:
+        return True
+    return False
+
+
+def open_browser(url: str) -> bool:
+    """Open url in the default browser; False when there is none here."""
+    return not _no_screen() and webbrowser.open(url) is not False
+
+
+def no_window(base: str) -> str:
+    """What to say when there is no screen or browser here for the window of the server at `base`."""
+    from urllib.parse import urlsplit
+    port = urlsplit(base).port
+    return (f"research brain is running, but there is no screen or browser here to show it in. Open this address in a browser on this "
+            f"computer within 90 seconds (research-brain link prints a new one):\n{localauth.entry_url(base)}\n"
+            f"Connected with SSH? Connect with  ssh -L {port}:127.0.0.1:{port} you@this-computer  and open the address in the browser "
+            "you have in front of you.")
+
+
 def open_window(url: str) -> str:
-    """Open url as an app window if possible. Returns "app" or "browser"."""
+    """Open url as an app window if possible. Returns "app", "browser", or "" when there is no screen or browser here."""
+    if _no_screen():
+        return ""
     exe = None if os.environ.get("RB_APP_WINDOW", "1") == "0" else _chromium()
     if exe:
         try:
@@ -76,8 +108,7 @@ def open_window(url: str) -> str:
             return "app"
         except OSError:
             pass
-    webbrowser.open(url)
-    return "browser"
+    return "browser" if open_browser(url) else ""
 
 
 def _detached() -> dict:
@@ -213,7 +244,12 @@ def cmd_open(a) -> int:
         return macwindow.run(url, started)
     if _start_server(a, url):
         # /enter signs the browser in (app/localauth.py); ?app=1: the window closes itself when research brain stops
-        open_window(localauth.entry_url(url, "/?app=1"))
+        how = open_window(localauth.entry_url(url, "/?app=1"))
+        if not how:
+            print(no_window(url) + "\nIt stops by itself when no window has been open for 3 minutes, unless "
+                  "research-brain serve started it.")
+        elif how == "browser":  # (what opens it may find no browser, and says nothing)
+            print("research brain is running, and opens in your browser. If it doesn't: research-brain link prints an address to open.")
         return 0
     why = why_not_started()
     print(f"research brain didn't start. {why}", file=sys.stderr)

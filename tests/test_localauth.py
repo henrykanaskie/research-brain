@@ -527,7 +527,13 @@ def test_the_extension_trades_a_code_for_its_own_key(env):
 def test_the_command_line_prints_a_one_time_address(tmp_path, monkeypatch, capsys):
     monkeypatch.setenv("RB_DATA_DIR", str(tmp_path / "data"))
     purge_app()
-    from research_brain import cli, localauth
+    from research_brain import cli, launcher, localauth
+    # an address that nothing answers at is not printed as if it worked
+    monkeypatch.setattr(launcher, "_status_ok", lambda url, timeout=1.0: False)
+    assert cli.main(["link", "--port", "8799"]) == 1
+    said = capsys.readouterr()
+    assert "http://" not in said.out and "not running" in said.err and "research-brain open" in said.err
+    monkeypatch.setattr(launcher, "_status_ok", lambda url, timeout=1.0: True)
     assert cli.main(["link", "--port", "8799", "--path", "/viewer/n1"]) == 0
     # the address is the line that starts with http (a background task of the app may print a line of its own)
     out = next((ln for ln in capsys.readouterr().out.splitlines() if ln.startswith("http")), "")
