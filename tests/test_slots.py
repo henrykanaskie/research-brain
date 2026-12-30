@@ -114,6 +114,34 @@ def test_stage_activate_rollback_and_cleanup(slot_env):
     assert kept == ["2.9.1", "2.9.2"]
 
 
+def test_a_version_half_deleted_when_the_app_was_closed_is_not_taken_for_a_whole_one(slot_env, monkeypatch):
+    """The app deletes old versions and runtimes as it starts. Closed in the middle of that, what was left of one still had
+    its name, and going back to that version (or a release with those dependencies) used it and failed for good."""
+    import shutil
+    cons = slot_env / "constraints.txt"
+    cons.write_text("numpy==2.5.3\n", encoding="utf-8")
+    dhash = slots.deps_hash(cons)
+    _link_current_runtime(dhash)
+    old = _make_wheel(slot_env / "research_brain-2.9.0-py3-none-any.whl", "2.9.0")
+    slots.stage_update(old, "2.9.0", cons)
+    slots.write_current("2.9.2", "a" * 12, previous="2.9.1", previous_deps_hash="b" * 12)
+
+    def closed_midway(folder, ignore_errors=False):
+        for name in ("research_brain/cli.py", "pyvenv.cfg"):   # the first files went, then the program ended
+            (Path(folder) / name).unlink(missing_ok=True)
+    monkeypatch.setattr(shutil, "rmtree", closed_midway)
+    slots.cleanup_old()
+    monkeypatch.undo()
+    monkeypatch.setenv("RB_DATA_DIR", str(slot_env / "data"))
+    assert not slots.version_dir("2.9.0").exists() and not slots.runtime_dir(dhash).exists()
+    _link_current_runtime(dhash)
+    slots.stage_update(old, "2.9.0", cons)        # whole again
+    slots.write_current("2.9.0", dhash)
+    slots.cleanup_old()                           # and the next start deletes the rest
+    assert [p.name for p in slots.versions_dir().iterdir()] == ["2.9.0"]
+    assert [p.name for p in slots.runtimes_dir().iterdir()] == [f"env-{dhash}"]
+
+
 def test_broken_wheel_is_rejected_without_touching_current_slot(slot_env):
     cons = slot_env / "constraints.txt"
     cons.write_text("numpy==2.5.3\n", encoding="utf-8")

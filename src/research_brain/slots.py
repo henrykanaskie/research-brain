@@ -359,14 +359,18 @@ def cleanup_old() -> None:
         return
     keep_vers = {cur.get("version"), cur.get("previous")} - {None, ""}
     keep_envs = {f"env-{cur.get('deps_hash')}", f"env-{cur.get('previous_deps_hash')}"} - {"env-None", "env-"}
-    if versions_dir().is_dir():
-        for entry in versions_dir().iterdir():
-            if entry.name not in keep_vers:
-                shutil.rmtree(entry, ignore_errors=True)
-    if runtimes_dir().is_dir():
-        for entry in runtimes_dir().iterdir():
-            if entry.name not in keep_envs:
-                shutil.rmtree(entry, ignore_errors=True)
+    for folder, keep in ((versions_dir(), keep_vers), (runtimes_dir(), keep_envs)):
+        for entry in list(folder.iterdir()) if folder.is_dir() else ():
+            if entry.name in keep:
+                continue
+            gone = entry
+            if not entry.name.startswith("."):  # out of its name first: closed in the middle of this, the app would take
+                gone = entry.with_name(f".{entry.name}.gone")  # what is left for a whole one (extract_wheel, ensure_runtime)
+                try:
+                    os.replace(entry, gone)
+                except OSError:  # in use (Windows): the next start tries again
+                    continue
+            shutil.rmtree(gone, ignore_errors=True)
 
 
 SHIM_SOURCE = '''#!/usr/bin/env python3
