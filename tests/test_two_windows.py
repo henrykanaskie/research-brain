@@ -101,6 +101,32 @@ def test_a_line_is_not_saved_over_and_the_answer_says_what_is_there(client, make
     assert now() == "What window two wrote"
 
 
+def test_a_name_or_a_footer_is_not_saved_over(client):
+    ids = [client.post("/api/notes", json={"type": "paper", "title": f"P{i}"}).json()["id"] for i in range(3)]
+    sub = client.post("/api/subsections", json={"name": "Sub", "ids": ids[:2]}).json()["id"]
+    client.put("/api/slides/style", json={"footer": "old"})
+    for method, url, field, was_field, was in (("PATCH", f"/api/subsections/{sub}", "name", "was", "Sub"),
+                                               ("PUT", "/api/slides/style", "footer", "footer_was", "old")):
+        assert client.request(method, url, json={field: "of one", was_field: was}).status_code == 200
+        r = client.request(method, url, json={field: "of two", was_field: was})
+        assert r.status_code == 409 and (r.json()["code"], r.json()["now"]) == ("changed", "of one")
+        assert client.request(method, url, json={field: "of two", was_field: "of one"}).status_code == 200
+    assert client.put("/api/slides/style", json={"head": "Georgia"}).json()["style"]["footer"] == "of two"
+
+
+def test_a_line_deleted_somewhere_else_is_said_in_plain_words(client):
+    for make in (_about, _finding, _week):
+        url, was, _ = make(client)
+        assert client.delete(url).status_code == 200
+        r = client.put(url, json={"text": "What window two wrote", "was": was})
+        assert r.status_code == 404 and "deleted somewhere else" in r.json()["detail"]
+    pid = client.post("/api/notes", json={"type": "paper", "title": "P"}).json()["id"]
+    client.post(f"/api/papers/{pid}/cards", json={"kind": "claim", "text": "first"})
+    url = "/api/cards/" + client.get(f"/api/papers/{pid}/cards").json()["cards"][0]["id"]
+    client.delete(url)
+    assert "deleted somewhere else" in client.patch(url, json={"text": "x"}).json()["detail"]
+
+
 def test_an_idea_card_is_not_saved_over(client):
     pid = client.post("/api/notes", json={"type": "paper", "title": "P"}).json()["id"]
     c = client.post(f"/api/papers/{pid}/cards", json={"kind": "claim", "text": "first"}).json()

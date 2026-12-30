@@ -356,7 +356,7 @@
     try { d = await r.json(); } catch { d = null; }
     if (!r.ok) {
       const det = d && d.detail;
-      throw new Error(typeof det === 'string' ? det : `Something went wrong (${r.status})`);
+      throw Object.assign(new Error(typeof det === 'string' ? det : `Something went wrong (${r.status})`), { status: r.status, data: d });
     }
     return d;
   }
@@ -2030,20 +2030,28 @@
       head.focus({ preventScroll: true });
       cancel.addEventListener('click', () => { styleBox.hidden = true; look.focus({ preventScroll: true }); });
       styleBox.onkeydown = (e) => { if (e.key === 'Escape') { e.stopPropagation(); styleBox.hidden = true; look.focus({ preventScroll: true }); } };
+      const form = () => ({ accent: acc.use.checked ? acc.pick.value : '', accent2: acc2.use.checked ? acc2.pick.value : '',
+        head: head.value, body: body.value, footer: foot.value, default: dflt.checked });
+      const first = form();
       save.addEventListener('click', async () => {
         save.disabled = true; say('Saving your style…');
         try {
-          await api('PUT', '/api/slides/style', { accent: acc.use.checked ? acc.pick.value : '', accent2: acc2.use.checked ? acc2.pick.value : '',
-            head: head.value, body: body.value, footer: foot.value, default: dflt.checked });
+          // only what you changed here: the rest may have been changed in another window since
+          const mine = Object.fromEntries(Object.entries(form()).filter(([k, v]) => v !== first[k]));
+          if ('footer' in mine) mine.footer_was = st.footer || '';
+          await api('PUT', '/api/slides/style', mine);
           if (newLogo) { const fd = new FormData(); fd.append('file', newLogo, newLogo.name || 'logo.png'); await api('POST', '/api/slides/style/logo', fd); }
           else if (dropLogo) await api('DELETE', '/api/slides/style/logo');
-          styleBox.hidden = true;
+          styleBox.hidden = true; styleBox.replaceChildren();
           const th = (view && view.theme) || {};
           const key = th.mode === 'theme' ? (th.key || 'lab') : 'lab';
           if (thisDeck.checked && !(dflt.checked && !outline.template)) await useTemplate('@' + key + '+you');
           else await refresh(0);
           say('Saved your style.');
-        } catch (e) { say(e.message, true); }
+        } catch (e) {
+          const now = window.__rb.changedElsewhere(e, (line) => save.parentElement.before(line));
+          if (now) { st.footer = now.now; say(''); } else say(e.message, true);
+        }
         finally { save.disabled = false; }
       });
     }

@@ -7,7 +7,7 @@ from fastapi import FastAPI, HTTPException
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
-from . import applog, placing, region_edit, regions as regions_mod, scholar, subsections as subsections_mod, topics as topics_mod
+from . import applog, placing, region_edit, regions as regions_mod, scholar, subsections as subsections_mod, topics as topics_mod, versions
 
 
 class TopicPatch(BaseModel):
@@ -52,6 +52,7 @@ class ReorgUndoIn(BaseModel):
 class RegionNameIn(BaseModel):
     region: int
     name: str = ""
+    was: str | None = None   # the name it started from (app/versions.py same)
     reset: bool = False
 
 
@@ -66,6 +67,7 @@ class MainRegionIn(BaseModel):
 
 class SubsectionIn(BaseModel):
     name: str = ""
+    was: str | None = None   # the name it started from (app/versions.py same)
     ids: list[str] = []
 
 
@@ -176,6 +178,8 @@ def install(app: FastAPI, *, store, index, embedder, graph_data, get_note, with_
                 t = same
             regions_mod.reset(store, members)
             return {"name": t["name"], "renamed_topic": True, "slug": t["slug"], "kept": True}
+        if topic:
+            versions.same(body.was, topic_call(topics_mod.get_topic, store, topic)["name"], " ".join(body.name.split()))
         try:
             return regions_mod.rename(store, members, body.name, topic)
         except regions_mod.RegionError as e:
@@ -340,7 +344,7 @@ def install(app: FastAPI, *, store, index, embedder, graph_data, get_note, with_
     @app.patch("/api/subsections/{sid}")
     def api_subsection_rename(sid: str, body: SubsectionIn):
         try:
-            return subsections_mod.rename(store, sid, body.name)
+            return subsections_mod.rename(store, sid, body.name, body.was)
         except KeyError:
             raise HTTPException(404, "That subsection no longer exists")
         except subsections_mod.SubsectionError as e:

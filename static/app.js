@@ -2332,14 +2332,18 @@
       ren.onclick = () => {
         const input = h('input', { type: 'text', class: 'rf-input', value: regionName(x.name), maxlength: 80, 'aria-label': 'Subsection name' });
         nm.replaceWith(input); ren.hidden = true; del.hidden = true; pap.hidden = true; input.focus(); input.select();
-        let over = false;
+        let over = false, told = false;
         const done = async (save) => {
           if (over) return;
           over = true;
           const v = input.value.trim();
           if (save && v && v !== regionName(x.name)) {
-            try { await api('PATCH', `/api/subsections/${encodeURIComponent(x.id)}`, { name: v }); await refreshGraph(); }
-            catch (e) { toastErr(e, 'Could not rename the subsection'); }
+            try { await api('PATCH', `/api/subsections/${encodeURIComponent(x.id)}`, { name: v, was: x.name }); await refreshGraph(); }
+            catch (e) {
+              const now = changedElsewhere(e, (line) => row.after(line), 'Press Enter to put yours in its place, or Esc to keep that.');
+              if (now) { x.name = now.now; over = false; told = true; input.focus(); return; }
+              toastErr(e, 'Could not rename the subsection');
+            }
           }
           closeSheet(); regionSubsections(cid);
         };
@@ -2347,7 +2351,7 @@
           if (e.key === 'Enter') { e.preventDefault(); done(true); }
           else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); done(false); }
         });
-        input.addEventListener('blur', () => done(true));
+        input.addEventListener('blur', () => { if (!told) done(true); });
       };
       del.onclick = async () => {
         try { await api('DELETE', `/api/subsections/${encodeURIComponent(x.id)}`); await refreshGraph(); }
@@ -2434,7 +2438,7 @@
         if (!x) await api('POST', '/api/subsections', { name, ids: chosen });
         else {
           const sid = encodeURIComponent(x.id), now = new Set(chosen);
-          if (name !== regionName(x.name)) await api('PATCH', `/api/subsections/${sid}`, { name });
+          if (name !== regionName(x.name)) await api('PATCH', `/api/subsections/${sid}`, { name, was: x.name });
           const add = chosen.filter((i) => !members.has(i)), drop = [...members].filter((i) => !now.has(i) && boxes.has(i));
           if (add.length) await api('POST', `/api/subsections/${sid}/notes`, { ids: add });
           if (drop.length) await api('POST', `/api/subsections/${sid}/remove`, { ids: drop });
@@ -2443,7 +2447,11 @@
         closeSheet();
         if (S.focusCluster !== cid) focusRegion(cid);
         regionSubsections(cid);
-      } catch (e) { save.disabled = false; toastErr(e, 'Could not save the subsection'); }
+      } catch (e) {
+        save.disabled = false;
+        const now = changedElsewhere(e, (line) => save.parentElement.before(line));
+        if (now) x.name = now.now; else toastErr(e, 'Could not save the subsection');
+      }
     };
     input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); save.onclick(); } });
     const sheet = h('div', { class: 'rf-chooser rf-editor' },
@@ -2793,7 +2801,7 @@
     const send = async (body) => {
       save.disabled = true;
       try {
-        const r = await api('POST', '/api/regions/name', { region: cid, ...body });
+        const r = await api('POST', '/api/regions/name', { region: cid, was: info.label, ...body });
         await refreshGraph();
         const now = (S.clusters || []).find((c) => c.id === cid);
         nameEl.textContent = regionName(now ? now.label : (body.name || ''));
@@ -2802,7 +2810,11 @@
         if (now && now.topic) for (const id of ['#rf-sugg', '#rf-keep']) { const b = $(id, bar); if (b) b.hidden = true; }
         window.dispatchEvent(new CustomEvent('rb:topics-changed'));
         emit('region-renamed', { region: cid });
-      } catch (e) { save.disabled = false; toastErr(e, 'Could not rename the region'); }
+      } catch (e) {
+        save.disabled = false;
+        const now = changedElsewhere(e, (line) => edit.append(line));
+        if (now) info.label = now.now; else toastErr(e, 'Could not rename the region');
+      }
     };
     save.onclick = () => {
       const name = input.value.trim();
@@ -6068,9 +6080,9 @@
   /** A save that answers 409 "changed": the words were changed somewhere else since they were opened here (app/versions.py
    *  same). What you typed stays where it is; `put` gets a line that says what is there now, and Save again puts yours in
    *  its place. Returns the answer, or null for any other error (told as usual by whoever asked). */
-  function changedElsewhere(e, put) {
+  function changedElsewhere(e, put, how = 'Save again to put yours in its place, or Cancel to keep that.') {
     if (e.status !== 409 || !e.data || e.data.code !== 'changed') return null;
-    const line = changedNow(e.data.now, 'Save again to put yours in its place, or Cancel to keep that.');
+    const line = changedNow(e.data.now, how);
     put(line);
     for (const x of $$('.changed-now', line.parentElement)) if (x !== line) x.remove();
     return e.data;

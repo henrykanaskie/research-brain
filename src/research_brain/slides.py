@@ -70,7 +70,7 @@ from pathlib import Path
 from fastapi import APIRouter, File, HTTPException, Response, UploadFile
 from pydantic import BaseModel
 
-from . import applog, fsio, paths
+from . import applog, fsio, paths, versions
 
 router = APIRouter()
 
@@ -993,7 +993,7 @@ def load_style() -> dict:
     return out
 
 
-def save_style(patch: dict) -> dict:
+def save_style(patch: dict, footer_was: str | None = None) -> dict:
     """Change some of your style; a colour must be #RRGGBB (or "" for the theme's own), a font one of STYLE_FONTS."""
     cur = load_style()
     for k in STYLE_KEYS:
@@ -1011,7 +1011,9 @@ def save_style(patch: dict) -> dict:
                 raise OutlineError(f"Choose one of these fonts: {', '.join(STYLE_FONTS)}")
             cur[k] = v
         elif k == "footer":
-            cur[k] = re.sub(r"\s+", " ", str(v or "")).strip()[:140]
+            new = re.sub(r"\s+", " ", str(v or "")).strip()[:140]
+            versions.same(footer_was, cur[k], new)
+            cur[k] = new
         elif k == "default":
             cur[k] = bool(v)
     if isinstance(patch.get("type"), dict):
@@ -3390,6 +3392,7 @@ class StyleIn(BaseModel):
     head: str | None = None
     body: str | None = None
     footer: str | None = None
+    footer_was: str | None = None   # the footer it started from (app/versions.py same)
     default: bool | None = None
     type: dict | None = None
 
@@ -3407,7 +3410,7 @@ def api_style():
 @router.put("/api/slides/style")
 def api_style_set(body: StyleIn):
     try:
-        save_style(body.model_dump(exclude_none=True))
+        save_style(body.model_dump(exclude_none=True, exclude={"footer_was"}), body.footer_was)
     except OutlineError as e:
         raise HTTPException(400, str(e))
     return _style_out()

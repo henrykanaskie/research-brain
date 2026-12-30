@@ -95,7 +95,7 @@ own origin, trades a one-time code from `POST /api/extension/code` for its key, 
   note, `{"new_note": id}`. Both are said in `/api/status` `told`.
 - Versions of a note's text (`src/research_brain/versions.py`; the newest 20 per note, in `<library>/.versions/`):
   `GET /api/notes/{id}/versions` → `{versions: [{id, at, why, title, chars, words, preview}], keep}`;
-  `GET /api/notes/{id}/versions/{vid}` → `{id, at, why, title, body, tags}`;
+  `GET /api/notes/{id}/versions/{vid}` → `{id, at, why, title, body, tags, other: {what else of it the note doesn't say now, its title too}}`;
   `POST /api/notes/{id}/versions/{vid}/restore` → Note (its title, text and tags from that version; what was
   there is kept as a version first); `POST /api/notes/{id}/versions` body `{fields: {body?, title?, ...}}` →
   `201 {id}` keeps text that was never saved as a version.
@@ -578,7 +578,7 @@ and a body of `- [[note-id]]` lines (the ordered members). Dismissals and snooze
 - `POST /api/regions/changes/undo` body `{"token": "..."}` → `{ok}`.
 - `GET /api/subsections` → `[{"id","name","members","at"}]`: named groups of papers inside regions, kept only in
   `<library>/state/subsections.json` (src/research_brain/subsections.py). `POST /api/subsections` body `{"name","ids"}` makes one;
-  `PATCH /api/subsections/{id}` body `{"name"}` renames it; `DELETE /api/subsections/{id}`; `POST
+  `PATCH /api/subsections/{id}` body `{"name", "was"?}` renames it (`was`: the name it started from; `409 {code: "changed", now}` when it has another by now); `DELETE /api/subsections/{id}`; `POST
   /api/subsections/{id}/notes` and `/remove` body `{"ids"}` add and take out papers. On the map one belongs to the
   region holding most of its papers: `/api/graph` lists them as `subsections: [{sub, id, name, region, size}]`, and a
   node's `sub` is that subsection's `sub` when it's drawn in it (a paper in two of one region: the smaller).
@@ -1393,7 +1393,7 @@ The paths the sections above don't describe. Bodies are JSON unless it says othe
 | POST | `/api/slides/convert` | `{text, messages, make}` → a figure or table already in the chat as a slide, without the AI; `{}` when it needs the AI |
 | POST | `/api/slides/type` | `{text, current}` → fonts and sizes asked for in words, without the AI; `{}` when it is about something else |
 | GET | `/api/slides/style` | The deck style: colours, fonts, footer, logo, templates |
-| PUT | `/api/slides/style` | `{accent, accent2, head, body, footer, default, type}` |
+| PUT | `/api/slides/style` | `{accent, accent2, head, body, footer, footer_was, default, type}`, any of them; `footer_was`: the footer the edit started from (409 `changed`) |
 | GET | `/api/slides/style/logo` | The logo |
 | POST | `/api/slides/style/logo` | multipart `file` |
 | DELETE | `/api/slides/style/logo` | Remove it |
@@ -1511,7 +1511,7 @@ The paths the sections above don't describe. Bodies are JSON unless it says othe
 | POST | `/api/finder/items/{iid}/added` | `{note_id}`: this one is in the library now |
 | POST | `/api/links/ai-connect/jobs/{jid}/stop` | Stop a connection analysis |
 | POST | `/api/links/ai-connect/jobs/{jid}/undo` | Remove the links it made |
-| POST | `/api/regions/name` | `{region, name, reset}` |
+| POST | `/api/regions/name` | `{region, name, was, reset}`; `was`: the name the edit started from (409 `changed`) |
 | POST | `/api/regions/place-new` | Put new papers into the regions there are |
 | POST | `/api/subsections/{sid}/remove` | `{name, ids}` |
 

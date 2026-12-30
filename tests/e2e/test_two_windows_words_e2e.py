@@ -280,3 +280,59 @@ def test_leaving_a_note_whose_file_is_gone_offers_the_same(ctx, server):
     found = [n for n in _get(server, "/api/graph")["nodes"] if n["title"] == title]
     assert len(found) == 1 and _get(server, f"/api/notes/{found[0]['id']}")["body"].strip() == "an hour of work, and more"
     assert not page.errors
+
+
+def test_names_of_a_region_and_a_subsection_in_two_windows(ctx, server):
+    title = _engine(ctx, "Probes")
+    ids = [_make(server, type="paper", title=f"Langmuir probe sheath {i} {title}", abstract="langmuir probe sheath electron temperature") for i in range(4)]
+    t = _call(server["base"], "POST", "/api/topics", {"name": title, "members": ids})[1]
+    s = _call(server["base"], "POST", "/api/subsections", {"name": f"Sub {title}", "ids": ids[:2]})[1]
+    p = _page(ctx, server)
+    p.wait_for_function("(s) => (window.__rb.S.clusters || []).some((c) => c.topic && c.topic.slug === s) && (window.__rb.S.subsections || []).length", arg=t["slug"])
+    p.evaluate("(s) => window.__rb.focusRegion(window.__rb.S.clusters.find((c) => c.topic && c.topic.slug === s).id)", t["slug"])
+    bar = p.locator("#region-focus")
+    bar.locator("#rf-rename").click()
+    _call(server["base"], "PATCH", f"/api/topics/{t['slug']}", {"name": f"{title} of one"})
+    _conflict(p, bar.locator(".rf-input"), f"{title} of two", bar.get_by_role("button", name="Save"), f"{title} of one")
+    assert _get(server, f"/api/topics/{t['slug']}")["name"] == f"{title} of two"
+    p.locator("#rf-subs").click()
+    sheet = p.locator(".rf-chooser")
+    sheet.get_by_role("button", name="Rename").click()
+    _call(server["base"], "PATCH", f"/api/subsections/{s['id']}", {"name": "Sub of one"})
+    box = sheet.locator(".rf-input")
+    box.fill("Sub of two")
+    box.press("Enter")
+    expect(sheet.locator(".changed-now")).to_contain_text("Sub of one")
+    box.press("Enter")
+    expect(sheet.locator(".rf-sub")).to_contain_text("Sub of two")
+    assert [x["name"] for x in _get(server, "/api/subsections") if x["id"] == s["id"]] == ["Sub of two"]
+    assert not p.errors
+
+
+def test_your_slide_style_in_two_windows(ctx, server):
+    import json
+    _make(server, type="note", title="Hall", body="Breathing mode")
+    _call(server["base"], "PUT", "/api/slides/style", {"footer": "old footer", "head": ""})
+    deck = json.dumps({"title": "Deck", "slides": [{"layout": "title", "title": "Deck"}, {"layout": "bullets", "title": "Why", "bullets": ["one"]}]})
+    _call(server["base"], "PUT", "/api/chats/library", {"messages": [{"role": "user", "content": "Slides"},
+                                                                      {"role": "assistant", "content": f"Slides:\n\n```slides\n{deck}\n```\n"}]})
+    p = _page(ctx, server)
+    p.locator("#btn-chat").click()
+
+    def style():
+        p.locator(".sl-look").first.click()
+        p.locator(".sl-gal").get_by_text("Your style…").click()
+        expect(p.locator("input[id$=-foot]").first).to_be_visible()
+    save, foot = p.locator(".sl-style button.sl-main").first, p.locator("input[id$=-foot]").first
+    now = lambda: _get(server, "/api/slides/style")["style"]
+    style()
+    _call(server["base"], "PUT", "/api/slides/style", {"footer": "Footer of one"})
+    p.locator('select[id$="-title font"]').first.select_option(index=1)
+    save.click()
+    expect(p.locator(".sl-style").first).to_be_hidden()
+    assert now()["footer"] == "Footer of one" and now()["head"]     # what was not touched here is as the other window left it
+    style()
+    _call(server["base"], "PUT", "/api/slides/style", {"footer": "Second footer of one"})
+    _conflict(p, foot, "Footer of two", save, "Second footer of one")
+    assert now()["footer"] == "Footer of two"
+    assert not p.errors

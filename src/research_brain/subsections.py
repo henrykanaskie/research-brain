@@ -21,7 +21,7 @@ import time
 import uuid
 from pathlib import Path
 
-from . import fsio
+from . import fsio, versions
 
 FILE = "subsections.json"
 MAX_NAME = 80
@@ -111,13 +111,15 @@ def create(store, name: str, ids=None) -> dict:
     return r
 
 
-def rename(store, sid: str, name: str) -> dict:
+def rename(store, sid: str, name: str, was: str | None = None) -> dict:
+    """was: the name this one started from (app/versions.py same)."""
     name = clean_name(name)
     if not name:
         raise SubsectionError("Give the subsection a name")
     with _lock:
         items = load(store)
         r = _find(items, sid)
+        versions.same(was, r["name"], name)
         r["name"] = name
         r.pop("automatic", None)
         save(store, items)
