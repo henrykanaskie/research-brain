@@ -26,7 +26,6 @@ import re
 import threading
 import time
 import uuid
-from pathlib import Path
 
 import numpy as np
 from fastapi import HTTPException
@@ -278,28 +277,12 @@ def start(ids: list[str], groups: list[list[str]] | None = None) -> dict:
 
 
 # ---------------------------------------------------------------- remembered answers
-def _cache_path() -> Path:
-    return Path(ctx.store.index_dir) / CACHE
-
-
 def _load_cache() -> dict:
-    try:
-        d = json.loads(_cache_path().read_text(encoding="utf-8"))
-        return d if isinstance(d, dict) else {}
-    except (OSError, ValueError):
-        return {}
+    return ctx.store.load_json(CACHE)
 
 
 def _save_cache(d: dict) -> None:
-    p = _cache_path()
-    try:
-        p.parent.mkdir(parents=True, exist_ok=True)
-        tmp = p.with_suffix(".tmp")
-        tmp.write_text(json.dumps(d), encoding="utf-8")
-        from . import fsio as _fsio  # Windows: retried while a scanner or sync client holds the file
-        _fsio.replace(tmp, p)
-    except OSError as e:
-        print(f"[research_brain] couldn't save {CACHE}: {applog.why(e)}")
+    ctx.store.save_json(CACHE, d)
 
 
 def _key(a: str, b: str) -> str:

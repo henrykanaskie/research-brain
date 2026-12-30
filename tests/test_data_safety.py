@@ -704,20 +704,22 @@ def held(srv, monkeypatch):
 
 
 
-@pytest.mark.parametrize("name", ["library.json", "ui.json", "engagement.json", "not-duplicates", "style.json"])
+@pytest.mark.parametrize("name", ["library.json", "ui.json", "engagement.json", "not-duplicates", "style.json", "ai-links.json"])
 def test_what_is_in_a_file_that_cannot_be_read_just_now_is_not_replaced(client, srv, held, name):
     """It counted as an empty one, and the next save wrote that over everything in it."""
-    from research_brain import duplicates, slides
+    from research_brain import connect_api, duplicates, slides
     s = srv.store
     chat = lambda w: client.put("/api/chats/library", json={"messages": [{"role": "user", "content": w}, {"role": "assistant", "content": "a"}]})
     save = {"library.json": chat,
             "ui.json": lambda w: client.put("/api/ui-state", json={"state": {w: 1}}),
             "engagement.json": lambda w: s.save_json("engagement.json", {**s.load_json("engagement.json"), w: 1}),
             "not-duplicates": lambda w: duplicates.not_same(s, w, "b"),
+            "ai-links.json": lambda w: connect_api._save_cache({**connect_api._load_cache(), w: {"v": 1}}),
             "style.json": lambda w: slides.save_style({"footer": w})}[name]
     save("first")
     f = {"library.json": lambda: s.root / "state" / "chats" / "library.json", "ui.json": lambda: s.root / "state" / "ui.json",
          "engagement.json": lambda: s._json_path("engagement.json"), "not-duplicates": lambda: duplicates._path(s),
+         "ai-links.json": lambda: s.index_dir / connect_api.CACHE,
          "style.json": lambda: slides.style_dir() / "style.json"}[name]()
     before = f.read_bytes()
     assert b"first" in before
