@@ -303,3 +303,14 @@ jobs:
           $env:Path = [Environment]::GetEnvironmentVariable("Path", "User") + ";" + $env:Path
           $v = research-brain --version
           if ($v -notmatch [regex]::Escape($env:RBV)) { throw "installed $v, expected $env:RBV" }
+      - name: Install again for a user whose name is in other letters
+        shell: powershell
+        run: |
+          $u = "C:\Users\" + [char]0x0141 + "ukasz " + [char]0x7814 + [char]0x7A76
+          $env:USERPROFILE = $u; $env:APPDATA = "$u\AppData\Roaming"; $env:LOCALAPPDATA = "$u\AppData\Local"
+          New-Item -ItemType Directory -Force -Path $env:APPDATA, $env:LOCALAPPDATA | Out-Null
+          powershell -NoProfile -ExecutionPolicy Bypass -File "$env:RBDIR\install.ps1"
+          if ($LASTEXITCODE -ne 0) { throw "install.ps1 failed: $LASTEXITCODE" }
+          Get-Content "$u\.local\bin\research-brain.cmd"
+          $v = & "$u\.local\bin\research-brain.cmd" --version
+          if ($v -notmatch [regex]::Escape($env:RBV)) { throw "installed $v, expected $env:RBV" }

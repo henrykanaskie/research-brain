@@ -16,7 +16,7 @@ if not exist "%~dp0install.ps1" (
 )
 echo Installing research brain.
 echo The first time takes a few minutes (it downloads about 280 MB). Keep this window open.
-echo If research brain is open, it closes now to be updated; your library is saved as you go.
+echo If research brain is open, close its window now, so that the new version is the one that opens at the end.
 echo.
 powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0install.ps1"
 if errorlevel 1 (

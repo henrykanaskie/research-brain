@@ -83,7 +83,10 @@ $UvBin = if ($UvCmd) { $UvCmd.Source } else { "" }
 $BootPy = ""
 if ($UvBin) {
   Native { & $UvBin python install $UvPython 2>&1 | Out-Null }
+  $WasEnc = [Console]::OutputEncoding
+  try { [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false } catch { }  # uv writes the path in UTF-8
   $BootPy = ((Native { & $UvBin python find $UvPython 2>$null }) -join "").Trim()
+  try { [Console]::OutputEncoding = $WasEnc } catch { }
 }
 if (-not $BootPy) {
   foreach ($exe in @("python", "python3")) {
@@ -149,7 +152,15 @@ $BinDir = Join-Path $env:USERPROFILE ".local\bin"
 New-Item -ItemType Directory -Path $BinDir -Force | Out-Null
 $CmdPath = Join-Path $BinDir "research-brain.cmd"
 $ShimPath = Join-Path $DataDir "app\bin\shim.py"
-$CmdBody = "@echo off`r`n`"$BootPy`" `"$ShimPath`" %*`r`n"
+# (cmd.exe reads this file in the PC's own code page: a user name in other letters came out as ?, so these folders go in by name)
+function ByVar($p) {
+  foreach ($v in "APPDATA", "LOCALAPPDATA", "USERPROFILE") {
+    $b = [Environment]::GetEnvironmentVariable($v)
+    if ($b -and $p.StartsWith("$b\", [StringComparison]::OrdinalIgnoreCase)) { return "%$v%" + $p.Substring($b.Length) }
+  }
+  $p
+}
+$CmdBody = "@echo off`r`n`"$(ByVar $BootPy)`" `"$(ByVar $ShimPath)`" %*`r`n"
 [System.IO.File]::WriteAllText($CmdPath, $CmdBody, [System.Text.Encoding]::ASCII)
 Add-UserPath $BinDir
 

@@ -6,6 +6,7 @@ cd "$(dirname "$0")" || exit 1
 clear
 echo "Installing research brain."
 echo "The first time takes a few minutes (it downloads about 280 MB). Keep this window open."
+echo "If research brain is open, quit it now, so that the new version is the one that opens at the end."
 echo
 if bash ./install.sh; then
   echo
