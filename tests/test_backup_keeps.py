@@ -138,3 +138,35 @@ def test_a_pdf_that_became_online_only_stays_in_the_backup(lib, tmp_path, monkey
         r = _run(lib, tmp_path, days)
     assert _listed(r["store"], r["id"])["documents/PDFs/p0.pdf"]["kept_from"] == first["id"]
     assert r["left_out"]["online_only"] == 1 and r["left_out"]["kept"] == 1
+
+
+# ---------------------------------------------------------------- what is renamed meanwhile
+@pytest.mark.parametrize("was,to", [("n1.md", "n1 renamed.md"), ("n1.md", "A folder/n1.md"), ("A folder/n1.md", "n1.md")])
+def test_a_note_renamed_while_the_backup_runs_is_in_it_once(lib, tmp_path, monkeypatch, was, to):
+    real, notes = S._hash_file, _docs(lib) / "Notes"
+    (notes / "A folder").mkdir()
+    (notes / "n1.md").rename(notes / was)
+    _run(lib, tmp_path)
+
+    def hash_file(p):
+        if str(p).endswith("n0.md") and (notes / was).exists():
+            (notes / was).rename(notes / to)
+        return real(p)
+    monkeypatch.setattr(S, "_hash_file", hash_file)
+    r = _run(lib, tmp_path, 0, 1)
+    names = [k for k in _listed(r["store"], r["id"]) if "n1" in k]
+    assert names == [f"documents/Notes/{to}"]
+
+
+def test_a_note_whose_name_never_stands_still_keeps_its_last_copy(lib, tmp_path, monkeypatch):
+    _run(lib, tmp_path)
+    real, names = S._hash_file, iter(range(1000))
+
+    def hash_file(p):
+        if "n1" in str(p):
+            Path(p).rename(Path(p).with_name(f"n1 {next(names)}.md"))
+        return real(p)
+    monkeypatch.setattr(S, "_hash_file", hash_file)
+    r = _run(lib, tmp_path, 0, 1)
+    assert "documents/Notes/n1.md" in _listed(r["store"], r["id"]) and r["left_out"]["changed_while_reading"] >= 1
+    assert r["removed"] == []

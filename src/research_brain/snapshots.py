@@ -75,6 +75,7 @@ ASK_AGAIN = 7 * 24 * 3600         # "not now": ask again after a week
 CHECK = 1 << 29                   # how much of what was stored before is read again by each backup
 BIG = 1 << 20                     # files this large are not read again when their size and time are unchanged
 LOCK_STALE = 6 * 3600
+LOOKS = 5                         # how often a backup looks over the library again for what was renamed while it ran
 SKIP_TOP = {".git", "exports", "backups", "__pycache__"}  # at the top of the library folder (the app's own)
 SKIP_TOP_OTHER = {".git"}         # at the top of a documents or papers folder that is elsewhere: a folder of
                                   # yours called "exports" or "backups" there is yours, and is copied
@@ -769,7 +770,6 @@ def _run(lib: Library, dest: Path, started: dt.datetime, progress) -> dict:
         counts = {"links": 0, "temporary": 0, "unreadable": 0, "online_only": 0, "changed_while_reading": 0, "kept": 0}
         from .acquire import cloud_only
         entries, new, copied_files, copied_bytes, total = [], [], 0, 0, 0
-        here = set()   # (folder, path) of every file there is
 
         def keep(old: dict | None) -> None:
             """What is there and can't be read now: the copy the last backup made stays listed, so thinning the old
@@ -778,49 +778,73 @@ def _run(lib: Library, dest: Path, started: dt.datetime, progress) -> dict:
                 entries.append({**old, "kept_from": old.get("kept_from") or base["id"]})
                 counts["kept"] += 1
         roots = {k: _resolve(v) for k, v in lib.roots.items()}
-        for rname, root in lib.roots.items():
-            others = [r for k, r in roots.items() if k != rname]
-            unseen: list[str] = []
-            for rel, e in _walk(root, others, counts, unseen, SKIP_TOP if _same(root, lib.vault) else SKIP_TOP_OTHER):
-                old = prev.get((rname, rel))
-                here.add((rname, rel))
-                try:
-                    st = e.stat(follow_symlinks=False)
-                    if cloud_only(st):
-                        counts["online_only"] += 1
+        done, ever = set(), set()   # what was dealt with, whatever came of it; what was listed at any look
+        for look in range(LOOKS):   # until nothing new is there: a file renamed or moved meanwhile has another path now
+            here, hidden, vanished, before = set(), [], [], len(done)
+            seen = dict.fromkeys(counts, 0)
+            for rname, root in lib.roots.items():
+                others = [r for k, r in roots.items() if k != rname]
+                unseen: list[str] = []
+                for rel, e in _walk(root, others, seen, unseen, SKIP_TOP if _same(root, lib.vault) else SKIP_TOP_OTHER):
+                    key = (rname, rel)
+                    here.add(key)
+                    if key in done:
+                        continue
+                    old = prev.get(key)
+                    try:
+                        st = e.stat(follow_symlinks=False)
+                        if cloud_only(st):
+                            counts["online_only"] += 1
+                            done.add(key)
+                            keep(old)
+                            continue
+                        if (old and st.st_size >= BIG and old.get("size") == st.st_size and old.get("mtime_ns") == st.st_mtime_ns
+                                and _have(store, old["sha256"], st.st_size)):
+                            sha, size = old["sha256"], st.st_size       # unchanged: not read, not copied
+                        else:
+                            sha, size = _hash_file(e.path), st.st_size
+                            if not _have(store, sha, size):
+                                sha, size = _copy_in(store, e.path)     # (named by what was really written)
+                                new.append((sha, size))
+                                copied_files += 1
+                                copied_bytes += size
+                            elif sha not in trusted:
+                                # bytes already there that no checked snapshot lists (a run that was cut off left
+                                # them): read back like this run's own before a snapshot may list them
+                                new.append((sha, size))
+                                trusted.add(sha)
+                            if size != st.st_size:
+                                counts["changed_while_reading"] += 1    # saved during the backup: listed as it was copied
+                    except FileNotFoundError:
+                        vanished.append(key)      # deleted or renamed since the folder was listed
+                        continue
+                    except OSError:
+                        counts["unreadable"] += 1   # (Windows: another program has it locked)
+                        done.add(key)
                         keep(old)
                         continue
-                    if (old and st.st_size >= BIG and old.get("size") == st.st_size and old.get("mtime_ns") == st.st_mtime_ns
-                            and _have(store, old["sha256"], st.st_size)):
-                        sha, size = old["sha256"], st.st_size       # unchanged: not read, not copied
-                    else:
-                        sha, size = _hash_file(e.path), st.st_size
-                        if not _have(store, sha, size):
-                            sha, size = _copy_in(store, e.path)     # (named by what was really written)
-                            new.append((sha, size))
-                            copied_files += 1
-                            copied_bytes += size
-                        elif sha not in trusted:
-                            # bytes already there that no checked snapshot lists (a run that was cut off left
-                            # them): read back like this run's own before a snapshot may list them
-                            new.append((sha, size))
-                            trusted.add(sha)
-                        if size != st.st_size:
-                            counts["changed_while_reading"] += 1    # saved during the backup: listed as it was copied
-                except FileNotFoundError:
-                    continue  # deleted or renamed while the backup ran: the next one has it
-                except OSError:
-                    counts["unreadable"] += 1   # (Windows: another program has it locked)
-                    keep(old)
-                    continue
-                entries.append({"root": rname, "path": rel, "size": size, "mtime_ns": st.st_mtime_ns, "sha256": sha})
-                total += size
-                if progress and len(entries) % 50 == 0:
-                    progress({"files": len(entries), "bytes": total, "copied_bytes": copied_bytes})
-            for (r, rel), old in prev.items():
-                if r == rname and (r, rel) not in here and any(rel == u or rel.startswith(f"{u}/") for u in unseen):
-                    here.add((r, rel))
-                    keep(old)
+                    done.add(key)
+                    entries.append({"root": rname, "path": rel, "size": size, "mtime_ns": st.st_mtime_ns, "sha256": sha})
+                    total += size
+                    if progress and len(entries) % 50 == 0:
+                        progress({"files": len(entries), "bytes": total, "copied_bytes": copied_bytes})
+                hidden += [(rname, u) for u in unseen]
+            ever |= here
+            if len(done) == before and not vanished:
+                break
+        for k in ("links", "temporary", "unreadable"):
+            counts[k] += seen[k]
+
+        def is_hidden(key) -> bool:
+            return any(key[0] == r and (key[1] == u or key[1].startswith(f"{u}/")) for r, u in hidden)
+        if vanished:    # names that never stood still (nothing is thinned then either)
+            counts["changed_while_reading"] += len(vanished)
+        elif look > 1 and len(done) == before:  # what was copied under a name it no longer has is here under its new one
+            entries = [f for f in entries if (f["root"], f["path"]) in here or is_hidden((f["root"], f["path"]))]
+        for key, old in prev.items():
+            if key not in done and (is_hidden(key) or vanished and key in ever):
+                here.add(key)
+                keep(old)
         total = sum(f["size"] for f in entries)
         _there(lib)   # (and none of them went away meanwhile)
         _emptied(lib, base, prev, here, {f["sha256"] for f in entries})
@@ -856,7 +880,7 @@ def _run(lib: Library, dest: Path, started: dt.datetime, progress) -> dict:
             except OSError:
                 pass
             raise
-        pruned = prune(store, started)
+        pruned = {"removed": [], "freed": 0} if vanished else prune(store, started)
         return {
             "ok": True, "id": sid, "at": _iso(started), "destination": str(dest), "store": str(store),
             "files": len(entries), "bytes": total, "copied_files": copied_files, "copied_bytes": copied_bytes,
