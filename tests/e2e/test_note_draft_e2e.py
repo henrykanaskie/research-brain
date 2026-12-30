@@ -321,3 +321,20 @@ def test_nothing_is_saved_into_another_library_opened_under_a_window(ctx, server
     server.crash()
     server.start()
     _wait_body(_page(ctx, server), server, nid, "another thought of it")
+
+
+def test_a_comment_on_a_highlight_that_was_deleted_is_kept_with_its_quote(ctx, server):
+    paper = _call(server.base, "POST", "/api/notes", {"type": "paper", "title": "A paper"})[1]["id"]
+    for gone in ("fragment", "paper"):
+        nid = _call(server.base, "POST", "/api/notes", {"type": "fragment", "title": "Marked", "parent": paper, "quote": "the marked words", "locator": "p. 3"})[1]["id"]
+        page = _page(ctx, server)
+        page.on("dialog", lambda d: d.accept())
+        page.evaluate("(id) => window.__rb.openNote(id)", nid)
+        page.wait_for_function(NOTE)
+        _call(server.base, "DELETE", f"/api/notes/{nid if gone == 'fragment' else paper}")
+        page.evaluate("window.__rb.queueSave({ body: 'my comment on it' })")
+        _closed(ctx, page)
+        new = [n["id"] for n in _call(server.base, "GET", "/api/graph")[1]["nodes"] if n["title"] == "Marked"]
+        n = _call(server.base, "GET", f"/api/notes/{new[0]}")[1]
+        assert (n["type"], n["quote"], n["locator"], n["body"].strip()) == ("fragment", "the marked words", "p. 3", "my comment on it") \
+            if gone == "fragment" else (n["type"], n["body"].strip()) == ("note", "> the marked words\n\nmy comment on it"), n

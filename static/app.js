@@ -6504,7 +6504,7 @@ Drafts.set('note.' + c.id, Object.keys(patch).length ? { title: c.title, type: c
     if (Object.keys(mine).length) {
       // else_new: with no file of it any more, it becomes a new note (all of it, once that is known)
       const body = new Blob([JSON.stringify({ ...mine, base_revs: cur.revs, tags_was: cur.tagsWas, leaving: S.inflight || {}, library: Drafts.lib, kept_as: Drafts.sent('note.' + cur.id),
-        else_new: S.gone === cur.id ? asNew(cur) : asNew(cur, ['type', 'title', 'parent', 'private']) })], { type: 'application/json' });
+        else_new: S.gone === cur.id ? asNew(cur) : asNew(cur, ['type', 'title', 'parent', 'private', 'quote', 'locator', 'page']) })], { type: 'application/json' });
       // a keepalive request outlives the page, and carries at most 64 KB: a longer one goes while the question is open
       fetch(`/api/notes/${encodeURIComponent(cur.id)}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body, keepalive: body.size < 60000 })
         .then((r) => (r.ok ? r.json() : null)).then((d) => {
