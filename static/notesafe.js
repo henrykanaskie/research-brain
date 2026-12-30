@@ -123,7 +123,7 @@
         const p = el('div', { class: 'p', text: v.preview || '(empty)' });
         const show = el('button', { type: 'button', class: 'btn btn-text btn-sm', text: 'Show', onclick: async () => {
           if (p.querySelector('pre')) { p.querySelector('pre').remove(); show.textContent = 'Show'; return; }
-          try { const full = await call('GET', `/api/notes/${encodeURIComponent(id)}/versions/${encodeURIComponent(v.id)}`); p.append(el('pre', { text: full.body || '(empty)' })); show.textContent = 'Hide'; }
+          try { const full = await call('GET', `/api/notes/${encodeURIComponent(id)}/versions/${encodeURIComponent(v.id)}`); p.append(el('pre', { text: [...Object.entries(full.other).map(([k, t]) => `${k[0].toUpperCase() + k.slice(1)}: ${t || '(empty)'}`), full.body].filter(Boolean).join('\n\n') || '(empty)' })); show.textContent = 'Hide'; }
           catch (e) { if (r) r.toastErr(e, 'Couldn’t open that version'); }
         } });
         const restore = el('button', { type: 'button', class: 'btn btn-sm ns-restore', text: 'Restore', onclick: async () => {

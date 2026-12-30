@@ -7,7 +7,7 @@ Offline (app/netgate.py)
 
 Earlier versions of a note (app/versions.py)
     GET  /api/notes/{id}/versions                  {versions: [{id, at, why, title, chars, words, preview}], keep}
-    GET  /api/notes/{id}/versions/{vid}            {id, at, why, title, body, tags}
+    GET  /api/notes/{id}/versions/{vid}            {id, at, why, title, body, tags, other}
     POST /api/notes/{id}/versions {fields}         keep text that was never saved (the editor's) as a version
     POST /api/notes/{id}/versions/{vid}/restore    the note with that version's title, text and tags; what was
                                                    there is kept as a version first

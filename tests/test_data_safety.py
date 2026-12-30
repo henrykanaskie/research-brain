@@ -744,3 +744,17 @@ def test_a_library_that_is_read_only_can_be_read_and_says_so_when_something_is_s
     r = client.put(f"/api/notes/{n['id']}", json={"body": "new"})
     assert r.status_code == 503 and "may not write in" in r.json()["detail"] and "still in the window" in r.json()["detail"]
     assert client.get(f"/api/notes/{n['id']}").json()["body"] == "old"
+
+
+def test_a_summary_given_up_for_another_window_s_can_be_seen_and_brought_back(client, srv):
+    """The file that is kept had it, but the list of versions showed and restored the text only."""
+    nid = client.post("/api/notes", json={"type": "paper", "title": "Sheaths", "body": "same text", "summary": "first"}).json()["id"]
+    client.put(f"/api/notes/{nid}", json={"summary": "theirs"})
+    vid = client.post(f"/api/notes/{nid}/versions", json={"fields": {"summary": "mine, an hour of work"}}).json()["id"]
+    v = client.get(f"/api/notes/{nid}/versions").json()["versions"][0]
+    assert v["id"] == vid and v["preview"] == "mine, an hour of work"
+    assert client.get(f"/api/notes/{nid}/versions/{vid}").json()["other"] == {"summary": "mine, an hour of work"}
+    n = client.post(f"/api/notes/{nid}/versions/{vid}/restore").json()
+    assert n["summary"] == "mine, an hour of work" and n["body"] == "same text"
+    back = next(v for v in client.get(f"/api/notes/{nid}/versions").json()["versions"] if v["why"] == "Before a restore")
+    assert client.post(f"/api/notes/{nid}/versions/{back['id']}/restore").json()["summary"] == "theirs"

@@ -11,8 +11,9 @@ written is skipped, the save goes on.
     before_save(store, note, path)   called by Store.save with the file about to be replaced
     keep(store, nid, text, why, force=False) -> version id | None
     listing(store, nid) -> [{id, at, why, title, chars, words, preview}], newest first
-    get(store, nid, vid) -> {id, at, why, title, body, tags}
-    restore(store, nid, vid) -> the note, with that version's title, text and tags (what was there is kept first)
+    get(store, nid, vid) -> {id, at, why, title, body, tags, other: {its summary, abstract, answer...
+                                     that the note doesn't say now, of a version that is not "Before an edit"}}
+    restore(store, nid, vid) -> the note, with that version's title, text, tags and `other` (what was there is kept first)
 
 Stale saves. GET /api/notes/{id} carries "revs": a short hash of each text field (FIELDS). The editor sends the
 revs it started from as "base_revs" with a save; stale(current, patch, base_revs) names the fields that were
@@ -128,10 +129,14 @@ def _row(store, nid: str, p: Path, full: bool = False) -> dict:
     row = {"id": vid, "at": _when(vid).astimezone().isoformat(timespec="seconds"),
            "why": WHY.get(_VID_RE.fullmatch(vid).group(2), WHY["auto"]), "title": note.get("title") or "",
            "chars": len(body), "words": len(body.split())}
+    # kept because it was given up, or was about to be: what it says apart from the text that the note doesn't now
+    now = store.get(nid) if not vid.endswith("-auto") else note
+    other = {k: note.get(k) or "" for k in FIELDS if k not in ("body", "title") and (note.get(k) or "") != (now.get(k) or "")}
     if full:
-        row.update(body=body, tags=list(note.get("tags") or []))
+        row.update(body=body, tags=list(note.get("tags") or []), other=other)
     else:
-        row["preview"] = re.sub(r"\s+", " ", body).strip()[:160]
+        text = next((v for v in other.values() if v), "") if body == (now.get("body") or "") else ""
+        row["preview"] = re.sub(r"\s+", " ", text or body).strip()[:160]
     return row
 
 
@@ -159,7 +164,7 @@ def restore(store, nid: str, vid: str) -> dict:
     with store.lock:
         store.get(nid)  # KeyError when the note is gone
         keep_current(store, nid, "restore")
-        return store.update(nid, {"body": v["body"], "title": v["title"] or None, "tags": v["tags"]})
+        return store.update(nid, {"body": v["body"], "title": v["title"] or None, "tags": v["tags"], **v["other"]})
 
 
 def forget(store, nid: str) -> None:
