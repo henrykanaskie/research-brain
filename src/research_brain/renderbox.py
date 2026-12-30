@@ -71,6 +71,38 @@ def _bwrap_works(exe: str) -> bool:
     return True
 
 
+# Ubuntu since 24.04: 1 when AppArmor keeps the programs it has no rule for from making the namespaces a sandbox is
+APPARMOR_LIMIT = Path("/proc/sys/kernel/apparmor_restrict_unprivileged_userns")
+# and, on newer ones, its rule for bubblewrap: that starts, and what it holds may make no namespace of its own
+APPARMOR_BWRAP = Path("/etc/apparmor.d/bwrap-userns-restrict")
+
+
+def apparmor_limits() -> bool:
+    try:
+        return APPARMOR_LIMIT.read_text(encoding="ascii").strip() == "1"
+    except (OSError, ValueError):
+        return False
+
+
+def refused_why(inner: bool = False) -> str:
+    """Who stops bubblewrap here, and what the person can do. `inner`: it starts, and the sandbox runtime inside it is
+    what is stopped."""
+    if not apparmor_limits():
+        return ("Something on this computer (its settings, or the container it runs in) forbids the user namespaces a "
+                "sandbox is made of: whoever looks after it can allow them.")
+    allow = "`sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0`"
+    if inner and APPARMOR_BWRAP.exists():
+        allow += f" and `sudo apparmor_parser -R {APPARMOR_BWRAP}`"
+    return (f"Ubuntu's AppArmor stops it. To allow it until the computer restarts, run {allow} in a terminal, then press "
+            "Check again. That lifts this protection for every program, not only for research brain.")
+
+
+def refused() -> str:
+    """Why the bubblewrap that is installed does not start on this Linux ("" when it does, or there is none)."""
+    exe = programs.find("bwrap") if sys.platform.startswith("linux") else ""
+    return f"this system does not let it start. {refused_why()}" if exe and not _bwrap_works(exe) else ""
+
+
 def kind() -> str:
     if sys.platform == "darwin":
         return "seatbelt" if os.access(SANDBOX_EXEC, os.X_OK) else ""
@@ -82,8 +114,8 @@ def missing_note() -> str:
     if kind():
         return ""
     if sys.platform.startswith("linux"):
-        why = ("bubblewrap is installed, but this system does not let it start (on Ubuntu, AppArmor stops it)."
-               if programs.find("bwrap") else "Installing bubblewrap adds one (sudo apt install bubblewrap).")
+        no = refused()
+        why = f"bubblewrap is installed, but {no}" if no else "Installing bubblewrap adds one (sudo apt install bubblewrap)."
     else:
         why = "Windows has none the app can use." if sys.platform == "win32" else ""
     return ("There is no sandbox around the script on this computer: it is checked first, but one that gets past the check "

@@ -437,7 +437,7 @@ Python, ffmpeg and LaTeX), has no network, and cannot open an app or send anothe
 Seatbelt, which is always there. On Linux it is bubblewrap, when `bwrap` is installed. **On Windows, and on Linux
 without bubblewrap, there is only the filter**: read the script before rendering one that came from an answer about a
 paper you don't trust. The box with the Render button says when there is no sandbox, and why (`sandbox_note` in
-`GET /api/manim/status`). Agent Video Studio does not run Claude Code at all on a Linux whose sandbox can't start.
+`GET /api/manim/status`). Agent Video Studio does not run Claude Code at all on a Mac or Linux whose sandbox can't start.
 
 Manim is installed on request into its own folder in the data folder: from PyPI at the versions and file hashes in
 `src/research_brain/manim-requirements.txt`, and TinyTeX, one fixed release from GitHub, checked against its SHA-256.
@@ -467,8 +467,11 @@ instructions:
   - **Network:** `api.anthropic.com`, `claude.ai` and `platform.claude.com` (the model and sign-in refresh),
     nothing else.
   - **No sandbox, no render.** If `srt` is missing (on Linux also `bwrap`, `socat` or `rg`), the render is
-    refused with what to install (`npm install -g @anthropic-ai/sandbox-runtime`). Nothing falls back to
-    running outside it. `srt` is always given the app's settings file, never its defaults.
+    refused with what to install (`npm install -g @anthropic-ai/sandbox-runtime`). If all of it is there and does
+    not start, the render is refused with the cause: a Node.js older than the runtime's own package asks for, or a
+    system that stops bubblewrap. On Ubuntu that is AppArmor, and the setting named there
+    (`kernel.apparmor_restrict_unprivileged_userns=0`) lifts it for every program until the computer restarts, so
+    it is yours to run: the app never changes it. Nothing falls back to running outside it. `srt` is always given the app's settings file, never its defaults.
   - Inside, Claude runs in `dontAsk` mode with exactly Bash and the five file tools (`--tools`), no MCP server,
     no user, project or local settings, and its tool list is checked on its first event like every other
     Claude call. The process gets a short allowlist of environment variables (`CLAUDE_ENV_KEEP`: the PATH, your

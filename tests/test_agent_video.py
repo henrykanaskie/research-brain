@@ -335,6 +335,71 @@ def test_a_sandbox_that_is_installed_and_cannot_start_is_said_before_a_render(tm
     assert client.get("/api/video/studio/status").json()["sandbox_blocked"] == ""
 
 
+def _sandbox_of(tmp_path, monkeypatch, said: str, node: str):
+    """All of the sandbox installed as npm and apt leave it: the runtime with its package.json, which ends with `said`,
+    and a Node of version `node`. Returns the runtime's file."""
+    package = tmp_path / "lib" / "node_modules" / "@anthropic-ai" / "sandbox-runtime"
+    (package / "dist").mkdir(parents=True)
+    (package / "package.json").write_text(json.dumps({"engines": {"node": ">=22.12.0"}}), encoding="utf-8")
+    files = {"srt": package / "dist" / "cli.js", "node": tmp_path / "bin" / "node", "bwrap": tmp_path / "bin" / "bwrap"}
+    files["node"].parent.mkdir()
+    files["srt"].write_text(f"#!/bin/sh\ncat >&2 <<'EOF'\n{said}\nEOF\nexit 1\n", encoding="utf-8")
+    files["node"].write_text(f"#!/bin/sh\necho {node}\n", encoding="utf-8")
+    files["bwrap"].write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+    for f in files.values():
+        f.chmod(0o755)
+    monkeypatch.setattr(agent_video, "claude_sandboxed", lambda: True)
+    monkeypatch.setattr(agent_video, "_which", lambda name: str(files.get(name, files["bwrap"])))
+    monkeypatch.setattr(agent_video.renderbox.programs, "find", lambda name, *a, **k: str(files.get(name, "")))
+    monkeypatch.setattr(agent_video.sys, "platform", "linux")
+    return files
+
+
+OLD_NODE_SAYS = """file:///x/dist/cli.js:2
+import pkg from '../package.json' with { type: 'json' };
+SyntaxError: Unexpected token 'with'
+    at async link (node:internal/modules/esm/module_job:67:21)
+
+Node.js v18.19.1"""
+
+
+@pytest.mark.skipif(os.name == "nt", reason="the stand-in programs are scripts with a #! line")
+@pytest.mark.parametrize("platform", ["linux", "darwin"])
+def test_a_node_too_old_for_the_sandbox_is_named_as_the_cause(tmp_path, monkeypatch, platform):
+    """Ubuntu 24.04's own Node is 18, and the sandbox runtime needs 22.12: the app blamed AppArmor."""
+    files = _sandbox_of(tmp_path, monkeypatch, OLD_NODE_SAYS, "v18.19.1")
+    monkeypatch.setattr(agent_video.sys, "platform", platform)
+    why = agent_video.sandbox_blocked()
+    assert "needs Node.js 22.12.0 or newer" in why and "18.19.1" in why and "nodejs.org" in why and "Locate" in why
+    assert "AppArmor" not in why
+    files["node"].write_text("#!/bin/sh\necho v22.24.0\n", encoding="utf-8")   # a newer one was installed
+    files["srt"].write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+    assert agent_video.sandbox_blocked() == ""
+
+
+@pytest.mark.skipif(os.name == "nt", reason="the stand-in programs are scripts with a #! line")
+def test_apparmor_is_named_only_where_it_stops_the_sandbox_and_with_what_to_do(tmp_path, monkeypatch):
+    box, says = agent_video.renderbox, "bwrap: No permissions to create new namespace"
+    files = _sandbox_of(tmp_path, monkeypatch, says, "v22.24.0")
+    limit, rule = tmp_path / "limit", tmp_path / "rule"
+    monkeypatch.setattr(box, "APPARMOR_LIMIT", limit)
+    monkeypatch.setattr(box, "APPARMOR_BWRAP", rule)
+    files["bwrap"].write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
+    why = agent_video.sandbox_blocked()      # refused on a Linux without Ubuntu's setting
+    assert "does not let it start" in why and "AppArmor" not in why and "allow them" in why
+    limit.write_text("1\n", encoding="ascii")
+    why = agent_video.sandbox_blocked()
+    assert "AppArmor" in why and "sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0" in why and "apparmor_parser" not in why
+    assert "kernel.apparmor_restrict_unprivileged_userns=0" in box.missing_note()   # Render video says the same
+    files["bwrap"].write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")   # newer Ubuntu: bubblewrap starts, what is in it is stopped
+    rule.write_text("", encoding="utf-8")
+    files["srt"].write_text("#!/bin/sh\necho 'apply-seccomp: write /proc/self/uid_map: Operation not permitted' >&2; exit 1\n", encoding="utf-8")
+    assert f"sudo apparmor_parser -R {rule}" in agent_video.sandbox_blocked()
+    files["srt"].write_text("#!/bin/sh\nprintf 'Error: settings: permission denied\\n  at x\\n' >&2; exit 1\n", encoding="utf-8")
+    why = agent_video.sandbox_blocked()      # something else: its own words, and nobody is blamed
+    assert "(Error: settings: permission denied)" in why and "AppArmor" not in why
+
+
 def test_the_claude_command_cannot_be_built_without_the_sandbox(tmp_path, monkeypatch):
     monkeypatch.setattr(agent_video, "claude_sandboxed", lambda: True)
     monkeypatch.setattr(agent_video, "_which", lambda name: "")

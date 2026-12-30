@@ -42,7 +42,7 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
 from . import agents as agents_mod
-from . import budget, claude_cli, fsio, manim_api, paths, privacy, procs
+from . import budget, claude_cli, fsio, manim_api, paths, privacy, procs, renderbox
 from .agents import antigravity as agy_mod
 
 SETTING_KEY = "agent_video_studio"
@@ -184,16 +184,37 @@ def sandbox_missing() -> list[str]:
     return [_INSTALL[n] for n in need if not _which(n)]
 
 
-_sandbox_started: set[str] = set()  # the sandbox runtimes seen starting (a failure is tried again: it can be put right)
+_sandbox_started: set[tuple[str, str]] = set()  # (sandbox runtime, Node) seen starting (a failure is tried again: it can be put right)
+
+
+def _numbers(version: str) -> tuple[int, ...]:
+    return tuple(int(n) for n in re.findall(r"\d+", version)[:3])
+
+
+def _node_too_old(srt: str) -> str:
+    """The sandbox runtime is a Node program, and its own package.json says from which Node on ("" when the one here
+    is new enough, or nothing says)."""
+    node = _which("node")
+    try:
+        package = json.loads((Path(srt).resolve().parents[1] / "package.json").read_text(encoding="utf-8"))
+        need = re.search(r">=\s*(\d+(?:\.\d+)*)", package["engines"]["node"])[1]
+        have = subprocess.run([node, "--version"], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=20).stdout.strip()
+        if not _numbers(have) or _numbers(have) >= _numbers(need):
+            return ""
+    except (OSError, ValueError, LookupError, TypeError, subprocess.SubprocessError):
+        return ""
+    return (f"The sandbox runtime needs Node.js {need} or newer, and finds {have.lstrip('v')} here ({node}). Install a newer "
+            "one from https://nodejs.org, then press Check again. If you have one already, point at it with Locate beside "
+            "Node.js in Settings › Checks › Setup check.")
 
 
 def sandbox_blocked() -> str:
-    """Why the sandbox, all of it installed, does not start on this Linux ("" when it does): Ubuntu's AppArmor stops
-    bubblewrap in its default settings."""
-    if not (sys.platform.startswith("linux") and claude_sandboxed()) or sandbox_missing():
+    """Why the sandbox, all of it installed, does not start on this computer ("" when it does), and what to do."""
+    if not claude_sandboxed() or sandbox_missing():
         return ""
     srt = _which("srt")
-    if srt in _sandbox_started:
+    seen = (srt, _which("node"))
+    if seen in _sandbox_started:
         return ""
     with tempfile.TemporaryDirectory(prefix="rb_srt_") as d:
         rules = Path(d) / SRT_SETTINGS
@@ -202,13 +223,23 @@ def sandbox_blocked() -> str:
             run = subprocess.run([srt, "--settings", str(rules), "--", "true"], cwd=d, env=_claude_env(Path(d)),
                                  stdin=subprocess.DEVNULL, capture_output=True, timeout=20)
             if run.returncode == 0:
-                _sandbox_started.add(srt)
+                _sandbox_started.add(seen)
                 return ""
             said = run.stderr.decode("utf-8", "replace").strip().splitlines()
         except (OSError, subprocess.SubprocessError) as e:
             said = [type(e).__name__]
-    return ("The sandbox is installed, but this system does not let it start"
-            + (f" ({said[-1][:160]})" if said else "") + ". On Ubuntu, AppArmor stops it.")
+    old = _node_too_old(srt)
+    if old:
+        return old
+    no = renderbox.refused()
+    if no:
+        return f"The sandbox is installed, but {no}"
+    # the line that names the error, not the stack and the version Node prints under it
+    line = next((x.strip() for x in said if re.match(r"\s*(bwrap|apply-seccomp|\w*Error)\b", x)), said[-1].strip() if said else "")
+    start = "The sandbox is installed, but this system does not let it start" + (f" ({line[:160]}). " if line else ". ")
+    if renderbox.apparmor_limits() and re.match(r"(bwrap|apply-seccomp)\b.*(not permitted|permission)", line, re.I):
+        return start + renderbox.refused_why(inner=True)
+    return start + f"Updating the sandbox runtime may help (`npm install -g {SRT_PACKAGE}`); then press Check again."
 
 
 def _sandbox_error(missing: list[str]) -> str:

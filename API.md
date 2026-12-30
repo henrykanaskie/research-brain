@@ -1392,14 +1392,14 @@ The paths the sections above don't describe. Bodies are JSON unless it says othe
 
 | Method | Path | What |
 | --- | --- | --- |
-| GET | `/api/manim/status` | What is installed (Manim, LaTeX, ffmpeg), what an install is doing, and `sandbox`: how a render is kept in (`seatbelt`, `bubblewrap` or empty) |
+| GET | `/api/manim/status` | What is installed (Manim, LaTeX, ffmpeg), what an install is doing, and `sandbox`: how a render is kept in (`seatbelt`, `bubblewrap` or empty) and `sandbox_note`: why there is none |
 | POST | `/api/manim/install` | Install Manim into its own folder in the background; 409 while Offline is on |
 | POST | `/api/manim/install-latex` | Install TinyTeX for formulas, the same way |
 | POST | `/api/manim/verify` | `{code}` → whether the script passes the filter, and why not |
 | POST | `/api/manim/render` | `{code, quality, scene, force}` → the video, made on this computer |
 | GET | `/api/manim/video/{vid}.mp4` | A rendered video |
 | POST | `/api/manim/elevate` | `{code, vid, note}` → a better version of a script, from the AI |
-| GET | `/api/video/studio/status` | Whether Agent Video Studio can run and is turned on |
+| GET | `/api/video/studio/status` | Whether Agent Video Studio can run and is turned on; `sandbox_missing`: what of the sandbox is not installed; `sandbox_blocked`: why it does not start |
 | PUT | `/api/video/studio/settings` | `{enabled}` |
 | POST | `/api/video/studio/render` | `{prompt, context, paper}` → the AI writes and renders a video (streamed) |
 | POST | `/api/video/studio/cancel` | Stop it |
