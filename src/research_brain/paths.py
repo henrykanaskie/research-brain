@@ -84,6 +84,36 @@ def settings_path() -> Path:
     return user_data_dir() / "settings.json"
 
 
+CHOOSE_AGAIN = "choose_ai_again"  # in settings.json, when new ones took the place of lost ones: until you choose an AI (agents.active)
+
+
+def settings_lost() -> bool:
+    """Whether there were settings and their file is gone: the lock beside it says that there were (_note_saved)."""
+    p = settings_path()
+    try:
+        return not os.path.lexists(p) and p.with_name(p.name + ".lock").stat().st_size > 0
+    except FileNotFoundError:
+        return False
+
+
+def _note_saved() -> None:
+    """There are settings now: note it in the lock beside them, which the first save makes (settings_writer)."""
+    p = settings_path()
+    lock = p.with_name(p.name + ".lock")
+    try:
+        if p.exists() and lock.exists() and not lock.stat().st_size:
+            with open(lock, "a") as f:
+                f.write("settings.json was saved\n")
+    except OSError:  # the next time
+        pass
+
+
+def settings_gone() -> str:
+    """What to tell a person while that is so."""
+    return (f"Your settings are not there: {settings_path()} is missing. So which AI you chose and whether Offline was on is not known: "
+            "nothing goes to an AI, and Offline is on. Put the file back from a backup, or choose your AI again in Settings, AI agent.")
+
+
 # what each file that says where things are says, for what a person is told when it can't be read
 SAYS = {"settings.json": "which library is yours, which AI you chose and whether Offline is on",
         "library.json": "where your papers and notes are", "papers.json": "where your PDFs are",
@@ -209,17 +239,17 @@ def load_settings(strict: bool = False) -> dict:
     """settings.json ({} when it's missing or not JSON). Read with delete sharing and retried on Windows (fsio), so
     a save in progress never makes it look empty. strict (what a save reads first): a file that can't be opened just
     now raises instead of reading as {}, and one that isn't JSON is set aside (fsio.set_aside), so that a save never
-    writes {} plus its change over settings that are still there. Offline is on in what takes a damaged one's place: whether
-    you had it on is not known. (What must not take "can't be read" for "not set" asks read_known.)"""
+    writes {} plus its change over settings that are still there. In what takes the place of a damaged or lost one Offline is on
+    and no AI is chosen: what you had is not known. (What must not take "can't be read" for "not set" asks read_known.)"""
     if strict:
         from . import fsio
         p = settings_path()
         there = p.exists()
         data = fsio.load_json(p)
-        if there and not p.exists():
-            data["offline"] = True
-            fsio.NOTICES.append("Your settings were damaged, so you start with new ones. Offline is on until you turn it off "
-                                "in Settings, Permissions.")
+        if (there and not p.exists()) or settings_lost():
+            data.update({"offline": True, CHOOSE_AGAIN: True})
+            fsio.NOTICES.append(f"Your settings were {'damaged' if there else 'gone'}, so you start with new ones. Offline is on until you "
+                                "turn it off in Settings, Permissions, and nothing goes to an AI until you choose one in Settings, AI agent.")
         return data
     try:
         return read_known(settings_path())
@@ -306,7 +336,8 @@ def save_settings(updates: dict) -> dict:
             else:
                 data[k] = v
         write_json_atomic(settings_path(), data)
-        return data
+    _note_saved()  # (not under the lock: Windows lets nobody write what is locked)
+    return data
 
 
 def valid_profile(name: str) -> bool:
@@ -363,6 +394,7 @@ def resolve(vault: str | os.PathLike | None = None, profile: str | None = None) 
     if explicit:
         return Resolved(Path(explicit).expanduser(), "", "vault", pinned=True)
     settings = read_known(settings_path())
+    _note_saved()  # (saved by an earlier version)
     name, source = (profile or os.environ.get("RB_PROFILE", "").strip()), "profile"
     if not name:
         name, source = str(settings.get("active_profile") or ""), "settings"

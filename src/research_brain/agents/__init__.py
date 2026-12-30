@@ -249,14 +249,19 @@ def chosen_id() -> str:
 
 def active() -> Backend:
     """The backend to use now: the chosen one if it is registered, else the first available in ORDER,
-    else Claude (whose errors explain how to install it), else whatever is registered. While the settings can't be read,
+    else Claude (whose errors explain how to install it), else whatever is registered. While the settings can't be read, or were lost,
     none: which one you chose is not known, and your text must not go to another."""
     if not os.environ.get("RB_AGENT", "").strip():
         from .. import paths
         try:
-            paths.read_known(paths.settings_path())
+            known = paths.read_known(paths.settings_path())
         except paths.Unreadable as e:
             raise AgentError(f"Nothing was sent to an AI: {e}") from e
+        if not known and paths.settings_lost():
+            raise AgentError(f"Nothing was sent to an AI. {paths.settings_gone()}")
+        if known.get(paths.CHOOSE_AGAIN):
+            raise AgentError("Nothing was sent to an AI: your settings were damaged or lost, so which AI you chose is not known. "
+                             "Choose it again in Settings, AI agent.")
     want = chosen_id()
     b = get(want) if want else None
     if b is not None:
@@ -283,7 +288,7 @@ def set_active(backend_id: str, model: str | None = None, url: str | None = None
     if b is None:
         raise AgentError(f"Unknown AI agent: {backend_id!r}")
     from .. import paths
-    updates: dict = {"agent": backend_id}
+    updates: dict = {"agent": backend_id, paths.CHOOSE_AGAIN: None}
     if url is not None:
         if not hasattr(b, "check_url"):
             raise AgentError(f"{b.name} doesn't use a server address.")

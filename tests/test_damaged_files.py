@@ -27,7 +27,7 @@ def test_a_damaged_settings_file_is_kept_when_a_setting_is_saved(data):
     f.write_text(TORN, encoding="utf-8")
     assert paths.load_settings() == {} and f.read_text(encoding="utf-8") == TORN  # reading changes nothing
     paths.save_settings({"offline": True})
-    assert json.loads(f.read_text(encoding="utf-8")) == {"offline": True} and kept(data, "settings.json") == [TORN]
+    assert json.loads(f.read_text(encoding="utf-8")) == {"offline": True, "choose_ai_again": True} and kept(data, "settings.json") == [TORN]
     assert "settings.json was damaged" in (data / "storage.log").read_text(encoding="utf-8")
     paths.save_settings({"x": 1})
     f.write_text("[1]", encoding="utf-8")  # JSON, but no settings

@@ -217,6 +217,40 @@ def test_no_other_ai_is_asked_while_the_chosen_one_cannot_be_read(srv, held, mon
     assert agents.active().id == "ollama"
 
 
+@pytest.mark.parametrize("how", ["damaged", "gone"])
+def test_when_the_settings_are_lost_no_ai_is_asked_until_you_choose_one(client, srv, monkeypatch, how):
+    """After the next save, or at once when the file was gone, questions went to the first AI found, and Offline was off."""
+    from research_brain import agents, netgate, paths
+    monkeypatch.delenv("RB_AGENT", raising=False)
+    f = paths.settings_path()
+    agents.active()  # a first start, without any settings
+    assert not f.exists() and not netgate.offline()
+    agents.set_active("ollama")
+    paths.save_settings({"offline": True})
+    mine = f.read_bytes()
+
+    def lose():
+        f.write_text('{"agent": "oll', encoding="utf-8") if how == "damaged" else f.unlink()
+
+    def nothing():
+        assert netgate.offline()
+        with pytest.raises(agents.AgentError, match="which AI you chose"):
+            agents.active()
+    lose()
+    nothing()
+    if how == "gone":
+        assert "settings.json is missing" in notices(client)
+    f.write_bytes(mine)  # back
+    assert agents.active().id == "ollama" and "settings" not in notices(client)
+    lose()
+    for look in ("a", "b"):
+        paths.save_settings({"look": look})
+        nothing()
+    assert "nothing goes to an AI until you choose one" in notices(client)
+    agents.set_active("codex")
+    assert agents.active().id == "codex" and netgate.offline()
+
+
 # ---------------------------------------------------------------- the files that say where things are
 def _hold(monkeypatch, how, f):
     """The file at `f` damaged, or not to be opened. Returns what makes it well again."""

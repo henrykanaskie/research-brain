@@ -653,7 +653,8 @@ Three smaller ways are not the library itself, but can carry words of it:
 - While the file with a paper's idea cards can't be opened, or is damaged, nothing goes to an AI: some may be private. The app
   says which file, and it lifts once the file is back or deleted.
 - While the app's own `settings.json` can't be read, Offline counts as on, and nothing is sent to an AI: which one you chose
-  is not known then.
+  is not known then. When it was damaged, or is gone although there was one, that stays so until you choose your AI again;
+  Offline stays on until you turn it off.
 - A library saved with the first defaults (questions and standalone notes only) is upgraded to these.
 - Change the defaults in Library settings › Privacy. They are stored in the library (`state/privacy.json`), so they survive a
   browser change and move with the library.

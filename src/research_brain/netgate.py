@@ -58,7 +58,7 @@ _value = False
 
 def _setting() -> bool:
     """settings.json "offline", read again only when the file changed (this is asked before every request). On while the
-    settings can't be read: whether you turned it on is not known then."""
+    settings can't be read, or were lost: whether you turned it on is not known then."""
     global _seen, _value
     try:
         from . import paths
@@ -67,7 +67,7 @@ def _setting() -> bool:
             st = p.stat()
             key = (str(p), st.st_mtime_ns, st.st_size)
         except FileNotFoundError:
-            return False
+            return paths.settings_lost()
         with _lock:
             if key != _seen:
                 _value = bool(paths.read_known(p).get("offline"))
