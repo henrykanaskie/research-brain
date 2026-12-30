@@ -105,9 +105,11 @@ def test_an_answer_just_written_is_fixed_once_and_what_the_ai_gave_is_not_sent_a
     page.locator("#chat-input").fill(q)
     page.locator("#chat-input").press("Enter")
     expect(page.locator("#chat-log .pg-err").get_by_role("button", name="Fix it")).to_be_visible(timeout=40_000)
-    page.wait_for_timeout(2500)
-    assert sorted(a["lang"] for a in page.asked) == ["chart", "page"], [a["lang"] for a in page.asked]
-    assert not any(a["asked"] for a in page.asked)
+    page.wait_for_timeout(6000)  # past the moment a polish goes out
+    fixes = [a for a in page.asked if a != "polish"]  # (a figure just written may be polished once too: static/harness.js)
+    assert sorted(a["lang"] for a in fixes) == ["chart", "page"], [a["lang"] for a in fixes]
+    assert not any(a["asked"] for a in fixes)
+    assert page.asked.count("polish") <= 2, page.asked  # once each
 
 
 def test_a_picture_in_an_answer_asks_the_app_for_nothing_but_pictures(page, srv):
