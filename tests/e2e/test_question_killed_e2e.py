@@ -34,7 +34,8 @@ def test_a_question_is_there_after_research_brain_was_killed(ctx, server):
 
 def test_a_question_that_could_not_be_saved_is_back_in_the_box(ctx, server):
     page = _chat(ctx, server)
-    page.route("**/api/chats/library", lambda r: r.abort())
+    gone = [True]
+    page.route("**/api/chats/library", lambda r: r.abort() if gone[0] else r.fallback())
     page.evaluate(HOLD)
     _ask(page, Q)
     page.wait_for_function("window.__rb.S.chatBusy")
@@ -42,7 +43,7 @@ def test_a_question_that_could_not_be_saved_is_back_in_the_box(ctx, server):
     page.evaluate("window.__release()")
     expect(page.locator("#chat-log .msg.error")).to_be_visible()
     server.start()
-    page.unroute("**/api/chats/library")
+    gone[0] = False
     page.reload()
     page.wait_for_function("window.__rb && window.__rb.S")
     page.locator("#btn-chat").click()
