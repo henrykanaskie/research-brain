@@ -85,6 +85,11 @@ SKIP_SUFFIXES = (".tmp", ".lock", ".partial")
 ROOTS = ("library", "documents", "papers")
 _SHA_RE = re.compile(r"[0-9a-f]{64}")
 _ID_RE = re.compile(r"\d{8}-\d{6}(-\d+)?")
+# What says where a library's folders and its backups are. A restore keeps these under another name until everything is
+# there and checked, and then writes them for the new folder: a library restored by half never points at the live one.
+POINTERS = ("library.json", "papers.json", CONFIG, "unfinished.json")
+HOLD = ".restoring"
+NOT_FINISHED = "RESTORE NOT FINISHED.txt"  # in the new folder while a restore runs
 README = """research brain backups
 
 This folder holds backups of a research brain library. Please don't change or delete files in it by hand.
@@ -1108,6 +1113,9 @@ def _check_target(into, store: Path, live: list[Path]) -> Path:
     if t.exists():
         if not t.is_dir():
             raise BackupError("That is a file, not a folder.")
+        if (t / NOT_FINISHED).exists():
+            raise BackupError("That folder holds a restore that was cut off, so not everything is in it. Delete the folder and "
+                              "restore again, or choose another new folder.")
         if any(x.name not in SKIP_NAMES for x in t.iterdir()):
             raise BackupError("That folder already has things in it. A backup is restored into a new, empty folder, "
                               "so nothing is ever overwritten.")
@@ -1128,11 +1136,15 @@ def _restore(store: Path, snap_id: str, into, live, progress) -> dict:
     target = _check_target(into, store, [Path(p) for p in (live or [])])
     try:
         target.mkdir(parents=True, exist_ok=True)
+        (target / NOT_FINISHED).write_text("research brain is restoring a backup into this folder. If it is no longer running, "
+                                           "the restore was cut off and not everything is here: delete this folder and restore "
+                                           "again.\n", encoding="utf-8")
     except OSError as e:
         raise BackupError(f"That folder couldn't be made ({e.strerror or e}).")
     failed, restored, nbytes = [], [], 0
     for i, f in enumerate(m["files"]):
-        dst = fsio.long(target / f["root"] / f["path"])
+        held = f["root"] == "library" and f["path"] in [f"state/{n}" for n in POINTERS]
+        dst = fsio.long(target / f["root"] / (f["path"] + HOLD if held else f["path"]))
         try:
             dst.parent.mkdir(parents=True, exist_ok=True)
             with open(_obj(store, f["sha256"]), "rb") as fin, open(dst, "xb") as out:
@@ -1169,12 +1181,17 @@ def _restore(store: Path, snap_id: str, into, live, progress) -> dict:
         fsio.write_atomic(target / "restore-report.json", json.dumps(report, ensure_ascii=False, indent=1))
     except OSError:
         pass
+    try:
+        (target / NOT_FINISHED).unlink()
+    except OSError:
+        pass
     return report
 
 
 def _repoint(target: Path, m: dict) -> list[str]:
     """After the check: make the restored library point at the restored folders, not at the ones it was copied
-    from (state/library.json and state/papers.json name folders by their full path). -> the files changed."""
+    from (state/library.json and state/papers.json name folders by their full path). Until here those files are there
+    under another name only (HOLD). -> the files changed."""
     lib = target / "library"
     old = {k: Path(v) for k, v in (m.get("roots") or {}).items() if k in ROOTS}
     new = {k: target / k for k in old}
@@ -1190,17 +1207,30 @@ def _repoint(target: Path, m: dict) -> list[str]:
                     return new[k]
         return None
 
+    def settle(p: Path, data=None) -> None:
+        """The file under its own name: with `data` in it, else as it was in the backup."""
+        kept = p.with_name(p.name + HOLD)
+        if data is not None:
+            paths.write_json_atomic(p, data)
+            changed.append(f"library/state/{p.name}")
+            kept.unlink(missing_ok=True)
+        elif kept.exists():
+            fsio.replace(kept, p)
+
+    def held(p: Path):
+        try:
+            return json.loads(p.with_name(p.name + HOLD).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None
+
     docs = new["documents"] if "documents" in new else None
     cfg = lib / "state" / paths.LIBRARY_CONFIG
-    try:
-        cur = json.loads(cfg.read_text(encoding="utf-8")).get("documents")
-    except (OSError, ValueError, AttributeError):
-        cur = None
+    was = held(cfg)
+    cur = was.get("documents") if isinstance(was, dict) else None
     if docs is None:
         docs = (moved(cur) if cur else None) or lib
-    if (lib / "state").is_dir() and cur != str(docs):
-        paths.write_json_atomic(cfg, {"documents": str(docs)})
-        changed.append("library/state/library.json")
+    if (lib / "state").is_dir():
+        settle(cfg, {"documents": str(docs)} if cur != str(docs) else None)
     mark = docs / paths.DOCS_MARKER
     if mark.is_file():
         try:
@@ -1211,30 +1241,37 @@ def _repoint(target: Path, m: dict) -> list[str]:
         except (OSError, ValueError, TypeError):
             pass
     pj = lib / "state" / "papers.json"
-    try:
-        pc = json.loads(pj.read_text(encoding="utf-8"))
-        folder = pc.get("folder") if isinstance(pc, dict) else None
-    except (OSError, ValueError):
-        pc, folder = None, None
+    pc = held(pj)
+    folder = pc.get("folder") if isinstance(pc, dict) else None
     if folder:
         to = moved(folder)
         if to is None:
             pc.pop("folder", None)  # a folder that was not backed up: the restored library uses its own
         else:
             pc["folder"] = str(to)
-        paths.write_json_atomic(pj, pc)
-        changed.append("library/state/papers.json")
+    settle(pj, pc if folder else None)
+    # a move of the papers folder that was cut short is finished at the next start (unfinished.py): in the new folder
+    uf = lib / "state" / "unfinished.json"
+    jobs = held(uf)
+    if isinstance(jobs, dict) and any("papers folder" in k for k in jobs):
+        left = {}
+        for key, job in jobs.items():
+            if isinstance(job, list) and job[:1] == ["papers folder"]:
+                to = moved(str(job[1].get("to")))
+                if to is None:
+                    continue
+                job = ["papers folder", {"to": str(to)}]
+                key = json.dumps(job, ensure_ascii=False, sort_keys=True)
+            left[key] = job
+        settle(uf, left)
+    else:
+        settle(uf)
     # The restored copy does not go on backing up by itself: opened beside the library it came from, its daily
     # backup would land in the same place and the thinning (one a day) could drop the other's. It keeps its id,
     # so choosing the same folder again (after a lost disk) continues the same history; it asks first.
     bj = lib / "state" / CONFIG
-    try:
-        bc = json.loads(bj.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        bc = None
-    if isinstance(bc, dict) and (set(bc) - {"id"}):
-        paths.write_json_atomic(bj, {"id": bc["id"]} if bc.get("id") else {})
-        changed.append("library/state/backup.json")
+    bc = held(bj)
+    settle(bj, ({"id": bc["id"]} if bc.get("id") else {}) if isinstance(bc, dict) and (set(bc) - {"id"}) else None)
     return changed
 
 

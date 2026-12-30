@@ -349,3 +349,57 @@ def test_a_drive_that_goes_away_during_a_backup_gets_none_made_in_its_place(lib,
     with pytest.raises(S.Skipped, match="went away"):
         S.run(lib)
     assert S.snapshot_ids(S.store_dir(lib, tmp_path / "drive")) == [] and S.status(lib)["skipped"]
+
+
+# ---------------------------------------------------------------- a restore that is cut off
+def test_a_restore_cut_off_at_any_point_never_points_at_the_live_library(lib, tmp_path, monkeypatch):
+    pdfs = tmp_path / "my pdfs"
+    shutil.move(_docs(lib) / "PDFs", pdfs)
+    (lib.vault / "state" / "papers.json").write_text(json.dumps({"folder": str(pdfs)}))
+    moving = ["papers folder", {"to": str(pdfs)}]             # (cut short here, and finished by the next start)
+    (lib.vault / "state" / "unfinished.json").write_text(json.dumps({json.dumps(moving): moving}))
+    S.set_destination(lib, tmp_path / "drive")
+    _run(lib, tmp_path)
+    r = _run(lib, tmp_path, 1)
+
+    class Cut(BaseException):
+        pass
+
+    def look(into):
+        from research_brain import papers, paths
+        vault = into / "library"
+        if vault.is_dir():
+            assert into in paths.documents_dir(vault).parents and into in papers.folder_for(vault).parents
+            assert S.load_config(vault).get("choice") is None
+            jobs = fsio.load_json(vault / "state" / "unfinished.json")
+            assert all(job == ["papers folder", {"to": str(into / "papers")}] for job in jobs.values())
+        if not (into / "restore-report.json").exists():
+            assert any("NOT FINISHED" in p.name for p in into.iterdir())
+
+    for name in ("open", "_hash_file", "fsio.replace", "paths.write_json_atomic"):
+        for stop in range(200):
+            into, calls = tmp_path / f"r-{name}-{stop}", [0]
+            owner, attr = (getattr(S, name.split(".")[0]), name.split(".")[1]) if "." in name else (S, name)
+            real = getattr(owner, attr, open)
+
+            def cut(*a, **k):
+                calls[0] += 1
+                if calls[0] > stop:
+                    raise Cut
+                return real(*a, **k)
+            with monkeypatch.context() as mp:
+                mp.setattr(owner, attr, cut, raising=False)
+                try:
+                    S.restore(Path(r["store"]), r["id"], into)
+                    done = True
+                except Cut:
+                    done = False
+            if into.exists():
+                look(into)
+            if done:
+                break
+        assert done
+    assert not any("NOT FINISHED" in p.name or p.name.endswith(".restoring") for p in into.rglob("*"))
+    cut_off = tmp_path / "r-open-3"
+    with pytest.raises(S.BackupError, match="cut off"):
+        S.restore(Path(r["store"]), r["id"], cut_off)
