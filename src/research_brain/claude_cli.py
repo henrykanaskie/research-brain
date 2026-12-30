@@ -204,7 +204,8 @@ def _error(last_err: str) -> ClaudeError:
 
 # Environment variables that could load code into the CLI or change what it may do; never passed on.
 # (RB_AGENT_* too: the MCP bridge gets its URL and token from the generated --mcp-config only.)
-ENV_DROP = ("NODE_OPTIONS", "NODE_PATH", "ELECTRON_RUN_AS_NODE")
+ENV_DROP = ("NODE_OPTIONS", "NODE_PATH", "ELECTRON_RUN_AS_NODE", "LD_PRELOAD", "LD_AUDIT", "DYLD_INSERT_LIBRARIES", "PYTHONPATH",
+            "PYTHONSTARTUP", "BASH_ENV", "ENV")
 # Set on every call: no claude.ai connectors (MCP servers from your account), no file put into the message because a
 # paper's text says "@/its/path" (Claude Code attaches what an @ mention names), no telemetry/autoupdate traffic.
 ENV_FORCE = {"ENABLE_CLAUDEAI_MCP_SERVERS": "false", "CLAUDE_CODE_DISABLE_FILE_MENTIONS": "1",
@@ -562,7 +563,7 @@ def _run_stream(cmd: list[str], stdin: str, env: dict, state: dict, heartbeat: f
 
     def kill():
         timed_out.set()
-        proc.kill()
+        procs.kill_tree(proc)
 
     workers = [threading.Thread(target=f, daemon=True) for f in (feed, pump, drain_err)]
     state["proc"] = proc
@@ -616,8 +617,8 @@ def _run_stream(cmd: list[str], stdin: str, env: dict, state: dict, heartbeat: f
             state["error"] = state["stderr"] or f"exit code {proc.returncode}"
     finally:
         timer.cancel()
-        if proc.poll() is None:  # consumer stopped early (client went away): don't leave claude running
-            proc.kill()
+        if proc.poll() is None:  # consumer stopped early (client went away): don't leave claude running, nor what it started
+            procs.kill_tree(proc)
             try:
                 proc.wait(timeout=5)
             except subprocess.TimeoutExpired:
@@ -626,7 +627,7 @@ def _run_stream(cmd: list[str], stdin: str, env: dict, state: dict, heartbeat: f
 
 # ---------------------------------------------------------------- agent (Research mode)
 # run_agent() is the only call that gives Claude tools, and only ours: one MCP server ("rb", our
-# app/agent_mcp.py) whose tools read the library (plus `remember`, which appends to findings.md).
+# app/agent_mcp.py) whose tools read the library (plus `remember`, which proposes a finding for findings.md).
 #   --tools ""                 no built-in tools (no Bash, files, web, browser)
 #   --mcp-config <ours> --strict-mcp-config   only our MCP server is loaded
 #   --no-chrome                Claude in Chrome off (it attached itself in testing despite strict mode)

@@ -499,3 +499,40 @@ def test_mcp_bridge_tools_then_memory_endpoints(srv):
     assert all(x["id"] != f["id"] for x in requests.get(base + "/api/memory").json()["findings"])
     # nothing outside memory/ is touched by memory endpoints; core.md isn't writable over HTTP
     assert requests.put(base + "/api/memory/core.md", json={"text": "x"}).status_code in (404, 405)
+
+
+def test_claude_gets_nothing_that_loads_code(monkeypatch):
+    from research_brain.agents import base
+    for k in base.ENV_DROP:
+        monkeypatch.setenv(k, "x")
+    assert not set(base.ENV_DROP) & set(claude_cli._env())
+
+
+@pytest.mark.skipif(os.name == "nt", reason="the stand-in starts a program with a shell")
+@pytest.mark.parametrize("how", ["the page goes away", "its time runs out"])
+def test_what_claude_started_ends_with_it(tmp_path, monkeypatch, how):
+    """Only Claude itself was stopped: a program it had started went on, and held the answer open."""
+    pid = tmp_path / "pid"
+    script = tmp_path / "claude"
+    line = json.dumps({"type": "system", "subtype": "init", "tools": []})
+    script.write_text(f"#!/bin/sh\nsleep 60 &\necho $! > '{pid}'\necho '{line}'\nwait\n", encoding="utf-8")
+    script.chmod(0o755)
+    monkeypatch.setattr(claude_cli, "TIMEOUT", 2)
+    began, run = time.monotonic(), claude_cli._run_stream([str(script)], "", dict(os.environ), {}, 0.2)
+    if how == "the page goes away":
+        while not pid.exists() or not pid.read_text().strip():
+            next(run)
+        run.close()
+    else:
+        with pytest.raises(claude_cli.ClaudeError, match="took longer"):
+            list(run)
+    assert time.monotonic() - began < 15
+    child = int(pid.read_text())
+    for _ in range(50):
+        state = subprocess.run(["ps", "-o", "stat=", "-p", str(child)], capture_output=True, text=True).stdout.strip()
+        if not state or state.startswith("Z"):
+            break
+        time.sleep(0.1)
+    else:
+        os.kill(child, 9)
+        pytest.fail("it was left running")
