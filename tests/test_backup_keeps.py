@@ -1,0 +1,113 @@
+"""A backup never deletes the last good copy of anything because of something it could not see or check
+(app/snapshots.py), a person hears about a backup that is not made, and a restore that is cut off points nowhere else.
+
+Run:  .venv/bin/python -m pytest -q tests/test_backup_keeps.py
+"""
+from __future__ import annotations
+
+import datetime as dt
+import hashlib
+import json
+import os
+import shutil
+from pathlib import Path
+
+import pytest
+
+from research_brain import acquire, fsio
+from research_brain import snapshots as S
+
+DAY0 = dt.datetime(2026, 6, 1, 9, 0).astimezone()   # a Monday
+
+
+@pytest.fixture()
+def lib(tmp_path, monkeypatch):
+    monkeypatch.delenv("RB_DOCUMENTS_DIR", raising=False)
+    monkeypatch.setattr(fsio, "NOTICES", [])
+    vault, docs = tmp_path / "lib" / "vault", tmp_path / "lib" / "docs"
+    for d in (vault / "state", docs / "Notes", docs / "PDFs", tmp_path / "drive"):
+        d.mkdir(parents=True)
+    (vault / "state" / "library.json").write_text(json.dumps({"documents": str(docs)}))
+    (docs / ".research-brain.json").write_text(json.dumps({"library": str(vault), "what": "x"}))
+    for i in range(5):
+        (docs / "Notes" / f"n{i}.md").write_text(f"note {i} v1")
+        (docs / "PDFs" / f"p{i}.pdf").write_bytes(b"%PDF" + bytes([i]) * 3000)
+    return S.library_of(vault)
+
+
+def _run(lib, tmp_path, days=0, hours=0):
+    return S.run(S.library_of(lib.vault), tmp_path / "drive", now=DAY0 + dt.timedelta(days=days, hours=hours))
+
+
+def _docs(lib) -> Path:
+    return lib.roots["documents"]
+
+
+def _sha(data) -> str:
+    return hashlib.sha256(data if isinstance(data, bytes) else data.encode()).hexdigest()
+
+
+def _listed(store, sid) -> dict:
+    return {f"{f['root']}/{f['path']}": f for f in S.read_manifest(Path(store), sid)["files"]}
+
+
+def _spoil(store, sha) -> Path:
+    p = S._obj(Path(store), sha)
+    os.chmod(p, 0o600)
+    p.write_bytes(b"#" + p.read_bytes()[1:])
+    return p
+
+
+# ---------------------------------------------------------------- a folder of the library that is away
+def test_a_missing_documents_folder_stops_the_backup_and_nothing_is_thinned(lib, tmp_path):
+    first = _run(lib, tmp_path)
+    away = _docs(lib).rename(tmp_path / "unplugged")
+    for days, hours in ((0, 5), (9, 0), (70, 0)):
+        with pytest.raises(S.BackupError) as e:
+            _run(lib, tmp_path, days, hours)
+        assert str(_docs(lib)) in str(e.value) and "drive" in str(e.value) and not isinstance(e.value, S.Skipped)
+    assert S.snapshot_ids(Path(first["store"])) == [first["id"]] and S.verify(Path(first["store"]), first["id"])["ok"]
+    away.rename(_docs(lib))                                  # back again: nothing else is needed
+    assert _run(lib, tmp_path, 71)["files"] == first["files"]
+
+
+def test_a_missing_papers_folder_stops_the_backup_too(lib, tmp_path):
+    pdfs = tmp_path / "my pdfs"
+    shutil.move(_docs(lib) / "PDFs", pdfs)
+    (lib.vault / "state" / "papers.json").write_text(json.dumps({"folder": str(pdfs)}))
+    first = _run(lib, tmp_path)
+    shutil.move(pdfs, tmp_path / "unplugged")
+    with pytest.raises(S.BackupError, match="PDFs"):
+        _run(lib, tmp_path, 40)
+    assert S.snapshot_ids(Path(first["store"])) == [first["id"]]
+
+
+@pytest.mark.parametrize("marked", [False, True])
+def test_a_documents_folder_the_app_made_anew_is_not_taken_for_the_library(lib, tmp_path, marked):
+    """The app makes the folder again when it is missing: at once without its mark, and with it at the next start."""
+    first = _run(lib, tmp_path)
+    shutil.move(_docs(lib), tmp_path / "unplugged")
+    (_docs(lib) / "Notes").mkdir(parents=True)
+    if marked:
+        (_docs(lib) / ".research-brain.json").write_text(json.dumps({"library": str(lib.vault), "what": "x"}))
+        (_docs(lib) / "Notes" / "written since.md").write_text("new")
+    with pytest.raises(S.BackupError) as e:
+        _run(lib, tmp_path, 0, 5)
+    assert "another folder for the backups" in str(e.value) or "start research brain again" in str(e.value)
+    assert S.snapshot_ids(Path(first["store"])) == [first["id"]]
+    (tmp_path / "drive 2").mkdir()                           # it was meant: a new backup folder takes it as it is
+    assert S.run(S.library_of(lib.vault), tmp_path / "drive 2", now=DAY0)["ok"]
+
+
+def test_deleting_and_renaming_in_a_small_library_is_no_reason_to_stop(lib, tmp_path):
+    for i in range(1, 5):
+        (_docs(lib) / "Notes" / f"n{i}.md").unlink()
+        (_docs(lib) / "PDFs" / f"p{i}.pdf").unlink()
+    (_docs(lib) / "PDFs" / "p0.pdf").unlink()
+    _run(lib, tmp_path)
+    (_docs(lib) / "Notes" / "n0.md").unlink()
+    (_docs(lib) / "Notes" / "another title.md").write_text("and other words")
+    assert _run(lib, tmp_path, 1)["ok"]
+    (lib.vault / ".trash" / "n0-1").mkdir(parents=True)       # deleted in the app: it is in the trash
+    (_docs(lib) / "Notes" / "another title.md").rename(lib.vault / ".trash" / "n0-1" / "n0.md")
+    assert _run(lib, tmp_path, 2)["ok"]

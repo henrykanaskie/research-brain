@@ -150,17 +150,53 @@ def _inside(p: Path, parent: Path) -> bool:
 
 def library_of(vault) -> Library:
     """The folders that make up the library at `vault`: the library folder, and the documents and papers folders
-    when they are not inside a folder already listed."""
+    when they are not inside a folder already listed. One that is missing just now is listed too (see _there)."""
     from . import papers
     vault = Path(vault)
     roots = {"library": vault}
     docs = paths.documents_dir(vault)
-    if docs.is_dir() and not _inside(docs, vault):
+    if not _inside(docs, vault):
         roots["documents"] = docs
     pdfs = papers.folder_for(vault)
-    if pdfs.is_dir() and not any(_inside(pdfs, r) for r in roots.values()):
+    if not any(_inside(pdfs, r) for r in roots.values()):
         roots["papers"] = pdfs
     return Library(vault=vault, roots=roots, name=re.sub(r"[^A-Za-z0-9_-]+", "-", vault.name).strip("-") or "library")
+
+
+YOURS = {"documents": "your documents folder (papers, notes, questions and highlights)", "papers": "the folder with your PDFs"}
+KEPT = "Nothing was backed up, and the earlier backups stay as they are."
+
+
+def _there(lib: Library) -> None:
+    """Refuse a backup while a folder of the library is away: made without it, it would look whole, and the thinning
+    would then delete the earlier ones that hold what is in it."""
+    for name, root in lib.roots.items():
+        try:
+            with os.scandir(fsio.long(root)):
+                pass
+        except OSError as e:
+            raise BackupError(f"{root}, {YOURS.get(name, 'the library folder')}, can't be opened ({e.strerror or e}). If it is on "
+                              f"another drive, connect the drive; if it was moved or renamed, put it back. {KEPT}")
+
+
+def _emptied(lib: Library, base: dict, prev: dict, here: set, held: set) -> None:
+    """The same for a folder that is there and is not the one it was: the app makes a missing folder anew, and a drive
+    that is away leaves an empty one on some systems. here: the (folder, path) of every file there is; held: the
+    SHA-256 of what this backup copied, so that what was moved or is in the trash is not missed."""
+    for name in YOURS:
+        had = [f for (r, path), f in prev.items() if r == name and path != paths.DOCS_MARKER]
+        now = sum(r == name and path != paths.DOCS_MARKER for r, path in here)
+        still = sum((name, f["path"]) in here or f["sha256"] in held for f in had)
+        root = lib.roots.get(name) or base.get("roots", {}).get(name)
+        mark = (name, paths.DOCS_MARKER)
+        if had and still < len(had) and mark in prev and name in lib.roots and mark not in here:
+            raise BackupError(f"{root} is not the folder your last backup was made of: the file {paths.DOCS_MARKER} that marks "
+                              "it is not in it. If yours is on another drive, connect the drive. If this is the right one, "
+                              f"start research brain again, which marks it. {KEPT}")
+        if still * 10 < len(had) and now * 2 < len(had):  # (a few notes deleted and renamed by hand are no such thing)
+            raise BackupError(f"Almost nothing of what your last backup holds of {YOURS[name]} is in {root} any more. If it is on "
+                              "another drive, connect the drive; if it was moved, put it back. If you deleted those files "
+                              f"yourself, choose another folder for the backups in Settings, Library, Backup. {KEPT}")
 
 
 # ---------------------------------------------------------------- settings (state/backup.json)
@@ -552,6 +588,15 @@ def snapshot_ids(store: Path) -> list[str]:
         return []
 
 
+def _lists(store: Path):
+    """(id, manifest) of every snapshot, newest first, one read at a time; None for a list that doesn't check out."""
+    for sid in snapshot_ids(store):
+        try:
+            yield sid, read_manifest(store, sid)
+        except BackupError:
+            yield sid, None
+
+
 def snapshots(store: Path) -> list[dict]:
     out = []
     for sid in snapshot_ids(store):
@@ -673,6 +718,7 @@ def run(lib: Library, dest=None, *, now: dt.datetime | None = None, progress=Non
         if not reachable(info["path"]):
             raise Skipped(f"The backup folder {info['path']} can't be reached (is the drive connected?). "
                           "Nothing was backed up; research brain tries again later.")
+        _there(lib)
         report = _run(lib, Path(info["path"]), started, progress)
         report["same_volume"] = info["same_volume"]
     except Busy:
@@ -714,23 +760,21 @@ def _run(lib: Library, dest: Path, started: dt.datetime, progress) -> dict:
             pass
     with _Lock(store):
         # The base of this run is the newest WHOLE snapshot (a folder with its manifest and the manifest's own
-        # checksum; a run that was cut off leaves neither). It only says which big files need not be read again.
-        prev = {}
-        ids = snapshot_ids(store)
-        if ids:
-            try:
-                prev = {(f["root"], f["path"]): f for f in read_manifest(store, ids[0])["files"]}
-            except (BackupError, KeyError, TypeError):
-                prev = {}
+        # checksum; a run that was cut off leaves neither). It says which big files need not be read again, and what
+        # there was of anything that can't be seen now.
+        base = next((m for _sid, m in _lists(store) if m), {"files": []})
+        prev = {(f["root"], f["path"]): f for f in base["files"]}
         trusted = {f["sha256"] for f in prev.values()}   # bytes a checked snapshot lists
         counts = {"links": 0, "temporary": 0, "unreadable": 0, "online_only": 0, "changed_while_reading": 0}
         from .acquire import cloud_only
         entries, new, copied_files, copied_bytes, total = [], [], 0, 0, 0
+        here = set()   # (folder, path) of every file there is
         roots = {k: _resolve(v) for k, v in lib.roots.items()}
         for rname, root in lib.roots.items():
             others = [r for k, r in roots.items() if k != rname]
             for rel, e in _walk(root, others, counts, SKIP_TOP if _same(root, lib.vault) else SKIP_TOP_OTHER):
                 old = prev.get((rname, rel))
+                here.add((rname, rel))
                 try:
                     st = e.stat(follow_symlinks=False)
                     if cloud_only(st):
@@ -760,13 +804,15 @@ def _run(lib: Library, dest: Path, started: dt.datetime, progress) -> dict:
                     # backup made stays listed, so thinning the old backups never drops the only copy of it.
                     counts["unreadable"] += 1
                     if old and _have(store, old["sha256"], old.get("size", -1)):
-                        entries.append({**old, "kept_from": ids[0]})
+                        entries.append({**old, "kept_from": base["id"]})
                         total += old["size"]
                     continue
                 entries.append({"root": rname, "path": rel, "size": size, "mtime_ns": st.st_mtime_ns, "sha256": sha})
                 total += size
                 if progress and len(entries) % 50 == 0:
                     progress({"files": len(entries), "bytes": total, "copied_bytes": copied_bytes})
+        _there(lib)   # (and none of them went away meanwhile)
+        _emptied(lib, base, prev, here, {f["sha256"] for f in entries})
         # read back what this run wrote, from the destination, before anything says the backup exists
         for sha, size in new:
             if _hash_file(_obj(store, sha)) != sha:
