@@ -63,10 +63,7 @@ def load(store) -> list[dict]:
 
 
 def save(store, items: list[dict]) -> None:
-    p = path(store)
-    tmp = p.with_suffix(".json.tmp")
-    tmp.write_text(json.dumps(items[:MAX_SUBS], ensure_ascii=False, indent=1), encoding="utf-8")
-    fsio.replace(tmp, p)
+    fsio.write_atomic(path(store), json.dumps(items[:MAX_SUBS], ensure_ascii=False, indent=1))
 
 
 def signature(store) -> int:

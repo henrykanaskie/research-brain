@@ -98,10 +98,7 @@ def load(store) -> dict:
 
 
 def _save(store, data: dict) -> None:
-    p = _path(store)
-    tmp = p.with_suffix(".json.tmp")
-    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8", newline="\n")
-    fsio.replace(tmp, p)
+    fsio.write_atomic(_path(store), json.dumps(data, ensure_ascii=False, indent=1))
 
 
 # ---------------------------------------------------------------- searching

@@ -95,13 +95,7 @@ def save(root: Path, nid: str, text: str, *, agent: str, paper_chars: int, sourc
     rec = {"text": text, "at": now_iso(), "agent": agent, "paper_chars": paper_chars, "source": source}
     p = _path(root, nid)
     p.parent.mkdir(parents=True, exist_ok=True)
-    tmp = p.with_suffix(".tmp")
-    try:
-        tmp.write_text(json.dumps(rec, ensure_ascii=False, indent=1), encoding="utf-8", newline="\n")
-        fsio.replace(tmp, p)
-    except BaseException:
-        tmp.unlink(missing_ok=True)
-        raise
+    fsio.write_atomic(p, json.dumps(rec, ensure_ascii=False, indent=1))
     return rec
 
 

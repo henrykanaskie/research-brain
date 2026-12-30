@@ -75,10 +75,10 @@ def _image_ext(data: bytes) -> str:
 def save_image(data: bytes, title: str) -> str:
     """Store an image in the attachments folder; its /attachments/ URL."""
     ext = _image_ext(data)
-    from . import diskspace
+    from . import diskspace, fsio
     diskspace.ensure_room(_attach_dir(), len(data), "this image")
     name = f"{_slug(title)}-{secrets.token_hex(4)}.{ext}"
-    (_attach_dir() / name).write_bytes(data)
+    fsio.write_atomic(_attach_dir() / name, data)
     return f"/attachments/{name}"
 
 

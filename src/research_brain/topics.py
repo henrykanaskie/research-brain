@@ -168,9 +168,7 @@ def _write(store, t: dict) -> None:
     front = yaml.dump(meta, Dumper=NoAliasDumper, sort_keys=False, allow_unicode=True, width=1000)
     body = "".join(f"- [[{m}]]\n" for m in t["members"])
     p = _path(store, t["slug"])
-    tmp = p.with_suffix(".md.tmp")
-    tmp.write_text(f"---\n{front}---\n{body}", encoding="utf-8", newline="\n")
-    fsio.replace(tmp, p)
+    fsio.write_atomic(p, f"---\n{front}---\n{body}")
 
 
 def _all_slugs(store) -> list[str]:

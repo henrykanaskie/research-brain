@@ -193,8 +193,7 @@ def _save(store, qid: str, data: dict) -> None:
     p = _path(store, qid)
     # a temporary file of its own: two saves at once (a background search and your triage) never share one
     tmp = p.with_name(f"{p.name}.{os.getpid()}-{threading.get_ident()}.tmp")
-    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8", newline="\n")
-    fsio.replace(tmp, p)
+    fsio.write_atomic(p, json.dumps(data, ensure_ascii=False, indent=1), tmp)
     REV[0] += 1
 
 

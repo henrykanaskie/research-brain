@@ -611,9 +611,7 @@ def save_user_style(vault: Path, filename: str, raw: bytes) -> dict:
     dest = d / f"{stem}.csl"
     if dest.is_symlink():
         raise StyleError("A link with that name is in the styles folder; remove it first.")
-    tmp = d / f".{stem}.csl.tmp"
-    tmp.write_bytes(raw)
-    fsio.replace(tmp, dest)
+    fsio.write_atomic(dest, raw)
     return next(s for s in list_styles(vault) if s["id"] == "user:" + stem)
 
 

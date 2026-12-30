@@ -88,6 +88,47 @@ def test_a_note_and_a_state_file_are_flushed_before_they_are_swapped_in(srv, mon
     assert srv.store.load_json("engagement.json") == {"a": 1}
 
 
+def test_everything_you_made_is_flushed_before_it_is_swapped_in(srv, monkeypatch, tmp_path):
+    """Regions, idea cards, chats, the deck and the rest went through a temporary file that was not flushed: after a
+    power cut the swap could be on the disk and the text not, an empty file. All go through fsio.write_atomic now."""
+    from research_brain import (ai_summary, cards, chats, cite, finder, fsio, novelty, papers, placing, questions, regions,
+                                slides, subsections, topics, webapp_api)
+    s = srv.store
+    note = s.create({"type": "paper", "title": "Durable"})["id"]
+    import slide_template_fixtures as decks
+    png = b"\x89PNG\r\n\x1a\n" + b"0" * 40
+    csl = ('<style xmlns="http://purl.org/net/xbiblio/csl" version="1.0"><info><title>Durable</title>'
+           '<id>durable</id></info><bibliography><layout><text variable="title"/></layout></bibliography></style>')
+    saves = {
+        "region": lambda: topics.create_topic(s, "Durable region", members=[note]),
+        "subsection": lambda: subsections.create(s, "Part", [note]),
+        "region names": lambda: regions._save(s, [{"members": [note], "name": "x"}]),
+        "names the app made": lambda: regions.remember_made(s, ["y"]),
+        "placed": lambda: placing._save(s, {"seen": []}),
+        "evidence": lambda: questions._save(s, "why", {"items": []}),
+        "cards": lambda: cards.CardStore(s.root).save(note, {"cards": []}),
+        "chat": lambda: chats.save(s, "library", [{"role": "user", "content": "hi"}]),
+        "novelty": lambda: (novelty._save(s, {"runs": []}), novelty._save_ckpt(s, "r1", {})),
+        "searches": lambda: finder._save(s, {}),
+        "papers folder": lambda: papers.set_online_only(s, False),
+        "AI summary": lambda: ai_summary.save(s.root, note, "text", agent="t", paper_chars=1, source="pdf"),
+        "citation style": lambda: cite.save_user_style(s.root, "durable.csl", csl.encode()),
+        "deck template and logo": lambda: (slides.add_template("t.pptx", decks.build("photo")), slides.set_logo(decks._photo_png())),
+        "picture": lambda: webapp_api.save_image(png, "figure"),
+    }
+    for what, save in saves.items():
+        calls = _record(monkeypatch, fsio)
+        save()
+        flushed = 0
+        for kind, name in calls:
+            if kind == "replace":
+                assert flushed, f"{what}: {name} was swapped in before it was flushed ({calls})"
+                flushed = 0
+            elif name == "file":
+                flushed += 1
+        assert any(k == "replace" for k, _ in calls), f"{what}: {calls}"
+
+
 def test_settings_are_flushed_and_a_failed_write_leaves_the_old_file(monkeypatch, tmp_path):
     from research_brain import fsio, paths
     calls = _record(monkeypatch, fsio)

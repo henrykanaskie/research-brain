@@ -45,10 +45,7 @@ def _load(store) -> dict | None:
 
 
 def _save(store, data: dict) -> None:
-    p = _file(store)
-    tmp = p.with_suffix(".json.tmp")
-    tmp.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
-    fsio.replace(tmp, p)
+    fsio.write_atomic(_file(store), json.dumps(data, ensure_ascii=False))
 
 
 def _close(M: np.ndarray, rows: list[int], v: np.ndarray) -> float:

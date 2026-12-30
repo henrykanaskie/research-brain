@@ -134,10 +134,7 @@ def load(store) -> dict:
 
 
 def _save(store, data: dict) -> None:
-    p = _path(store)
-    tmp = p.with_suffix(".json.tmp")
-    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8", newline="\n")
-    fsio.replace(tmp, p)
+    fsio.write_atomic(_path(store), json.dumps(data, ensure_ascii=False, indent=1))
 
 
 def _update(store, rid: str, **fields) -> None:
@@ -627,12 +624,9 @@ def _ckpt_path(store, rid: str) -> Path:
 
 
 def _save_ckpt(store, rid: str, snap: dict) -> None:
-    from . import fsio as _fsio
     p = _ckpt_path(store, rid)
     p.parent.mkdir(parents=True, exist_ok=True)
-    tmp = p.with_suffix(".json.tmp")
-    tmp.write_text(json.dumps(snap, ensure_ascii=False), encoding="utf-8")
-    _fsio.replace(tmp, p)
+    fsio.write_atomic(p, json.dumps(snap, ensure_ascii=False))
 
 
 def _load_ckpt(store, rid: str) -> dict | None:

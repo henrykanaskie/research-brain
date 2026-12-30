@@ -70,7 +70,7 @@ from pathlib import Path
 from fastapi import APIRouter, File, HTTPException, Response, UploadFile
 from pydantic import BaseModel
 
-from . import applog, paths
+from . import applog, fsio, paths
 
 router = APIRouter()
 
@@ -776,7 +776,6 @@ def _names(strict: bool = False) -> dict:
     this instant refuses a plain open for a few milliseconds, and then every template showed under its file name).
     strict: a file that can't be opened raises instead of reading as {}, so a save never writes one name over the
     names it merely couldn't read."""
-    from . import fsio
     try:
         d = json.loads(fsio.read_text(templates_dir() / "names.json"))
         return d if isinstance(d, dict) else {}
@@ -885,7 +884,7 @@ def add_template(name: str, raw: bytes, mimic: bool = False) -> dict:
     except Exception as e:  # python-pptx raises several kinds for a broken or non-pptx file
         raise OutlineError(f"PowerPoint couldn't be read from that file ({type(e).__name__})")
     tid = _tid(name)
-    (templates_dir() / f"{tid}.pptx").write_bytes(raw)
+    fsio.write_atomic(templates_dir() / f"{tid}.pptx", raw)
     names = _names(strict=True)
     names[tid] = Path(name).stem[:80] or tid
     _save_names(names)
@@ -1040,9 +1039,7 @@ def set_logo(raw: bytes) -> dict:
     im.thumbnail((900, 450))
     buf = io.BytesIO()
     im.save(buf, "PNG", optimize=True)
-    tmp = _logo_path().with_suffix(".tmp")
-    tmp.write_bytes(buf.getvalue())
-    tmp.replace(_logo_path())
+    fsio.write_atomic(_logo_path(), buf.getvalue())
     return save_style({})  # bumps the version, so pages fetch the new picture
 
 

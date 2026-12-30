@@ -464,11 +464,8 @@ class CardStore:
             if data.get("_unreadable"):
                 raise ValueError(f"cards/{pid}.json can't be read; fix or remove it first (nothing was changed)")
             self.dir.mkdir(parents=True, exist_ok=True)
-            p = self.path(pid)
             body = {"paper": pid, "cards": data.get("cards") or [], "extractions": (data.get("extractions") or [])[-10:]}
-            tmp = p.with_suffix(".json.tmp")
-            tmp.write_text(json.dumps(body, ensure_ascii=False, indent=1) + "\n", encoding="utf-8", newline="\n")
-            fsio.replace(tmp, p)
+            fsio.write_atomic(self.path(pid), json.dumps(body, ensure_ascii=False, indent=1) + "\n")
             self.rev += 1
             self._ids = None
 

@@ -92,9 +92,7 @@ def folder_for(root: Path) -> Path:
 
 
 def _write_json(path: Path, data) -> None:
-    tmp = path.with_suffix(path.suffix + ".tmp")
-    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8", newline="\n")
-    fsio.replace(tmp, path)
+    fsio.write_atomic(path, json.dumps(data, ensure_ascii=False, indent=1))
 
 
 def suggested_folder() -> Path:

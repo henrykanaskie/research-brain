@@ -431,10 +431,7 @@ def save(store, key: str, messages: list, title: str = "") -> dict:
 
 
 def _write(store, key: str, d: dict) -> None:
-    p = _path(store, key)
-    tmp = p.with_suffix(".json.tmp")
-    tmp.write_text(json.dumps(d, ensure_ascii=False), encoding="utf-8")
-    fsio.replace(tmp, p)
+    fsio.write_atomic(_path(store, key), json.dumps(d, ensure_ascii=False))
 
 
 # ---------------------------------------------------------------- compaction (app/compaction.py)

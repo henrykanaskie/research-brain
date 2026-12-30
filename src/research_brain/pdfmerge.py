@@ -472,7 +472,7 @@ def _move_chats(a_id: str, b_id: str) -> int:
                 data = json.loads(p.read_text(encoding="utf-8"))
                 if isinstance(data, dict):
                     data["key"] = new
-                dest.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+                fsio.write_atomic(dest, json.dumps(data, ensure_ascii=False))
                 p.unlink()
                 n += 1
             except (OSError, ValueError):

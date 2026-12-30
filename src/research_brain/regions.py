@@ -64,10 +64,7 @@ def _load(store, name: str = "region_names.json") -> list[dict]:
 
 
 def _save(store, items: list[dict], name: str = "region_names.json") -> None:
-    p = _file(store, name)
-    tmp = p.with_suffix(".json.tmp")
-    tmp.write_text(json.dumps(items, ensure_ascii=False, indent=1), encoding="utf-8")
-    fsio.replace(tmp, p)
+    fsio.write_atomic(_file(store, name), json.dumps(items, ensure_ascii=False, indent=1))
 
 
 def _jaccard(a: set, b: set) -> float:
@@ -157,10 +154,7 @@ def remember_made(store, names) -> None:
         have = fsio.load_json(_file(store, MADE_FILE), list)
         new = [k for k in dict.fromkeys(map(_made_key, names)) if k and k not in set(have)]
         if new:
-            p = _file(store, MADE_FILE)
-            tmp = p.with_suffix(".json.tmp")
-            tmp.write_text(json.dumps((have + new)[-MAX_MADE:], ensure_ascii=False, indent=1), encoding="utf-8")
-            fsio.replace(tmp, p)
+            _save(store, (have + new)[-MAX_MADE:], MADE_FILE)
 
 
 def remember_made_by_ai(store, names, agent) -> None:
