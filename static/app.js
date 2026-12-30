@@ -783,12 +783,11 @@
     return el;
   }
   /** What you have to know of your library (loadStatus): one card with one message at a time, which stays until you close
-   *  it. It counts as told once it is the one that shows. */
+   *  it, the newest first. It counts as told once it is the one that shows. */
   const notices = [];
   function addNotice(n) {
     if (notices.some((x) => x.id === n.id || x.text === n.text)) return;
-    notices.push(n);
-    showNotice();
+    notices.unshift(n);
   }
   function showNotice() {
     const n = notices[0], left = notices.length;
@@ -1237,6 +1236,7 @@
       // each once in this browser: a copy of a note made by a sync program, work that a crash interrupted
       const told = LS.get('told', []);
       for (const n of st.told || []) if (!told.includes(n.id)) addNotice(n);
+      showNotice();
       const c = st.claude || {};
       S.claudeOK = !!c.available;
       const noAI = !st.agent || !!st.agent.none;  // nothing chosen and nothing installed: don't name an AI they don't have

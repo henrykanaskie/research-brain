@@ -28,7 +28,7 @@ def _told(ctx, server, notices):
 
 @pytest.mark.parametrize("width", [1280, 390])
 def test_notices_stay_until_closed_and_leave_the_page_free(ctx, server, width):
-    page = _told(ctx, server, [{"id": f"n{k}", "text": f"Notice {k}. {LONG}", "note": ""} for k in range(6)])
+    page = _told(ctx, server, [{"id": f"n{k}", "text": f"Notice {k}. {LONG}", "note": ""} for k in range(5, -1, -1)])
     page.set_viewport_size({"width": width, "height": 800})
     card = page.locator("#notice")
     expect(card).to_contain_text("Notice 0.")
@@ -73,3 +73,15 @@ def test_a_notice_told_before_the_map_is_there_opens_its_note(ctx, server):
     expect(page.locator("#panel .title-input")).to_have_value("Wiped note")
     for r in held:
         r.abort()
+
+
+def test_what_just_happened_is_shown_before_what_is_still_to_be_closed(ctx, server):
+    told = [{"id": "old", "text": "An older notice.", "note": ""}]
+    page = _told(ctx, server, told)
+    card = page.locator("#notice")
+    expect(card).to_contain_text("An older notice.")
+    told.append({"id": "new", "text": "Something just now.", "note": ""})
+    page.evaluate("window.__rb.loadStatus()")
+    expect(card).to_contain_text("Something just now.")
+    card.get_by_role("button", name="Next").click()
+    expect(card).to_contain_text("An older notice.")

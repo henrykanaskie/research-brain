@@ -1632,7 +1632,7 @@ def _notices() -> list[dict]:
     out = lasting + [(f"{_HELD_SINCE.setdefault(n, time.time())} {n}", n) for n in now]
     for where, told in (("f", fsio.NOTICES), ("s", store.notices)):
         out += [(n if getattr(n, "once", False) else f"{_STARTED} {where}{i}", n) for i, n in enumerate(told)]
-    return [{"id": i, "text": str(n), "note": getattr(n, "note", "")} for i, n in out]
+    return [{"id": i, "text": str(n), "note": note if (note := getattr(n, "note", "")) and store.exists(note) else ""} for i, n in out]
 
 
 @app.get("/api/status")

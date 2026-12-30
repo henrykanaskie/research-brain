@@ -293,3 +293,11 @@ def test_a_pdf_that_was_attached_is_not_said_to_be_lost(client, srv, monkeypatch
     monkeypatch.setattr(srv.store, "set_fields", no_room)
     r = client.post(f"/api/notes/{nid}/pdf", files={"file": ("a.pdf", make_pdf("Sheath physics", "doi:10.1000/sheath.1 Ions enter the sheath."), "application/pdf")})
     assert r.status_code == 200 and r.json()["has_pdf"], r.text
+
+
+def test_a_notice_opens_only_a_note_that_is_there(client, srv):
+    from research_brain import fsio
+    nid = client.post("/api/notes", json={"type": "note", "title": "Plan"}).json()["id"]
+    srv.store.notices += [fsio.Notice("About one that is here.", nid), fsio.Notice("About one that is gone.", "gone")]
+    told = {t["text"]: t["note"] for t in client.get("/api/status").json()["told"]}
+    assert told["About one that is here."] == nid and told["About one that is gone."] == ""
