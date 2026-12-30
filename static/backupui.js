@@ -117,7 +117,7 @@
         const msg = el('p', { class: 'bk-msg', role: 'status', text: HINT });
         const say = (t, bad) => { msg.textContent = t || HINT; msg.classList.toggle('bad', !!bad && !!t); };
         const f = folderField('bk-ask-path', 'Choose a folder for backups of your library', 'For example /Volumes/Backup or E:\\Backups', say);
-        const use = el('button', { type: 'button', class: 'btn btn-primary', id: 'bk-ask-use', 'data-first': true, text: 'Back up to this folder', onclick: async () => {
+        const use = el('button', { type: 'button', class: 'btn btn-primary', id: 'bk-ask-use', text: 'Back up to this folder', onclick: async () => {
           const path = f.input.value.trim();
           if (!path) { say('Choose a folder first, or paste its path into the box.', true); f.input.focus(); return; }
           use.disabled = true;
@@ -134,7 +134,7 @@
           done(choice);
         };
         return [
-          el('h2', { class: 'ns-title', text: 'Back up your library' }),
+          el('h2', { class: 'ns-title', 'data-first': true, tabindex: -1, text: 'Back up your library' }),  // (it opens by itself: notesafe.js dialog)
           el('p', { class: 'ns-text', text: 'Your papers, notes and PDFs are only on this computer. Choose a folder, and research brain copies the whole library there once a day while it is open, and can restore it from there.' }),
           el('p', { class: 'ns-text', text: 'A folder on another drive is best: an external drive, or a folder that a sync service keeps a copy of. A backup on the same drive as the library is lost with it.' }),
           f.row, msg,

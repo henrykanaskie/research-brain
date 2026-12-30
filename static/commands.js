@@ -229,6 +229,9 @@
   const NON_TEXT = new Set(['checkbox', 'radio', 'range', 'button', 'submit', 'reset', 'color', 'file', 'image']);
   const isTyping = (t) => !!t && ((t.tagName === 'INPUT' && !NON_TEXT.has((t.type || '').toLowerCase())) || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable);
   const visible = (sel) => Array.from(document.querySelectorAll(sel)).some((el) => !el.hidden && el.offsetParent !== null);
+  // a dialog over the page: its keys are its own, and only Esc (the one command that closes things) goes on to it.
+  // (review mode covers the page as one, and has shortcuts)
+  const dialogOpen = () => scope() !== 'review' && [...document.querySelectorAll('[aria-modal="true"]')].some((el) => el.getClientRects().length > 0);
   let pending = null; // {steps, t}
 
   document.addEventListener('keydown', (e) => {
@@ -239,7 +242,8 @@
     // the editor popups own these keys (their handlers run first; this is a second guard)
     if (['Tab', 'Enter', 'ArrowUp', 'ArrowDown', 'Escape'].includes(e.key) && visible('.le-pop, .wl-pop')) return;
     const ctx = { typing, target: t, event: e };
-    const live = all().filter(available);
+    const behind = dialogOpen();
+    const live = all().filter((c) => available(c) && (!behind || c.id === 'general.close'));
     const okInInput = (c, st) => !typing || (c.allowInInput && !plainStep(st));
 
     if (pending) {

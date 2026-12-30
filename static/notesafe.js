@@ -18,6 +18,7 @@
   .ns-back { position: fixed; inset: 0; z-index: 90; background: color-mix(in srgb, var(--ground) 70%, transparent); display: flex; align-items: center; justify-content: center; padding: 16px; }
   .ns-card { width: min(720px, 100%); max-height: calc(100vh - 32px); display: flex; flex-direction: column; background: var(--sheet); border: 1px solid var(--rule); padding: 20px 22px 16px; box-sizing: border-box; }
   .ns-title { font: 600 18px/1.3 var(--serif); margin: 0 0 8px; }
+  .ns-title:focus { outline: none; }
   .ns-text { color: var(--ink-2); line-height: 1.55; margin: 0 0 12px; }
   .ns-two { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; min-height: 0; overflow: auto; }
   @media (max-width: 640px) { .ns-two { grid-template-columns: 1fr; } }
@@ -64,7 +65,8 @@
   }
 
   /** A dialog of our own (the app's confirm box has two answers; these need three, and room for text).
-   *  build(done) returns the card's children; done(value) closes it. Esc and a click outside answer `esc`. */
+   *  build(done) returns the card's children; done(value) closes it. Esc and a click outside answer `esc`.
+   *  data-first has the focus: the title, in one that opens by itself, so that what you are typing just then answers nothing. */
   function dialog(label, build, esc = null) {
     return new Promise((resolve) => {
       const back = el('div', { class: 'ns-back' });
@@ -92,13 +94,13 @@
       fields.map((k) => [fields.length > 1 || k !== 'body' ? el('div', { class: 'f', text: FIELD[k] || k }) : null,
         el('pre', { text: words(vals[k]) || '(empty)' })]));
     const pick = await dialog('This note was changed somewhere else', (done) => [
-      el('h2', { class: 'ns-title', text: 'This note was changed somewhere else' }),
+      el('h2', { class: 'ns-title', 'data-first': true, tabindex: -1, text: 'This note was changed somewhere else' }),
       el('p', { class: 'ns-text', text: 'Since you opened it, it was saved from another window, another device or another program. Your text has not been saved over it, and it is still here. Choose which to keep; the other one is kept under Versions, so nothing is lost.' }),
       el('div', { class: 'ns-two' }, side('Yours (not saved yet)', mine), side('Theirs (saved on disk)', info.theirs || {})),
       el('div', { class: 'ns-actions' },
         el('button', { type: 'button', class: 'btn', id: 'ns-later', text: 'Decide later', onclick: () => done(null) }),
         el('button', { type: 'button', class: 'btn', id: 'ns-theirs', text: 'Take theirs', onclick: () => done('theirs') }),
-        el('button', { type: 'button', class: 'btn btn-primary', id: 'ns-mine', 'data-first': true, text: 'Keep mine', onclick: () => done('mine') })),
+        el('button', { type: 'button', class: 'btn btn-primary', id: 'ns-mine', text: 'Keep mine', onclick: () => done('mine') })),
     ]);
     if (pick !== 'mine') {  // my text, as a version: giving it up must be undoable, and put off, the window may be closed before it is saved
       const keep = {}; for (const k of fields) keep[k] = mine[k];

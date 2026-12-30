@@ -301,3 +301,52 @@ def test_a_summary_given_up_is_shown_under_versions(ctx, server):
     expect(page.locator(".toast", has_text="Restored the version")).to_be_visible()
     assert _call(server["base"], "GET", f"/api/notes/{nid}")[1]["summary"] == "an hour of work"
     assert not page.errors, page.errors
+
+
+def test_what_is_typed_on_while_a_question_opens_by_itself_answers_nothing(ctx, server):
+    nid = _note(server, "Typed on", "v0")
+    page = _page(ctx, server)
+    ask = page.get_by_role("dialog", name="This note was changed somewhere else")
+
+    def clash():
+        _open(page, nid)
+        _body(page).press("Control+End")
+        _call(server["base"], "PUT", f"/api/notes/{nid}", {"body": "an hour of work from the other computer"})
+        page.keyboard.type(" my next thought")
+        expect(ask).to_be_visible()
+    clash()
+    count = len(_call(server["base"], "GET", "/api/graph")[1]["nodes"])
+    page.wait_for_timeout(200)
+    page.keyboard.type("no plasma is hot, which means a lot\nand then")
+    page.wait_for_timeout(600)
+    expect(ask).to_be_visible()
+    assert _call(server["base"], "GET", f"/api/notes/{nid}")[1]["body"].strip() == "an hour of work from the other computer"
+    assert len(_call(server["base"], "GET", "/api/graph")[1]["nodes"]) == count
+    page.keyboard.press("Escape")  # by the keyboard alone: Esc puts it off, with the text still there
+    expect(ask).to_be_hidden()
+    expect(_body(page)).to_have_value("v0 my next thought")
+    page.evaluate("() => { window.__rb.saveNow(); }")
+    expect(ask).to_be_visible()
+    mine = ask.get_by_role("button", name="Keep mine")
+    for _ in range(8):
+        page.keyboard.press("Tab")
+        if mine.evaluate("b => b === document.activeElement"):
+            break
+    page.keyboard.press("Enter")
+    _wait_body(page, server, nid, "v0 my next thought")
+    assert not page.errors, page.errors
+
+
+@pytest.mark.parametrize("opens, asked", [("window.__rbUsageGate.ask({used: 0.9, label: 'session', name: 'AI'}).then((v) => { window.__went = v; })", ".ug-card"),
+                                          ("window.__rbBackup.ask()", ".ns-card")])
+def test_the_other_questions_that_open_by_themselves_are_not_answered_by_typing_on(ctx, server, opens, asked):
+    page = _page(ctx, server)
+    page.evaluate(f"() => {{ {opens}; }}")
+    expect(page.locator(asked)).to_be_visible()
+    page.wait_for_timeout(200)
+    page.keyboard.type("no and so\non")
+    page.wait_for_timeout(300)
+    expect(page.locator(asked)).to_be_visible()
+    assert page.evaluate("window.__went") is None
+    page.keyboard.press("Escape")
+    expect(page.locator(asked)).to_be_hidden()

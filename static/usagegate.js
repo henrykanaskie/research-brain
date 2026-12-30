@@ -17,6 +17,7 @@
   const CSS = `
 .ug-ov{position:fixed;inset:0;z-index:3000;background:rgba(15,17,19,.32);display:flex;align-items:center;justify-content:center;padding:16px}
 .ug-card{box-sizing:border-box;width:min(400px,100%);background:var(--sheet,#F7F7F4);color:var(--ink,#15181B);border:1px solid var(--rule,#D5D7D1);border-radius:12px;padding:18px 20px 14px;box-shadow:0 12px 40px rgba(0,0,0,.25);font:14px/1.5 var(--sans,system-ui,sans-serif)}
+.ug-card h2:focus{outline:none}
 .ug-card h2{margin:0 0 6px;font:600 16px/1.3 var(--sans,system-ui,sans-serif)}
 .ug-bar{height:8px;border-radius:4px;background:color-mix(in srgb,var(--ink,#15181B) 10%,transparent);overflow:hidden;margin:10px 0 4px}
 .ug-bar>span{display:block;height:100%;background:var(--red,#BD3A2C)}
@@ -64,12 +65,12 @@
       bar.firstChild.style.width = `${pct}%`;
       const card = info.reached
         ? el('div', { class: 'ug-card', role: 'alertdialog', 'aria-modal': 'true', 'aria-labelledby': 'ug-h' },
-          el('h2', { id: 'ug-h', text: `Your ${info.name || 'AI'} ${label} limit is reached` }), bar,
+          el('h2', { id: 'ug-h', tabindex: -1, text: `Your ${info.name || 'AI'} ${label} limit is reached` }), bar,
           el('p', { class: 'ug-meta', text: info.resets_at ? `It resets ${when(info.resets_at)}.` : 'Try again later.' }),
           el('p', { class: 'ug-note', text: 'Research brain can’t use your AI until then. A local model (Settings > AI) has no limit.' }),
           el('div', { class: 'ug-acts' }, el('button', { type: 'button', class: 'go', text: 'OK' })))
         : el('div', { class: 'ug-card', role: 'alertdialog', 'aria-modal': 'true', 'aria-labelledby': 'ug-h' },
-          el('h2', { id: 'ug-h', text: `You’ve used ${est ? 'about ' : ''}${pct}% of your ${info.name || 'AI'} ${label}${resets}. Keep going?` }), bar,
+          el('h2', { id: 'ug-h', tabindex: -1, text: `You’ve used ${est ? 'about ' : ''}${pct}% of your ${info.name || 'AI'} ${label}${resets}. Keep going?` }), bar,
           el('p', { class: 'ug-meta', text: est ? 'An estimate from what research brain sent. Use of the same plan elsewhere isn’t counted.' : `As ${info.source || 'reported by your agent'}.` }),
           el('p', { class: 'ug-note', text: 'Keep going won’t ask again until it resets. You can change when to ask in Settings > AI usage.' }),
           el('div', { class: 'ug-acts' }, el('button', { type: 'button', class: 'stop', text: 'Stop' }), el('button', { type: 'button', class: 'go', text: 'Keep going' })));
@@ -80,8 +81,7 @@
       });
       document.addEventListener('keydown', key, true);
       document.body.appendChild(ov);
-      const go = card.querySelector('button.go');
-      if (go) go.focus();
+      card.querySelector('#ug-h').focus();  // no button: it comes while you may be typing on, and a key would answer it
     });
   }
 
