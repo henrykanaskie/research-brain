@@ -174,6 +174,10 @@ ENDLESS = {   # a few hundred characters each, and each froze the window for min
     "sequence": (_blocks([("chart", json.dumps({**VL, "data": {"sequence": {"start": 0, "stop": 1e10, "as": "x"}}}))]), "more than a million rows"),
     "selectors": (_blocks([("svg", '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 9 9"><style>' + "".join(
         f"g:has(~ g:nth-last-child({i}n) i){{fill:url(#x)}}" for i in range(2, 202)) + '</style><g id="x"/>' + "<g/>" * 5000 + "</svg>")]), "repeats its own parts"),
+    "gantt ticks twice": (_blocks([("mermaid", GANTT.format("tickInterval 1000month\ntickInterval 1second", "0001-01-01", "9999-12-31"))]), ""),
+    "gantt settings": (_blocks([("mermaid", '%%{init: {"gantt": {"tickInterval": "1second"}}}%%\n' + GANTT.format("", "0001-01-01", "9999-12-31"))]), ""),
+    "sequence in words": (_blocks([("chart", json.dumps({**VL, "data": {"sequence": {"start": 0, "stop": "1e10", "as": "x"}}}))]), "more than a million rows"),
+    "diagram line": (_blocks([("mermaid", "flowchart LR\n A" + "\t" * 6_000 + "x!")]), "Couldn’t draw this diagram"),
     "macros": ("$$\\def\\a{" + "x" * 8000 + "}" + "\\a" * 900 + "$$", ""),
     "doubling": ("$$\\def\\a{xxxxxxxx}" + "\\edef\\a{\\a\\a}" * 40 + "\\a$$", ""),
 }
@@ -188,7 +192,7 @@ def test_a_small_block_that_asks_for_too_much_does_not_freeze_the_app(page, what
     expect(log.locator(".md-visual-wait")).to_have_count(0, timeout=15_000)
     if says:
         expect(log.locator(".md-visual-err")).to_contain_text(says)
-    elif what in ("gantt ticks", "ticks"):
+    elif what in ("gantt ticks", "gantt ticks twice", "gantt settings", "ticks"):
         expect(log.locator(".md-visual-fig svg").first).to_be_attached()
     assert log.get_attribute("class", timeout=8000)   # the app still answers
 

@@ -542,7 +542,7 @@
   const PM = /^\s*([-+]?\d[\d,]*\.?\d*(?:e[-+]?\d+)?)\s*(?:±|\+\/-|\+-|\+\/−)\s*(\d[\d,]*\.?\d*(?:e[-+]?\d+)?)\s*([%a-zA-Zµμ/^\d]*)\s*$/i;
   function num(v) {
     if (typeof v === 'number') return Number.isFinite(v) ? v : null;
-    if (typeof v !== 'string') return null;
+    if (typeof v !== 'string' || v.length > 200) return null;  // (no number is written that long)
     const s = v.trim().replace(/[\u2212\u2013]/g, '-');
     if (!s) return null;
     const m = /^([-+]?)\$?\s*(\d[\d,]*\.?\d*|\.\d+)(?:e([-+]?\d+))?\s*(%|[a-zA-Zµμ/]{0,6})?$/i.exec(s);
@@ -607,7 +607,7 @@
       const o = {};
       for (const [k, v] of Object.entries(r)) {
         if (typeof v === 'string') {
-          const pm = PM.exec(v);
+          const pm = v.length <= 200 && PM.exec(v);
           if (pm) { o[k] = Number(pm[1].replace(/,/g, '')); o[k + '__err'] = Number(pm[2].replace(/,/g, '')); errFields.add(k); continue; }
           const n = num(v);
           if (n !== null && !/^\d{4}[-/]\d/.test(v.trim())) {
@@ -2050,7 +2050,7 @@
     if (typeof o.tickCount === 'number' && o.tickCount > 500) o.tickCount = 500;
     if (typeof o.maxbins === 'number' && o.maxbins > 5000) o.maxbins = 5000;
     if (typeof o.steps === 'number' && o.steps > 5000) o.steps = 5000;
-    if (typeof o.stop === 'number' && (o.stop - (o.start || 0)) / (o.step || 1) > 1e6) throw new Error('its sequence has more than a million rows');
+    if (o.stop != null && (o.stop - (o.start || 0)) / (o.step || 1) > 1e6) throw new Error('its sequence has more than a million rows');
     for (const k in o) if (!(k === 'values' && Array.isArray(o[k]))) withinReach(o[k]);
   }
   /** Vega's loader for a chart: it loads nothing and opens nothing. A chart is written by the AI, which text in a
@@ -3661,7 +3661,7 @@
   const mmLabel = (s) => String(s).trim().replace(/^["'`]+|["'`]+$/g, '').replace(/<br\s*\/?>/gi, '\n')
     .replace(/<sub>([^<]{1,8})<\/sub>/gi, '_{$1}').replace(/<sup>([^<]{1,8})<\/sup>/gi, '^{$1}').replace(/<\/?[a-z][^>]*>/gi, '')
     .replace(/&quot;/g, '"').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/\*\*|__/g, '').trim();  // a label is text: "# done?" keeps its #, "1. Fit" its number
-  const NODE_RE = /^([A-Za-z0-9_][\w.\-]*)\s*(\[\[([\s\S]*?)\]\]|\[\(([\s\S]*?)\)\]|\(\(\(([\s\S]*?)\)\)\)|\(\(([\s\S]*?)\)\)|\(\[([\s\S]*?)\]\)|\[\/([\s\S]*?)[/\\]\]|\[\\([\s\S]*?)[/\\]\]|\{\{([\s\S]*?)\}\}|\[([\s\S]*?)\]|\(([\s\S]*?)\)|\{([\s\S]*?)\}|>([\s\S]*?)\])?\s*(?::::\w+)?\s*$/;
+  const NODE_RE = /^([A-Za-z0-9_][\w.\-]*)\s*(\[\[([\s\S]*?)\]\]|\[\(([\s\S]*?)\)\]|\(\(\(([\s\S]*?)\)\)\)|\(\(([\s\S]*?)\)\)|\(\[([\s\S]*?)\]\)|\[\/([\s\S]*?)[/\\]\]|\[\\([\s\S]*?)[/\\]\]|\{\{([\s\S]*?)\}\}|\[([\s\S]*?)\]|\(([\s\S]*?)\)|\{([\s\S]*?)\}|>([\s\S]*?)\])?(?:\s*:::\w+)?$/;
   function mmNode(tok) {
     const s = tok.trim();
     const m = NODE_RE.exec(s);
@@ -3810,6 +3810,7 @@
   }
   /** {lang, src} for a Mermaid block the app draws better itself (flowcharts, xycharts, timelines), or null. */
   function fromMermaid(src) {
+    if (/.{2000}/.test(String(src || ''))) return null;  // a line nobody writes, slow to take apart: it stays Mermaid's
     try {
       const s = String(src || '').trim().replace(/^---[\s\S]*?---\s*/, '').replace(/^%%\{[\s\S]*?\}%%\s*/, '');
       const head = (s.split('\n')[0] || '').trim();
@@ -3897,7 +3898,7 @@
     if (!s || /^\d{4}[-/]\d/.test(s)) return null;
     s = s.replace(/^([-+]?\d{1,3})((?: \d{3})+)(?=\D|$)/, (_, a, b) => a + b.replace(/ /g, ''));   // 1 234 567,5
     if (dec === ',') s = s.replace(/(\d)\.(?=\d{3}(\D|$))/g, '$1').replace(/(\d),(?=\d)/g, '$1.');
-    const pm = PM.exec(s);
+    const pm = s.length <= 200 && PM.exec(s);
     if (pm) {
       const v = Number(pm[1].replace(/,/g, '')), e = Number(pm[2].replace(/,/g, ''));
       return Number.isFinite(v) && Number.isFinite(e) ? { v, err: e, unit: pm[3] && !/^\d/.test(pm[3]) ? pm[3] : null } : null;

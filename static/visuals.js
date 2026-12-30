@@ -181,13 +181,14 @@
    *  (excludes) are counted one by one, so over more than 200 years that is refused. Neither came to an end. */
   const TICK_MS = { millisecond: 1, second: 1e3, minute: 6e4, hour: 36e5, day: 864e5, week: 6048e5, month: 2592e6 };
   async function ganttInReach(mm, code) {
-    if (!/^\s*gantt\b/m.test(code) || !/^[ \t]*(tickInterval|excludes)\b/im.test(code)) return code;
-    const m = /^[ \t]*tickInterval[ \t]+(\d+)[ \t]*(millisecond|second|minute|hour|day|week|month)/im.exec(code);
-    const without = (word) => code.replace(new RegExp(`^[ \\t]*${word}\\b.*$`, 'gim'), '');
+    if (!/^[ \t]*gantt\b/m.test(code) || !/tickInterval|excludes/i.test(code)) return code;
+    // (on a line of its own, on more than one, or in the settings at the top: the shortest counts)
+    const ticks = [...code.matchAll(/tickInterval["'\s:]{1,20}(\d{1,9})[ \t]{0,9}(millisecond|second|minute|hour|day|week|month)/gi)].map((m) => Math.max(1, +m[1]) * TICK_MS[m[2].toLowerCase()]);
+    const without = (word) => code.replace(new RegExp(`^[ \\t]*${word}\\b.*$|["']?${word}["']?[ \\t]*:[ \\t]*(?:"[^"\\n]*"|'[^'\\n]*')[ \\t]*,?`, 'gim'), '');
     let from = Infinity, to = -Infinity;
     try { for (const t of (await mm.mermaidAPI.getDiagramFromText(without('(?:tickInterval|excludes)'))).db.getTasks()) { from = Math.min(from, +t.startTime); to = Math.max(to, +t.endTime); } } catch { return code; }
     if (/^[ \t]*excludes\b/im.test(code) && to - from > 200 * 366 * 864e5) throw new Error('its tasks span more than 200 years, too many to leave out days one by one (excludes)');
-    return m && (to - from) / (Math.max(1, +m[1]) * TICK_MS[m[2].toLowerCase()]) > 2000 ? without('tickInterval') : code;
+    return ticks.length && (to - from) / Math.min(...ticks) > 2000 ? without('tickInterval') : code;
   }
   function mermaidSafe(src, strip) {
     const START = String.raw`(^|[\[("'|{]|\n|<br\s*/?>)([ \t]*)`;
