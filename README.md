@@ -887,7 +887,8 @@ another drive is best (an external drive, or a folder a sync service keeps a cop
 - **Checked:** every backup lists each file with a SHA-256 checksum and reads back what it copied, and some of
   what earlier backups copied (up to 512 MB each time, in turn). A copy that has gone bad is made again from your library,
   and you are told that the drive may be failing. A backup that
-  was cut off (the drive filled up, the app was closed) is never listed as a backup.
+  was cut off (the drive filled up, the app was closed) is never listed as a backup, and what a backup that didn't fit
+  had copied is deleted again.
 - **Restore:** **Settings › Library › Backup › Restore** puts a backup into a new, empty folder, never over the
   library you are using, and compares every restored file with its checksum. A folder with a file named
   `RESTORE NOT FINISHED.txt` holds a restore that was cut off: delete it and restore again. Without the app:

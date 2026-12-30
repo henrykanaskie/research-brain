@@ -131,8 +131,7 @@ def api_restore(body: RestoreIn):
     if ctx.job and ctx.job.get("running"):
         raise HTTPException(409, "A restore is already running.")
     try:  # what can be refused at once is, before anything is copied
-        snapshots.read_manifest(store, body.snapshot)
-        snapshots._check_target(body.into, store, list(lib.roots.values()))
+        snapshots._check_target(body.into, store, list(lib.roots.values()), snapshots.read_manifest(store, body.snapshot))
     except snapshots.BackupError as e:
         raise HTTPException(400, str(e))
     job = ctx.job = {"what": "restore", "running": True, "snapshot": body.snapshot, "into": body.into, "files": 0, "of": 0}

@@ -604,3 +604,61 @@ def test_the_backups_of_a_lost_computer_are_listed_and_restored_on_a_new_one(lib
         while (job := c.get("/api/backup").json()["job"])["running"]:
             time.sleep(0.05)
         assert job["report"]["ok"] and (tmp_path / "back" / "documents" / "Notes" / "n0.md").read_text() == "note 0 v1"
+
+
+# ---------------------------------------------------------------- a full drive
+def _no_room(*_a, **_k):
+    raise OSError(28, "No space left on device")
+
+
+def test_a_backup_that_does_not_fit_leaves_nothing_of_itself(lib, tmp_path, monkeypatch):
+    first = _run(lib, tmp_path)
+    before = S.store_bytes(Path(first["store"]))
+    (_docs(lib) / "PDFs" / "new.pdf").write_bytes(b"%PDF new" * 500)
+    (_docs(lib) / "PDFs" / "new 2.pdf").write_bytes(b"%PDF" * 700)
+    damaged = Path(first["store"]) / "snapshots" / "20200101-000000"   # what is not listed by one that is damaged is not known
+    damaged.mkdir()
+    (damaged / "manifest.json").write_text("{")
+    with monkeypatch.context() as mp:                        # the drive fills up while the list is written
+        mp.setattr(S.fsio, "write_atomic", _no_room)
+        with pytest.raises(S.BackupError, match="is full"):
+            _run(lib, tmp_path, 1)
+    assert S.store_bytes(Path(first["store"])) == before
+    S._rmtree(damaged)
+    with monkeypatch.context() as mp:                        # known before anything is copied
+        mp.setattr(S.diskspace, "free_bytes", lambda p: 6000)
+        mp.setattr(S, "_copy_in", lambda *a: pytest.fail("copied"))
+        with pytest.raises(S.BackupError, match="too little room"):
+            _run(lib, tmp_path, 1)
+    monkeypatch.setattr(S.diskspace, "free_bytes", lambda p: 20000)
+    assert _run(lib, tmp_path, 1)["ok"]
+
+
+def test_a_restore_looks_for_room_first_and_says_when_the_drive_filled_up(lib, tmp_path, monkeypatch, capsys):
+    from research_brain import cli
+    r = _run(lib, tmp_path)
+    ask = ["restore", "--from", str(tmp_path / "drive"), "--into", str(tmp_path / "back")]
+    with monkeypatch.context() as mp:
+        mp.setattr(shutil, "disk_usage", lambda p: shutil._ntuple_diskusage(10**9, 10**9, 100))
+        assert cli.main(ask) == 1 and "not enough room" in capsys.readouterr().err and not (tmp_path / "back").exists()
+    with monkeypatch.context() as mp:
+        mp.setattr(S.shutil, "copyfileobj", _no_room)
+        with pytest.raises(S.BackupError, match="is full.*delete that folder"):
+            S.restore(Path(r["store"]), r["id"], tmp_path / "back")
+    shutil.rmtree(tmp_path / "back")                         # as it says
+    assert cli.main(ask) == 0
+
+
+def test_the_command_line_says_what_is_wrong_with_an_export_or_import(tmp_path, monkeypatch, capsys):
+    from research_brain import cli, diskspace, vaultzip
+    s, _note = _library(tmp_path, monkeypatch)
+    assert cli.main(["import", str(tmp_path / "nothing.zip"), "--profile", "a"]) == 1
+    assert "there is no file" in capsys.readouterr().err
+    ask = ["export", str(tmp_path / "x.zip"), "--vault", str(s.root)]
+    with monkeypatch.context() as mp:
+        mp.setattr(diskspace, "free_bytes", lambda p: 0)
+        assert cli.main(ask) == 1 and "export: Not enough space" in capsys.readouterr().err
+    assert cli.main(ask) == 0
+    monkeypatch.setattr(vaultzip, "_new_file", _no_room)
+    assert cli.main(["import", str(tmp_path / "x.zip"), "--profile", "a"]) == 1
+    assert "the disk is full" in capsys.readouterr().err

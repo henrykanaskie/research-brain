@@ -353,6 +353,9 @@ def cmd_import(a) -> int:
         return 1
     target = paths.user_data_dir() / "profiles" / a.profile
     src, tmpdir = Path(a.file).expanduser(), None
+    if not src.is_file():
+        print(f"import: there is no file {src}", file=sys.stderr)
+        return 1
     try:
         if vaultcrypt.file_is_encrypted(src):
             passphrase = _ask_passphrase("Passphrase of this export")
@@ -582,6 +585,13 @@ def main(argv: list[str] | None = None) -> int:
         return a.fn(a)
     except paths.Unreadable as e:
         print(e.at_start() if a.cmd in ("serve", "open") else f"This was not done: {e}", file=sys.stderr)
+        return 1
+    except OSError as e:   # a full disk, a folder that may not be written in
+        if a.cmd not in ("export", "import", "restore", "backup"):
+            raise
+        from . import diskspace
+        print(f"{a.cmd}: " + (str(e) if isinstance(e, diskspace.DiskFull) else "This was not done: the disk is full. Free up some "
+                              "space, then try again." if diskspace.is_disk_full(e) else f"This was not done: {e}"), file=sys.stderr)
         return 1
 
 

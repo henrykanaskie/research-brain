@@ -70,7 +70,7 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import __version__, fsio, paths, stateshape
+from . import __version__, diskspace, fsio, paths, stateshape
 
 FORMAT = 1
 FOLDER = "research brain backups"
@@ -772,31 +772,7 @@ def prune(store: Path, now: dt.datetime | None = None) -> dict:
               "you don't need the damaged backup, delete its folder: " + ", ".join(str(store / "snapshots" / s) for s in damaged[:3])
               + (f" and {len(damaged) - 3} more there" if len(damaged) > 3 else "") + ".")
         return out
-    used: set[str] = set()
-    for _sid, m in _lists(store):
-        if m is None:
-            return out
-        used.update(f["sha256"] for f in m["files"])
-    freed = 0
-    objects = store / "objects"
-    try:
-        shards = [d for d in objects.iterdir() if d.is_dir()]
-    except OSError:
-        shards = []
-    for d in shards:
-        for f in list(d.iterdir()):
-            try:
-                st = f.stat()
-            except OSError:
-                continue
-            if (d.name != "tmp" and f.name not in used) or (d.name == "tmp" and time.time() - st.st_mtime > 86400):
-                try:
-                    n = st.st_size
-                    os.chmod(f, 0o600)
-                    f.unlink()
-                    freed += n
-                except OSError:
-                    pass
+    freed = _sweep(store)
     try:  # half-made snapshot folders left by a run that was cut off
         for d in (store / "snapshots").iterdir():
             if d.name.startswith(".") and d.name.endswith(".partial") and time.time() - d.stat().st_mtime > 3600:
@@ -806,6 +782,34 @@ def prune(store: Path, now: dt.datetime | None = None) -> dict:
     return {**out, "freed": freed}
 
 
+def _stored(store: Path):
+    """(path, stat) of every file in objects/, a run's own half-written ones in tmp too."""
+    for d, _dirs, files in os.walk(store / "objects"):
+        for f in files:
+            try:
+                yield Path(d, f), os.stat(os.path.join(d, f))
+            except OSError:
+                continue
+
+
+def _sweep(store: Path, copied: set[str] = frozenset()) -> int:
+    """Delete the bytes no snapshot lists. -> how many. While a list is damaged only `copied`: what a run that failed added."""
+    used, damaged = set(), False
+    for _sid, m in _lists(store):
+        used.update(f["sha256"] for f in m["files"]) if m else None
+        damaged = damaged or m is None
+    freed = 0
+    for f, st in list(_stored(store)):
+        if (time.time() - st.st_mtime > 86400 if f.parent.name == "tmp" else f.name not in used and (f.name in copied or not damaged)):
+            try:
+                os.chmod(f, 0o600)
+                f.unlink()
+                freed += st.st_size
+            except OSError:
+                pass
+    return freed
+
+
 def _tell(text: str) -> None:
     """Told once in the window for as long as it says the same (server.py _notices)."""
     if text not in fsio.NOTICES:
@@ -813,14 +817,7 @@ def _tell(text: str) -> None:
 
 
 def store_bytes(store: Path) -> int:
-    n = 0
-    for d, _dirs, files in os.walk(store / "objects"):
-        for f in files:
-            try:
-                n += os.stat(os.path.join(d, f)).st_size
-            except OSError:
-                pass
-    return n
+    return sum(st.st_size for _p, st in _stored(store))
 
 
 # ---------------------------------------------------------------- a backup
@@ -847,6 +844,7 @@ def run(lib: Library, dest=None, *, now: dt.datetime | None = None, progress=Non
     cfg = load_config(lib.vault)
     dest = dest or cfg.get("destination")
     started = now or _now()
+    copied: set[str] = set()   # what this run adds to the store
     try:
         info = check_destination(lib, dest)
         if not reachable(info["path"]):
@@ -857,7 +855,7 @@ def run(lib: Library, dest=None, *, now: dt.datetime | None = None, progress=Non
                           "this computer's own drive. Nothing was backed up; research brain tries again later. To use that "
                           "folder all the same, choose it again in Settings, Library, Backup.")
         _there(lib)
-        report = _run(lib, Path(info["path"]), started, progress, info["same_volume"])
+        report = _run(lib, Path(info["path"]), started, progress, info["same_volume"], copied)
         report["same_volume"] = info["same_volume"]
     except Busy:
         raise
@@ -872,10 +870,16 @@ def run(lib: Library, dest=None, *, now: dt.datetime | None = None, progress=Non
     except (_DestError, OSError) as e:
         e = e.err if isinstance(e, _DestError) else e
         gone = not reachable(dest) or _drive_away(lib, cfg, dest)
-        full = e.errno in (errno.ENOSPC, errno.EDQUOT) or getattr(e, "winerror", None) in (39, 112)
+        full = diskspace.is_disk_full(e)
+        if not gone:   # what was copied would fill the drive for nothing: the next run may be another library's, or smaller
+            try:
+                with _Lock(store_dir(lib, dest)):
+                    _sweep(store_dir(lib, dest), copied)
+            except (OSError, Busy):
+                pass
         msg = (f"The backup folder {dest} went away during the backup. Nothing was kept from this run." if gone
-               else f"The drive of the backup folder {dest} is full. Nothing was kept from this run; the earlier "
-                    "backups are untouched. Free some room there or choose another folder." if full
+               else f"The drive of the backup folder {dest} is full, or has too little room for this backup. Nothing was kept from "
+                    "this run; the earlier backups are untouched. Free some room there or choose another folder." if full
                else f"The backup could not be written ({e.strerror or e}). Nothing was kept from this run.")
         if remember:
             why = {"at": _iso(started), "why": msg}
@@ -887,7 +891,7 @@ def run(lib: Library, dest=None, *, now: dt.datetime | None = None, progress=Non
     return report
 
 
-def _run(lib: Library, dest: Path, started: dt.datetime, progress, same: bool) -> dict:
+def _run(lib: Library, dest: Path, started: dt.datetime, progress, same: bool, copied: set[str]) -> dict:
     t0 = time.monotonic()
     store = store_dir(lib, dest)
     for sub in ("objects", "snapshots"):
@@ -908,7 +912,7 @@ def _run(lib: Library, dest: Path, started: dt.datetime, progress, same: bool) -
         trusted = {f["sha256"] for f in prev.values()}   # bytes a checked snapshot lists
         counts = {"links": 0, "temporary": 0, "unreadable": 0, "online_only": 0, "changed_while_reading": 0, "kept": 0}
         from .acquire import cloud_only
-        entries, new, copied, copied_files, copied_bytes, total = [], [], set(), 0, 0, 0
+        entries, new, copied_files, copied_bytes, total = [], [], 0, 0, 0
 
         def keep(old: dict | None) -> bool:
             """What is there and can't be read now: the copy the last backup made stays listed, so thinning the old
@@ -920,6 +924,20 @@ def _run(lib: Library, dest: Path, started: dt.datetime, progress, same: bool) -
             return False
         torn: dict = {}   # notes wiped or cut short: {(folder, path): what is there now, when there is something in it}
         roots = {k: _resolve(v) for k, v in lib.roots.items()}
+        # what can't fit is found out before it is copied: files of a size nothing stored has are new for certain
+        had, fresh = {st.st_size for _p, st in _stored(store)}, set()
+        for rname, root in lib.roots.items():
+            for _rel, e in _walk(root, [p for k, p in roots.items() if k != rname], dict.fromkeys(counts, 0), [],
+                                 SKIP_TOP if _same(root, lib.vault) else SKIP_TOP_OTHER, {at for r, at in folders if r == rname}):
+                try:
+                    st = e.stat(follow_symlinks=False)
+                    if not cloud_only(st):
+                        fresh.add(st.st_size)
+                except OSError:
+                    continue
+        free = diskspace.free_bytes(store)
+        if free is not None and sum(fresh - had) > free:
+            raise _DestError(OSError(errno.ENOSPC, os.strerror(errno.ENOSPC)))
         done, ever = set(), set()   # what was dealt with, whatever came of it; what was listed at any look
         for look in range(LOOKS):   # until nothing new is there: a file renamed or moved meanwhile has another path now
             here, hidden, vanished, before = set(), [], [], len(done)
@@ -1221,7 +1239,7 @@ def verify(store: Path, snap_id: str) -> dict:
     return {"ok": not bad and not missing, "id": snap_id, "files": len(m["files"]), "damaged": bad, "missing": missing}
 
 
-def _check_target(into, store: Path, live: list[Path]) -> Path:
+def _check_target(into, store: Path, live: list[Path], m: dict) -> Path:
     raw = str(into or "").strip()
     if not raw:
         raise BackupError("Choose a new folder to restore into.")
@@ -1243,6 +1261,10 @@ def _check_target(into, store: Path, live: list[Path]) -> Path:
         if any(x.name not in SKIP_NAMES for x in t.iterdir()):
             raise BackupError("That folder already has things in it. A backup is restored into a new, empty folder, "
                               "so nothing is ever overwritten.")
+    need, free = sum(f["size"] for f in m["files"]), diskspace.free_bytes(t)
+    if free is not None and free < need:
+        raise BackupError(f"There is not enough room for this backup: it needs {human(need)}, and the drive of {t} has {human(free)} "
+                          "free. Free some room there, or choose a folder on another drive. Nothing was restored.")
     return t
 
 
@@ -1252,12 +1274,18 @@ def restore(store: Path, snap_id: str, into, *, live: list[Path] | None = None, 
     (the library in use). Returns the report, also written to <into>/restore-report.json."""
     store = Path(store)
     with _Lock(store, needed=False):
-        return _restore(store, snap_id, into, live, progress)
+        try:
+            return _restore(store, snap_id, into, live, progress)
+        except OSError as e:
+            why = "the drive it is on is full" if diskspace.is_disk_full(e) else e.strerror or e
+            raise BackupError(f"The restore stopped halfway: {why}. Not everything is in {into}: delete that folder"
+                              + (", free some room (or choose a folder on another drive)" if diskspace.is_disk_full(e) else "")
+                              + " and restore again.") from e
 
 
 def _restore(store: Path, snap_id: str, into, live, progress) -> dict:
     m = read_manifest(store, snap_id)
-    target = _check_target(into, store, [Path(p) for p in (live or [])])
+    target = _check_target(into, store, [Path(p) for p in (live or [])], m)
     try:
         target.mkdir(parents=True, exist_ok=True)
         (target / NOT_FINISHED).write_text("research brain is restoring a backup into this folder. If it is no longer running, "
@@ -1281,6 +1309,8 @@ def _restore(store: Path, snap_id: str, into, live, progress) -> dict:
                 pass
             restored.append((f, dst))
         except OSError as e:
+            if diskspace.is_disk_full(e):
+                raise
             failed.append({"file": f"{f['root']}/{f['path']}", "why": f"could not be written ({e.strerror or e})"})
         if progress and i % 50 == 0:
             progress({"files": i + 1, "of": len(m["files"])})
