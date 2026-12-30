@@ -189,3 +189,149 @@ def test_a_note_on_a_highlight_is_not_saved_into_another_library(ctx, server):
     other = _viewer(ctx, server, pid)
     other.wait_for_timeout(600)
     expect(other.locator("#fragItems textarea")).to_have_count(0)
+
+
+# ---------------------------------------------------------------- two libraries with the same paper
+SECRET = "My doubt about the sheath paper"
+
+
+def _paper_chat(ctx, server, pid):
+    page = _page(ctx, server)
+    page.evaluate("async (id) => { await window.__rb.openNote(id); window.__rb.chatAboutPaper(id); }", pid)
+    page.wait_for_function("id => (window.__rb.S.chatPaper || {}).id === id", arg=pid)
+    return page
+
+
+def _ask(page, q):
+    page.locator("#chat-input").fill(q)
+    page.keyboard.press("Enter")
+    page.wait_for_function("q => !window.__rb.S.chatBusy && window.__rb.S.chat.some((m) => m.content === q)", arg=q)
+    page.wait_for_timeout(500)
+
+
+def _ask_tab(ctx, server, pid):
+    page = _viewer(ctx, server, pid)
+    page.locator("#tabAsk").click()
+    page.wait_for_timeout(700)
+    return page
+
+
+def test_a_paper_s_conversation_stays_in_its_library(ctx, server):
+    pid = _paper(server)
+    page = _paper_chat(ctx, server, pid)
+    _ask(page, SECRET)
+    page.close()
+    page = _ask_tab(ctx, server, pid)
+    expect(page.locator("#askLog")).to_contain_text(SECRET)
+    page.locator("#askInput").fill("a half typed question")
+    page.close()
+    server.crash()
+    server.start("other")
+    assert _paper(server) == pid
+    page = _ask_tab(ctx, server, pid)
+    expect(page.locator("#askInput")).to_have_value("")
+    expect(page.locator("#askLog")).not_to_contain_text(SECRET)
+    app = _paper_chat(ctx, server, pid)
+    with app.expect_request("**/api/chat/stream") as sent:
+        _ask(app, "What is it about?")
+    assert SECRET not in sent.value.post_data
+    assert not [f for f in (server.folder / "other").rglob("*") if f.is_file() and SECRET.encode() in f.read_bytes()]
+    server.crash()
+    server.start()
+    page = _ask_tab(ctx, server, pid)
+    expect(page.locator("#askInput")).to_have_value("a half typed question")
+    expect(page.locator("#askLog")).to_contain_text(SECRET)
+    expect(page.locator("#askLog")).not_to_contain_text("What is it about?")
+
+
+def _from_before(ctx, server, pid):
+    """What an earlier version left: a question asked in the app (saved with its library), one asked beside the PDF, one half typed."""
+    kept = [{"role": "user", "content": "In the app"}, {"role": "assistant", "content": "Yes."}]
+    _call(server.base, "PUT", f"/api/chats/paper-{pid}", {"messages": kept})
+    page = ctx.new_page()
+    page.goto(server.base)
+    page.evaluate("([id, chat]) => { localStorage.setItem('rb.paperChat.' + id, chat); localStorage.setItem('rb.draft.ask.' + id, 'half typed'); }",
+                  [pid, json.dumps([*kept, {"role": "user", "content": SECRET}, {"role": "assistant", "content": "It may be."}])])
+    page.close()
+
+
+@pytest.mark.parametrize("where", ["viewer", "app"])
+def test_what_an_earlier_version_kept_of_a_paper_goes_where_you_say(ctx, server, where):
+    pid = _paper(server)
+    _from_before(ctx, server, pid)
+    server.crash()
+    server.start("other")
+    _paper(server)
+    page = _ask_tab(ctx, server, pid)
+    said = page.locator("#askBefore")
+    expect(said).to_contain_text("without saying of which library")
+    expect(page.locator("#askLog")).not_to_contain_text(SECRET)
+    said.get_by_role("button", name="Of another library").click()
+    expect(said).to_be_hidden()
+    page.reload()
+    page.wait_for_timeout(700)
+    expect(said).to_be_hidden()
+    assert not [f for f in (server.folder / "other").rglob("*") if f.is_file() and SECRET.encode() in f.read_bytes()]
+    server.crash()
+    server.start()
+    if where == "app":
+        app = _paper_chat(ctx, server, pid)
+        app.locator(".toast", has_text="An earlier version kept").get_by_role("button", name="Add to this library").click()
+        expect(app.locator("#chat-log .msg.user")).to_have_count(2)
+        app.wait_for_timeout(500)
+        assert [m["content"] for m in _call(server.base, "GET", f"/api/chats/paper-{pid}")[1]["messages"]] == ["In the app", "Yes.", SECRET, "It may be."]
+    page = _ask_tab(ctx, server, pid)
+    expect(page.locator("#askLog")).to_contain_text("In the app")
+    if where == "viewer":
+        said = page.locator("#askBefore")
+        said.get_by_role("button", name="Add to this library").click()
+        expect(said).to_be_hidden()
+    expect(page.locator("#askLog .am.you")).to_have_count(2)
+    expect(page.locator("#askInput")).to_have_value("half typed")
+    page.reload()
+    page.wait_for_timeout(700)
+    expect(page.locator("#askBefore")).to_be_hidden()
+    expect(page.locator("#askLog .am.you")).to_have_count(2)
+
+
+def test_a_conversation_the_library_has_already_is_not_asked_about(ctx, server):
+    pid = _paper(server)
+    app = _paper_chat(ctx, server, pid)
+    _ask(app, "In the app")
+    app.evaluate("id => { const k = RBDrafts.at('paperChat.' + id); localStorage.setItem('rb.paperChat.' + id, localStorage.getItem(k)); localStorage.removeItem(k); }", pid)
+    app.close()
+    page = _ask_tab(ctx, server, pid)
+    expect(page.locator("#askLog .am.you")).to_have_count(1)
+    expect(page.locator("#askBefore")).to_be_hidden()
+    page.locator("#askNew").click()  # New: the library's copy does not come back here
+    page.reload()
+    page.wait_for_timeout(700)
+    expect(page.locator("#askBefore")).to_be_hidden()
+    expect(page.locator("#askLog .am.you")).to_have_count(0)
+
+
+def test_saved_views_and_what_is_attached_stay_in_their_library(ctx, server):
+    pid = _paper(server)
+    page = _page(ctx, server)
+    page.locator(".gv-btn").click()
+    page.get_by_label("View name").fill("my doubts")
+    page.get_by_label("View name").press("Enter")
+    page.evaluate("id => { localStorage.setItem(RBDrafts.at('generalAttach'), JSON.stringify([{ kind: 'paper', key: id, title: 'Sheath' }])); }", pid)
+    page.wait_for_function("async () => JSON.stringify(await (await fetch('/api/ui-state')).json()).includes('my doubts')")
+    page.close()
+    server.crash()
+    server.start("other")
+    page = _page(ctx, server)
+    page.locator(".gv-btn").click()
+    expect(page.get_by_label("View name")).to_be_visible()
+    page.wait_for_timeout(3500)  # (sent to the library every 3 seconds)
+    expect(page.locator(".gv-view")).to_have_count(0)
+    assert page.evaluate("window.__rb.S.chatAttach") == []
+    assert "my doubts" not in json.dumps(_call(server.base, "GET", "/api/ui-state")[1])
+    page.close()
+    server.crash()
+    server.start()
+    page = _page(ctx, server)
+    page.locator(".gv-btn").click()
+    expect(page.locator(".gv-view")).to_contain_text("my doubts")
+    assert [a["title"] for a in page.evaluate("window.__rb.S.chatAttach")] == ["Sheath"]

@@ -757,7 +757,7 @@ def test_general_chat_web_switch_attachments_and_the_one_time_warning(ctx, serve
     n = api(server, "POST", "/api/notes", {"type": "note", "title": "My presheath idea", "body": "an idea"})["id"]
     api(server, "PUT", f"/api/notes/{n}", {"private": False})
     page = open_app(ctx, server)
-    page.evaluate("localStorage.removeItem('rb.generalAttach')")
+    page.evaluate("localStorage.removeItem(window.RBDrafts.at('generalAttach'))")
     page.evaluate("RB.commands.run('chat.general')")
     expect(page.locator("#chat .chat-title")).to_have_text("Ask anything")
     expect(page.locator(".chat-modes button[data-mode=general]")).to_have_class(re.compile(r"\bon\b"))
@@ -813,7 +813,7 @@ def test_general_chat_web_switch_attachments_and_the_one_time_warning(ctx, serve
     page.evaluate("document.querySelector('#btn-chat-clear').click()")
     expect(page.locator(".cmp-context .cs-chip")).to_have_count(0)
     expect(page.locator("#chat-general .cs-note")).to_contain_text("isn’t sent unless you attach")
-    assert page.evaluate("localStorage.getItem('rb.generalAttach')") == "[]"
+    assert page.evaluate("localStorage.getItem(window.RBDrafts.at('generalAttach'))") == "[]"
     api(server, "PUT", "/api/privacy/settings", {"web_search": False, "web_with_attachments": False})
     assert not page.errors
 

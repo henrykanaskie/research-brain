@@ -8597,7 +8597,8 @@
   function closeChat() { $('#chat').hidden = true; document.body.classList.remove('chat-open'); }
   /** Switch the chat to talk about one paper (id) or back to the whole library (null). Each scope keeps its
    *  own conversation. */
-  // a paper's conversation is kept in localStorage (rb.paperChat.<id>), shared with the PDF viewer's Ask tab
+  // a paper's conversation is kept in localStorage, with its library, shared with the PDF viewer's Ask tab
+  const paperKey = (id) => Drafts.at(`paperChat.${id}`);
   const PAPER_THREAD_MAX = 40;
   /** A conversation kept by an older version, which sent the app's own follow-up ("Here is what you asked to
    *  read: ...") as a message of yours: that message goes, and the answer after it takes the place of the one
@@ -8626,7 +8627,7 @@
   }
   function loadPaperThread(id) {
     try {
-      const t = JSON.parse(localStorage.getItem(`rb.paperChat.${id}`) || 'null');
+      const t = JSON.parse(localStorage.getItem(paperKey(id)) || 'null');
       if (Array.isArray(t)) return tidyRounds(t).map((m) => ({ ...m, passages: [] }));
     } catch { /* storage unavailable */ }
     return S.chatThreads[id] || [];
@@ -8638,11 +8639,26 @@
         ...(m.regionEdit ? { regionEdit: m.regionEdit } : {}), ...(m.citecheck ? { citecheck: m.citecheck } : {}),
         ...(m.cut ? { cut: true } : {}), ...(m.stopped ? { stopped: true } : {}), ...((m.notes || []).length ? { notes: m.notes } : {}), ...(m.withheld ? { withheld: m.withheld } : {}), ...(m.sent ? { sent: m.sent } : {}), ...(m.left_out ? { left_out: m.left_out } : {}), ...(m.week ? { week: m.week } : {}), ...(m.weeks ? { weeks: m.weeks } : {}),
         ...((m.images || []).length || m.imagesDropped ? { imagesDropped: (m.images || []).length || m.imagesDropped } : {}) }));  // images: only how many
-    try { keep.length ? localStorage.setItem(`rb.paperChat.${id}`, JSON.stringify(keep)) : localStorage.removeItem(`rb.paperChat.${id}`); } catch { /* storage unavailable */ }
+    if (!Drafts.lib) return;
+    try { keep.length ? localStorage.setItem(paperKey(id), JSON.stringify(keep)) : localStorage.removeItem(paperKey(id)); } catch { /* storage unavailable */ }
   }
   window.addEventListener('storage', (e) => {
-    if (S.chatPaper && !S.chatBusy && e.key === `rb.paperChat.${S.chatPaper.id}`) { S.chat = loadPaperThread(S.chatPaper.id); renderChat(); }
+    if (S.chatPaper && !S.chatBusy && e.key === paperKey(S.chatPaper.id)) { S.chat = loadPaperThread(S.chatPaper.id); renderChat(); }
   });
+  /** What an earlier version kept of this paper's conversation, not known of which library: asked about (static/drafts.js). */
+  async function askBefore(id) {
+    await Drafts.ready;
+    const b = await Drafts.before(id);
+    await restoring;
+    if (!b || !b.more.length || !S.chatPaper || S.chatPaper.id !== id || askBefore.on === id) return;
+    askBefore.on = id;
+    const el = toast(Drafts.whose(b), 'info', { ms: 30000, action: { label: 'Add to this library', fn: () => {
+      if (S.chatBusy || !S.chatPaper || S.chatPaper.id !== id) { toast('Open the chat about this paper when no answer is being written: it asks again there.', 'info'); return; }
+      S.chat = Drafts.take(id, b, S.chat).map((m) => ({ ...m, passages: m.passages || [] }));
+      savePaperThread(id, S.chat); persistChat(); renderChat();
+    } }, also: { label: 'Of another library', fn: () => Drafts.settle(id) } });
+    if (el) new MutationObserver((_, o) => { if (!el.isConnected) { askBefore.on = ''; o.disconnect(); } }).observe(el.parentNode, { childList: true });
+  }
   // ---------- remembered conversations (app/chats.py): one per scope, kept with the library ----------
   /** What the current conversation is about, as a key: library, paper-<id>, topics-<slug>+<slug>. */
   function chatKey() {
@@ -8781,6 +8797,7 @@
     S.chat = id && !general ? loadPaperThread(id) : (S.chatThreads[key] || []);
     renderChatScope();
     restoreChat(key);
+    if (S.chatPaper) askBefore(S.chatPaper.id);
     return true;
   }
   /** General: ask the agent anything, no library; it may search the web if Settings allow it. */
@@ -8796,8 +8813,12 @@
     renderChat();
   }
   // ---------- General: things of yours the agent may read (papers, notes, questions, topics) ----------
-  S.chatAttach = LS.get('generalAttach', []) || [];
-  const saveAttach = () => LS.set('generalAttach', S.chatAttach);
+  S.chatAttach = [];
+  const saveAttach = () => { if (Drafts.lib) try { localStorage.setItem(Drafts.at('generalAttach'), JSON.stringify(S.chatAttach)); } catch { /* storage off */ } };
+  Drafts.ready.then(() => {
+    try { localStorage.removeItem('rb.generalAttach'); if (!S.chatAttach.length) S.chatAttach = JSON.parse(localStorage.getItem(Drafts.at('generalAttach')) || '[]'); } catch { /* storage off */ }
+    if (S.chatAttach.length) { renderAttachChips(); if (S.chatGeneral) renderChatScope(); }
+  });
   const ATTACH_KIND = { paper: 'Paper', note: 'Note', question: 'Question', fragment: 'Highlight', topic: 'Region' };
   function renderAttachChips() {
     const box = $('#cs-chips');

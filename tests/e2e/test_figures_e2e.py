@@ -236,7 +236,7 @@ def test_viewer_ask_draws_chart_and_diagram(page_in, srv):
     pid = srv.paper["id"]
     p = page_in(f"/viewer/{pid}")
     expect(p.locator(".page[data-page='1'] canvas")).to_be_attached(timeout=30_000)
-    p.evaluate(f"localStorage.removeItem('rb.paperChat.{pid}')")
+    p.evaluate(f"localStorage.removeItem(window.RBDrafts.at('paperChat.{pid}'))")
     p.click("#tabAsk")
     p.fill("#askInput", ask_for(f"{fence('chart', CHART)}\n\n{fence('diagram', DIAGRAM)}\n\nDone."))
     p.click("#askSend")

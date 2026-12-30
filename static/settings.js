@@ -1234,12 +1234,16 @@
   // These localStorage keys (the "rb." prefix is the app's) are mirrored to vault/state/ui.json, so a new
   // browser or a cleared cache gets them back. Restoring needs one reload, because app.js reads them at boot.
   const SYNC = /^(panelW|theme|figTarget|projStyle|showSim|showCites|lines|ambient|threshold\..*|graphFilter|graphViews|chatMode|researchFast|tour\.done|cmd\.recent)$/;
+  // (the filter and the saved views of the map name things of one library: kept with it, static/drafts.js at)
+  const OF_LIBRARY = ['graphFilter', 'graphViews'];
+  const kept = (k) => { try { return JSON.parse(localStorage.getItem(window.RBDrafts.at(k)) || 'null'); } catch { return null; } };
   const snapshot = () => {
     const out = {};
+    for (const k of OF_LIBRARY) if (kept(k) !== null) out[k] = kept(k);
     try {
       for (let i = 0; i < localStorage.length; i++) {
         const k = localStorage.key(i);
-        if (!k || !k.startsWith('rb.') || !SYNC.test(k.slice(3))) continue;
+        if (!k || !k.startsWith('rb.') || !SYNC.test(k.slice(3)) || OF_LIBRARY.includes(k.slice(3))) continue;
         // (null is "not set", which the server doesn't keep: sent, it looked unsaved and was sent again every 3 seconds)
         try { const v = JSON.parse(localStorage.getItem(k)); if (v !== null) out[k.slice(3)] = v; } catch { /* not ours */ }
       }
@@ -1273,14 +1277,21 @@
   }
   async function restore() {
     let srv;
-    try { srv = await api('/api/ui-state'); } catch { return; }
+    try { srv = await api('/api/ui-state'); } catch { /* not there: what this browser has is used */ }
     const state = (srv && srv.state) || {};
+    await window.RBDrafts.ready;
+    try {
+      // what an earlier version kept without its library is in the library's own copy
+      for (const k of OF_LIBRARY) { if (kept(k) === null && state[k] != null) localStorage.setItem(window.RBDrafts.at(k), JSON.stringify(state[k])); localStorage.removeItem('rb.' + k); }
+    } catch { /* storage blocked */ }
+    window.dispatchEvent(new CustomEvent('rb:graph-kept'));
+    if (!srv) return;
     pushed = Object.assign({}, state);
     for (const [k, v] of Object.entries(known)) { if (v === null) delete pushed[k]; else pushed[k] = v; }
     if (srv.restore === false) return;
     let hasLocal = false;
     try { for (let i = 0; i < localStorage.length; i++) if ((localStorage.key(i) || '').startsWith('rb.')) { hasLocal = true; break; } } catch { return; }
-    const keys = Object.keys(state).filter((k) => SYNC.test(k));
+    const keys = Object.keys(state).filter((k) => SYNC.test(k) && !OF_LIBRARY.includes(k));
     let once = false; try { once = sessionStorage.getItem('rb.ui-restored') === '1'; } catch { /* ignore */ }
     if (!hasLocal && keys.length && !once) {  // a fresh browser for this library: bring its settings back
       try {

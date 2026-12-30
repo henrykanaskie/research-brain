@@ -168,7 +168,7 @@ def test_main_chat_draws_diagram_and_chart(page_in, srv):
 def test_viewer_ask_draws_diagram_and_chart(page_in, srv):
     p = page_in(f"/viewer/{srv.paper['id']}")
     expect(p.locator(".page[data-page='1'] canvas")).to_be_attached(timeout=30_000)
-    p.evaluate(f"localStorage.removeItem('rb.paperChat.{srv.paper['id']}')")
+    p.evaluate(f"localStorage.removeItem(window.RBDrafts.at('paperChat.{srv.paper['id']}'))")
     _ask_viewer(p, f"The method:\n\n{fence(FLOW)}\n\nResults:\n\n{fence(CHART)}\n\nDone.")
     answer = p.locator("#askLog .am.ai").last
     expect(answer.locator(".md-visual-mermaid .md-visual-fig svg")).to_have_count(2, timeout=30_000)
@@ -195,7 +195,7 @@ def test_mistakes_fixed_or_shown_as_code(page_in, srv, where):
         answer = p.locator("#chat .msg.assistant").last
     else:
         p = page_in(f"/viewer/{srv.paper['id']}")
-        p.evaluate(f"localStorage.removeItem('rb.paperChat.{srv.paper['id']}')")
+        p.evaluate(f"localStorage.removeItem(window.RBDrafts.at('paperChat.{srv.paper['id']}'))")
         _ask_viewer(p, md)
         answer = p.locator("#askLog .am.ai").last
     boxes = answer.locator(".md-visual-mermaid")

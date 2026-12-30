@@ -54,7 +54,7 @@ def _open(ctx, server, width=420):
     page.errors = errors
     page.goto(server["base"] + "/")
     page.wait_for_function("window.__rb && window.__rb.S && window.__rbChatScope")
-    page.evaluate("localStorage.removeItem('rb.generalAttach')")
+    page.evaluate("localStorage.removeItem(window.RBDrafts.at('generalAttach'))")
     page.evaluate("document.querySelector('#btn-chat').click()")
     expect(page.locator("#btn-chat-scope")).to_be_visible()
     page.evaluate(f"document.querySelector('#chat').style.width = '{width}px'")

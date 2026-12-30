@@ -278,6 +278,10 @@ body.ask-tab #title{opacity:1}
 .am.ai .txt .katex-display{overflow-x:auto;overflow-y:hidden}
 .am.wait .txt{color:var(--ink-2);font:italic 14px var(--serif)}
 .am.err .txt{color:var(--red);border-left-color:var(--red);font:13px/1.5 var(--sans)}
+.ask-before{padding:12px 28px;border-bottom:1px solid var(--rule);font-size:12.5px;line-height:1.45;color:var(--ink-2)}
+.ask-before p{margin:0 0 8px}
+.ask-before .btn{border-color:var(--rule);height:28px;line-height:26px}
+.edit .gone{margin:0 0 6px;font-size:12.5px;line-height:1.45;color:var(--ink-2)}
 .am .none{margin-top:6px;font-size:12.5px;color:var(--ink-2)}
 .am .none .retry{margin-left:6px;height:26px;line-height:24px;padding:0 10px;border-color:var(--rule)}
 .am.err .retry{margin-top:6px;height:26px;line-height:24px;padding:0 10px;border-color:var(--rule)}
@@ -469,6 +473,7 @@ a.cite{color:var(--ink-2)}
         <label class="ask-rel" title="Also let it draw on the most similar papers in your library"><input type="checkbox" id="askRelated"> Include similar papers</label>
         <button type="button" class="btn ask-new" id="askNew" title="Start a new conversation about this paper">New conversation</button>
       </div>
+      <div id="askBefore" class="ask-before" hidden></div>
       <div id="askLog" aria-live="polite"></div>
       <form id="askForm" autocomplete="off">
         <div id="askCtx"></div>
@@ -1781,8 +1786,8 @@ function showPopErr(m) { const el = $("#pErr"); el.textContent = m; el.style.dis
 
 
 /* ── Ask: talk to your AI agent about this paper, beside the PDF ─────────────
-   Same endpoint and same thread as "Ask about this paper" in the graph (the thread lives in localStorage
-   under rb.paperChat.<id>, so the two pages continue one conversation). The viewer also sends the page
+   Same endpoint and same thread as "Ask about this paper" in the graph (the thread lives in localStorage,
+   under this library and paper, so the two pages continue one conversation). The viewer also sends the page
    you are on and, when you pick "Ask" on a selection, that passage. */
 const ASK = { busy: false, sel: null, related: false, ai: "AI", ok: null, why: "", thread: [] };
 const askLog = $("#askLog"), askInput = $("#askInput");
@@ -1819,7 +1824,7 @@ function askToAnchor(a) {
   const d = el.getBoundingClientRect().top - askLog.getBoundingClientRect().top - a.off;
   if (Math.abs(d) >= 1) { askLog.scrollTop += d; askTop = askLog.scrollTop; }
 }
-const THREAD_KEY = () => `rb.paperChat.${ID}`;
+const THREAD_KEY = () => Drafts.at(`paperChat.${ID}`);
 const THREAD_MAX = 40;
 function loadThread() {
   try { const t = JSON.parse(localStorage.getItem(THREAD_KEY()) || "null"); if (Array.isArray(t)) return t; } catch { }
@@ -1829,7 +1834,42 @@ function saveThread() {
   // a question is kept from the moment it is asked, with or without an answer (unanswered)
   const keep = ASK.thread.filter((m) => !m.pending && !m.error).slice(-THREAD_MAX)
     .map((m) => ({ role: m.role, content: m.content, ...(m.sel ? { sel: m.sel } : {}), ...(m.sources ? { sources: m.sources } : {}), ...(m.views ? { views: m.views } : {}), ...(m.sent ? { sent: m.sent } : {}), ...(m.citecheck ? { citecheck: m.citecheck } : {}) }));
-  try { keep.length ? localStorage.setItem(THREAD_KEY(), JSON.stringify(keep)) : localStorage.removeItem(THREAD_KEY()); } catch { }
+  // (an empty one is kept too: New here is not followed by the library's own copy, see loadThreadFirst)
+  if (Drafts.lib) try { localStorage.setItem(THREAD_KEY(), JSON.stringify(keep)); } catch { }
+}
+/** As the window opens: what this browser has of the conversation, else what the library has. */
+async function loadThreadFirst() {
+  await Drafts.ready;
+  let here = true;
+  try { here = localStorage.getItem(THREAD_KEY()) !== null; } catch { }
+  if (!here) {
+    const d = await api(`/api/chats/${encodeURIComponent(`paper-${ID}`)}`).catch(() => null);
+    if (ASK.busy || ASK.thread.length) return;
+    ASK.thread = (d && d.messages) || [];
+  } else if (!ASK.busy) ASK.thread = loadThread();
+  renderAsk();
+  askBefore();
+  // a question that a closed window left in the box is there again
+  if (!askInput.value) {
+    const left = await Drafts.left(`ask.${ID}`);
+    if (!left.length || askInput.value) return;
+    askInput.value = left.map(([, d]) => d.text).join("\n\n"); askInput.dispatchEvent(new Event("input"));
+    for (const [name] of left) if (name !== Drafts.own(`ask.${ID}`)) Drafts.drop(name);
+  }
+}
+/** What an earlier version kept of this paper, not known of which library: asked about above the conversation. */
+async function askBefore() {
+  const b = await Drafts.before(ID), box = $("#askBefore");
+  box.hidden = !b;
+  if (!b) return;
+  box.innerHTML = `<p>${esc(Drafts.whose(b))}</p><button type="button" class="btn">Add to this library</button> <button type="button" class="btn">Of another library</button>`;
+  const [yes, no] = box.querySelectorAll("button");
+  yes.onclick = () => {
+    if (ASK.busy) { toast(`Wait for ${ASK.ai} to finish first`); return; }
+    ASK.thread = Drafts.take(ID, b, ASK.thread); saveThread(); box.hidden = true; renderAsk();
+    if (b.ask) { askInput.value = [b.ask, askInput.value].filter((x) => x.trim()).join("\n\n"); Drafts.drop(`ask.${ID}@before`); askInput.dispatchEvent(new Event("input")); }
+  };
+  no.onclick = () => { Drafts.settle(ID); box.hidden = true; };
 }
 /** A question that nothing follows: the window was closed or the app stopped while its answer was written, or it failed. */
 const unanswered = (m, i) => m.role === "user" && (!ASK.thread[i + 1] || ASK.thread[i + 1].role === "user" || !!ASK.thread[i + 1].error);
@@ -2190,12 +2230,10 @@ askInput.addEventListener("keydown", (e) => {
   if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); $("#askForm").requestSubmit(); }
 });
 /* a question being typed about this paper is kept at every keystroke (closing the window, a crash or an update never
-   loses it) and is back in the box when the paper is opened again, until it is sent or deleted */
-const ASK_DRAFT = `rb.draft.ask.${ID}`;
-function keepAskDraft() { try { askInput.value ? localStorage.setItem(ASK_DRAFT, askInput.value) : localStorage.removeItem(ASK_DRAFT); } catch { /* storage full or off */ } }
+   loses it) and is back in the box when the paper is opened again, until it is sent or deleted (static/drafts.js) */
+function keepAskDraft() { Drafts.set(`ask.${ID}`, askInput.value.trim() ? { text: askInput.value } : null); }
 askInput.addEventListener("input", () => { askInput.style.height = "auto"; askInput.style.height = Math.min(160, askInput.scrollHeight + 2) + "px"; });
-askInput.addEventListener("input", keepAskDraft);
-try { const kept = localStorage.getItem(ASK_DRAFT); if (kept && !askInput.value) { askInput.value = kept; askInput.dispatchEvent(new Event("input")); } } catch { /* storage off */ }
+askInput.addEventListener("input", () => Drafts.ready.then(keepAskDraft));
 $("#askRelated").addEventListener("change", (e) => { ASK.related = e.target.checked; });
 $("#askNew").onclick = () => {
   if (ASK.busy) { toast(`Wait for ${ASK.ai} to finish first`); return; }
@@ -2221,7 +2259,7 @@ if (RBC) {
   RBC.layer({ id: "viewer.ask-input", order: 55, isOpen: (c) => c && c.target === askInput, close: () => { askInput.blur(); viewer.focus(); } });
   RBC.tooltip && RBC.tooltip($("#askSelBtn"), "viewer.ask", "Ask about this passage");
 }
-ASK.thread = loadThread();
+loadThreadFirst();
 try { const t = localStorage.getItem("rb.viewer.tab"); if (t === "ask" || t === "focus") setTab(t); } catch { }
 loadAgent();
 

@@ -61,6 +61,35 @@
       opened();
     },
 
+    /** What an earlier version kept of a paper here without saying of which library: its conversation, and a question being
+     *  typed beside its PDF. {chat, more: what this library's own conversation does not have, ask}, or null when there is
+     *  nothing, or it was settled here. Only you can say whose it is. */
+    async before(paper) {
+      const chat = read(`rb.paperChat.${paper}`) || [];
+      let ask = '';
+      try { ask = localStorage.getItem(`rb.draft.ask.${paper}`) || ''; } catch { /* storage off */ }
+      if (!Drafts.lib || read(Drafts.at(`settled.${paper}`)) || (!ask.trim() && !(Array.isArray(chat) && chat.length))) return null;
+      const r = await fetch(`/api/chats/${encodeURIComponent(`paper-${paper}`)}`).catch(() => null);
+      if (!r || !r.ok) return null;  // not known now: asked the next time
+      const here = (await r.json()).messages, more = chat.filter((m) => !here.some((x) => same(x, m)));
+      if (!more.length && !ask.trim()) { Drafts.settle(paper); return null; }
+      return { chat, more, ask: ask.trim() };
+    },
+    /** It is not of this library: not asked here again, and kept for its own. */
+    settle(paper) { write(Drafts.at(`settled.${paper}`), 1); },
+    /** It is of this library: `now` with it, and a question being typed goes to the paper's PDF window ('ask.'). */
+    take(paper, b, now) {
+      if (b.ask) write(Drafts.key(`ask.${paper}@before`), { text: b.ask, at: Date.now() });
+      remove(`rb.paperChat.${paper}`); remove(`rb.draft.ask.${paper}`);
+      Drafts.settle(paper);
+      return b.more.length ? [...b.chat, ...now.filter((m) => !b.chat.some((x) => same(x, m)))] : now;
+    },
+    /** What is asked about it. */
+    whose(b) {
+      const short = (t) => { t = String(t).replace(/\s+/g, ' ').trim(); return `“${t.length > 80 ? t.slice(0, 79) + '…' : t}”`; };
+      const what = [b.more.length ? `a conversation about this paper (${short(b.more[0].content)})` : '', b.ask ? `a question you had begun to type about it (${short(b.ask)})` : ''].filter(Boolean).join(' and ');
+      return `An earlier version kept ${what} in this browser without saying of which library.`;
+    },
   };
   // held for as long as this window is there, also when it goes without a word
   try { navigator.locks.request('rb.window.' + Drafts.win, () => new Promise(() => {})).catch(() => {}); } catch { /* not at this address */ }

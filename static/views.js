@@ -1,7 +1,7 @@
 /* research_brain — graph views: filter, saved views, neighbourhood focus.
  * - Filter (small "Filter" control at the top left of the graph): type, year range, tag, region.
  *   Non-matching nodes fade to the graph's dim alpha (via __rb.setNodeFilter -> targetAlpha).
- * - Saved views: name the current filter + search; kept in this browser (localStorage).
+ * - Saved views: name the current filter + search; kept in this browser, with the library they are of (static/drafts.js at).
  * - Neighbourhood focus: double-click a node, or press F with a node selected, to show only its
  *   2-hop neighbourhood (others hidden via __rb.setHidden) and zoom to it. Esc or "Show all" restores.
  * Depends on window.__rb from app.js.
@@ -13,8 +13,8 @@
   const { S, h } = rb;
   const $ = (sel, root = document) => root.querySelector(sel);
   const LS = {
-    get(k, d) { try { const v = localStorage.getItem('rb.' + k); return v === null ? d : JSON.parse(v); } catch { return d; } },
-    set(k, v) { try { localStorage.setItem('rb.' + k, JSON.stringify(v)); } catch { /* private window etc. */ } },
+    get(k, d) { try { const v = localStorage.getItem(rb.Drafts.at(k)); return v === null ? d : JSON.parse(v); } catch { return d; } },
+    set(k, v) { if (rb.Drafts.lib) try { localStorage.setItem(rb.Drafts.at(k), JSON.stringify(v)); } catch { /* private window etc. */ } },
   };
   const reduced = () => window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
@@ -63,9 +63,7 @@
   const EMPTY = () => ({ types: ['paper', 'note', 'fragment'], yearFrom: null, yearTo: null, tag: '', region: null, status: '', topic: null, topicName: '' });
   // reading status (static/topics.js). Never drawn as colour on the graph: a filter only fades the rest.
   const STATUS_OPTS = [['', 'Any status'], ['to-read', 'To read'], ['reading', 'Reading'], ['read', 'Read'], ['later', 'Later'], ['not-relevant', 'Not relevant'], ['none', 'No status']];
-  let F = Object.assign(EMPTY(), LS.get('graphFilter', {}) || {});
-  let views = LS.get('graphViews', []);
-  if (!Array.isArray(views)) views = [];
+  let F = EMPTY(), views = [];
   let curView = null;
 
   const isActive = (f = F) => f.types.length < 3 || f.yearFrom != null || f.yearTo != null || !!f.tag || f.region != null || !!f.status || !!f.topic;
@@ -374,4 +372,10 @@
 
   rb.views = { focusOn, unfocus, applyView, get filter() { return F; }, setFilter(f) { F = Object.assign(EMPTY(), f || {}); curView = null; apply(); } };
   apply();
+  window.addEventListener('rb:graph-kept', () => {  // as the library opens (static/settings.js restore)
+    if (!isActive()) F = Object.assign(EMPTY(), LS.get('graphFilter', {}) || {});
+    views = LS.get('graphViews', []);
+    if (!Array.isArray(views)) views = [];
+    apply();
+  });
 })();
