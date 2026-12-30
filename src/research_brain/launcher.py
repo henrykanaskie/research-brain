@@ -135,6 +135,20 @@ def _start_server(a, url: str) -> bool:
     return False
 
 
+def why_not_started() -> str:
+    """What to tell a person whose app did not start: what is wrong with a file of the library, or where to look."""
+    from . import migrate
+    return migrate.why_not() or f"What it said is at the end of {paths.user_data_dir() / 'app.log'}"
+
+
+def not_started_page(loading: str) -> str:
+    """The window's first page (macwindow.py, winwindow.py LOADING), when the app did not start: why, to be read and copied."""
+    import html
+    return loading.replace("<p>", '<p style="max-width:34em;padding:0 24px;line-height:1.6;overflow-wrap:anywhere;'
+                           '-webkit-user-select:text;user-select:text;cursor:text">', 1).replace(
+        "is starting{more}", f"didn't start.<br><br>{html.escape(why_not_started())}")
+
+
 def _window_log() -> None:
     """Opened from the Windows Start menu (pythonw) this process has no output, so what goes wrong with the window was
     said to nobody: keep it in window.log beside app.log (the last start's, and the one before)."""
@@ -153,6 +167,8 @@ def _window_log() -> None:
 
 def cmd_open(a) -> int:
     _window_log()
+    if a.profile:  # for the server this starts, and for what is said when it does not start
+        os.environ["RB_PROFILE"] = a.profile
     url = f"http://127.0.0.1:{a.port}"
     from . import macwindow, winwindow
     if winwindow.available():  # Windows: research brain's own window on WebView2 (app/winwindow.py)
@@ -173,7 +189,7 @@ def cmd_open(a) -> int:
         if box.get("ok") or _start_server(a, url):
             open_window(localauth.entry_url(url, "/?app=1"))
             return 0
-        _tell("research brain didn't start", f"What it said is at the end of {paths.user_data_dir() / 'app.log'}")
+        _tell("research brain didn't start", why_not_started())
         return 1
     if macwindow.available():  # a Mac: research brain's own window, no title bar (app/macwindow.py)
         from . import updates
@@ -195,9 +211,9 @@ def cmd_open(a) -> int:
         # /enter signs the browser in (app/localauth.py); ?app=1: the window closes itself when research brain stops
         open_window(localauth.entry_url(url, "/?app=1"))
         return 0
-    log = paths.user_data_dir() / "app.log"
-    print(f"research brain didn't start. What it said is in {log}", file=sys.stderr)
-    _tell("research brain didn't start", f"What it said is at the end of {log}")
+    why = why_not_started()
+    print(f"research brain didn't start. {why}", file=sys.stderr)
+    _tell("research brain didn't start", why)
     return 1
 
 

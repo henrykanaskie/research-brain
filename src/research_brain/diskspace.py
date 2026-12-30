@@ -23,7 +23,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from . import fsio
+from . import fsio, paths
 
 MB = 1 << 20
 MIN_FREE = int(os.environ.get("RB_MIN_FREE_MB", "300")) * MB   # what adding a PDF always leaves free
@@ -76,6 +76,8 @@ def ensure_room(path: Path, need: int, what: str = "this PDF") -> None:
 
 def not_saved(e: OSError) -> str:
     """What a file that could not be written, or read, is to the person who was saving or opening something."""
+    if isinstance(e, paths.Unreadable):
+        return f"This was not done: {e}"
     p = Path(fsio.plain(os.fsdecode(e.filename)))
     folder = _existing(p if p.is_dir() else p.parent)
     if e.errno in (errno.EACCES, errno.EPERM, errno.EROFS) and not (os.access(folder, os.W_OK) and e.errno != errno.EROFS):

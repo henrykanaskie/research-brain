@@ -53,16 +53,17 @@ def default_folder(root: Path) -> Path:
 
 
 def _config(root: Path) -> dict:
-    try:
-        cfg = json.loads((Path(root) / "state" / CONFIG).read_text(encoding="utf-8"))
-        return cfg if isinstance(cfg, dict) else {}
-    except (OSError, ValueError):
-        return {}
+    from .paths import read_known
+    return read_known(Path(root) / "state" / CONFIG)
 
 
 def online_only(root: Path) -> bool:
-    """Keep new PDFs online only (a papers folder in OneDrive; app/diskspace.py)."""
-    return bool(_config(root).get("online_only"))
+    """Keep new PDFs online only (a papers folder in OneDrive; app/diskspace.py). Not known just now: they stay here."""
+    from .paths import Unreadable
+    try:
+        return bool(_config(root).get("online_only"))
+    except Unreadable:
+        return False
 
 
 def set_online_only(store, on: bool) -> dict:
@@ -79,15 +80,10 @@ def set_online_only(store, on: bool) -> dict:
 
 
 def folder_for(root: Path) -> Path:
-    """The papers folder of the library at `root` (default <documents>/PDFs)."""
-    try:
-        cfg = json.loads((Path(root) / "state" / CONFIG).read_text(encoding="utf-8"))
-        f = cfg.get("folder") if isinstance(cfg, dict) else None
-        if f:
-            return Path(f).expanduser()
-    except (OSError, ValueError):
-        pass
-    return default_folder(root)
+    """The papers folder of the library at `root` (default <documents>/PDFs). Raises paths.Unreadable when the file that
+    says so is there and can't be read: in the default folder your papers would have no PDFs, and new ones would go there."""
+    f = _config(root).get("folder")
+    return Path(f).expanduser() if f else default_folder(root)
 
 
 def _write_json(path: Path, data) -> None:

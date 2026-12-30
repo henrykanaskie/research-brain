@@ -471,8 +471,8 @@ def run(url: str, start) -> int:
         AppHelper.callAfter(_style, win.native, header, keep)
         AppHelper.callAfter(_listen, win, header, keep)
         if not start():
-            log = paths.user_data_dir() / "app.log"
-            win.load_html(LOADING.replace("is starting{more}", f"didn't start.<br><br>What it said is at the end of {log}"))
+            from .launcher import not_started_page
+            win.load_html(not_started_page(LOADING))
             return
         win.load_url(localauth.entry_url(url, f"/?app=mac&v={__version__}"))  # signs the window in
         state["loaded"] = True

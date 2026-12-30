@@ -30,6 +30,7 @@ their PDFs.
 from __future__ import annotations
 
 import datetime as dt
+import json
 import os
 import sys
 import threading
@@ -64,6 +65,7 @@ class Links:
         self.lock = threading.RLock()
         self._data: dict | None = None
         self._stamp = None
+        self._saved = "{}"  # _data as it is in the file
 
     # ------------------------------------------------------------ the file
     def data(self) -> dict:
@@ -74,23 +76,30 @@ class Links:
             except OSError:
                 stamp = None
             if self._data is None or stamp != self._stamp:
-                d: dict = {}
-                if stamp is not None:
-                    try:
-                        d = fsio.load_json(self.path)
-                    except OSError:
-                        d, stamp = {}, None  # read again the next time
+                try:
+                    d = fsio.load_json(self.path)
+                except OSError:
+                    if self._data is None:
+                        raise
+                    return self._data  # as last read, and read again the next time
+                if self._data is not None and stamp is not None and not self.path.exists():  # damaged, and set aside
+                    self.save(self._data)
+                    return self._data
                 d.setdefault("folders", [])
                 d.setdefault("files", {})
                 d.setdefault("ignored", {})
-                self._data, self._stamp = d, stamp
+                self._data, self._stamp, self._saved = d, stamp, json.dumps(d)
             return self._data
 
     def save(self, d: dict) -> None:
         from .paths import write_json_atomic
         with self.lock:
-            write_json_atomic(self.path, d)
-            self._data = d
+            try:
+                write_json_atomic(self.path, d)
+            except OSError:  # d is the list in use, changed: it goes on as it is on the disk
+                self._data, self._stamp = json.loads(self._saved), None
+                raise
+            self._data, self._saved = d, json.dumps(d)
             try:
                 st = self.path.stat()
                 self._stamp = (st.st_mtime_ns, st.st_size)

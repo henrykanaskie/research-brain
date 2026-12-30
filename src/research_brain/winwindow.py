@@ -1082,8 +1082,8 @@ def run(url: str, start) -> int | None:
             win.destroy()
             return
         if not start():
-            log = paths.user_data_dir() / "app.log"
-            win.load_html(loading.replace("is starting{more}", f"didn't start.<br><br>What it said is at the end of {log}"))
+            from .launcher import not_started_page
+            win.load_html(not_started_page(loading))
             return
         win.load_url(app_url())
         state["loaded"] = True

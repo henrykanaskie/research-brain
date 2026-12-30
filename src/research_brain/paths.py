@@ -85,7 +85,15 @@ def settings_path() -> Path:
 
 
 # what each file that says where things are says, for what a person is told when it can't be read
-SAYS = {"settings.json": "which library is yours, which AI you chose and whether Offline is on"}
+SAYS = {"settings.json": "which library is yours, which AI you chose and whether Offline is on",
+        "library.json": "where your papers and notes are", "papers.json": "where your PDFs are",
+        "linked.json": "which PDFs are in your own folders of papers", "meta.json": "which version of research brain the library is of"}
+# and what to do when it is damaged and there is no earlier copy
+WITHOUT = {"settings.json": "delete it to start with new settings (your library stays where it is)",
+           "library.json": 'write this into it: {"documents": "the full path of the folder with Papers and Notes in it"}',
+           "papers.json": 'write this into it: {"folder": "the full path of the folder with your PDFs"}',
+           "linked.json": "delete it, and add your folders of papers again in Settings",
+           "meta.json": "delete it (your notes are not in it)"}
 
 
 class Unreadable(OSError):
@@ -101,6 +109,13 @@ class Unreadable(OSError):
         return ((f"research brain can't open {self.path} just now. Another program may be using it, or your cloud folder "
                  "has not downloaded it yet." if self.held else f"{self.path} is damaged: what is in it can't be read.")
                 + (f" It says {said}." if said else ""))
+
+    def at_start(self) -> str:
+        """Why the app does not start, and what to do."""
+        return f"{self} So research brain does not start, and nothing was changed. " + (
+            "Close the other program, or let your cloud folder finish, then open research brain again." if self.held else
+            "Put back an earlier copy of it, from a backup or from your cloud service, and open research brain again. If there is "
+            f"none, {WITHOUT.get(self.path.name, 'delete it')}.")
 
 
 def read_known(path: Path) -> dict:
@@ -245,7 +260,7 @@ def profile_path(name: str, settings: dict | None = None) -> Path:
     The legacy ./vault is the default profile's path until it is moved (see resolve())."""
     if not valid_profile(name):
         raise ValueError("Profile names use lowercase letters, digits, - and _ (at most 40 characters)")
-    settings = load_settings() if settings is None else settings
+    settings = read_known(settings_path()) if settings is None else settings
     custom = (settings.get("profile_paths") or {}).get(name)
     if custom:
         return Path(custom).expanduser()
@@ -277,11 +292,12 @@ class Resolved:
 
 
 def resolve(vault: str | os.PathLike | None = None, profile: str | None = None) -> Resolved:
-    """Decide which vault this run uses (see the module docstring for the order)."""
+    """Decide which vault this run uses (see the module docstring for the order). Raises Unreadable when the settings
+    that say which are there and can't be read: another library than yours is not opened."""
     explicit = str(vault) if vault else os.environ.get("RB_VAULT", "").strip()
     if explicit:
         return Resolved(Path(explicit).expanduser(), "", "vault", pinned=True)
-    settings = load_settings()
+    settings = read_known(settings_path())
     name, source = (profile or os.environ.get("RB_PROFILE", "").strip()), "profile"
     if not name:
         name, source = str(settings.get("active_profile") or ""), "settings"
@@ -362,19 +378,25 @@ def _taken(folder: Path, vault: Path) -> bool:
     try:
         mark = json.loads((folder / DOCS_MARKER).read_text(encoding="utf-8"))
         return Path(mark.get("library", "")).resolve() != Path(vault).resolve()
-    except (OSError, ValueError, AttributeError):
+    except FileNotFoundError:
+        return any(folder.iterdir())
+    except OSError as e:
+        raise Unreadable(folder / DOCS_MARKER, held=True) from e
+    except (ValueError, AttributeError):
         return any(folder.iterdir())  # an existing folder with things in it, not made by research brain
 
 
 def documents_dir(vault: Path) -> Path:
-    """The documents folder of the library at `vault`: as recorded in state/library.json, else the default."""
-    try:
-        d = json.loads((Path(vault) / "state" / LIBRARY_CONFIG).read_text(encoding="utf-8")).get("documents")
-        if d:
-            return Path(d).expanduser()
-    except (OSError, ValueError, AttributeError):
-        pass
-    return default_documents_dir(vault)
+    """The documents folder of the library at `vault`: as recorded in state/library.json, else the default. Raises
+    Unreadable when that file is there and can't be read: the default is another folder, with none of your notes in it."""
+    d = read_known(Path(vault) / "state" / LIBRARY_CONFIG).get("documents")
+    return Path(d).expanduser() if d else default_documents_dir(vault)
+
+
+def check(vault: Path) -> None:
+    """Raises Unreadable when a file that says where the library's things are can't be read (before anything is opened)."""
+    for name in (LIBRARY_CONFIG, "papers.json", "linked.json"):
+        read_known(Path(vault) / "state" / name)
 
 
 def remember_documents_dir(vault: Path, docs: Path) -> None:
@@ -382,11 +404,7 @@ def remember_documents_dir(vault: Path, docs: Path) -> None:
     library's."""
     vault, docs = Path(vault), Path(docs)
     cfg = vault / "state" / LIBRARY_CONFIG
-    try:
-        cur = json.loads(cfg.read_text(encoding="utf-8")).get("documents")
-    except (OSError, ValueError, AttributeError):
-        cur = None
-    if cur != str(docs):
+    if read_known(cfg).get("documents") != str(docs):
         write_json_atomic(cfg, {"documents": str(docs)})
     if docs.resolve() != vault.resolve():
         docs.mkdir(parents=True, exist_ok=True)

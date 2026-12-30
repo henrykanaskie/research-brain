@@ -60,10 +60,10 @@ def read_meta(vault: Path) -> dict | None:
     if not p.exists():
         return None
     try:
-        data = json.loads(p.read_text(encoding="utf-8"))
-    except (OSError, ValueError) as e:
-        raise SchemaError(f"{p} can't be read ({e}). Fix or remove it; the notes themselves are untouched.")
-    if not isinstance(data, dict) or not isinstance(data.get("schema"), int):
+        data = paths.read_known(p)
+    except paths.Unreadable as e:
+        raise SchemaError(e.at_start()) from e
+    if not isinstance(data.get("schema"), int):
         raise SchemaError(f"{p} has no valid \"schema\" number.")
     return data
 
@@ -172,10 +172,7 @@ def _m2_readable_layout(vault: Path) -> None:
     # First give the old folders names no new one can have. On a case-insensitive disk (macOS, Windows)
     # notes/ and Notes/, topics/ and Topics/, pdfs/ and PDFs/ are the same folder; renamed, they can't be
     # mistaken for the new ones. A run that stopped halfway finds them under these names.
-    try:
-        chosen = json.loads((vault / "state" / CONFIG).read_text(encoding="utf-8")).get("folder")
-    except (OSError, ValueError, AttributeError):
-        chosen = None
+    chosen = paths.read_known(vault / "state" / CONFIG).get("folder")
     moves = [("notes", ".v1-notes"), ("topics", ".v1-topics")] + ([] if chosen else [("pdfs", ".v1-pdfs")])
     for name, aside in moves:
         src, dst = vault / name, vault / aside
@@ -337,8 +334,29 @@ def documents_out(vault: Path) -> None:
     mark.unlink()
 
 
+def why_not() -> str:
+    """Why the app can't open the library of this run, for a person (the window, the terminal), or ""."""
+    try:
+        vault = paths.resolve().vault
+        paths.check(vault)
+        _openable(vault, read_meta(vault), SCHEMA_VERSION)
+    except paths.Unreadable as e:
+        return e.at_start()
+    except SchemaError as e:
+        return str(e)
+    return ""
+
+
+def _openable(vault: Path, meta: dict | None, target: int) -> None:
+    if meta and meta["schema"] > target:
+        raise SchemaError(
+            f"This library ({vault}) was last opened by a newer research_brain (schema {meta['schema']}; this app "
+            f"understands up to {target}). Update research_brain; nothing was changed.")
+
+
 def _run(vault: Path, target: int, log) -> dict:
     say = log or (lambda m: print(f"[research_brain] {m}"))
+    paths.check(vault)
     vault.mkdir(parents=True, exist_ok=True)
     with _Lock(vault / "state" / ".migrate.lock"):
         documents_out(vault)
@@ -347,10 +365,7 @@ def _run(vault: Path, target: int, log) -> dict:
         if have is None:  # new, empty vault
             _write_meta(vault, {"schema": target, "app_version": __version__, "created": _now(), "migrations": []})
             return {"from": target, "to": target, "backup": None, "applied": []}
-        if have > target:
-            raise SchemaError(
-                f"This library ({vault}) was last opened by a newer research_brain (schema {have}; this app "
-                f"understands up to {target}). Update research_brain; nothing was changed.")
+        _openable(vault, meta, target)
         meta = dict(meta or {"created": _now(), "migrations": []})
         if have == target:
             if meta.get("app_version") != __version__ or meta.get("schema") != target:

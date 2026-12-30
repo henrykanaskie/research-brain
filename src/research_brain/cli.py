@@ -117,6 +117,10 @@ def cmd_serve(a) -> int:
     signal.signal(signal.SIGTERM, forward)
     try:
         while True:
+            from . import migrate
+            if why := migrate.why_not():  # said in the window too (launcher.why_not_started)
+                print(why, file=sys.stderr)
+                return 1
             if paths.load_settings().get("move_legacy_on_start"):
                 try:
                     dst = paths.move_legacy_vault()

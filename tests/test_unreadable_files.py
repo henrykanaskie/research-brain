@@ -151,6 +151,104 @@ def test_no_other_ai_is_asked_while_the_chosen_one_cannot_be_read(srv, held, mon
     assert agents.active().id == "ollama"
 
 
+# ---------------------------------------------------------------- the files that say where things are
+def _hold(monkeypatch, how, f):
+    """The file at `f` damaged, or not to be opened. Returns what makes it well again."""
+    from research_brain import fsio
+    text = f.read_text(encoding="utf-8")
+    if how == "damaged":
+        f.write_text(text[: len(text) // 2], encoding="utf-8")
+        return lambda: f.write_text(text, encoding="utf-8")
+    real = fsio._read_once
+
+    def read(path, encoding="utf-8"):
+        if Path(path) == f:
+            raise OSError(errno.ETIMEDOUT, "Operation timed out", str(path))
+        return real(path, encoding)
+    monkeypatch.setattr(fsio, "_read_once", read)
+    return lambda: monkeypatch.setattr(fsio, "_read_once", real)
+
+
+@pytest.mark.parametrize("how", ["held", "damaged"])
+@pytest.mark.parametrize("name", ["library.json", "papers.json", "linked.json", "meta.json"])
+def test_the_app_does_not_open_a_library_whose_places_cannot_be_read(tmp_path, monkeypatch, name, how):
+    """It opened the default folder, with none of your notes in it, and recorded that one as yours for good."""
+    monkeypatch.setenv("RB_DATA_DIR", str(tmp_path / "data"))
+    from research_brain import launcher, linked, macwindow, migrate, papers, paths
+    from research_brain.store import Store
+    lib = tmp_path / "vault"
+    monkeypatch.setenv("RB_VAULT", str(lib))
+    migrate.run(lib, log=lambda m: None)
+    docs, pdfs = tmp_path / "My notes", tmp_path / "My PDFs"
+    paths.write_json_atomic(lib / "state" / "library.json", {"documents": str(docs)})
+    paths.write_json_atomic(lib / "state" / "papers.json", {"folder": str(pdfs)})
+    paths.write_json_atomic(lib / "state" / "linked.json", {"folders": [], "files": {}, "ignored": {}})
+    s = Store(lib)
+    nid = s.create({"type": "paper", "title": "Sheaths", "body": "x"})["id"]
+    assert s.pdf_dir == pdfs and docs in s.note_path(nid).parents
+    f = lib / "state" / name
+    well = _hold(monkeypatch, how, f)
+    before = f.read_bytes()
+    with pytest.raises((paths.Unreadable, migrate.SchemaError)):
+        migrate.run(lib, log=lambda m: None)  # what the server does before it opens anything
+    said = launcher.why_not_started()
+    assert str(f) in said and "nothing was changed" in said and ("damaged" in said) == (how == "damaged")
+    page = launcher.not_started_page(macwindow.LOADING)
+    assert "didn't start" in page and str(f) in page and "{more}" not in page
+    if name == "library.json":
+        with pytest.raises(paths.Unreadable):
+            paths.documents_dir(lib)
+        with pytest.raises(paths.Unreadable):
+            paths.remember_documents_dir(lib, lib)
+    if name == "papers.json":
+        with pytest.raises(paths.Unreadable):
+            papers.folder_for(lib)
+        assert papers.online_only(lib) is False
+    assert f.read_bytes() == before and not list(f.parent.glob("*.corrupt-*"))
+    well()  # the next try
+    migrate.run(lib, log=lambda m: None)
+    s = Store(lib)
+    assert s.pdf_dir == pdfs and [n["title"] for n in s.all()] == ["Sheaths"] and not linked.Links(lib).folders()
+    assert "What it said" in launcher.why_not_started()
+
+
+@pytest.mark.parametrize("how", ["held", "damaged"])
+def test_another_profile_is_not_opened_while_the_settings_cannot_be_read(tmp_path, monkeypatch, how):
+    from research_brain import launcher, paths, profiles
+    monkeypatch.setenv("RB_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.delenv("RB_VAULT", raising=False)
+    monkeypatch.delenv("RB_PROFILE", raising=False)
+    paths.save_settings({"active_profile": "thesis", "profile_paths": {"thesis": str(tmp_path / "Thesis")}})
+    assert paths.resolve().vault == tmp_path / "Thesis"
+    well = _hold(monkeypatch, how, paths.settings_path())
+    for ask in (paths.resolve, lambda: paths.resolve(profile="thesis"), lambda: profiles.select("thesis")):
+        with pytest.raises(paths.Unreadable):
+            ask()
+    assert "which library is yours" in launcher.why_not_started()
+    well()
+    assert paths.resolve().vault == tmp_path / "Thesis"
+
+
+@pytest.mark.parametrize("how", ["held", "damaged"])
+def test_linked_folders_stay_as_they_were_while_the_app_runs(srv, tmp_path, monkeypatch, how):
+    """Every linked paper had no PDF, and the next change was saved over the list."""
+    links = srv.store.links
+    for d in ("One", "Two"):
+        (tmp_path / d).mkdir()
+    links.add_folder(tmp_path / "One", {})
+    f = links.path
+    well = _hold(monkeypatch, how, f)
+    links._stamp = None  # (as when a sync program has written it)
+    assert len(links.folders()) == 1
+    if how == "held":
+        with pytest.raises(OSError):
+            links.add_folder(tmp_path / "Two", {})
+        assert len(links.folders()) == 1
+        well()
+    links.add_folder(tmp_path / "Two", {})
+    assert len(json.loads(f.read_text(encoding="utf-8"))["folders"]) == 2
+
+
 # ---------------------------------------------------------------- a note's own file
 def test_a_note_whose_file_cannot_be_opened_stays_with_its_lock(client, srv, held, monkeypatch):
     """It went from the library, and with it its lock and what the check of outgoing text knew of it."""
