@@ -1281,6 +1281,16 @@ function richBody(b) {
 function sortFrags() { S.frags.sort((a, b) => (a.page ?? 1e9) - (b.page ?? 1e9)); }
 function renderFrags() {
   const list = $("#fragItems");
+  // a note being typed stays open, with its text, whatever changes in the list (a highlight made in another window)
+  const open = list.querySelector(".edit"), at = open && open.dataset.id, typing = open && open.contains(document.activeElement);
+  drawFrags(list);
+  if (!open || open.done) return;
+  const el = list.querySelector(`.frag[data-id="${CSS.escape(at)}"]`);
+  if (el) { const b = el.querySelector(".b"); b.style.display = "none"; b.after(open); }
+  else list.prepend(open);  // its highlight was deleted somewhere else: the text is still here to copy
+  if (typing) open.querySelector("textarea").focus();
+}
+function drawFrags(list) {
   $("#fragCount").textContent = S.frags.length ? String(S.frags.length) : "";
   if (!S.frags.length) {
     list.innerHTML = `<div class="empty">No fragments yet. Select a passage or equation on a page, then choose “Highlight” or “Highlight + note”.</div>` + deletedHTML();
@@ -1371,8 +1381,9 @@ async function patchFrag(f, fields) {
   const out = await api(`/api/fragments/${encodeURIComponent(f.id)}`, { method: "PATCH", body: JSON.stringify(fields) });
   markMine(f.id);
   Object.assign(f, { body: out.body ?? f.body, color: out.color ?? f.color });
+  if (out.replaced) toast("This note was changed somewhere else meanwhile. That text is under Versions, at the foot of the highlight in research brain.");
   if (out.truncated) toast(`The note was too long: only its first ${out.truncated.toLocaleString()} characters were kept.`, true);
-  return f;
+  return out;
 }
 async function fragAction(f, act, color, el) {
   try {
@@ -1395,7 +1406,8 @@ function editFragNote(f) {
   if (!el) return;
   if (el.querySelector(".edit")) { el.querySelector(".edit textarea").focus(); return; }
   const b = el.querySelector(".b");
-  const box = document.createElement("div"); box.className = "edit";
+  const was = f.body || "";
+  const box = document.createElement("div"); box.className = "edit"; box.dataset.id = f.id;
   box.innerHTML = `<textarea aria-label="Note"></textarea><div class="row"><button type="button" class="lnk" data-x="cancel">Cancel</button><button type="button" class="btn primary" data-x="save">Save</button></div>`;
   const ta = box.querySelector("textarea"); ta.value = f.body || "";
   b.style.display = "none"; b.after(box);
@@ -1403,9 +1415,11 @@ function editFragNote(f) {
   ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length);
   const done = async (save) => {
     if (save) {
-      try { await patchFrag(f, { body: ta.value.trim() }); toast(f.body ? "Note saved" : "Note removed"); }
+      f = S.frags.find((x) => x.id === f.id) || f;  // (the list may have been read again since)
+      try { if (!(await patchFrag(f, { body: ta.value.trim(), was })).replaced) toast(f.body ? "Note saved" : "Note removed"); }
       catch (e) { toast(e.status ? `Couldn't save the note: ${e.message}` : "Couldn't reach research brain.", true); return; }
     }
+    box.done = true;
     renderFrags();
     const again = document.querySelector(`.frag[data-id="${CSS.escape(f.id)}"]`); if (again) again.focus();
   };

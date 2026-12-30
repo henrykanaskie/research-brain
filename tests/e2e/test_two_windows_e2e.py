@@ -106,3 +106,36 @@ def test_a_conversation_that_cannot_be_saved_says_so_and_is_not_let_go(ctx, serv
     expect(page.locator(".toast", has_text="could not be kept in Past chats")).to_be_visible()
     expect(page.locator("#chat-log .msg.user")).to_have_text(["a question that took an hour"], use_inner_text=True)
     assert not page.errors, page.errors
+
+
+def test_a_highlight_s_note_in_two_windows(ctx, server):
+    """The reader's list of highlights was drawn again for every change made in another window, and the note being typed
+    in it was gone. Saving one over a note written elsewhere meanwhile said nothing."""
+    base = server["base"]
+    nid = _call(base, "POST", "/api/notes", {"type": "paper", "title": "Sheath paper"})[1]["id"]
+    pytest.importorskip("reportlab")
+    from io import BytesIO
+    from reportlab.pdfgen import canvas
+    buf = BytesIO()
+    c = canvas.Canvas(buf)
+    c.drawString(72, 700, "Ions enter the sheath at the Bohm speed.")
+    c.save()
+    r = ctx.request.post(f"{base}/api/notes/{nid}/pdf", multipart={"file": {"name": "a.pdf", "mimeType": "application/pdf", "buffer": buf.getvalue()}})
+    assert r.ok, r.text()
+    f1, f2 = (_call(base, "POST", "/api/notes", {"type": "fragment", "parent": nid, "quote": q, "page": 1, "locator": "p. 1"})[1]["id"]
+              for q in ("Ions enter", "Bohm speed"))
+    a = ctx.new_page()
+    a.goto(f"{base}/viewer/{nid}")
+    card = a.locator(f'#fragItems .frag[data-id="{f1}"]')
+    card.get_by_role("button", name="Add note").click()
+    a.keyboard.type("half a thou")
+    _call(base, "PATCH", f"/api/fragments/{f2}", {"color": "green"})     # in another window: another highlight
+    expect(a.locator(f'#fragItems .frag[data-id="{f2}"] .q.c-green')).to_be_visible()
+    a.keyboard.type("ght")
+    expect(card.locator("textarea")).to_have_value("half a thought")
+    _call(base, "PATCH", f"/api/fragments/{f1}", {"body": "written in the other window"})   # and this very note
+    a.wait_for_timeout(600)
+    card.get_by_role("button", name="Save").click()
+    expect(a.locator("#toast")).to_contain_text("under Versions")
+    expect(card.locator(".b")).to_have_text("half a thought")
+    assert _call(base, "GET", f"/api/notes/{f1}/versions")[1]["versions"][0]["preview"] == "written in the other window"

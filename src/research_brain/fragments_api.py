@@ -10,7 +10,7 @@ from urllib.parse import unquote, urlsplit
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel
 
-from . import cloudfetch, metadata, netgate, paperlink, pdfmerge, privacy, scholar, urlfetch
+from . import cloudfetch, metadata, netgate, paperlink, pdfmerge, privacy, scholar, urlfetch, versions
 from .acquire import sha256_file
 from .pdftext import extract, guess_title, why_unreadable
 from .review import Review
@@ -26,6 +26,7 @@ class ImportUrlIn(BaseModel):
 class FragmentEditIn(BaseModel):
     body: str | None = None    # the note on the highlight ("" removes it)
     color: str | None = None   # one of FRAG_COLORS
+    was: str | None = None     # the note as it was when this edit of it began
 
 
 class FragmentRestoreIn(BaseModel):
@@ -124,7 +125,8 @@ def install(app: FastAPI, *, store, get_note, with_extras, match_url, engagement
 
     @app.patch("/api/fragments/{fid}")
     def api_edit_fragment(fid: str, body: FragmentEditIn):
-        """Change a highlight's note or colour (the browser extension's card, the PDF viewer's sidebar)."""
+        """Change a highlight's note or colour (the browser extension's card, the PDF viewer's sidebar). A note that was
+        changed somewhere else since `was` is kept under Versions, and the answer says "replaced"."""
         with store.lock:
             f = _fragment(fid)
             if body.color is not None:
@@ -137,14 +139,20 @@ def install(app: FastAPI, *, store, get_note, with_extras, match_url, engagement
                     extra.pop("color", None)
                 f["_extra"] = extra
                 f = store.save(f)
-            cut = False
+            cut = replaced = False
             if body.body is not None:
                 text = body.body.strip()
                 cut = len(text) > FRAGMENT_NOTE_MAX
+                now = f["body"].strip()
+                replaced = body.was is not None and now not in ("", body.was.strip(), text)
+                if replaced:
+                    versions.keep_current(store, fid, "replaced")
                 f = store.update(fid, {"body": text[:FRAGMENT_NOTE_MAX]})
         out = with_extras(f)
         res = {k: out.get(k) for k in ("id", "title", "quote", "body", "locator", "page", "parent", "selector", "color")}
         fragments_changed(res["parent"], fid)
+        if replaced:
+            res["replaced"] = True
         if cut:
             res["truncated"] = FRAGMENT_NOTE_MAX
         return res

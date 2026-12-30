@@ -57,7 +57,7 @@ async function save() {
   let r;
   if (data.edit_id) {  // an existing highlight: only its note changes
     r = await send({ type: "rb-api", path: `/api/fragments/${encodeURIComponent(data.edit_id)}`, method: "PATCH",
-                     body: { body: $("#note").value.trim() } });
+                     body: { body: $("#note").value.trim(), was: data.body || "" } });
   } else {
     const body = { ...data, note: $("#note").value.trim() };
     delete body.paper_title;

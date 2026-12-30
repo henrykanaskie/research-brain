@@ -121,3 +121,16 @@ def test_a_note_longer_than_the_limit_is_cut_and_says_so(env):
     r = c.patch(f"/api/fragments/{f['id']}", json={"body": "x" * (server.FRAGMENT_NOTE_MAX + 10)}).json()
     assert len(r["body"]) == server.FRAGMENT_NOTE_MAX and r["truncated"] == server.FRAGMENT_NOTE_MAX
     assert "truncated" not in c.patch(f"/api/fragments/{f['id']}", json={"body": "short"}).json()
+
+
+def test_a_highlight_s_note_changed_somewhere_else_is_kept_when_it_is_replaced(env):
+    c, _ = env
+    f = _clip(c)["id"]
+    edit = lambda text, was: c.patch(f"/api/fragments/{f}", json={"body": text, "was": was}).json()
+    assert "replaced" not in edit("first", "")
+    assert edit("from the viewer", "first")["body"] == "from the viewer"
+    r = edit("from the web page", "first")  # it began before the viewer's
+    assert r["replaced"] is True and r["body"] == "from the web page"
+    v = c.get(f"/api/notes/{f}/versions").json()["versions"][0]
+    assert v["preview"] == "from the viewer" and v["why"] == "Replaced by your version"
+    assert "replaced" not in edit("on", "from the web page")
