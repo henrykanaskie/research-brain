@@ -1143,9 +1143,11 @@
       }
       // each once in this browser: a copy of a note made by a sync program, work that a crash interrupted
       const told = LS.get('told', []);
-      const news = (st.notices || []).filter((n) => !told.includes(n));
-      for (const n of news) toast(n, 'info', { ms: 30000 });
-      if (news.length) LS.set('told', [...told, ...news].slice(-100));
+      const news = (st.told || []).filter((n) => !told.includes(n.id)).slice(0, 4);  // no more than there is room for: the rest next time
+      for (const n of news) {
+        toast(n.text, 'info', { ms: 30000, action: n.note && S.nodes.has(n.note) ? { label: 'Open the note', fn: () => openNote(n.note, { center: true }) } : null });
+      }
+      if (news.length) LS.set('told', [...told, ...news.map((n) => n.id)].slice(-100));
       const c = st.claude || {};
       S.claudeOK = !!c.available;
       const noAI = !st.agent || !!st.agent.none;  // nothing chosen and nothing installed: don't name an AI they don't have

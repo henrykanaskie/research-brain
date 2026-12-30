@@ -68,8 +68,8 @@ security.harden_process(VAULT)  # umask 077, vault folder 0700 (app/security.py)
 _migrate.run(VAULT)  # schema version check + migrations, backup first (app/migrate.py)
 store = Store(VAULT)
 if not all(os.access(d, os.W_OK) for d in (VAULT, store.notes_dir)):
-    store.notices.append(f"This library is in a folder research brain may not write in ({store.notes_dir.parent}). You can read everything; "
-                         "nothing you change is saved until the folder is writable.")
+    store.notices.append(fsio.Notice(f"This library is in a folder research brain may not write in ({store.notes_dir.parent}). You can read "
+                                     "everything; nothing you change is saved until the folder is writable.", once=True))
 paperlink.use(store)
 from . import chats as chats_mod  # noqa: E402  (remembered conversations with the agent)
 from . import regions as regions_mod  # noqa: E402  (region names: yours, else the matching topic's)
@@ -1532,19 +1532,30 @@ def _agent_status() -> dict:
 STOPPING = [False]
 
 
-def _notices() -> list[str]:
-    """What happened to the library's files outside the app that you have to know of."""
+_STARTED = f"{time.time():.3f}"
+_HELD_SINCE: dict[str, float] = {}  # what can't be opened just now, and since when: told again when it happens again
+
+
+def _notices() -> list[dict]:
+    """What happened to the library's files outside the app that you have to know of: {id, text, note}. Each happening has
+    an id of its own (the same words a second time are a second happening); the window tells each id once."""
     copies = store.layout.copies
-    out = [f"“{copy.name}” is a second copy of the note in “{own.name}”, made by a sync program or by hand. research brain shows "
+    lasting = [f"“{copy.name}” is a second copy of the note in “{own.name}”, made by a sync program or by hand. research brain shows "
            f"“{own.name}” and leaves the copy as it is. Open the copy to see what differs. To have it as a note of its own, "
            "delete the line that starts with id: at its top." for copy, own in copies[:3]]
     if len(copies) > 3:
-        out.append(f"{len(copies) - 3} more notes have a second copy: " + ", ".join(f"“{c.name}”" for c, _ in copies[3:10]))
+        lasting.append(f"{len(copies) - 3} more notes have a second copy: " + ", ".join(f"“{c.name}”" for c, _ in copies[3:10]))
+    now = [n for n in (privacy.on_hold(),) if n]
     if held := store.layout.unread:
         names = ", ".join(f"“{p.name}”" for p in held[:5]) + (f" and {len(held) - 5} more" if len(held) > 5 else "")
-        out.append(f"{'A note' if len(held) == 1 else f'{len(held)} notes'} can't be opened just now: {names}. Another program may "
+        now.append(f"{'A note' if len(held) == 1 else f'{len(held)} notes'} can't be opened just now: {names}. Another program may "
                    "be using the file, or your cloud folder has not downloaded it yet. What you see of it is as it was last read.")
-    return out + [n for n in (privacy.on_hold(),) if n] + fsio.NOTICES + store.notices
+    for gone in _HELD_SINCE.keys() - set(now):
+        _HELD_SINCE.pop(gone, None)
+    out = [(n, n) for n in lasting] + [(f"{_HELD_SINCE.setdefault(n, time.time())} {n}", n) for n in now]
+    for where, told in (("f", fsio.NOTICES), ("s", store.notices)):
+        out += [(n if getattr(n, "once", False) else f"{_STARTED} {where}{i}", n) for i, n in enumerate(told)]
+    return [{"id": i, "text": str(n), "note": getattr(n, "note", "")} for i, n in out]
 
 
 @app.get("/api/status")
@@ -1554,9 +1565,10 @@ def api_status(request: Request):
     if not localauth.signed_in(request.scope):  # asked without the access token (app/localauth.py): only that it runs
         return {"running": True}
     from . import extension_sync
+    told = _notices()
     return {**_agent_status(), "embedder": embedder.kind, "notes": store.count(), "vault": str(VAULT),
             "disk": diskspace.status(Path(store.pdf_dir), store.docs, VAULT),  # free space: the app warns when low
-            "notices": _notices(),  # each said once in the window (static/app.js loadStatus)
+            "notices": [n["text"] for n in told], "told": told,  # each said once in the window (static/app.js loadStatus)
             # the extension the app carries and the folder Chrome loads it from: the extension's popup says when it
             # is behind (extension/clip.js), Settings shows the folder (static/settings.js)
             "extension": {"version": extension_sync.version(), "folder": str(extension_sync.folder())}}

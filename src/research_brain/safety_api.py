@@ -31,7 +31,7 @@ from fastapi import APIRouter, HTTPException
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
-from . import netgate, versions
+from . import fsio, netgate, versions
 from .memory import MemoryError as _MemoryError
 
 router = APIRouter()
@@ -72,8 +72,9 @@ def guard_save(old: dict, body: dict):
         fields = [k for k in fields if k not in leaving or versions.rev(leaving[k]) != versions.rev(old.get(k))]
         if fields:
             versions.keep_text(ctx.store, old["id"], body)
-            ctx.store.notices.append(f"“{old['title']}” was changed somewhere else while a window with text of yours was closed. "
-                                     "That text was not saved over it: it is under Versions, at the foot of the note.")
+            ctx.store.notices.append(fsio.Notice(f"“{old['title']}” was changed somewhere else while a window with text of yours was "
+                                                 "closed. That text was not saved over it: it is under Versions, at the foot of the "
+                                                 "note.", old["id"]))
     if not fields:
         return None
     if force:  # "keep mine": what is on disk now is kept as a version, then overwritten

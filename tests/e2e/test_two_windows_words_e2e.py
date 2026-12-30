@@ -127,3 +127,29 @@ def test_an_idea_card_in_two_windows(ctx, server):
     _conflict(b, form.locator("textarea").first, "what the second wrote", form.get_by_role("button", name="Save"), "what the first window wrote")
     assert _get(server, f"/api/papers/{pid}/cards")["cards"][0]["text"] == "what the second wrote"
     assert not b.errors
+
+
+def _engine(ctx, title):
+    """(both engines share a server, and so its library)"""
+    return f"{title} in {ctx.browser.browser_type.name}"
+
+
+def test_a_notice_is_told_each_time_it_happens_and_opens_the_note(ctx, server):
+    title = _engine(ctx, "Told twice")
+    nid = _make(server, type="note", title=title, body="v0")
+    page = _page(ctx, server)
+    page.wait_for_function("id => window.__rb.S.nodes.has(id)", arg=nid)
+    toast = page.locator(".toast", has_text=f"“{title}” was changed somewhere else")
+    for k in (1, 2):
+        old = _get(server, f"/api/notes/{nid}")["revs"]
+        _call(server["base"], "PUT", f"/api/notes/{nid}", {"body": f"written elsewhere {k}"})
+        _call(server["base"], "PUT", f"/api/notes/{nid}", {"body": f"text of a closing window {k}", "base_revs": old, "leaving": {}})
+        page.evaluate("window.__rb.loadStatus()")
+        expect(toast).to_have_count(1)
+        page.evaluate("window.__rb.loadStatus()")
+        expect(toast).to_have_count(1)
+        toast.get_by_role("button", name="Open the note").click()
+        expect(toast).to_have_count(0)
+        expect(page.locator("#panel .title-input")).to_have_value(title)
+        page.evaluate("window.__rb.closePanel && window.__rb.closePanel()")
+    assert not page.errors

@@ -143,6 +143,17 @@ def _read_once(path, encoding: str = "utf-8") -> str:
 
 
 _ASIDE = threading.Lock()
+
+class Notice(str):
+    """Something the window has to tell. note: the id of the note it is about, which a button opens. once: a state of things
+    rather than an event, told once for as long as it says the same, also after a restart."""
+
+    def __new__(cls, text: str, note: str = "", once: bool = False):
+        self = super().__new__(cls, text)
+        self.note, self.once = note, once
+        return self
+
+
 NOTICES: list[str] = []  # what was set aside since the start, for the window to tell (server.py _notices)
 
 

@@ -537,8 +537,8 @@ class Store:
                 from . import versions
                 if seen and self._seen(note["id"]) not in (seen, None):
                     versions.keep_current(self, note["id"], "replaced")
-                    self.notices.append(f"“{note['title']}” was changed by another program just as it was saved here. What it "
-                                        "wrote is under Versions, at the foot of the note.")
+                    self.notices.append(fsio.Notice(f"“{note['title']}” was changed by another program just as it was saved here. "
+                                                    "What it wrote is under Versions, at the foot of the note.", note["id"]))
                 versions.before_save(self, note, current)
             fsio.write_atomic(at, self._dump(note), tmp)
             # its title changed, or it moves to its folder: the file it is in is saved first and then renamed, so that
