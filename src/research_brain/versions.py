@@ -11,7 +11,7 @@ written is skipped, the save goes on.
     before_save(store, note, path)   called by Store.save with the file about to be replaced
     keep(store, nid, text, why, force=False) -> version id | None
     listing(store, nid) -> [{id, at, why, title, chars, words, preview}], newest first
-    get(store, nid, vid) -> {id, at, why, title, body, tags, other: {its summary, abstract, answer...
+    get(store, nid, vid) -> {id, at, why, title, body, tags, other: {its title, summary, abstract, answer...
                                      that the note doesn't say now, of a version that is not "Before an edit"}}
     restore(store, nid, vid) -> the note, with that version's title, text, tags and `other` (what was there is kept first)
 
@@ -137,7 +137,7 @@ def _row(store, nid: str, p: Path, full: bool = False) -> dict:
            "chars": len(body), "words": len(body.split())}
     # kept because it was given up, or was about to be: what it says apart from the text that the note doesn't now
     now = store.get(nid) if not vid.endswith("-auto") else note
-    other = {k: note.get(k) or "" for k in FIELDS if k not in ("body", "title") and (note.get(k) or "") != (now.get(k) or "")}
+    other = {k: note.get(k) or "" for k in FIELDS if k != "body" and (note.get(k) or "") != (now.get(k) or "")}
     if full:
         row.update(body=body, tags=list(note.get("tags") or []), other=other)
     else:

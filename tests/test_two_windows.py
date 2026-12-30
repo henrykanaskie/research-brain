@@ -52,6 +52,16 @@ def test_a_line_of_a_paper_s_details_is_not_saved_over(client, field, a, b, show
     assert client.get(f"{url}/versions/{v['id']}").json()["other"] == {field: b}
 
 
+def test_a_title_given_up_is_what_its_version_shows(client):
+    seen = client.post("/api/notes", json={"type": "note", "title": "First", "body": "same text"}).json()
+    url = f"/api/notes/{seen['id']}"
+    client.post(url + "/versions", json={"fields": {"title": "A title I thought about"}})
+    v = client.get(url + "/versions").json()["versions"][0]
+    assert v["preview"] == "A title I thought about"
+    assert client.get(f"{url}/versions/{v['id']}").json()["other"] == {"title": "A title I thought about"}
+    assert client.post(f"{url}/versions/{v['id']}/restore").json()["title"] == "A title I thought about"
+
+
 def _about(client):
     x = client.post("/api/memory/about", json={"text": "I am one"}).json()
     return f"/api/memory/about/{x['id']}", "I am one", lambda: next(i["text"] for i in client.get("/api/memory/about").json()["items"])
