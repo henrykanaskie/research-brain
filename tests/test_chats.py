@@ -512,3 +512,14 @@ def test_a_long_answer_is_never_cut_inside_what_the_ai_made():
     # a block still being written (no closing fence) is kept as far as it goes
     open_block = "Intro.\n\n```svg\n" + "<circle/>\n" * 5000
     assert chats.cut_text(open_block) == open_block
+
+
+def test_the_same_words_said_again_are_a_message_of_their_own():
+    """Two windows on one conversation: "yes" said a second time in one of them was taken for the first one, and lost."""
+    from research_brain import chats
+    q, a = (lambda t: {"role": "user", "content": t}), (lambda t: {"role": "assistant", "content": t})
+    start = [q("yes"), a("one")]
+    seen = chats.marks(start)
+    got = chats.merge(start + [q("and this?"), a("theirs")], start + [q("yes"), a("two")], seen)
+    assert [m["content"] for m in got] == ["yes", "one", "and this?", "theirs", "yes", "two"]
+    assert chats.merge(start + [q("yes"), a("two")], start + [q("yes"), a("two")], seen) is None

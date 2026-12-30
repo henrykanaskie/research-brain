@@ -393,31 +393,37 @@ def summary_for(store, key: str | None) -> str:
         return ""
 
 
-def mark(m: dict) -> str:
-    """A message, short: what a window sends back to say which of the kept messages it has seen (merge)."""
-    return hashlib.sha1(f"{m['role']} {m['content']}".encode("utf-8", "replace")).hexdigest()[:12]
+def marks(messages: list[dict]) -> list[str]:
+    """Each message, short: what a window sends back to say which of the kept messages it has seen (merge). The same words
+    said again are a message of their own."""
+    out, times = [], {}
+    for m in messages:
+        k = hashlib.sha1(f"{m['role']} {m['content']}".encode("utf-8", "replace")).hexdigest()[:12]
+        times[k] = times.get(k, 0) + 1
+        out.append(f"{k}.{times[k]}")
+    return out
 
 
 def merge(kept: list[dict], mine: list[dict], seen) -> list[dict] | None:
     """Two windows went on with one conversation. `kept`: as the other one saved it; `mine`: as this one has it; `seen`:
     the marks of what this one was last given. None when nothing in `kept` is new to this one. Else both: what the other
     window said or changed, and what this one did, each after the message it followed."""
-    seen, have, theirs = set(seen), {mark(m) for m in mine}, [mark(m) for m in kept]
+    seen, own, theirs = set(seen), marks(mine), marks(kept)
+    have = set(own)
     if all(k in seen or k in have for k in theirs):
         return None
-    out = [m for m, k in zip(kept, theirs) if k not in seen or k in have]  # (without what this window took out)
-    marks = [mark(m) for m in out]
-    shared = [i for i, m in enumerate(mine) if mark(m) in marks]
+    stay = [k for k in theirs if k not in seen or k in have]  # (without what this window took out)
+    out = [m for m, k in zip(kept, theirs) if k in stay]
+    shared = [i for i, k in enumerate(own) if k in stay]
     at = 0
-    for i, m in enumerate(mine):
-        k = mark(m)
-        if k in marks:
-            at = marks.index(k) + 1
+    for i, (m, k) in enumerate(zip(mine, own)):
+        if k in stay:
+            at = stay.index(k) + 1
         elif k not in seen or not shared or i < shared[0]:  # (seen and gone: the other window changed it, or took it out)
             if not shared or i > shared[-1]:
                 at = len(out)
             out.insert(at, m)
-            marks.insert(at, k)
+            stay.insert(at, k)
             at += 1
     return out
 

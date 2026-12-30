@@ -3526,7 +3526,7 @@ class ChatThreadIn(BaseModel):
 
 
 def _chat_marked(d: dict) -> dict:
-    return {**d, "seen": [chats_mod.mark(m) for m in d["messages"]]}
+    return {**d, "seen": chats_mod.marks(d["messages"])}
 
 
 def _chat_call(fn, *a):
