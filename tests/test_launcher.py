@@ -180,6 +180,33 @@ def test_the_window_is_the_native_mac_one_a_chromium_app_or_the_browser(monkeypa
     assert ran[0][0] == "http://127.0.0.1:8799" and callable(ran[0][1])
 
 
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="the Linux app menu")
+def test_the_app_menu_picture_is_in_a_place_that_stays(monkeypatch, tmp_path):
+    """It was in the folder of the version that made the entry, which is deleted two updates later."""
+    from research_brain import launcher, slots
+    monkeypatch.setenv("RB_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv("RB_SLOT_INSTALL", "1")
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "share"))
+    monkeypatch.setattr(launcher, "_command", lambda: "/opt/rb/bin/research-brain")
+    kept = slots.bin_dir() / "icon-512.png"
+    launcher._linux_desktop(False)
+    f = tmp_path / "share" / "applications" / "research-brain.desktop"
+    assert f"Icon={kept}\n" in f.read_text(encoding="utf-8") and kept.read_bytes()[:4] == b"\x89PNG"
+    # an entry from before is put right at the start of the new version, and what someone changed in it stays
+    kept.unlink()
+    f.write_text(f"[Desktop Entry]\nName=My papers\nExec=x open\nIcon={slots.versions_dir()}/3.0.0/research_brain/static/icons/icon-512.png\n"
+                 "Terminal=false\n", encoding="utf-8")
+    launcher.mend_linux_entry()
+    assert f.read_text(encoding="utf-8") == f"[Desktop Entry]\nName=My papers\nExec=x open\nIcon={kept}\nTerminal=false\n" and kept.is_file()
+    # a picture of one's own stays, and no entry is made where there is none
+    f.write_text("[Desktop Entry]\nIcon=/home/me/mine.png\n", encoding="utf-8")
+    launcher.mend_linux_entry()
+    assert "mine.png" in f.read_text(encoding="utf-8")
+    f.unlink()
+    launcher.mend_linux_entry()
+    assert not f.exists()
+
+
 @pytest.mark.skipif(sys.platform == "win32", reason="pretends to be Linux (os.name), which pathlib can't do on Windows")
 def test_a_failed_start_says_so_without_a_terminal(monkeypatch, tmp_path):
     """From the Start menu or app menu there's no terminal: a failed start shows a dialog instead of nothing."""

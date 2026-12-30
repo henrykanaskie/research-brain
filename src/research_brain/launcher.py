@@ -638,14 +638,49 @@ def _windows_shortcut(remove: bool) -> str:
     return f"Added \"{APP_NAME}\" to the Start menu."  # plain quotes: a Windows console shows curly ones as ?
 
 
+def _linux_entry() -> Path:
+    return Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share") / "applications" / "research-brain.desktop"
+
+
+def _linux_icon() -> Path:
+    """The entry's picture, in a place that stays: the folder of a version is deleted two updates later."""
+    icon = paths.app_root() / "static" / "icons" / "icon-512.png"
+    from . import slots
+    if slots.is_slot_install() and icon.exists():
+        kept = slots.bin_dir() / icon.name
+        try:
+            kept.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(icon, kept)
+            return kept
+        except OSError:
+            pass
+    return icon
+
+
+def mend_linux_entry() -> None:
+    """At a start: an entry whose picture is in the folder of a version (made by an older one) gets the one that stays."""
+    from . import slots
+    f = _linux_entry()
+    if sys.platform != "linux" or not slots.is_slot_install():
+        return
+    try:
+        text = f.read_text(encoding="utf-8")
+        old = next((ln for ln in text.splitlines() if ln.startswith(f"Icon={slots.versions_dir()}{os.sep}")), None)
+        if old:
+            from . import fsio
+            fsio.write_atomic(f, text.replace(old, f"Icon={_linux_icon()}"))
+    except (OSError, ValueError):  # no entry, or not to be written: it opens the app all the same
+        pass
+
+
 def _linux_desktop(remove: bool) -> str:
-    apps = Path(os.environ.get("XDG_DATA_HOME", str(Path.home() / ".local" / "share"))) / "applications"
-    f = apps / "research-brain.desktop"
+    f = _linux_entry()
+    apps = f.parent
     if remove:
         f.unlink(missing_ok=True)
         return f"Removed {f}"
     apps.mkdir(parents=True, exist_ok=True)
-    icon = paths.app_root() / "static" / "icons" / "icon-512.png"
+    icon = _linux_icon()
     f.write_text("[Desktop Entry]\nType=Application\n"
                  f"Name={APP_NAME}\nComment=Your papers and notes\nExec=\"{_command()}\" open\n"
                  + (f"Icon={icon}\n" if icon.exists() else "") + "Terminal=false\nCategories=Education;Science;Office;\n",

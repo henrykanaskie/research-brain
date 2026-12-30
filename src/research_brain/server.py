@@ -112,8 +112,9 @@ async def _lifespan(_app):
         res = fn()
         if inspect.isawaitable(res):
             await res
-    from . import slots
+    from . import launcher, slots
     slots.started_well()
+    launcher.mend_linux_entry()
     try:
         yield
     finally:
