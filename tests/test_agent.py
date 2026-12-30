@@ -509,13 +509,13 @@ def test_claude_gets_nothing_that_loads_code(monkeypatch):
 
 
 @pytest.mark.skipif(os.name == "nt", reason="the stand-in starts a program with a shell")
-@pytest.mark.parametrize("how", ["the page goes away", "its time runs out"])
+@pytest.mark.parametrize("how", ["the page goes away", "its time runs out", "it is done"])
 def test_what_claude_started_ends_with_it(tmp_path, monkeypatch, how):
     """Only Claude itself was stopped: a program it had started went on, and held the answer open."""
     pid = tmp_path / "pid"
     script = tmp_path / "claude"
     line = json.dumps({"type": "system", "subtype": "init", "tools": []})
-    script.write_text(f"#!/bin/sh\nsleep 60 &\necho $! > '{pid}'\necho '{line}'\nwait\n", encoding="utf-8")
+    script.write_text(f"#!/bin/sh\nsleep 60 {'>/dev/null 2>&1 ' if how == 'it is done' else ''}&\necho $! > '{pid}'\necho '{line}'\n{'exit 0' if how == 'it is done' else 'wait'}\n", encoding="utf-8")
     script.chmod(0o755)
     monkeypatch.setattr(claude_cli, "TIMEOUT", 2)
     began, run = time.monotonic(), claude_cli._run_stream([str(script)], "", dict(os.environ), {}, 0.2)
@@ -523,6 +523,8 @@ def test_what_claude_started_ends_with_it(tmp_path, monkeypatch, how):
         while not pid.exists() or not pid.read_text().strip():
             next(run)
         run.close()
+    elif how == "it is done":
+        list(run)
     else:
         with pytest.raises(claude_cli.ClaudeError, match="took longer"):
             list(run)

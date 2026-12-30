@@ -617,8 +617,8 @@ def _run_stream(cmd: list[str], stdin: str, env: dict, state: dict, heartbeat: f
             state["error"] = state["stderr"] or f"exit code {proc.returncode}"
     finally:
         timer.cancel()
-        if proc.poll() is None:  # consumer stopped early (client went away): don't leave claude running, nor what it started
-            procs.kill_tree(proc)
+        procs.kill_tree(proc)  # nothing it started goes on without it, however it ended
+        if proc.poll() is None:  # consumer stopped early (client went away)
             try:
                 proc.wait(timeout=5)
             except subprocess.TimeoutExpired:
