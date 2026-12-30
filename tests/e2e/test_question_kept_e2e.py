@@ -236,3 +236,36 @@ def test_an_answer_another_window_has_by_now_is_not_asked_for_again(ctx, server)
     _answered(c, 1)
     c.wait_for_timeout(500)
     assert [r for r, _ in _kept(server)] == ["user", "assistant"]
+
+
+def test_questions_two_closed_windows_left_are_both_in_the_box(ctx, server):
+    a, b = _chat(ctx, server), _chat(ctx, server)
+    a.locator("#chat-input").fill("typed in the first")
+    a.wait_for_timeout(50)
+    b.locator("#chat-input").fill("typed in the second")
+    b.wait_for_timeout(200)
+    a.close()
+    b.close()
+    page = _chat(ctx, server)
+    expect(page.locator("#chat-input")).to_have_value("typed in the first\n\ntyped in the second")
+    page.locator("#chat-input").fill("")
+    page.reload()
+    page.wait_for_function("window.__rb && window.__rb.S")
+    page.wait_for_timeout(700)
+    expect(page.locator("#chat-input")).to_have_value("")
+
+
+def test_a_question_that_could_not_be_saved_goes_to_past_chats_only(ctx, server):
+    page = _chat(ctx, server)
+    page.route("**/api/chats/library", lambda r: r.abort() if r.request.method == "PUT" else r.fallback())
+    _ask(page, Q)
+    _answered(page, 1)
+    page.unroute("**/api/chats/library")
+    page.locator("#btn-chat-clear").click()
+    expect(page.locator("#chat-log .msg.user")).to_have_count(0)
+    page.wait_for_function("async () => !(await (await fetch('/api/chats/library')).json()).messages.length")
+    page.reload()
+    page.wait_for_function("window.__rb && window.__rb.S")
+    page.wait_for_timeout(700)
+    expect(page.locator("#chat-input")).to_have_value("")
+    assert [t["first"] for t in _call(server["base"], "GET", "/api/chats")[1] if t["key"].startswith("library")] == [Q]

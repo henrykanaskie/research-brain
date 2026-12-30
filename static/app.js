@@ -9894,17 +9894,17 @@
   // A question being typed (Drafts) is back in the box the next time the app opens, until it is sent or deleted.
   $('#chat-input').addEventListener('input', () => firstStatus.then(keepBox));
   firstStatus.then(async () => {
-    const ta = $('#chat-input'), [name, kept] = (await Drafts.left('chat')).pop() || [];  // the last one, if windows left more
-    if (!name || ta.value) return;
-    Drafts.drop(name);
-    ta.value = kept.text || kept; ta.dispatchEvent(new Event('input'));  // (it was the text alone in an earlier version)
+    const ta = $('#chat-input'), left = await Drafts.left('chat');  // of each window that was closed
+    if (!left.length || ta.value) return;
+    ta.value = left.map(([, d]) => d.text || d).join('\n\n'); ta.dispatchEvent(new Event('input'));
+    for (const [name] of left) if (name !== Drafts.own('chat')) Drafts.drop(name);
   });
   $('#btn-chat-clear').addEventListener('click', async () => {
     if (S.chatBusy) { toast('Wait for the current answer to finish first.', 'info'); return; }
     S.chatGen = (S.chatGen || 0) + 1;  // a remembered conversation still loading (restoreChat) doesn't come back
     const had = keepable(S.chat).length;
     if (!await archiveChat()) return;
-    S.chat = []; asked.clear(); S.chatSummarised = false; if (S.chatPaper) savePaperThread(S.chatPaper.id, S.chat); persistChat();
+    S.chat = []; asked.clear(); keepBox(); S.chatSummarised = false; if (S.chatPaper) savePaperThread(S.chatPaper.id, S.chat); persistChat();
     // a new conversation starts with nothing attached: what you attached (papers, notes, questions, regions) and
     // images waiting in the question box went with the last one
     S.chatAttach = []; saveAttach(); renderAttachChips();
