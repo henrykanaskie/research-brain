@@ -155,9 +155,11 @@ nothing it could sign in with.
 - Zotero: stored attachments must resolve inside Zotero's `storage/<key>/` folder; linked files must be
   real `.pdf` files that start with `%PDF`. Zotero itself is never modified (the app reads a copy of its
   database).
-- Text you typed in a note that is not saved yet, and a question that is not sent yet, are also in the browser's (or the
-  app window's) own storage for this address, with the library they belong to (`Drafts` in `static/app.js`). It is removed
-  when it is saved, sent or discarded, and when another library is opened there, which never sees it.
+- Text you typed in a note or in a note on a piece of evidence that is not saved yet, and a question that is not sent yet,
+  are also in the browser's (or the app window's) own storage for this address, with the library they belong to (`Drafts`
+  in `static/app.js`). Each is removed when it is saved, sent or discarded. When another library is opened there it stays,
+  not shown and not saved into that one, until its own library is opened again: on a browser you share, save first, or
+  clear the browser's data for this address.
 - No note content is logged. The server log (`~/Library/Logs/research_brain.log` with the login agent)
   holds only start-up messages and errors: what kind of error and where in the code, not what you typed, dropped or
   named. An item is named there by its id, which is made from its title. There is no telemetry and no analytics.
