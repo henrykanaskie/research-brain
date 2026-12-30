@@ -657,6 +657,7 @@ Three smaller ways are not the library itself, but can carry words of it:
 ### What is private
 
 - An item is private if its file says `private: true`, or if its type is private by default and it doesn't say `private: false`.
+  Capitals don't matter, and any other value than a clear no (`false`, `no`, `off`, `public` …) counts as private.
 - Out of the box what you write as an item of its own is private: **notes** (also those attached to a paper, and those you
   wrote in Zotero), **open questions** and **highlights** (fragments). **Papers** are shareable.
 - **Your summary** and the **Notes** box in a paper's own panel are part of the paper. They go to the AI with it, and are
@@ -747,7 +748,8 @@ This holds until you unlock it. The few cases that can't be told are under *Limi
 **Links to a private note** inside a shareable note are sent, and exported, as `[[a private note]]`:
 
 - a `[[link]]` by id, title, alias (Obsidian's `aliases`) or file name, with a heading, a block or a label;
-- a Markdown link to its file (`[text](note.md)`, also with `%20` in it, as a reference, or as an `obsidian://` address).
+- a Markdown link to its file (`[text](note.md)`, also with `%20` in it, as a reference, as `<note.md>`, in an HTML
+  `href` or `src`, or as an `obsidian://` address).
 - A web address is left alone.
 
 **Sent as before:** the shareable papers that the question needs (with your summary and notes in their panel), the notes,
@@ -763,6 +765,8 @@ questions and highlights you marked shareable, and what you type.
 - The library map is written again before an AI reads it.
 - The text for your phone, which you read and paste yourself, keeps the answer and takes out the link.
 - A summary you reviewed when you compacted a chat loses the lines that cite the item.
+- **A private paper's text file that is gone or empty:** its words stay known, and held back, until the app is closed. After
+  that only its name and title are, until the file is back.
 - **Deleted while private:** the library remembers the ids and titles that were private when last seen
   (`state/private_seen.json`), also when a file is moved away while the app is closed. So earlier answers, findings and links
   about a deleted item stay out as well. When that list is damaged or lost, what can still be read of it counts, and from then
@@ -858,7 +862,8 @@ Context builders filter first, but the guarantee is one check in the agents laye
     a restore that is cut off and opened by hand does not write into the library in use either. Until it is finished the
     folder holds `RESTORE NOT FINISHED.txt`.
   - It deletes earlier backups only by their age, and stored files only when no backup lists them any more. While
-    the documents or papers folder is away no backup is made, and none is deleted. What was in a folder of notes that is gone,
+    the documents or papers folder is away no backup is made, and none is deleted. What was in a folder of notes that is gone (or in the
+    app's own folder of cards, chats, questions, weeks or versions),
     a note whose file was wiped or cut short, and a PDF or a file of the app's that was wiped, stay in the new backup as they
     were last copied. Two computers with a copy of one library, and one drive for both, have histories of their own. No stored file is deleted
     while the list of any backup does not match its checksum.

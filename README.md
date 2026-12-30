@@ -900,7 +900,7 @@ another drive is best (an external drive, or a folder a sync service keeps a cop
   computer), PDFs that are only in the cloud, and PDFs in your own folders of papers (they stay where they are).
   What was backed up once and can't be read now (a PDF that became online only, a folder that can't be opened) stays
   in the backup as it was last copied. So does what was in a folder of notes that is gone (Notes, Papers and the others
-  in your documents folder), until it is back or you make a new folder of that name, and a note whose file was wiped or
+  in your documents folder; cards, chats, questions and weeks in the library), until it is back or you make a new folder of that name, and a note whose file was wiped or
   cut short, until it is whole again or deleted. Settings names them. Such a folder may be a link to one elsewhere; other
   links are not followed.
 - **When:** once a day while research brain is open, and soon after it starts when a day was missed. If the drive
