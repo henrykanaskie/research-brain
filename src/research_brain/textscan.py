@@ -8,6 +8,8 @@ originals), in one pass.
 from __future__ import annotations
 
 import bisect
+import re
+
 
 
 def wikilink_spans(text: str) -> list[tuple[int, int]]:
@@ -39,6 +41,19 @@ def sub_wikilinks(text: str, repl) -> str:
         last = b
     out.append(text[last:])
     return "".join(out)
+
+
+def math_spans(rx: re.Pattern, text: str):
+    r"""rx.finditer(text) for a pattern of the maths in a text, as (match, the group that holds it, its LaTeX). A \( or \[
+    with no \) or \] after it is hidden from the pattern: it read to the end of the text from each of them."""
+    s = text
+    for opens, closes in (("\\(", "\\)"), ("\\[", "\\]")):
+        k = s.rfind(closes) + 1
+        if s.find(opens, k) >= 0:
+            s = s[:k] + s[k:].replace(opens, "\\\0")
+    for m in rx.finditer(s):
+        g = m.lastindex
+        yield m, g, text[m.start(g):m.end(g)]
 
 
 def code_spans(text: str) -> list[tuple[int, int]]:

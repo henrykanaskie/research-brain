@@ -12,6 +12,8 @@ from __future__ import annotations
 
 import re
 
+from .textscan import math_spans
+
 GREEK = {
     "alpha": "α", "beta": "β", "gamma": "γ", "delta": "δ", "epsilon": "ε", "varepsilon": "ε", "zeta": "ζ", "eta": "η",
     "theta": "θ", "vartheta": "ϑ", "iota": "ι", "kappa": "κ", "lambda": "λ", "mu": "μ", "nu": "ν", "xi": "ξ", "pi": "π",
@@ -210,11 +212,11 @@ def math(src: str) -> str:
         else:
             out += ch
             i += 1
-    out = re.sub(r"[ \t]*([×·±∓≤≥≠≈→⇒⇔=])[ \t]*", r" \1 ", out)
+    out = re.sub(r"(?:(?<![ \t])[ \t]+)?([×·±∓≤≥≠≈→⇒⇔=])[ \t]*", r" \1 ", out)
     out = re.sub(r"([(\[⟨]) +", r"\1", out)
-    out = re.sub(r" +([)\]⟩])", r"\1", out)
+    out = re.sub(r"(?<! ) +([)\]⟩])", r"\1", out)
     out = re.sub(r" {2,}", " ", out)
-    return re.sub(r" *\n *", "\n", out).strip()
+    return re.sub(r"(?:(?<! ) +)?\n *", "\n", out).strip()
 
 
 # $$…$$, \[…\], \(…\) and $…$ (Pandoc's rule, so "$5 and $10" isn't math)
@@ -226,4 +228,8 @@ def plain(text: str) -> str:
     s = str(text or "")
     if "$" not in s and "\\" not in s:
         return s
-    return _MATH.sub(lambda m: math(next(g for g in m.groups() if g is not None)), s)
+    out, last = [], 0
+    for m, _kind, latex in math_spans(_MATH, s):
+        out += [s[last:m.start()], math(latex)]
+        last = m.end()
+    return "".join(out) + s[last:]

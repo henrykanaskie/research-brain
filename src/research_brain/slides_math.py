@@ -22,6 +22,7 @@ from functools import lru_cache
 from xml.sax.saxutils import escape
 
 from . import texplain as T
+from .textscan import math_spans
 
 M_NS = "http://schemas.openxmlformats.org/officeDocument/2006/math"
 A_NS = "http://schemas.openxmlformats.org/drawingml/2006/main"
@@ -47,19 +48,17 @@ def _scan(text: str) -> list[tuple[int, int, str, str]]:
     a number with words between dollar signs (read as before: plain characters). A dollar sign with a number after
     the closing one is a price and is left alone."""
     out = []
-    for m in _SPAN.finditer(text):
-        d1, d2, i1, i2 = m.groups()
-        if i2 is not None:
+    for m, kind, latex in math_spans(_SPAN, text):
+        if kind == 4:  # $...$
+            i2 = latex
             if text[m.end():m.end() + 1].isdigit():
                 continue  # "$5 and $10"
             if i2[:1].isdigit() and not _MARK.search(i2) and _WORD.search(i2):
                 out.append((m.start(), m.end(), "flat", i2))
                 continue
             out.append((m.start(), m.end(), "m", i2))
-        elif i1 is not None:
-            out.append((m.start(), m.end(), "m", i1))
         else:
-            out.append((m.start(), m.end(), "d", d1 if d1 is not None else d2))
+            out.append((m.start(), m.end(), "m" if kind == 3 else "d", latex))
     return out
 
 

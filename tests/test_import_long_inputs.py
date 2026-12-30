@@ -295,3 +295,35 @@ def _groups(m):
 
 def _span(m):
     return None if m is None else (m.span(), m.groups())
+
+
+# ---------------------------------------------------------------- what else reads a text from outside: a chat, a paper,
+# somebody's library zip, a page of the web. (The rewritten ones gave the same as before on every file of this repository
+# and 40,000 made texts; the ordinary samples below keep that.)
+def _walls():
+    from research_brain import (bibexport, cards, cite, citecheck, deepsearch, figcaptions, figpdf, finder, formats, intent,
+                                libctx, metadata, noteimport, paperlink, pdfvision, refexplorer, slides_chart, slides_convert, slides_lint,
+                                slides_math, slidetype, storage_api, texplain, zotero)
+    from research_brain.agents import research
+    lines, spaces, tags = "a" + "\n" * BIG + "b", "a" + " " * BIG + "b", "<" * BIG
+    return {
+        "slides: math never closed": lambda: slides_math.canonical("\\(" * (BIG // 2)),
+        "slides: display math never closed": lambda: slides_math.canonical("\\[" * (BIG // 2)),
+        "math as text": lambda: texplain.plain("\\(" * (BIG // 2)),
+        "math as text, spaces": lambda: texplain.plain("$a" + " " * BIG + "b$"),
+    }
+
+
+@pytest.mark.parametrize("what", list(_walls()))
+def test_a_wall_of_one_thing_does_not_hold_the_app(what):
+    t = time.perf_counter()
+    _walls()[what]()
+    assert time.perf_counter() - t < 5
+
+
+def test_the_maths_in_a_text_is_found_the_same():
+    from research_brain import slides_math, texplain
+    toks = ["\\(", "\\)", "\\[", "\\]", "$", "$$", "x", "5", " ", "\n", "\\", "a_1"]
+    for rx in (slides_math._SPAN, texplain._MATH):
+        _fuzz(toks, lambda s: _same([(m.span(), next(g for g in m.groups() if g is not None)) for m in rx.finditer(s)],
+                                    [(m.span(), latex) for m, _kind, latex in textscan.math_spans(rx, s)], s))
