@@ -121,6 +121,7 @@ def test_a_program_beside_a_node_that_is_a_link_is_found(desktop, tmp_path, monk
     """`npm install -g` puts a package's programs beside the real node. A Homebrew node is a link from
     /usr/local/bin into its own folder, which is on no list: the sandbox runtime was "not installed" there."""
     desktop("exit 3")   # even with no shell to ask
+    monkeypatch.setenv("PATH", str(tmp_path / "empty"))   # (this computer may have a node of its own in /usr/bin)
     cellar = tmp_path / "Cellar" / "node" / "bin"
     _program(cellar, "node")
     tool = _program(cellar, "rbtool")
