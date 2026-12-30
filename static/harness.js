@@ -210,7 +210,7 @@
   // ====================================================================== Rescue
   const NUM = /^\s*([-+]?(?:\d+(?:[.,]\d+)?|\.\d+)(?:e[-+]?\d+)?)\s*(?:(?:±|\+\/-|\+-)\s*([-+]?\d+(?:\.\d+)?(?:e[-+]?\d+)?))?\s*%?\s*[a-zA-Zµ°/^\d.-]*\s*$/i;
   function num(s) {
-    const m = NUM.exec(String(s).replace(/,(?=\d{3}\b)/g, '').replace(/\*\*/g, ''));
+    const m = String(s).length <= 200 && NUM.exec(String(s).replace(/,(?=\d{3}\b)/g, '').replace(/\*\*/g, ''));
     return m ? { v: parseFloat(m[1].replace(',', '.')), e: m[2] != null ? parseFloat(m[2]) : null } : null;
   }
   const unitOf = (h) => { const m = /\(([^)]+)\)\s*$|\[([^\]]+)\]\s*$/.exec(h); return m ? (m[1] || m[2]).trim() : ''; };
@@ -298,7 +298,7 @@
   function inlineSeries(text) {
     const t = String(text).replace(/\$/g, '').replace(/\\%/g, '%');
     let m, pts = [];
-    const a = /([-+]?\d+(?:\.\d+)?)\s*(%|[a-zA-Zµ/^0-9]{1,8})?\s*\(\s*([^()]{1,24}?)\s*\)/g;
+    const a = /([-+]?(?<!\d)\d+(?:\.\d+)?)\s*(%|[a-zA-Zµ/^0-9]{1,8})?\s*\(\s*([^()]{1,24}?)\s*\)/g;
     while ((m = a.exec(t))) pts.push({ label: m[3], v: +m[1], unit: m[2] || '' });
     if (pts.length < 3) {
       pts = [];

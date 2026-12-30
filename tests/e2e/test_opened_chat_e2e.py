@@ -182,6 +182,7 @@ ENDLESS = {   # a few hundred characters each, and each froze the window for min
     "emphasis": ("*a " * 20_000, ""),
     "formulas": ("\\(" * 100_000, ""),
     "slides formulas": (_blocks([("slides", json.dumps({"title": "Talk", "slides": [{"title": "One", "bullets": ["\\(" * 90_000]}]}))]), ""),
+    "page numbers": ("([[a]] " + "1." * 29 + "! [[b]])", ""),
     "macros": ("$$\\def\\a{" + "x" * 8000 + "}" + "\\a" * 900 + "$$", ""),
     "doubling": ("$$\\def\\a{xxxxxxxx}" + "\\edef\\a{\\a\\a}" * 40 + "\\a$$", ""),
 }

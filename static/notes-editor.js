@@ -22,7 +22,7 @@
 
   const IND = '    ';  // one nesting level: 4 spaces (Markdown nests a sub-list under "- " and "1. " alike)
   // indent, marker, gap, optional checkbox; quotes ("> ") may come before
-  const ITEM = /^((?:[ \t]*>[ \t]?)*)([ \t]*)([-*+]|\d{1,9}[.)])([ \t]+)(\[[ xX]\][ \t]+)?/;
+  const ITEM = /^((?:(?:[ \t]*>)+[ \t]?)?)([ \t]*)([-*+]|\d{1,9}[.)])([ \t]+)(\[[ xX]\][ \t]+)?/;
   const QUOTE = /^((?:[ \t]*>[ \t]?)+)/;
 
   const lineStart = (v, p) => v.lastIndexOf('\n', p - 1) + 1;
@@ -151,7 +151,7 @@
       const f = lines[i].match(/^[ \t]*(`{3,}|~{3,})/);
       if (f) { if (!fence) fence = f[1][0]; else if (f[1][0] === fence) fence = null; continue; }
       if (fence) continue;
-      const m = lines[i].match(/^((?:[ \t]*>[ \t]?)*[ \t]*(?:[-*+]|\d{1,9}[.)])[ \t]+)\[([ xX])\](?=[ \t])/);
+      const m = lines[i].match(/^((?:(?:[ \t]*>)+)?[ \t]*(?:[-*+]|\d{1,9}[.)])[ \t]+)\[([ xX])\](?=[ \t])/);
       if (!m) continue;
       if (n++ === index) {
         lines[i] = m[1] + (m[2] === ' ' ? '[x]' : '[ ]') + lines[i].slice(m[0].length);

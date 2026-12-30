@@ -3585,7 +3585,7 @@
   function timelineEvents(s) {
     const raw = s.events || s.data || [];
     const evs = raw.map((e) => {
-      if (typeof e === 'string') { const m = /^\s*([^:]+?)\s*:\s*(.+)$/.exec(e); return m ? { when: m[1], label: m[2] } : { when: '', label: e }; }
+      if (typeof e === 'string') { const m = /^([^:]+):\s*(.+)$/.exec(e.trimStart()); return m && m[1].trim() ? { when: m[1].trim(), label: m[2] } : { when: '', label: e }; }
       const when = e.date ?? e.year ?? e.when ?? e.time ?? e.period ?? e.x ?? '';
       return { when: String(when), label: String(e.label ?? e.event ?? e.title ?? e.name ?? e.text ?? ''), detail: e.detail ?? e.description ?? e.note ?? '', highlight: !!(e.highlight || e.emphasis), group: e.group };
     }).filter((e) => e.label || e.when);
@@ -3910,7 +3910,7 @@
   }
   /** A column's name as it is written and the unit in it: "Thrust (mN)", "Thrust [mN]". */
   function headerUnit(name) {
-    const m = /^(.*\S)\s*[([]\s*([^()[\]]{1,20}?)\s*[)\]]$/.exec(name);
+    const m = name.length <= 300 && /^(.*\S)\s*[([]\s*([^()[\]]{1,20}?)\s*[)\]]$/.exec(name);
     return m ? { base: m[1], unit: m[2] } : { base: name, unit: null };
   }
   const ERR_WORD = /(^|[^a-z])(err|error|errors|sd|std|stdev|stddev|sem|se|sigma|unc|uncert|uncertainty|ci|dev|deviation|pm|delta)($|[^a-z])|[±σΔ]/i;
@@ -4755,8 +4755,8 @@
    * The caption shows under the figure ("Figure 2. ..."), is edited there (a click, or the Caption button), and goes
    * out with the answer when it is copied (static/copytext.js) and with a note's export (app/figcaptions.py). */
   const FIGURE_LANGS = ['chart', 'diagram', 'mermaid', 'svg'];
-  const CAP_MM = /^[ \t]*%%[ \t]*caption(?:[ \t]*:[ \t]*|[ \t]+)(.*?)[ \t]*$/im;
-  const CAP_SVG = /<!--\s*caption(?:\s*:\s*|\s+)([\s\S]*?)\s*-->/i;
+  const CAP_MM = /^[ \t]*%%[ \t]*caption(?:[ \t]*:|[ \t])(.*)$/im;   // (what is found is trimmed, capClean)
+  const CAP_SVG = /<!--\s*caption(?:\s*:|\s)([\s\S]*?)-->/i;
   const capClean = (v) => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim().slice(0, 2000) : '');
   /** The caption kept in a block ('' when it has none). */
   function captionOf(lang, src) {

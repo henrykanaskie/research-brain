@@ -169,3 +169,14 @@ def test_import_dialog_notes_and_handwriting(ctx, server, tmp_path):
     expect(page.locator("#panel .scan-page img")).to_have_count(1)
     page.wait_for_function("document.querySelector('#panel .scan-page img')?.naturalWidth > 0")
     expect(page.locator("#panel .preview.md")).to_contain_text("nested point")
+
+
+def test_a_task_far_inside_quotes_is_ticked_at_once(ctx, server):
+    """Each quote mark more in front of a line that is no task doubled the time: forty of them froze the note."""
+    page = ctx.new_page()
+    page.goto(server["base"] + "/")
+    page.wait_for_function("window.NotesEditor")
+    out = page.evaluate("""() => { const t = performance.now(), q = '> '.repeat(40);
+        const got = [NotesEditor.toggleTask(q + 'x\\n' + q + '- [ ] y\\n>- [x] z', 0), NotesEditor.toggleTask('>- [x] z\\n> - [ ] w', 1)];
+        return { got, ms: performance.now() - t }; }""")
+    assert out["got"] == ["> " * 40 + "x\n" + "> " * 40 + "- [x] y\n>- [x] z", ">- [x] z\n> - [x] w"] and out["ms"] < 1000

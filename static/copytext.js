@@ -97,7 +97,7 @@
         continue;
       }
       let m;
-      if ((m = /^\s{0,3}#{1,6}\s+(.*?)\s*#*\s*$/.exec(line))) { if (out.length && out[out.length - 1] !== '') out.push(''); out.push(inline(m[1])); continue; }
+      if ((m = /^\s{0,3}#{1,6}\s+(.*)$/.exec(line))) { if (out.length && out[out.length - 1] !== '') out.push(''); out.push(inline(m[1].trimEnd().replace(/#+$/, '').trimEnd())); continue; }
       if (/^\s{0,3}([-*_])(\s*\1){2,}\s*$/.test(line)) { out.push(''); continue; }  // a rule
       if ((m = /^(\s*)[-*+]\s+\[([ xX])\]\s+(.*)$/.exec(line))) { out.push(`${m[1]}${m[2] === ' ' ? '☐' : '☑'} ${inline(m[3])}`); continue; }
       if ((m = /^(\s*)[-*+]\s+(.*)$/.exec(line))) { out.push(`${m[1]}• ${inline(m[2])}`); continue; }

@@ -973,7 +973,7 @@
   const MORE_PAGES = String.raw`((?:(?:,|;|,?[  ]and|[  ]&)[  ]?(?:pp?\.[  ]?)?\d{1,4}(?:[-–—]\d{1,4})?)+)(?=[  ]?[).,;:]|[  ]?$|\n)`;
   const CITE_MORE_RE = new RegExp(CITE_RE.source + `(?:${MORE_PAGES})?`, 'g');
   const CITE_GROUP_RE = /\((\[\[[^\[\]\n]+\]\][^()\[\]\n]{0,60}(?:\[\[[^\[\]\n]+\]\][^()\[\]\n]{0,60})*)\)/g;
-  const LOC_PIECE = /^(?:[\s ,;.&–—-]|and\b|(?:pp?\.|pages?|figs?\.?|figures?|tables?|eqs?\.?|equations?|secs?\.?|sections?|§|abstract|appendix|chapters?|ch\.|lines?|footnotes?)(?![a-z])|[A-Z]?\d+(?:\.\d+)*[a-z]?\b)*$/i;
+  const LOC_PIECE = /^(?:[\s ,;.&–—-]|and\b|(?:pp?\.|pages?|figs?\.?|figures?|tables?|eqs?\.?|equations?|secs?\.?|sections?|§|abstract|appendix|chapters?|ch\.|lines?|footnotes?)(?![a-z])|[A-Z]?\d+[a-z]?\b)*$/i;   // (3.2 is a 3, a dot and a 2)
   const citeWrap = (t, put) => put(`<span class="cite-wrap">${esc(t)}</span>`);
   function citeSub(s, put) {
     if (!put) return s.replace(CITE_RE, (m, ...a) => citeOne(a[0], a[1], put, a[2], a[3], a[4], a[5]));

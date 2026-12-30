@@ -32,7 +32,7 @@
     t = t.replace(/```rb-regions[\s\S]*?(```|$)/gi, ' (The region changes are in the chat.) ');
     t = t.replace(/```(mermaid|svg)[\s\S]*?```/gi, ' (There’s a diagram in the chat.) ');
     t = t.replace(/```[\s\S]*?```/g, ' (There’s some code in the chat.) ');
-    t = t.replace(/^\s*\|.*\|\s*$/gm, '').replace(/(?:\n\s*){2,}(?=\S)/g, '\n\n');
+    t = t.replace(/^\s*\|.*\|\s*$/gm, '').replace(/\n[^\S\n]*\n\s*(?=\S)/g, '\n\n');
     t = t.replace(/\$\$([\s\S]*?)\$\$/g, (_, m) => ` ${plainMath(m)} `).replace(/\\\[([\s\S]*?)\\\]/g, (_, m) => ` ${plainMath(m)} `);
     t = t.replace(/\$([^$\n]+)\$/g, (_, m) => plainMath(m)).replace(/\\\(([\s\S]*?)\\\)/g, (_, m) => plainMath(m));
     t = t.replace(/\[\[[^\]]+\]\](\s*(p\.|§)\s*[\w.]+)?/g, '');          // citations

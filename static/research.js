@@ -251,7 +251,7 @@
     return d;
   }
   /** More than a line said before a step: a second paragraph, a heading, a list or a table, or longer than a line is. */
-  const isAnswer = (t) => t.length > 240 || /\n\s*\n\s*\S|^\s*(#{1,6}\s|[-*]\s|\d+\.\s|\|)/m.test(t);
+  const isAnswer = (t) => t.length > 240 || /\n[^\S\n]*\n\s*\S|^\s*(#{1,6}\s|[-*]\s|\d+\.\s|\|)/m.test(t);
   /** What the agent says it is doing, under its steps while it researches (not kept once it has answered). */
   function paintSaying(m, text) {
     m.saying = text.trim();
