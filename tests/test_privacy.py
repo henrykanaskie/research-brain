@@ -642,7 +642,7 @@ def test_local_ai_exception(server):
 
 @pytest.mark.parametrize("link", [
     "[see [1] here](Notes/Quokka%20plan.md)", "[![p](x.png)](Quokka%20plan.md)", "[over\ntwo lines](Quokka%20plan.md)",
-    "[a](Quokka%20plan.md (its title))", "<Quokka%20plan.md>", "<a href='Quokka%20plan.md'>it</a>", '<img src="Notes/Quokka plan.md">',
+    "[a](Quokka%20plan.md (its title))", "[a](Quokka%20plan.md 'its title')", "<Quokka%20plan.md>", "<a href='Quokka%20plan.md'>it</a>", '<img src="Notes/Quokka plan.md">',
     "obsidian://open?vault=v&file=Notes%2FQuokka%20plan", "[[Notes\\Quokka plan]]"])
 def test_every_way_to_write_a_link_to_a_private_note_is_hidden(lib, link):
     s, P = lib

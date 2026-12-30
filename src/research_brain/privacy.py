@@ -687,7 +687,8 @@ def _text_starts(text: str, end: int) -> int:
 
 def _md_target(m: re.Match) -> str:
     """What a Markdown link (_MD_LINK_RE) goes to, as a [[target]]; a web address goes to nothing here."""
-    t = _MD_TITLE_RE.sub("", (m[m.lastgroup] or "").strip().strip("\"'")).strip("<>")
+    t = (m[m.lastgroup] or "").strip()
+    t = t.strip("\"'") if m.lastgroup == "attr" else _MD_TITLE_RE.sub("", t).strip("<>")
     if t.lower().startswith("obsidian:"):
         t = (parse_qs(urlsplit(t).query).get("file") or [""])[0]
     elif re.match(r"(?i)(?!file:)[a-z][a-z0-9+.-]*://|mailto:", t):
