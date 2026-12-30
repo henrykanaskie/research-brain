@@ -536,8 +536,10 @@ class Store:
                                         "wrote is under Versions, at the foot of the note.")
                 versions.before_save(self, note, current)
             fsio.write_atomic(at, self._dump(note), tmp)
-            if at != path:  # its title changed, or it moves to its folder: the file it is in is saved first and then
-                try:        # renamed, so that there is one file of it whenever the app stops
+            # its title changed, or it moves to its folder: the file it is in is saved first and then renamed, so that
+            # there is one file of it whenever the app stops (as text: on Windows two paths are equal in any case)
+            if str(at) != str(path):
+                try:
                     fsio.replace(at, path)
                 except OSError:  # held by another program: saved under its old name, and renamed by its next save
                     path = at

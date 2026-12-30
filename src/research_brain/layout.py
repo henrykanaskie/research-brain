@@ -300,7 +300,7 @@ class Layout:
             st = (0, 0)
         with self.lock:
             old = self._by_id.get(nid)
-            if old is not None and old != path:
+            if old is not None:
                 self._info.pop(str(old), None)
             self._by_id[nid] = path
             self._info[str(path)] = (*st, nid, path)
