@@ -25,10 +25,8 @@ bytes match a library PDF can be trashed through this, and only inside your home
 """
 from __future__ import annotations
 
-import errno
 import json
 import os
-import shutil
 import threading
 from pathlib import Path
 
@@ -176,23 +174,6 @@ def move_folder(store, new: str) -> dict:
         return _move_folder(store, dest)
 
 
-def _move(src: Path, dest: Path) -> None:
-    """A PDF to its new place; to another disk through a copy under another name, so that half a PDF never has its name."""
-    try:
-        fsio.replace(src, dest)
-    except OSError as e:
-        if e.errno != errno.EXDEV:
-            raise
-        part = dest.with_name(f".{dest.name}.part")
-        try:
-            shutil.copy2(src, part)
-            fsio.replace(part, dest)
-        except BaseException:
-            part.unlink(missing_ok=True)
-            raise
-        src.unlink()
-
-
 def _move_folder(store, dest: Path) -> dict:
     default = default_folder(store.root).resolve()
     with _lock, store.lock:
@@ -220,12 +201,12 @@ def _move_folder(store, dest: Path) -> dict:
             for p in [*pdfs, *removed.glob("*.pdf")]:
                 target = dest / p.relative_to(old)
                 if not target.exists():
-                    _move(p, target)
+                    fsio.move(p, target)
                     moved.append((p, target))
             _write_json(_state(store.root) / CONFIG, {**fsio.load_json(_state(store.root) / CONFIG), "folder": "" if dest == default else str(dest)})
         except OSError:  # the drive filled up or went away: the ones already there come back
             for p, target in moved:
-                _move(target, p)
+                fsio.move(target, p)
             raise
         for p in twins:
             p.unlink()
@@ -299,7 +280,7 @@ def remove_pdf(store, nid: str, mode: str) -> dict:
         while dest.exists():
             dest = dest_dir / f"{p.stem} ({i}).pdf"
             i += 1
-        shutil.move(str(p), dest)
+        fsio.move(p, dest)
         return {"pdf": "kept", "path": str(dest)}
     if mode == "trash":
         try:

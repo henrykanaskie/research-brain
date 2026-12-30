@@ -128,7 +128,8 @@ def _move_tree(src: Path, dst: Path) -> None:
     """Move every file under src into dst (same relative paths), never overwriting: a name already taken
     by different bytes gets " (2)"; the same bytes there already just drops the source copy."""
     import filecmp
-    import shutil
+
+    from . import fsio
     if not src.is_dir():
         return
     for p in sorted(src.rglob("*")):
@@ -146,7 +147,7 @@ def _move_tree(src: Path, dst: Path) -> None:
             while t.exists():
                 t = t.with_name(f"{p.stem} ({i}){p.suffix}")
                 i += 1
-        shutil.move(str(p), t)
+        fsio.move(p, t)
     for d in sorted((d for d in src.rglob("*") if d.is_dir()), key=lambda d: len(d.parts), reverse=True):
         try:
             d.rmdir()

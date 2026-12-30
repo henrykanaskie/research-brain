@@ -38,7 +38,6 @@ import datetime as dt
 import hashlib
 import os
 import re
-import shutil
 import threading
 import time
 from pathlib import Path
@@ -282,7 +281,7 @@ def delete_topic(store, slug: str) -> None:
             raise KeyError(slug)
         dest = Path(store.trash_dir) / f"topic-{slug}-{dt.datetime.now().strftime('%Y%m%d-%H%M%S')}"
         dest.mkdir(parents=True, exist_ok=True)
-        shutil.move(str(p), dest / p.name)
+        fsio.move(p, dest / p.name)
     _drop_recs(store, slug)
 
 

@@ -2066,14 +2066,14 @@ def _restore_note(tok: str, again: bool = False) -> dict:
                 missing.append("pdf")
         elif pdf_src.is_file() and not pdf_src.is_symlink() and not store.pdf_path(nid).exists():
             store.pdf_path(nid).parent.mkdir(parents=True, exist_ok=True)
-            shutil.move(str(pdf_src), str(store.pdf_path(nid)))
+            fsio.move(pdf_src, store.pdf_path(nid))
         elif kept:
             missing.append("pdf")
         for ext in ("txt", "ocr.json", "items.json", "figs.json"):  # the text read from it, and what was found in it
             name, to = f"{nid}.{ext}", store.text_path(nid).with_name(f"{nid}.{ext}")
             if (d / name).is_file() and not (d / name).is_symlink() and not to.exists():
                 to.parent.mkdir(parents=True, exist_ok=True)
-                shutil.move(str(d / name), str(to))
+                fsio.move(d / name, to)
                 text_back = text_back or ext == "txt"
         # the note itself, once its PDF is in place (a paper's file says whether it has one)
         store.save(store._parse(nid, src.read_text(encoding="utf-8")), touch=False)
@@ -2122,7 +2122,7 @@ def _restore_note(tok: str, again: bool = False) -> dict:
                 to = questions_mod._path(store, nid)
                 if not to.exists():
                     to.parent.mkdir(parents=True, exist_ok=True)
-                    shutil.move(str(ev), str(to))
+                    fsio.move(ev, to)
                     questions_mod.REV[0] += 1
         except Exception as e:
             print(f"[research_brain] couldn't bring back the evidence of {nid}: {applog.why(e)}")

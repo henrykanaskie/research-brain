@@ -41,7 +41,6 @@ import hashlib
 import json
 import os
 import re
-import shutil
 import threading
 import time
 from pathlib import Path
@@ -207,13 +206,10 @@ def drop(store, qid: str) -> None:
         return
     with _lock:
         dest = Path(store.trash_dir) / f"question-evidence-{qid}-{dt.datetime.now().strftime('%Y%m%d-%H%M%S')}.json"
-        try:  # retried on Windows while a reader still holds the file (a plain move failed there, and said nothing:
-            fsio.replace(p, dest)  # the evidence stayed behind a deleted question)
-        except OSError:
-            try:
-                shutil.move(str(p), dest)  # a trash on another disk
-            except OSError as e:
-                print(f"[research_brain] couldn't move the evidence of {qid} to the trash: {applog.why(e)}")
+        try:
+            fsio.move(p, dest)
+        except OSError as e:
+            print(f"[research_brain] couldn't move the evidence of {qid} to the trash: {applog.why(e)}")
         REV[0] += 1
 
 

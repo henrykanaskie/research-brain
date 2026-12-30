@@ -11,6 +11,7 @@ import errno
 import json
 import math
 import os
+import shutil
 import sys
 import threading
 import time
@@ -32,6 +33,29 @@ def replace(src, dst, attempts: int = 40, wait: float = 0.05) -> None:
             if not WINDOWS or i == attempts - 1:
                 raise
             time.sleep(min(0.25, wait * (1 + i // 4)))
+
+
+def move(src, dst) -> None:
+    """A file to its new place, whole or not at all: to another disk through a copy under another name, so that a program
+    stopped in between never leaves half a file under the file's own name (shutil.move does)."""
+    src, dst = long(src), long(dst)
+    try:
+        replace(src, dst)
+        return
+    except OSError as e:
+        if e.errno != errno.EXDEV:
+            raise
+    part = dst.with_name(f".{dst.name}.part")
+    try:
+        shutil.copy2(src, part)
+        with open(part, "rb+") as f:
+            os.fsync(f.fileno())
+        replace(part, dst)
+    except BaseException:
+        part.unlink(missing_ok=True)
+        raise
+    fsync_dir(dst.parent)
+    src.unlink()
 
 
 def fsync_dir(path) -> None:
@@ -239,8 +263,6 @@ def plain(path) -> str:
 def remove_tree(path, attempts: int = 30, wait: float = 0.1) -> None:
     """Delete a folder, ignoring errors. On Windows a process that was just killed can keep its working
     folder open for a moment (taskkill returns before the process is gone), so retry for ~3 seconds."""
-    import shutil
-    from pathlib import Path
     p = Path(path)
     for i in range(attempts if WINDOWS else 1):
         shutil.rmtree(p, ignore_errors=True)

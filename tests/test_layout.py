@@ -257,21 +257,21 @@ def test_migration_never_overwrites_or_drops_a_pdf_so_its_zip_can_leave_pdfs_out
     want = sorted(hashlib.sha256(d).hexdigest() for d in list(old.values()) + [b"%PDF somebody else's file of that name"])
     # (five different files: "same.pdf" is in both places with the same bytes, and is held once afterwards)
 
-    import shutil
+    from research_brain import fsio
     calls = {"n": 0}
-    real = shutil.move
+    real = fsio.move
 
     def fails_once(src, dst, *a, **k):  # the disk is full on the first PDF: nothing may be lost
         calls["n"] += 1
         if calls["n"] == 1:
             raise OSError(28, "No space left on device")
         return real(src, dst, *a, **k)
-    monkeypatch.setattr(shutil, "move", fails_once)
+    monkeypatch.setattr(fsio, "move", fails_once)
     with pytest.raises(OSError):
         migrate.run(v, log=lambda m: None)
     everywhere = [p for root in (v, tmp_path / "docs") for p in root.rglob("*.pdf")]
     assert sorted({hashlib.sha256(p.read_bytes()).hexdigest() for p in everywhere}) == sorted(set(want))
-    monkeypatch.setattr(shutil, "move", real)
+    monkeypatch.setattr(fsio, "move", real)
     res = migrate.run(v, log=lambda m: None)                             # the next start finishes it
     assert res["applied"] == [2]
     after = sorted(hashlib.sha256(p.read_bytes()).hexdigest() for p in (tmp_path / "docs" / "PDFs").rglob("*.pdf"))
