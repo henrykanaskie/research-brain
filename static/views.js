@@ -63,7 +63,8 @@
   const EMPTY = () => ({ types: ['paper', 'note', 'fragment'], yearFrom: null, yearTo: null, tag: '', region: null, status: '', topic: null, topicName: '' });
   // reading status (static/topics.js). Never drawn as colour on the graph: a filter only fades the rest.
   const STATUS_OPTS = [['', 'Any status'], ['to-read', 'To read'], ['reading', 'Reading'], ['read', 'Read'], ['later', 'Later'], ['not-relevant', 'Not relevant'], ['none', 'No status']];
-  let F = EMPTY(), views = [];
+  let F = EMPTY(), views = [], known = false;  // known: the saved views were read, so writing them loses none
+  const keepViews = () => { if (known) LS.set('graphViews', views); };
   let curView = null;
 
   const isActive = (f = F) => f.types.length < 3 || f.yearFrom != null || f.yearTo != null || !!f.tag || f.region != null || !!f.status || !!f.topic;
@@ -200,7 +201,7 @@
           h('button', { class: 'v-name', title: describe(v), text: v.name, onclick: () => applyView(v) }),
           h('span', { class: 'v-sub', text: v.search ? `“${rb.truncate(v.search, 14)}”` : '' }),
           h('button', { class: 'v-del', title: `Remove “${v.name}”`, 'aria-label': `Remove ${v.name}`, text: '×',
-            onclick: (e) => { e.stopPropagation(); views = views.filter((x) => x !== v); if (curView === v.name) curView = null; LS.set('graphViews', views); render(); updateButton(); } }))))
+            onclick: (e) => { e.stopPropagation(); views = views.filter((x) => x !== v); if (curView === v.name) curView = null; keepViews(); render(); updateButton(); } }))))
       : h('div', { class: 'gv-empty', text: 'Save the current filter and search to come back to it.' });
     const nameIn = h('input', { type: 'text', placeholder: 'Name this view', 'aria-label': 'View name', spellcheck: false });
     const save = () => {
@@ -208,7 +209,7 @@
       if (!name) { nameIn.focus(); return; }
       const v = { name, filter: JSON.parse(JSON.stringify(F)), search: S.search || '' };
       views = [v, ...views.filter((x) => x.name.toLowerCase() !== name.toLowerCase())];
-      LS.set('graphViews', views);
+      keepViews();
       curView = name;
       render(); updateButton();
     };
@@ -374,8 +375,16 @@
   apply();
   window.addEventListener('rb:graph-kept', () => {  // as the library opens (static/settings.js restore)
     if (!isActive()) F = Object.assign(EMPTY(), LS.get('graphFilter', {}) || {});
-    views = LS.get('graphViews', []);
-    if (!Array.isArray(views)) views = [];
+    const had = LS.get('graphViews', []), early = views;  // (one you saved before this came stays)
+    views = [...early, ...(Array.isArray(had) ? had : []).filter((x) => x && x.name && !early.some((y) => y.name.toLowerCase() === x.name.toLowerCase()))];
+    known = true;
+    if (early.length) keepViews();
     apply();
+    if (!pop.hidden) {  // opened before they were here
+      const name = pop.querySelector('[aria-label="View name"]'), typed = name ? name.value : '', at = name === document.activeElement;
+      render();
+      const box = pop.querySelector('[aria-label="View name"]');
+      if (box) { box.value = typed; if (at) box.focus(); }
+    }
   });
 })();

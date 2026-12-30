@@ -337,6 +337,27 @@ def test_saved_views_and_what_is_attached_stay_in_their_library(ctx, server):
     assert [a["title"] for a in page.evaluate("window.__rb.S.chatAttach")] == ["Sheath"]
 
 
+def test_saved_views_that_come_after_the_filter_was_opened_are_shown_and_kept(ctx, server):
+    page = _page(ctx, server)
+    page.locator(".gv-btn").click()
+    page.get_by_label("View name").fill("my doubts")
+    page.get_by_label("View name").press("Enter")
+    page.wait_for_function("async () => JSON.stringify(await (await fetch('/api/ui-state')).json()).includes('my doubts')")
+    held = []
+    ctx.route("**/api/ui-state", lambda r: held.append(r))
+    page = _page(ctx, server)
+    page.locator(".gv-btn").click()
+    page.get_by_label("View name").fill("early")
+    page.get_by_label("View name").press("Enter")
+    page.get_by_label("View name").fill("half a na")
+    ctx.unroute("**/api/ui-state")
+    for r in held:
+        r.continue_()
+    expect(page.locator(".gv-view")).to_have_count(2)
+    expect(page.get_by_label("View name")).to_have_value("half a na")
+    assert page.evaluate("JSON.parse(localStorage.getItem(RBDrafts.at('graphViews'))).map((v) => v.name)") == ["early", "my doubts"]
+
+
 # ---------------------------------------------------------------- windows left open while the library changes
 def test_a_window_left_open_does_not_save_its_conversation_into_another_library(ctx, server):
     page = _page(ctx, server)
