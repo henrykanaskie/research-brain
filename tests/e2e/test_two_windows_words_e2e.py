@@ -1,0 +1,129 @@
+"""Two windows open on the same tags, details, line about you, idea card or line of your week, in both browser engines:
+what one saved is never replaced by the other without a word. The server's side is tests/test_two_windows.py.
+
+Run:  python -m pytest -q tests/e2e/test_two_windows_words_e2e.py
+"""
+from __future__ import annotations
+
+import pytest
+
+pw_api = pytest.importorskip("playwright.sync_api")
+from playwright.sync_api import expect  # noqa: E402
+
+from test_data_safety_e2e import _call, _page  # noqa: E402
+
+
+@pytest.fixture(scope="module", params=["chromium", "webkit"])
+def browser(request):
+    with pw_api.sync_playwright() as pw:
+        try:
+            b = getattr(pw, request.param).launch()
+        except Exception as e:  # noqa: BLE001
+            pytest.skip(f"no {request.param} for Playwright: {str(e).splitlines()[0]}")
+        yield b
+        b.close()
+
+
+def _two(ctx, server, nid=None):
+    a, b = _page(ctx, server), _page(ctx, server)
+    for p in (a, b) if nid else ():
+        p.evaluate("id => window.__rb.openNote(id)", nid)
+        expect(p.locator("#panel .tags-box")).to_be_visible()
+    return a, b
+
+
+def _saved(page):
+    page.evaluate("window.__rb.flushSave()")
+
+
+def _make(server, **kw):
+    return _call(server["base"], "POST", "/api/notes", kw)[1]["id"]
+
+
+def _get(server, path):
+    return _call(server["base"], "GET", path)[1]
+
+
+def test_tags_given_in_two_windows(ctx, server):
+    nid = _make(server, type="note", title="Tagged twice", tags=["one", "two"])
+    a, b = _two(ctx, server, nid)
+    for p, tag in ((a, "from the first"), (b, "from the second")):
+        p.locator("#panel .tags-box input").fill(tag)
+        p.keyboard.press("Enter")
+        _saved(p)
+    assert _get(server, f"/api/notes/{nid}")["tags"] == ["one", "two", "from the first", "from the second"]
+    expect(b.locator("#panel .tags-box .chip")).to_have_text(["one×", "two×", "from the first×", "from the second×"])
+    b.keyboard.type("typed on")  # the box is still the one being typed in
+    expect(b.locator("#panel .tags-box input")).to_have_value("typed on")
+    b.locator("#panel .tags-box input").fill("")
+    a.get_by_role("button", name="Remove tag one").click()
+    _saved(a)
+    assert _get(server, f"/api/notes/{nid}")["tags"] == ["two", "from the first", "from the second"]
+    assert not a.errors and not b.errors
+
+
+def test_the_venue_in_two_windows_is_asked_about(ctx, server):
+    nid = _make(server, type="paper", title="Details twice", body="x")
+    a, b = _two(ctx, server, nid)
+    for p in (a, b):
+        p.locator("#panel summary", has_text="Edit details").click()
+    a.get_by_label("Venue").fill("Venue of the first")
+    _saved(a)
+    b.locator("#panel .tags-box input").fill("t")   # another field first: what it answers does not count as seen
+    b.keyboard.press("Enter")
+    _saved(b)
+    b.get_by_label("Venue").fill("Venue of the second")
+    _saved(b)
+    box = b.get_by_role("dialog", name="This note was changed somewhere else")
+    expect(box).to_contain_text("Venue of the first")
+    expect(box).to_contain_text("Venue of the second")
+    box.get_by_role("button", name="Take theirs").click()
+    expect(b.locator(".toast", has_text="Your text is under Versions")).to_be_visible()
+    assert _get(server, f"/api/notes/{nid}")["venue"] == "Venue of the first"
+    b.locator("#panel .ns-versions-btn").click()
+    expect(b.locator(".ns-v").first).to_contain_text("Venue of the second")
+    assert not a.errors and not b.errors
+
+
+def _conflict(b, box, text, save, there):
+    """Window two's save is refused: its words stay in the box, what is there is shown, and Save again replaces it."""
+    box.fill(text)
+    save.click()
+    line = b.locator(".changed-now")
+    expect(line).to_contain_text(there)
+    expect(box).to_have_value(text)
+    save.click()
+    expect(line).to_have_count(0)
+
+
+def test_a_line_about_you_in_two_windows(ctx, server):
+    x = _call(server["base"], "POST", "/api/memory/about", {"text": "I study one thing"})[1]
+    a, b = _two(ctx, server)
+    rows = []
+    for p in (a, b):
+        p.locator("#btn-chat").click()  # the Memory button is in the chat's own bar
+        p.locator("#btn-memory").click()
+        p.locator(".mm-ab", has_text="I study one thing").get_by_role("button", name="Edit").click()
+        rows.append(p.locator(".mm-ab", has=p.locator("input")))
+    rows[0].locator("input").fill("I study iodine Hall thrusters")
+    rows[0].get_by_role("button", name="Save").click()
+    expect(a.locator(".mm-ab", has_text="I study iodine Hall thrusters")).to_be_visible()
+    _conflict(b, rows[1].locator("input"), "I study krypton", rows[1].get_by_role("button", name="Save"), "I study iodine Hall thrusters")
+    expect(b.locator(".mm-ab", has_text="I study krypton")).to_be_visible()
+    assert [i["text"] for i in _get(server, "/api/memory/about")["items"] if i["id"] == x["id"]] == ["I study krypton"]
+    _call(server["base"], "DELETE", f"/api/memory/about/{x['id']}")
+    assert not a.errors and not b.errors
+
+
+def test_an_idea_card_in_two_windows(ctx, server):
+    pid = _make(server, type="paper", title="Cards twice", body="x")
+    _call(server["base"], "POST", f"/api/papers/{pid}/cards", {"kind": "claim", "text": "as first written"})
+    a, b = _two(ctx, server, pid)
+    b.locator("[data-act=edit]").first.click()
+    form = b.locator("form.ic-form")
+    expect(form).to_be_visible()
+    cid = _get(server, f"/api/papers/{pid}/cards")["cards"][0]["id"]
+    _call(server["base"], "PATCH", f"/api/cards/{cid}", {"text": "what the first window wrote"})
+    _conflict(b, form.locator("textarea").first, "what the second wrote", form.get_by_role("button", name="Save"), "what the first window wrote")
+    assert _get(server, f"/api/papers/{pid}/cards")["cards"][0]["text"] == "what the second wrote"
+    assert not b.errors

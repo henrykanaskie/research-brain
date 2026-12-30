@@ -33,7 +33,7 @@ import secrets
 import threading
 from pathlib import Path
 
-from . import applog, fsio
+from . import applog, fsio, versions
 
 WEEK_RE = re.compile(r"^(\d{4})-W(\d{2})$")
 # "add to this week: we moved the probe" (or "last week"), at the start of a chat question: stored, no AI call
@@ -487,13 +487,15 @@ def add_entry(key: str, text: str, locked: bool = False) -> dict:
         return e
 
 
-def edit_entry(key: str, eid: str, text=None, locked=None) -> dict:
+def edit_entry(key: str, eid: str, text=None, locked=None, was=None) -> dict:
     with _lock:
         d = load(key)
         for e in d["entries"]:
             if e["id"] == eid:
                 if text is not None:
-                    e["text"] = _check_text(text)
+                    new = _check_text(text)
+                    versions.same(was, e["text"], new)
+                    e["text"] = new
                     e["edited"] = _now().isoformat(timespec="seconds")
                 if locked is not None:
                     e["locked"] = bool(locked)
@@ -528,10 +530,12 @@ def restore(key: str, line_id: str | None = None) -> None:
         save(d)
 
 
-def edit(key: str, line_id: str, text: str | None) -> None:
+def edit(key: str, line_id: str, text: str | None, was: str | None = None) -> None:
     """Your rewrite of a gathered line (None or empty: the app's own words again)."""
     with _lock:
         d = load(key)
+        if line_id in d["edited"]:
+            versions.same(was, d["edited"][line_id], str(text or "").strip()[:400])
         if text is None or not str(text).strip():
             d["edited"].pop(line_id, None)
         else:

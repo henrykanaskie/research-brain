@@ -225,6 +225,7 @@
       if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); stopEdit(); }
       if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); form.requestSubmit(); }
     });
+    let was = isNew ? null : c.rev;
     form.addEventListener('submit', async (e) => {
       e.preventDefault();
       const k = isNew ? kind.value : c.kind;
@@ -239,11 +240,15 @@
       save.disabled = true;
       try {
         if (isNew) await api('POST', `/api/papers/${enc(P.pid)}/cards`, body);
-        else await api('PATCH', `/api/cards/${enc(c.id)}`, body);
+        else await api('PATCH', `/api/cards/${enc(c.id)}`, { ...body, was });
         P.adding = false; P.editing = null;
         await load(P.pid, true);
         toast(isNew ? 'Card added' : 'Card saved', 'ok');
-      } catch (err) { toastErr(err, isNew ? 'Could not add the card' : 'Could not save the card'); save.disabled = false; }
+      } catch (err) {
+        const now = rb.changedElsewhere(err, (line) => save.parentElement.before(line));
+        if (now) was = now.rev; else toastErr(err, isNew ? 'Could not add the card' : 'Could not save the card');
+        save.disabled = false;
+      }
     });
     setTimeout(() => { (isNew ? kind : text).focus(); }, 0);
     return form;

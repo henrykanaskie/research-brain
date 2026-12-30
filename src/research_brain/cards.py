@@ -39,7 +39,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import applog, fsio
+from . import applog, fsio, versions
 from . import units
 from .textvec import dots
 
@@ -64,6 +64,11 @@ ID_RE = re.compile(r"c_[0-9a-f]{8}")
 PAPER_RE = re.compile(r"[a-z0-9][a-z0-9-]*")
 
 _ctrl = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f​-‏‪-‮⁦-⁩﻿]")
+
+
+def rev(card: dict) -> str:
+    """What a card says, as a save says which one it started from."""
+    return versions.rev(json.dumps([card.get(k) for k in ("text", "latex", "quantity", "locator", "private")], sort_keys=True))
 
 
 def now_iso() -> str:
@@ -555,11 +560,14 @@ class CardStore:
             self.save(pid, data)
             return card
 
-    def update(self, cid: str, fields: dict, verify=None) -> dict:
+    def update(self, cid: str, fields: dict, verify=None, was: str | None = None) -> dict:
         with self.lock:
             pid, _ = self.find(cid)
             data = self.load(pid)
             card = next(c for c in data["cards"] if c["id"] == cid)
+            if was is not None and was != rev(card):
+                raise versions.Changed("\n".join(x for x in (card.get("text"), card.get("latex"), (card.get("locator") or {}).get("quote")) if x),
+                                       rev(card))
             f = clean_fields(fields, partial=True)
             old_auto = quantity_text(card["quantity"]) if card.get("quantity") else None
             content = {k for k in ("kind", "text", "latex", "quantity", "locator") if k in f and f[k] != card.get(k)}

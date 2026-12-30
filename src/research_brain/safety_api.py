@@ -15,7 +15,8 @@ Earlier versions of a note (app/versions.py)
 Stale saves: guard_save(old, body) is called by PUT /api/notes/{id}. With "base_revs" (the "revs" the editor got
 with the note) it answers 409 {code: "stale_note", fields, theirs: {field: text on disk}, revs, updated} when a
 field being saved was changed on disk since, and saves nothing. With "force": true the save goes through, and
-what was on disk is kept as a version first.
+what was on disk is kept as a version first. "tags_was" (the tags the editor had) with "tags": what it added and took
+away is done to the tags that are there now.
 
 Findings waiting for approval (app/memory.py)
     GET    /api/memory/pending                 {pending: [{id, date, text, sources: [{id, page, title, exists}]}]}
@@ -62,6 +63,9 @@ def guard_save(old: dict, body: dict):
     """None when the save may go on; else the 409 answer. Takes "base_revs", "force" and "leaving" out of `body`.
     leaving: sent by a window as it closes (static/app.js beforeunload), the fields of its save that was still on its
     way. Nobody is there to be asked, so its text is kept as a version, and the app says so (/api/status notices)."""
+    was = body.pop("tags_was", None)
+    if isinstance(was, list) and isinstance(body.get("tags"), list):
+        body["tags"] = versions.join_tags(old["tags"], was, body["tags"])
     base, force, leaving = body.pop("base_revs", None), bool(body.pop("force", False)), body.pop("leaving", None)
     fields = versions.stale(old, body, base)
     if isinstance(leaving, dict):

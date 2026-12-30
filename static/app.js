@@ -6020,14 +6020,33 @@
     indexNote(note);
     // the note already open, read again (clicked in a list while it was open): what was changed while it was being
     // read is kept and saved. It was thrown away, so a status chosen in that moment silently went back.
-    const mine = S.cur && S.cur.id === note.id ? S.patch : {};
-    S.cur = Object.assign(note, mine);
-    S.patch = mine;
+    S.cur = withMine(note);
     S.saveErr = null;
     renderPanel();
     emit('panel', { id: note.id, type: note.type || 'note' });
     if (center && userMovedAt < openedAt) centerOn(id);  // not if you've moved the graph since
     if (focusTitle) { const t = $('.title-input', pbody); if (t) { t.hidden = false; t.focus(); t.select(); } }
+  }
+
+  /** The note as just read, with what you have changed meanwhile, and what that was based on (`revs`, tagsWas): it is
+   *  checked against that when it is saved, not against what was read just now. */
+  function withMine(note) {
+    const was = S.cur && S.cur.id === note.id ? S.cur : null;
+    if (!was) { S.patch = {}; return note; }
+    for (const k of Object.keys(S.patch)) if (note.revs && k in note.revs) note.revs[k] = (was.revs || {})[k];
+    if (S.patch.tags) note.tagsWas = was.tagsWas;
+    return Object.assign(note, S.patch);
+  }
+
+  /** A save that answers 409 "changed": the words were changed somewhere else since they were opened here (app/versions.py
+   *  same). What you typed stays where it is; `put` gets a line that says what is there now, and Save again puts yours in
+   *  its place. Returns the answer, or null for any other error (told as usual by whoever asked). */
+  function changedElsewhere(e, put) {
+    if (e.status !== 409 || !e.data || e.data.code !== 'changed') return null;
+    for (const x of $$('.changed-now')) x.remove();
+    put(h('div', { class: 'dup-box changed-now', role: 'alert' }, 'This was changed somewhere else since you opened it, so nothing was saved over it. It says now:',
+      h('blockquote', { text: e.data.now || '(nothing)' }), 'Save again to put yours in its place, or Cancel to keep that.'));
+    return e.data;
   }
 
   async function reloadCur({ keepScroll = true } = {}) {
@@ -6041,7 +6060,7 @@
       if (seq !== openSeq || !S.cur || S.cur.id !== id) return;
       indexNote(note);
       const top = pbody.scrollTop;
-      S.cur = note;
+      S.cur = withMine(note);
       renderPanel();
       if (keepScroll) pbody.scrollTop = top;
     } catch (e) { toastErr(e); }
@@ -6129,6 +6148,7 @@
 
   function queueSave(fields) {
     if (!S.cur || S.cur._yaml_error) return;  // (it can't be saved: see renderUnreadable)
+    if ('tags' in fields && !S.cur.tagsWas) S.cur.tagsWas = S.cur.tags || [];
     Object.assign(S.patch, fields);
     Object.assign(S.cur, fields);
     // local graph update for title/tags so labels stay in sync immediately
@@ -6156,13 +6176,19 @@
     const p = (async () => {
       try {
         // base_revs: what this text was based on, so a note changed somewhere else is not overwritten (409, staleSave)
-        const send = { ...patch, base_revs: S.cur.revs };
+        const send = { ...patch, base_revs: S.cur.revs, tags_was: S.cur.tagsWas };
         if (S.forceSave) { send.force = true; S.forceSave = false; }
         const updated = await api('PUT', `/api/notes/${encodeURIComponent(id)}`, send);
         S.saveErr = null;
         S.inflight = null;
         if (S.cur && S.cur.id === id) {
-          if (updated && updated.revs) S.cur.revs = updated.revs;
+          // what this save wrote is what the next one starts from. The rest isn't: another window's change to it isn't shown here yet
+          for (const k of Object.keys(patch)) if (updated && updated.revs && k in updated.revs) S.cur.revs[k] = updated.revs[k];
+          if (patch.tags) {
+            S.cur.tagsWas = S.patch.tags ? patch.tags : null;
+            const box = $('.tags-box', pbody);  // with the tags another window gave it
+            if (!S.patch.tags && updated && box) { S.cur.tags = updated.tags; box.__set(updated.tags); }
+          }
           // keep any newer local edits; take server-derived fields
           for (const k of ['updated', 'has_pdf', 'has_text', 'links', 'title']) if (updated && k in updated && !(k in S.patch)) S.cur[k] = updated[k];
           if (!Object.keys(S.patch).length) setSaveInd('', 'Saved');
@@ -6232,7 +6258,7 @@
     // what it was based on, as every save says (doSave), and what this window is still sending: a note that was changed
     // somewhere else is not saved over, and this text is kept under Versions
     const mine = { ...(S.inflight || {}), ...S.patch };
-    const body = JSON.stringify({ ...mine, base_revs: S.cur.revs, leaving: S.inflight || {} });
+    const body = JSON.stringify({ ...mine, base_revs: S.cur.revs, tags_was: S.cur.tagsWas, leaving: S.inflight || {} });
     if (Object.keys(mine).length && body.length < 60000) {  // a keepalive request carries at most 64 KB
       try {
         fetch(`/api/notes/${encodeURIComponent(S.cur.id)}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body, keepalive: true }).catch(() => {});
@@ -6814,6 +6840,12 @@
     input.addEventListener('input', () => { if (input.value.includes(',')) { const v = input.value; input.value = ''; addFrom(v); input.focus(); } });
     input.addEventListener('blur', () => { if (input.value.trim()) { addFrom(input.value); input.value = ''; } });
     box.addEventListener('click', () => input.focus());
+    box.__set = (now) => {
+      if (now.join('\n') === tags.join('\n')) return;
+      const typing = document.activeElement === input;
+      tags.splice(0, tags.length, ...now); draw();
+      if (typing) input.focus();
+    };
     draw();
     return box;
   }
@@ -10485,7 +10517,7 @@
     queueSave, centerOn, closePanel, persistChat,
     // static/questions.js: a note type with its own panel ({label, render(note) -> nodes}) and the parts it reuses
     registerRenderer(type, r) { (S.renderers || (S.renderers = {}))[type] = r; if (S.cur && S.cur.type === type && !panel.hidden) renderPanel(); },
-    titleField, unreadableNote, section, renderTags, renderBacklinks, renderLinked, renderDanger, renderMD, autosize, renderPanel,
+    titleField, unreadableNote, changedElsewhere, section, renderTags, renderBacklinks, renderLinked, renderDanger, renderMD, autosize, renderPanel,
     // static/shortcuts.js (keyboard commands, palette actions, tour)
     openMenu, addById, openChat, closeChat, closeExplain, focusRegion, unfocusRegion, newNote, runCritique, updateSearch, setShowSim, setLines, linkDrawn, linkNotes, unlinkNotes, moveToRegion, offerCreate,
     pickPdf: () => $('#pdf-input').click(),

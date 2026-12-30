@@ -117,7 +117,7 @@ def _notes() -> dict:
 
 def card_out(c: dict, by_id: dict, links_by: dict | None = None, by_card: dict | None = None) -> dict:
     n = by_id.get(c["paper"])
-    out = dict(c)
+    out = {**c, "rev": cards.rev(c)}
     out["paper_title"] = n["title"] if n else c["paper"]
     out["year"] = n.get("year") if n else None
     out["citekey"] = _keys().get(c["paper"], "")
@@ -245,13 +245,15 @@ class CardPatch(BaseModel):
     locator: dict | None = None
     status: str | None = None
     private: bool | None = None
+    was: str | None = None   # the card's "rev" this edit started from: 409 when it says something else by now
 
 
 @router.patch("/api/cards/{cid}")
 def api_patch_card(cid: str, body: CardPatch):
     fields = body.model_dump(exclude_unset=True)
+    was = fields.pop("was", None)
     try:
-        c = cards.card_store().update(cid, fields, verify=_verify)
+        c = cards.card_store().update(cid, fields, verify=_verify, was=was)
     except KeyError:
         raise HTTPException(404, "No card with that id")
     except ValueError as e:

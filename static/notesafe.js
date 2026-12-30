@@ -83,12 +83,14 @@
   }
 
   // ---------------------------------------------------------------- stale saves
-  const FIELD = { body: 'Text', title: 'Title', summary: 'Summary', abstract: 'Abstract', answer: 'Answer', quote: 'Quote' };
+  const FIELD = { body: 'Text', title: 'Title', summary: 'Summary', abstract: 'Abstract', answer: 'Answer', quote: 'Quote',
+    saved_because: 'Saved because', authors: 'Authors', year: 'Year', venue: 'Venue', url: 'URL', locator: 'Where in the paper', page: 'Page' };
+  const words = (v) => (Array.isArray(v) ? v.join('; ') : String(v ?? ''));
   async function staleChoice(note, info, mine) {
     const fields = (info.fields || []).filter((k) => k in mine);
     const side = (head, vals) => el('div', { class: 'ns-side' }, el('h3', { text: head }),
       fields.map((k) => [fields.length > 1 || k !== 'body' ? el('div', { class: 'f', text: FIELD[k] || k }) : null,
-        el('pre', { text: String(vals[k] || '') || '(empty)' })]));
+        el('pre', { text: words(vals[k]) || '(empty)' })]));
     const pick = await dialog('This note was changed somewhere else', (done) => [
       el('h2', { class: 'ns-title', text: 'This note was changed somewhere else' }),
       el('p', { class: 'ns-text', text: 'Since you opened it, it was saved from another window, another device or another program. Your text has not been saved over it, and it is still here. Choose which to keep; the other one is kept under Versions, so nothing is lost.' }),
@@ -123,7 +125,7 @@
         const p = el('div', { class: 'p', text: v.preview || '(empty)' });
         const show = el('button', { type: 'button', class: 'btn btn-text btn-sm', text: 'Show', onclick: async () => {
           if (p.querySelector('pre')) { p.querySelector('pre').remove(); show.textContent = 'Show'; return; }
-          try { const full = await call('GET', `/api/notes/${encodeURIComponent(id)}/versions/${encodeURIComponent(v.id)}`); p.append(el('pre', { text: [...Object.entries(full.other).map(([k, t]) => `${k[0].toUpperCase() + k.slice(1)}: ${t || '(empty)'}`), full.body].filter(Boolean).join('\n\n') || '(empty)' })); show.textContent = 'Hide'; }
+          try { const full = await call('GET', `/api/notes/${encodeURIComponent(id)}/versions/${encodeURIComponent(v.id)}`); p.append(el('pre', { text: [...Object.entries(full.other).map(([k, t]) => `${FIELD[k] || k}: ${words(t) || '(empty)'}`), full.body].filter(Boolean).join('\n\n') || '(empty)' })); show.textContent = 'Hide'; }
           catch (e) { if (r) r.toastErr(e, 'Couldn’t open that version'); }
         } });
         const restore = el('button', { type: 'button', class: 'btn btn-sm ns-restore', text: 'Restore', onclick: async () => {

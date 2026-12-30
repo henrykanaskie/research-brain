@@ -83,11 +83,13 @@ own origin, trades a one-time code from `POST /api/extension/code` for its key, 
 - `GET /api/notes/{id}` → Note + `"similar": [{"id","title","type","score"}]` (top 8).
 - `POST /api/notes` body `{"type":"note"|"paper","title", ...any Note fields}` → Note (201).
 - `PUT /api/notes/{id}` body: partial Note fields (`title, summary, body, tags, authors, year, venue, url, abstract`) → Note.
-  A Note carries `revs` (a short hash of each text field: `body, title, summary, abstract, answer, quote`). Send
+  A Note carries `revs` (a short hash of each text field: `body, title, summary, abstract, answer, quote,
+  saved_because, authors, year, venue, url, locator, page`). Send
   them back as `base_revs` with a save: if a field being saved was changed on disk since (another window or
   device, Obsidian, the app itself), the answer is `409 {code: "stale_note", detail, fields, theirs: {field:
   text on disk}, revs, updated}` and nothing is saved. With `"force": true` the save goes through and what was
-  on disk is kept as a version first. Without `base_revs` a save is not checked (as before).
+  on disk is kept as a version first. Without `base_revs` a save is not checked (as before). With `tags`, send the
+  ones it started from as `tags_was`: what was added and taken away is done to the tags that are there now.
 - Versions of a note's text (`src/research_brain/versions.py`; the newest 20 per note, in `<library>/.versions/`):
   `GET /api/notes/{id}/versions` → `{versions: [{id, at, why, title, chars, words, preview}], keep}`;
   `GET /api/notes/{id}/versions/{vid}` → `{id, at, why, title, body, tags}`;
@@ -646,7 +648,9 @@ Memory lives in `vault/memory/`: `core.md` (library map, generated and determini
 few seconds after the library changes; only the app writes it), `findings.md`, and `agents/README.md`.
 - `GET /api/memory` → `{"core": markdown, "findings": [{id, date, label:"Added via AI", sources:[{id, page, title,
   exists}], text, edited}] (newest first), "summary": [older findings, one line each], "updated", "label"}`
-- `PUT /api/memory/findings/{entry_id}` body `{"text"?, "sources"?}` → the finding (same prose and source
+- `PUT /api/memory/findings/{entry_id}` body `{"text"?, "sources"?, "was"?}` → the finding (`was`: the text the edit started
+  from; `409 {code: "changed", now}` and nothing saved when it says something else by now, as for `PUT /api/memory/about/{id}`
+  and a week's lines; same prose and source
   checks as `remember`; 400 with the reason, 404 for an unknown id)
 - `DELETE /api/memory/findings/{entry_id}` → `{"ok": true}`
 - A finding the AI proposes during Research is not kept until you accept it: `GET /api/memory/pending` →
@@ -999,7 +1003,8 @@ conflict, score, text, status, href, value_text}]` + `conflicts` (count).
   quantity without a numeric value, or empty text.
 - `PATCH /api/cards/{card_id}` body: any of `kind, text, latex, quantity, locator, status, private` → Card. Changing
   an AI card's content makes it `edited`; `status` confirms (`confirmed`), rejects (`rejected`) or restores
-  (`suggested`). 404 unknown card, 400 bad values.
+  (`suggested`). `was`: the Card's `rev` the edit started from; `409 {code: "changed", now, rev}` when it says something
+  else by now. 404 unknown card, 400 bad values.
 - `DELETE /api/cards/{card_id}` → `{"ok": true}`.
 - `POST /api/papers/{id}/cards/confirm-all` body `{ids?: [card id]}` → `{"confirmed": n}`.
 - `POST /api/papers/{id}/cards/extract` → 202 `{"job_id", "state": "running"}` (or the running job with
@@ -1305,9 +1310,9 @@ two days after the week ends, its recorded lines as they were).
   given to a hosted AI; `edited` with `was` is a line you rewrote. 404 for a name that is not a week; 409 while off
   (all routes below too).
 - `POST /api/weeks/{week}/entries` body `{"text", "locked"?}` → `{"entry", "week"}` (2000 characters at most; 400).
-  `PUT /api/weeks/{week}/entries/{id}` body `{"text"?, "locked"?}` → `{"entry", "week"}`.
+  `PUT /api/weeks/{week}/entries/{id}` body `{"text"?, "locked"?, "was"?}` → `{"entry", "week"}`.
   `DELETE /api/weeks/{week}/entries/{id}` → the week. A locked entry goes to no AI.
-- `PUT /api/weeks/{week}/lines` body `{"id", "text"}` → the week, with that recorded line in your words (`""` takes
+- `PUT /api/weeks/{week}/lines` body `{"id", "text", "was"?}` → the week, with that recorded line in your words (`""` takes
   the rewrite back). `POST /api/weeks/{week}/lines/remove` body `{"id"}` → the week without the line (it stays out
   when gathered again). `POST /api/weeks/{week}/restore` body `{"id"?}` → the week with that line, or all, back.
 - `GET /api/weeks/{week}/markdown` → `{"markdown"}`: the whole week for the clipboard (no file is written).

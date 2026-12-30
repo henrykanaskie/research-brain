@@ -1702,6 +1702,9 @@ html .mk-item[aria-checked="true"] svg, html .mk-chip-lbl svg { color: var(--red
 .dup-box .linklike { all: unset; cursor: pointer; font: italic 13.5px var(--serif); color: var(--ink); text-decoration: underline;
   text-decoration-color: var(--rule); text-underline-offset: 2px; }
 .dup-box .linklike:hover { text-decoration-color: var(--ink-2); }
+/* what words you were editing say by now (static/app.js changedElsewhere) */
+.changed-now { flex: 1 0 100%; box-sizing: border-box; }
+.changed-now blockquote { margin: 6px 0; font: 15px/1.45 var(--serif); color: var(--ink); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 30vh; overflow: auto; }
 .dup-where { color: var(--ink-2); }
 /* the same box for a file whose properties can't be read (static/app.js unreadableNote) */
 .unreadable { margin-bottom: 12px; }

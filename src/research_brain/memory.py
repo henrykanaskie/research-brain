@@ -27,7 +27,7 @@ import threading
 import time
 from pathlib import Path
 
-from . import applog, fsio
+from . import applog, fsio, versions
 
 try:
     import fcntl
@@ -446,7 +446,7 @@ class Memory:
             summary = summary[-SUMMARY_MAX_LINES:]
         return entries, summary
 
-    def edit_finding(self, entry_id: str, text: str | None = None, sources=None) -> dict:
+    def edit_finding(self, entry_id: str, text: str | None = None, sources=None, was: str | None = None) -> dict:
         """The user's edit (from the Memory view). Same prose check, sources must still exist."""
         if not _ENTRY_ID_RE.fullmatch(entry_id or ""):
             raise KeyError(entry_id)
@@ -456,7 +456,9 @@ class Memory:
             if e is None:
                 raise KeyError(entry_id)
             if text is not None:
-                e["text"] = check_text(text)
+                new = check_text(text)
+                versions.same(was, e["text"], new)
+                e["text"] = new
             if sources is not None:
                 e["sources"] = self._validate_sources(sources)
             e["edited"] = dt.date.today().isoformat()
@@ -513,7 +515,7 @@ class Memory:
             self._write_about(a["on"], items)
         return item
 
-    def edit_about(self, item_id: str, text: str) -> dict:
+    def edit_about(self, item_id: str, text: str, was: str | None = None) -> dict:
         if not _ABOUT_ID_RE.fullmatch(item_id or ""):
             raise KeyError(item_id)
         clean = " ".join(check_text(text).split())
@@ -522,6 +524,7 @@ class Memory:
             it = next((i for i in a["items"] if i["id"] == item_id), None)
             if it is None:
                 raise KeyError(item_id)
+            versions.same(was, it["text"], clean)
             it["text"] = clean
             self._write_about(a["on"], a["items"])
             return it

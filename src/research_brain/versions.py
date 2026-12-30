@@ -18,7 +18,12 @@ written is skipped, the save goes on.
 Stale saves. GET /api/notes/{id} carries "revs": a short hash of each text field (FIELDS). The editor sends the
 revs it started from as "base_revs" with a save; stale(current, patch, base_revs) names the fields that were
 changed on disk since (by another window or device, another program such as Obsidian, or the app itself) and
-that the save would overwrite with something else. The server answers 409 for those and saves nothing.
+that the save would overwrite with something else. The server answers 409 for those and saves nothing. Tags are a set:
+what a window added or took away since the ones it had ("tags_was") is done to the ones that are there (join_tags).
+
+What is not a note (a line about you, a finding, an idea card, a line of your week) has one text and no versions: its save
+says the text it started from ("was"), and same() refuses it when something else is there by now (Changed, a 409 that
+carries that text; the page shows it beside what you typed).
 """
 from __future__ import annotations
 
@@ -32,7 +37,8 @@ from . import applog, fsio
 
 KEEP = 20          # versions kept per note
 GAP = 300          # seconds between automatic versions of one note
-FIELDS = ("body", "title", "summary", "abstract", "answer", "quote")  # what a stale save is checked on
+FIELDS = ("body", "title", "summary", "abstract", "answer", "quote", "saved_because", "authors", "year", "venue", "url",
+          "locator", "page")  # what a stale save is checked on (tags: join_tags)
 WHY = {"auto": "Before an edit", "replaced": "Replaced by your version", "mine": "Your text, not saved",
        "restore": "Before a restore"}
 _VID_RE = re.compile(r"(\d{8}-\d{6}-\d{6})-([a-z]+)")
@@ -117,7 +123,7 @@ def keep_text(store, nid: str, fields: dict, why: str = "mine") -> str | None:
     would have been with those fields."""
     note = dict(store.get(nid))
     for k in FIELDS:
-        if isinstance(fields.get(k), str):
+        if k in fields and (k != "body" or isinstance(fields[k], str)):
             note[k] = fields[k]
     return keep(store, nid, store._dump(note), why, force=True)
 
@@ -135,7 +141,7 @@ def _row(store, nid: str, p: Path, full: bool = False) -> dict:
     if full:
         row.update(body=body, tags=list(note.get("tags") or []), other=other)
     else:
-        text = next((v for v in other.values() if v), "") if body == (now.get("body") or "") else ""
+        text = next((words(v) for v in other.values() if v), "") if body == (now.get("body") or "") else ""
         row["preview"] = re.sub(r"\s+", " ", text or body).strip()[:160]
     return row
 
@@ -173,8 +179,12 @@ def forget(store, nid: str) -> None:
 
 
 # ---------------------------------------------------------------- stale saves
+def words(value) -> str:
+    return "; ".join(str(v) for v in value) if isinstance(value, (list, tuple)) else str(value if value is not None else "")
+
+
 def rev(value) -> str:
-    return hashlib.sha1(str(value if value is not None else "").replace("\r\n", "\n").encode("utf-8")).hexdigest()[:12]
+    return hashlib.sha1(words(value).replace("\r\n", "\n").encode("utf-8")).hexdigest()[:12]
 
 
 def revs(note: dict) -> dict:
@@ -195,3 +205,24 @@ def stale(current: dict, patch: dict, base: dict | None) -> list[str]:
             out.append(k)
     return out
 
+
+def join_tags(now: list, was: list, new: list) -> list:
+    """The tags a note has now, with what changed from `was` to `new` done to them."""
+    old, want, have = ({str(t).casefold() for t in x} for x in (was, new, now))
+    if have == old:
+        return new
+    return [t for t in now if str(t).casefold() in want or str(t).casefold() not in old] + \
+           [t for t in new if str(t).casefold() not in old | have]
+
+
+class Changed(Exception):
+    """A save that would replace words it never saw."""
+
+    def __init__(self, now: str, rev: str = ""):
+        super().__init__("This was changed somewhere else since you opened it. Nothing was saved over it.")
+        self.info = {"code": "changed", "now": now, **({"rev": rev} if rev else {})}
+
+
+def same(was: str | None, now: str, new: str) -> None:
+    if was is not None and now not in (was, new):
+        raise Changed(now)

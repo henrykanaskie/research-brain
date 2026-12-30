@@ -192,13 +192,17 @@
   }
   const reload = () => load(wk ? wk.week : '');
   async function go(key) { editLine = editEntry = null; showRemoved = false; unfolded = new Set(); await load(key); }
-  async function act(fn, errMsg) {
+  async function act(fn, errMsg, changed) {
     try {
       const r = await fn();
       if (r && r.week && typeof r.week === 'object') wk = r.week; else if (r && r.week && r.lines) wk = r;
       paint();
       return true;
-    } catch (e) { toastErr(e, errMsg || "Couldn't save that"); return false; }
+    } catch (e) {
+      const now = changed && rb.changedElsewhere(e, changed.put);
+      if (now) changed.was(now.now); else toastErr(e, errMsg || "Couldn't save that");
+      return false;
+    }
   }
   async function setOn(on) {
     try {
@@ -232,9 +236,10 @@
     if (editEntry === e.id) {
       const ta = h('textarea', { class: 'wk-in', 'aria-label': 'Your line', maxlength: 2000 });
       ta.value = e.text;
+      let was = e.text;
       const save = async () => {
         if (!ta.value.trim()) { toast('Write something, or delete the line.', 'info'); return; }
-        if (await act(() => api('PUT', `/api/weeks/${wk.week}/entries/${encodeURIComponent(e.id)}`, { text: ta.value }))) { editEntry = null; paint(); }
+        if (await act(() => api('PUT', `/api/weeks/${wk.week}/entries/${encodeURIComponent(e.id)}`, { text: ta.value, was }), '', { put: (line) => ta.after(line), was: (now) => { was = now; } })) { editEntry = null; paint(); }
       };
       ta.addEventListener('keydown', (ev) => {
         if (ev.key === 'Enter' && (ev.metaKey || ev.ctrlKey)) { ev.preventDefault(); save(); }
@@ -291,7 +296,8 @@
     if (editLine === ln.id) {
       const inp = h('input', { type: 'text', class: 'wk-in', maxlength: 500, 'aria-label': 'This line, in your words' });
       inp.value = ln.text;
-      const save = (text) => act(() => api('PUT', `/api/weeks/${wk.week}/lines`, { id: ln.id, text })).then((ok) => { if (ok) { editLine = null; paint(); } });
+      let was = ln.text;
+      const save = (text) => act(() => api('PUT', `/api/weeks/${wk.week}/lines`, { id: ln.id, text, was }), '', { put: (line) => inp.after(line), was: (now) => { was = now; } }).then((ok) => { if (ok) { editLine = null; paint(); } });
       inp.addEventListener('keydown', (ev) => {
         if (ev.key === 'Enter') { ev.preventDefault(); save(inp.value); }
         if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); editLine = null; paint(); }

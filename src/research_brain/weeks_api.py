@@ -38,11 +38,13 @@ class SettingsIn(BaseModel):
 class EntryIn(BaseModel):
     text: str | None = None
     locked: bool | None = None
+    was: str | None = None   # the text it started from (app/versions.py same)
 
 
 class LineIn(BaseModel):
     id: str = ""
     text: str | None = None
+    was: str | None = None
 
 
 class AddIn(BaseModel):
@@ -142,7 +144,7 @@ def post_entry(key: str, body: EntryIn):
 def put_entry(key: str, eid: str, body: EntryIn):
     _on()
     try:
-        e = weeks.edit_entry(_key(key), eid, body.text, body.locked)
+        e = weeks.edit_entry(_key(key), eid, body.text, body.locked, body.was)
     except ValueError as err:
         raise HTTPException(400, str(err))
     except KeyError:
@@ -166,7 +168,7 @@ def put_line(key: str, body: LineIn):
     if not body.id:
         raise HTTPException(400, "Which line?")
     try:
-        weeks.edit(_key(key), body.id, body.text)
+        weeks.edit(_key(key), body.id, body.text, body.was)
     except ValueError as err:
         raise HTTPException(400, str(err))
     return weeks.view(key)

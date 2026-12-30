@@ -200,6 +200,11 @@ async def _json_body(self: Request):
 Request.json = _json_body
 
 
+@app.exception_handler(safety_api.versions.Changed)
+async def _changed_elsewhere(request: Request, exc: safety_api.versions.Changed):
+    return JSONResponse({"detail": str(exc), **exc.info}, status_code=409)
+
+
 @app.exception_handler(FrontmatterError)
 async def _frontmatter_error(request: Request, exc: FrontmatterError):
     # a hand-edited note whose YAML doesn't parse: refuse to overwrite it (that would erase its properties)
@@ -6952,6 +6957,7 @@ class AgentToolIn(BaseModel):
 
 class FindingPatch(BaseModel):
     text: str | None = None
+    was: str | None = None   # the text it started from (app/versions.py same)
     sources: list | None = None
 
 
@@ -7254,6 +7260,7 @@ voice_api.install(app, store=store, index=index)
 
 class AboutIn(BaseModel):
     text: str = ""
+    was: str | None = None
 
 
 class AboutOn(BaseModel):
@@ -7284,7 +7291,7 @@ def api_memory_about_add(body: AboutIn):
 @app.put("/api/memory/about/{item_id}")
 def api_memory_about_edit(item_id: str, body: AboutIn):
     try:
-        return memory.edit_about(item_id, body.text)
+        return memory.edit_about(item_id, body.text, body.was)
     except KeyError:
         raise HTTPException(404, "Nothing remembered with that id")
     except memory_mod.MemoryError as e:
@@ -7309,7 +7316,7 @@ def api_memory_about_on(body: AboutOn):
 @app.put("/api/memory/findings/{entry_id}")
 def api_memory_edit(entry_id: str, body: FindingPatch):
     try:
-        return _finding_json(memory.edit_finding(entry_id, body.text, body.sources))
+        return _finding_json(memory.edit_finding(entry_id, body.text, body.sources, body.was))
     except KeyError:
         raise HTTPException(404, "No finding with that id")
     except memory_mod.MemoryError as e:

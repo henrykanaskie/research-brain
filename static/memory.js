@@ -65,11 +65,11 @@
   .mm-ab-head { display: flex; align-items: baseline; gap: 16px; }
   .mm-ab-sw { font-size: 12.5px; color: var(--ink-2); display: inline-flex; gap: 6px; align-items: center; }
   .mm-ab-list { list-style: none; margin: 0 0 10px; padding: 0; }
-  .mm-ab { display: flex; align-items: baseline; gap: 8px; padding: 6px 0; border-top: 1px solid var(--rule); }
+  .mm-ab { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; padding: 6px 0; border-top: 1px solid var(--rule); }
   .mm-ab:first-child { border-top: 0; }
-  .mm-ab .t { flex: 1; font: 15px/1.45 var(--serif); }
+  .mm-ab .t { flex: 1; min-width: 0; font: 15px/1.45 var(--serif); }
   .mm-ab .d { font-size: 12px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
-  .mm-ab-in { flex: 1; width: 100%; box-sizing: border-box; height: 32px; padding: 0 10px; border: 1px solid var(--rule); border-radius: var(--r, 3px); background: var(--sheet); color: var(--ink); font: 14px var(--sans); }
+  .mm-ab-in { flex: 1; width: 100%; min-width: 120px; box-sizing: border-box; height: 32px; padding: 0 10px; border: 1px solid var(--rule); border-radius: var(--r, 3px); background: var(--sheet); color: var(--ink); font: 14px var(--sans); }
   `;
   const style = document.createElement('style');
   style.textContent = CSS;
@@ -133,7 +133,13 @@
     const row = (it) => {
       if (aboutEdit === it.id) {
         const inp = h('input', { type: 'text', class: 'mm-ab-in', maxlength: 200 }); inp.value = it.text;
-        const save = async () => { try { await api('PUT', `/api/memory/about/${encodeURIComponent(it.id)}`, { text: inp.value }); aboutEdit = null; load(); } catch (e) { toastErr(e, "Couldn't save"); } };
+        let was = it.text;
+        const save = async () => {
+          try { await api('PUT', `/api/memory/about/${encodeURIComponent(it.id)}`, { text: inp.value, was }); aboutEdit = null; load(); } catch (e) {
+            const now = rb.changedElsewhere(e, (line) => inp.closest('li').append(line));
+            if (now) was = now.now; else toastErr(e, "Couldn't save");
+          }
+        };
         inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); save(); } if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); aboutEdit = null; paint(); } });
         setTimeout(() => inp.focus(), 0);
         return h('li', { class: 'mm-ab' }, inp, h('button', { type: 'button', class: 'btn btn-primary btn-sm', text: 'Save', onclick: save }),
@@ -196,11 +202,15 @@
       const count = h('span', { class: 'count' });
       const upd = () => { count.textContent = `${ta.value.length} / 400`; count.classList.toggle('over', ta.value.length > 400); };
       ta.addEventListener('input', upd); upd();
+      let was = f.text;
       const save = async () => {
         try {
-          await api('PUT', `/api/memory/findings/${encodeURIComponent(f.id)}`, { text: ta.value });
+          await api('PUT', `/api/memory/findings/${encodeURIComponent(f.id)}`, { text: ta.value, was });
           editing = null; toast('Finding saved', 'info'); load();
-        } catch (e) { toastErr(e, "Couldn't save"); }
+        } catch (e) {
+          const now = rb.changedElsewhere(e, (line) => ta.after(line));
+          if (now) was = now.now; else toastErr(e, "Couldn't save");
+        }
       };
       ta.addEventListener('keydown', (e) => {
         if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); save(); }

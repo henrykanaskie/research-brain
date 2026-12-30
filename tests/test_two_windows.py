@@ -1,0 +1,94 @@
+"""Two windows on the same thing: a save that never saw what is there now does not replace it without a word. The page's
+side is tests/e2e/test_two_windows_words_e2e.py; a note's six long texts are in test_data_safety.py."""
+from __future__ import annotations
+
+import datetime as dt
+
+import pytest
+from fastapi.testclient import TestClient
+
+from rb_app import load_server
+
+
+@pytest.fixture()
+def client(monkeypatch, tmp_path):
+    monkeypatch.setenv("RB_DATA_DIR", str(tmp_path / "data"))
+    with TestClient(load_server(monkeypatch, tmp_path, RB_MEMORY_WATCH="0", RB_WATCH="0").app) as c:
+        yield c
+
+
+def test_tags_given_in_two_windows_are_all_there(client):
+    seen = client.post("/api/notes", json={"type": "note", "title": "N", "tags": ["one", "two"]}).json()
+    url = f"/api/notes/{seen['id']}"
+
+    def save(was, tags):
+        return client.put(url, json={"tags": tags, "tags_was": was, "base_revs": seen["revs"]}).json()["tags"]
+    assert save(["one", "two"], ["one", "two", "from a"]) == ["one", "two", "from a"]
+    assert save(["one", "two"], ["two", "from b"]) == ["two", "from a", "from b"]
+    assert save(["two", "from a", "from b"], ["two"]) == ["two"]
+    assert save(["two"], ["b", "two"]) == ["b", "two"]           # nobody else changed them: as they were put
+    assert save(["two"], ["two", "B"]) == ["b", "two"]           # the same tag twice is one
+    assert client.put(url, json={"tags": ["only"]}).json()["tags"] == ["only"]  # a program that says nothing: as before
+
+
+@pytest.mark.parametrize("field,a,b,shown", [
+    ("saved_because", "reason a", "reason b", "reason a"), ("venue", "Venue A", "Venue B", "Venue A"), ("year", 2001, 2002, 2001),
+    ("authors", ["Ann Other", "Bo Third"], ["Bo Third"], ["Ann Other", "Bo Third"]), ("url", "https://a.test", "https://b.test", "https://a.test")])
+def test_a_line_of_a_paper_s_details_is_not_saved_over(client, field, a, b, shown):
+    seen = client.post("/api/notes", json={"type": "paper", "title": "P", "body": "text"}).json()
+    url = f"/api/notes/{seen['id']}"
+    assert client.put(url, json={field: a, "base_revs": seen["revs"]}).status_code == 200
+    r = client.put(url, json={field: b, "base_revs": seen["revs"]})
+    assert r.status_code == 409 and r.json()["code"] == "stale_note" and r.json()["theirs"] == {field: shown}
+    assert client.get(url).json()[field] == shown
+    # mine after all: the other one is under Versions, and comes back whole
+    assert client.put(url, json={field: b, "base_revs": seen["revs"], "force": True}).json()[field] == b
+    v = client.get(url + "/versions").json()["versions"][0]
+    assert client.get(f"{url}/versions/{v['id']}").json()["other"] == {field: shown}
+    assert client.post(f"{url}/versions/{v['id']}/restore").json()[field] == shown
+    # theirs: mine is kept the same way
+    client.post(url + "/versions", json={"fields": {field: b}})
+    v = client.get(url + "/versions").json()["versions"][0]
+    assert client.get(f"{url}/versions/{v['id']}").json()["other"] == {field: b}
+
+
+def _about(client):
+    x = client.post("/api/memory/about", json={"text": "I am one"}).json()
+    return f"/api/memory/about/{x['id']}", "I am one", lambda: next(i["text"] for i in client.get("/api/memory/about").json()["items"])
+
+
+def _finding(client):
+    from research_brain import server
+    nid = client.post("/api/notes", json={"type": "note", "title": "N", "body": "b", "private": False}).json()["id"]
+    f = server.memory.remember("A finding of one", [nid])
+    return f"/api/memory/findings/{f['id']}", "A finding of one", lambda: client.get("/api/memory").json()["findings"][0]["text"]
+
+
+def _week(client):
+    client.put("/api/weeks/settings", json={"on": True})
+    y, w, _ = dt.date.today().isocalendar()
+    wk = f"{y}-W{w:02d}"
+    e = client.post(f"/api/weeks/{wk}/entries", json={"text": "An entry of one"}).json()["entry"]
+    return f"/api/weeks/{wk}/entries/{e['id']}", "An entry of one", lambda: client.get(f"/api/weeks/{wk}").json()["entries"][0]["text"]
+
+
+@pytest.mark.parametrize("make", [_about, _finding, _week])
+def test_a_line_is_not_saved_over_and_the_answer_says_what_is_there(client, make):
+    url, was, now = make(client)
+    assert client.put(url, json={"text": "What window one wrote", "was": was}).status_code == 200
+    r = client.put(url, json={"text": "What window two wrote", "was": was})
+    assert r.status_code == 409 and r.json()["code"] == "changed" and r.json()["now"] == "What window one wrote" == now()
+    assert client.put(url, json={"text": "What window two wrote", "was": r.json()["now"]}).status_code == 200
+    assert client.put(url, json={"text": "What window two wrote", "was": was}).status_code == 200  # the same words: nothing to ask
+    assert now() == "What window two wrote"
+
+
+def test_an_idea_card_is_not_saved_over(client):
+    pid = client.post("/api/notes", json={"type": "paper", "title": "P"}).json()["id"]
+    c = client.post(f"/api/papers/{pid}/cards", json={"kind": "claim", "text": "first"}).json()
+    c = client.get(f"/api/papers/{pid}/cards").json()["cards"][0]
+    url = f"/api/cards/{c['id']}"
+    assert client.patch(url, json={"text": "long careful text", "was": c["rev"]}).status_code == 200
+    r = client.patch(url, json={"text": "other", "was": c["rev"]})
+    assert r.status_code == 409 and r.json()["now"] == "long careful text"
+    assert client.patch(url, json={"text": "other", "was": r.json()["rev"]}).json()["text"] == "other"
