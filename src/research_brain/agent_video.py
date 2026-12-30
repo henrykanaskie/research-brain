@@ -778,7 +778,7 @@ def _run_studio_job(root: Path, backend_id: str, bin_path: str, model: str, prom
             "created_at": time.time(),
             "elapsed": round(time.monotonic() - t0, 2),
         }
-        (out_dir / f"{vid}.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
+        fsio.write_atomic(out_dir / f"{vid}.json", json.dumps(meta, indent=2))
 
         with _job_lock:
             _job["vid"] = vid

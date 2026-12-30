@@ -42,7 +42,7 @@ from pydantic import BaseModel
 from starlette.background import BackgroundTask
 from starlette.requests import ClientDisconnect
 
-from . import __version__, acquire, applog, fsio, looks, metadata, migrate, paths, pdfmerge, profiles, scholar, vaultcrypt, vaultzip
+from . import __version__, acquire, applog, fsio, looks, metadata, migrate, paths, pdfmerge, profiles, scholar, unfinished, vaultcrypt, vaultzip
 from .store import make_paper
 
 UPLOAD_MAX_MB = int(os.environ.get("RB_UPLOAD_MAX_MB", "150"))
@@ -683,7 +683,7 @@ def _import_linked(body: LinkedIn) -> dict:
                 old = store.text_path(nid)
                 old_len = old.stat().st_size if old.exists() else 0
                 if text and (not old_len or (n.get("source") == "linked" and len(text.encode()) > old_len)):
-                    old.write_text(text, encoding="utf-8", newline="\n")
+                    fsio.write_atomic(old, text)
                     wrote = True
                 n["source"] = "linked"
             store.save(n)
@@ -706,14 +706,15 @@ def _import_linked(body: LinkedIn) -> dict:
     if not meta.get("title"):
         first = next((ln for ln in text.splitlines() if ln.strip() and not ln.startswith("[[")), "")
         meta["title"] = _line(first, 200) or urlsplit(url).hostname or "Untitled article"
-    note = ctx.create_paper(meta, meta_hint={"page": page_rec, "ids": ids, "url": url}, wait=metadata.WAIT_ON_IMPORT)
-    nid = note["id"]
-    with store.lock:
-        n = store.get(nid)
-        if text:
-            store.text_path(nid).write_text(text, encoding="utf-8", newline="\n")
-        n["source"] = "linked"
-        store.save(n)
+    with unfinished.doing(store, "article", title=meta["title"], url=url):
+        note = ctx.create_paper(meta, meta_hint={"page": page_rec, "ids": ids, "url": url}, wait=metadata.WAIT_ON_IMPORT)
+        nid = note["id"]
+        with store.lock:
+            n = store.get(nid)
+            if text:
+                fsio.write_atomic(store.text_path(nid), text)
+            n["source"] = "linked"
+            store.save(n)
     added = _cites_from_references(nid, refs)
     on_linked_added(nid, {**meta, "oa_pdf": ""})
     if ctx.publish:

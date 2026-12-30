@@ -208,10 +208,7 @@ def _m2_readable_layout(vault: Path) -> None:
             target = done or lay.target(note)
             target.parent.mkdir(parents=True, exist_ok=True)
             from . import fsio
-            tmp = fsio.long(target.with_name(f".{target.name}.tmp"))
-            tmp.write_text(text, encoding="utf-8", newline="")
-            from . import fsio as _fsio  # Windows: retried while a scanner or sync client holds the file
-            _fsio.replace(tmp, target)
+            fsio.write_atomic(target, text)  # on the disk before the original is removed below
             if target.read_text(encoding="utf-8") != text:
                 raise RuntimeError(f"Copying {f} to {target} didn't give the same text; stopped, nothing removed.")
             lay.remember(nid, target)

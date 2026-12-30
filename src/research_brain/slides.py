@@ -3554,7 +3554,7 @@ def _save_for_opening(raw: bytes, name: str) -> Path:
     p, n = folder / f"{stem}{ext}", 2
     while p.exists():
         p, n = folder / f"{stem} ({n}){ext}", n + 1
-    p.write_bytes(raw)
+    fsio.write_atomic(p, raw)
     return p
 
 

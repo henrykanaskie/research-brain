@@ -25,6 +25,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+from . import fsio
+
 IGNORE = ("pdfs/", "PDFs/", ".index/", ".trash/", "exports/", "backups/", "*.tmp")
 WHO = ["-c", "user.name=research_brain", "-c", "user.email=research_brain@localhost", "-c", "commit.gpgsign=false",
        "-c", "core.autocrlf=false"]
@@ -72,7 +74,7 @@ def snapshot(vault: Path) -> str:
     have = gi.read_text(encoding="utf-8").splitlines() if gi.exists() else []
     missing = [p for p in IGNORE if p not in have]
     if missing:
-        gi.write_text("\n".join(have + missing).strip() + "\n", encoding="utf-8", newline="\n")
+        fsio.write_atomic(gi, "\n".join(have + missing).strip() + "\n")
     _git(vault, "add", "-A")
     if _git(vault, "diff", "--cached", "--quiet", check=False).returncode == 0:
         return "No changes since the last snapshot."

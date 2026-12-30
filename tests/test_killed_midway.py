@@ -292,6 +292,18 @@ def test_a_pdf_saved_from_the_browser_is_never_there_unread(lib, attach):
     assert n > 3 and (attach or told)
 
 
+def test_an_article_saved_without_its_text_is_said(lib):
+    page = {"url": "https://pub.example/a1", "title": "Linked paper", "authors": ["A B"], "text": "The text of the article. " * 100}
+
+    def check(_):
+        if not lib.files("text"):
+            assert lib.told("saving “Linked paper”")
+        lib.ask("POST", "/api/import/linked", page)
+        assert lib.ask("GET", "/api/notes/linked-paper")["has_text"]
+    lib.at_each_step(lambda: lib.ask("POST", "/api/notes", {"type": "note", "title": "x"})["id"], STEP,
+                     lambda _: ("POST", "/api/import/linked", page), check)
+
+
 def test_a_pdf_that_nobody_read_is_read_at_the_next_start(lib):
     """What an earlier version left when it was stopped: the PDF in its place, and nothing that was read from it."""
     with lib.open() as lib.srv:

@@ -142,6 +142,49 @@ def test_a_rename_that_runs_out_of_room_is_said_and_finished(client, srv, full):
     assert {srv.store.get(i)["body"].strip() for i in (a, b)} == {"see [[Schedule]]"} and not record(srv)
 
 
+def test_a_linked_articles_text_is_the_old_one_or_the_new_one(client, srv, monkeypatch):
+    """The longer text was written over the one that was here: a disk that filled up halfway left a part of it, and the
+    answer was that nothing had changed."""
+    import builtins
+    import io
+    page = {"url": "https://pub.example/a1", "title": "Linked paper", "authors": ["A B"]}
+    old = "The coefficient is 42. " * 300
+    nid = client.post("/api/import/linked", json={**page, "text": old}).json()["id"]
+    before = srv.store.text_path(nid).read_text(encoding="utf-8")
+    real = io.open
+
+    class Full:
+        """A file on a disk with room for 4 KB more."""
+        def __init__(self, f):
+            self.f = f
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            self.f.close()
+
+        def write(self, data):
+            self.f.write(data[:4096])
+            raise OSError(errno.ENOSPC, "No space left on device")
+
+        def __getattr__(self, k):
+            return getattr(self.f, k)
+
+    def opened(file, mode="r", *a, **k):
+        f = real(file, mode, *a, **k)
+        return Full(f) if "w" in mode and f"{nid}.txt" in str(file) else f
+    monkeypatch.setattr(io, "open", opened)
+    monkeypatch.setattr(builtins, "open", opened)
+    r = client.post("/api/import/linked", json={**page, "text": old * 3})
+    monkeypatch.setattr(io, "open", real)
+    monkeypatch.setattr(builtins, "open", real)
+    assert r.status_code == 507 and "unchanged" in r.json()["detail"]
+    assert srv.store.text_path(nid).read_text(encoding="utf-8") == before
+    assert client.post("/api/import/linked", json={**page, "text": old * 3}).json()["text_attached"]
+    assert len(srv.store.text_path(nid).read_text(encoding="utf-8")) > 2 * len(before)
+
+
 def test_work_that_cannot_be_written_down_is_not_begun(client, srv, full):
     n = client.post("/api/notes", json={"type": "note", "title": "Plan"}).json()["id"]
     client.post("/api/notes", json={"type": "question", "title": "Who", "body": "see [[Plan]]"})

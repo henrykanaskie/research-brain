@@ -229,7 +229,7 @@ def _merge(a_id: str, b_id: str, duplicate: bool, job) -> dict:
             bo = bt.with_name(f"{b_id}.ocr.json")  # which of its pages were recognised from a scan (app/ocr.py)
             if bo.is_file():
                 try:
-                    shutil.copyfile(bo, at.with_name(f"{a_id}.ocr.json"))
+                    fsio.write_atomic(at.with_name(f"{a_id}.ocr.json"), bo.read_bytes())
                 except OSError:
                     pass
             if b_linked:  # your own file: stays where it is, now a's (b's entry is dropped just before b is removed)

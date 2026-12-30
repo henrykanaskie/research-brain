@@ -7747,6 +7747,17 @@ def _finish_import(title: str, doi: str, arxiv: str) -> str:
                        "It is not in your library") + ": add the PDF again.", note=note["id"] if note else "")
 
 
+def _finish_article(title: str, url: str) -> str:
+    """An article saved from its page: its text was only in the browser."""
+    note = _match_url(url)
+    if note and (note["has_pdf"] or store.text_path(note["id"]).exists()):
+        if not note["has_pdf"] and not note.get("source"):
+            store.set_fields(note["id"], source="linked")
+        return ""
+    return fsio.Notice(f"{STOPPED}saving “{title}”. " + ("The paper is in your library without its text" if note else "It is not in your library")
+                       + ": save it from its page again.", note=note["id"] if note else "")
+
+
 def _finish_merge(a_id: str, b_id: str, title: str) -> str:
     if store.exists(b_id):
         pdfmerge.merge(a_id, b_id, duplicate=True)
@@ -7767,7 +7778,8 @@ def _finish_papers_folder(to: str) -> str:
 
 
 unfinished.finish(store, {"delete": _finish_delete, "restore": _finish_restore, "rename": _finish_rename,
-                          "merge": _finish_merge, "link": _finish_link, "import": _finish_import, "regions": _finish_regions, "papers folder": _finish_papers_folder})
+                          "merge": _finish_merge, "link": _finish_link, "import": _finish_import, "article": _finish_article,
+                          "regions": _finish_regions, "papers folder": _finish_papers_folder})
 
 
 app.mount("/static", StaticFiles(directory=STATIC), name="static")

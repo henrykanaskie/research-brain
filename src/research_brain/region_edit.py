@@ -38,7 +38,6 @@ from __future__ import annotations
 import datetime as dt
 import json
 import re
-import shutil
 import uuid
 from contextlib import contextmanager
 from pathlib import Path
@@ -477,10 +476,10 @@ def _snapshot(store, mains: dict[str, str | None], subs: bool = True) -> str:
     dest = Path(store.trash_dir) / f"topics-before-reorganize-{token}"  # same as Reorganize's: its undo works too
     dest.mkdir(parents=True, exist_ok=True)
     for f in T.topics_dir(store).glob("*.md"):
-        shutil.copy2(f, dest / f.name)
-    (dest / "main-regions.json").write_text(json.dumps(mains), encoding="utf-8")
+        fsio.write_atomic(dest / f.name, f.read_bytes())
+    fsio.write_atomic(dest / "main-regions.json", json.dumps(mains))
     if subs:
-        (dest / SUB.FILE).write_text(json.dumps(SUB.load(store), ensure_ascii=False), encoding="utf-8")
+        fsio.write_atomic(dest / SUB.FILE, json.dumps(SUB.load(store), ensure_ascii=False))
     return token
 
 
