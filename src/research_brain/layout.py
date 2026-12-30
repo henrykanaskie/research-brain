@@ -359,6 +359,7 @@ class Layout:
                 self._info.pop(str(old), None)
             self._by_id[nid] = path
             self._info[str(path)] = (*st, nid, path)
+            self.had.add(str(self.docs / str(path)[len(str(self.docs)) + 1:].split(os.sep, 1)[0]))  # (as scan does)
             # our own write: the folders' new mtimes are known, not a sign of an outside change
             touched = [path.parent, path.parent.parent] + ([old.parent] if old is not None else [])
             for d in touched:

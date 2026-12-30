@@ -335,9 +335,28 @@ def test_deleted_notes_go_at_once_but_files_vanishing_for_a_moment_dont_empty_th
     # gone for real: removed once a later look still misses them
     clock = [1000.0]
     monkeypatch.setattr("research_brain.meta.time.monotonic", lambda: clock[0])
-    shutil.rmtree(notes)
+    for f in notes.glob("*.md"):
+        f.unlink()
     assert len(store.all()) == 8
     clock[0] += 10
+    assert store.all() == []
+
+
+def test_notes_whose_folder_is_gone_stay_known_until_a_new_one_is_made(store, monkeypatch):
+    """The folder itself gone is a drive or a cloud folder that is away, however long: nobody deletes notes that way in the app."""
+    import shutil
+    nid = store.create({"type": "note", "title": "Note"})["id"]
+    if not store._meta_ok():
+        pytest.skip("no SQLite index here")
+    clock = [1000.0]
+    monkeypatch.setattr("research_brain.meta.time.monotonic", lambda: clock[0])
+    shutil.rmtree(store.docs / "Notes")
+    for _ in range(3):
+        assert [n["id"] for n in store.all()] == [nid]
+        clock[0] += 60
+    (store.docs / "Notes").mkdir()   # as the window says: to go on without them
+    store.all()
+    clock[0] += 60
     assert store.all() == []
 
 
