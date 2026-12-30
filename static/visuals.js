@@ -472,11 +472,15 @@
     const byId = new Map(), known = new Map(), open = new Set();
     for (const e of doc.querySelectorAll('[id]')) if (!byId.has(e.id)) byId.set(e.id, e);
     if (!byId.size) return 0;
-    // a style sheet's rules that name another part: which elements they are for, asked of the browser
-    const rules = [];
+    // a style sheet's rules that name another part, by the elements they are for: the browser is asked once for each rule,
+    // and one that needs longer than a second for them all is too much to draw
+    const rules = new Map(), until = performance.now() + 1000;
+    let many = 0;
     for (const st of doc.querySelectorAll('style')) for (const r of st.textContent.split('}')) {
       const [body, sel] = r.split('{').reverse();   // (the last two: what is before them is an @media around the rule)
-      if (sel && body.includes('url(') && rules.length < 200) rules.push([sel.trim(), body]);
+      if (!sel || !body.includes('url(') || ++many > 200) continue;
+      if (performance.now() > until) return Infinity;
+      try { for (const e of doc.querySelectorAll(sel)) { const has = rules.get(e); if (has) has.push(body); else rules.set(e, [body]); } } catch { /* not one a browser reads */ }
     }
     const POINTS = /marker(?:-start|-mid|-end)?/;
     const count = (e) => {
@@ -492,11 +496,7 @@
         if (a.localName === 'href' && a.value.trim()[0] === '#') add(a.value.trim().slice(1));
         else if (a.value.includes('url(')) for (const one of a.name === 'style' ? a.value.split(';') : [`${a.name}:${a.value}`]) named(one, one.slice(0, one.indexOf(':')));
       }
-      for (const [sel, body] of rules) {
-        let on = false;
-        try { on = e.matches(sel); } catch { /* not one a browser reads */ }
-        if (on) for (const one of body.split(';')) named(one, one.slice(0, one.indexOf(':')));
-      }
+      for (const body of rules.get(e) || []) for (const one of body.split(';')) named(one, one.slice(0, one.indexOf(':')));
       for (const c of e.children) n += count(c);
       open.delete(e);
       known.set(e, n);

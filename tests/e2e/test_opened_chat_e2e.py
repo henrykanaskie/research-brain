@@ -172,6 +172,8 @@ ENDLESS = {   # a few hundred characters each, and each froze the window for min
     "ticks": (_blocks([("chart", json.dumps({**VL, "data": {"values": [{"x": 0}, {"x": 1e9}]}, "encoding": {
         **VL["encoding"], "x": {"field": "x", "type": "quantitative", "axis": {"tickCount": 1e8}}}}))]), ""),
     "sequence": (_blocks([("chart", json.dumps({**VL, "data": {"sequence": {"start": 0, "stop": 1e10, "as": "x"}}}))]), "more than a million rows"),
+    "selectors": (_blocks([("svg", '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 9 9"><style>' + "".join(
+        f"g:has(~ g:nth-last-child({i}n) i){{fill:url(#x)}}" for i in range(2, 202)) + '</style><g id="x"/>' + "<g/>" * 5000 + "</svg>")]), "repeats its own parts"),
     "macros": ("$$\\def\\a{" + "x" * 8000 + "}" + "\\a" * 900 + "$$", ""),
     "doubling": ("$$\\def\\a{xxxxxxxx}" + "\\edef\\a{\\a\\a}" * 40 + "\\a$$", ""),
 }
