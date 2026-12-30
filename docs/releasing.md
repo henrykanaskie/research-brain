@@ -86,11 +86,17 @@ version and the hash in both, from the `uv-installer.sh` and `uv-installer.ps1` 
 folder they check the wheel and `constraints.txt` against the SHA-256 values in `latest.json` first. Then they put the
 version in a folder of its own under the data folder's `app/`, with a Python 3.12 environment for its packages
 (`src/research_brain/slots.py`), and write the `research-brain` command to `~/.local/bin`. `install.sh` downloads uv with
-curl or wget. Without uv the installers use a Python 3.10 or newer that is there, and stop with what to install when
+curl or wget. Before anything is downloaded it looks whether files can be written and programs run in the home folder and the
+data folder; both installers say so when the disk is full, whatever the program that failed called it. Without uv the installers use a Python 3.10 or newer that is there, and stop with what to install when
 there is none that can make an environment. A copy from before 2.9 (`uv tool install`) is removed.
 
+The command opens the copy it was made with, also when `RB_DATA_DIR` was given only to the installer (`app/bin/shim.py` knows
+its own folder). `RB_DATA_DIR` set when it runs names another copy. There is one command for all copies of one person: the last
+installed one's. The one it replaces is kept as `~/.local/bin/.research-brain.other`.
+
 `research-brain uninstall` (`src/research_brain/uninstall.py`) takes all of that away again. What it may delete is a list
-of names in `src/research_brain/uninstall_run.py`: a new kind of file in `app/` has to be added there.
+of names in `src/research_brain/uninstall_run.py`: a new kind of file in `app/` has to be added there. It writes no file, so it
+works on a full disk. When there is another copy, the command goes back to it, and the app's entry and the nightly backup stay.
 
 ## The update signing key
 

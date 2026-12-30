@@ -410,14 +410,22 @@ end quit
 """
 
 
+def _mac_places() -> list[Path]:
+    """Where the app may be: both usual places, so an older copy counts too. RB_MAC_APP_DIR (tests) limits it to that folder."""
+    return [d / f"{APP_NAME}.app" for d in (_mac_dirs() if os.environ.get("RB_MAC_APP_DIR", "").strip() else
+                                           [Path("/Applications"), Path.home() / "Applications"])]
+
+
+def has_entry() -> bool:
+    """Whether the app has an entry: in Applications, the Start menu or the app menu."""
+    places = _mac_places() if sys.platform == "darwin" else [windows_shortcut_path() if os.name == "nt" else _linux_entry()]
+    return any(map(os.path.lexists, places))
+
+
 def _mac_app(remove: bool) -> str:
     if remove:
         gone = []
-        # both usual places, so an older copy goes too; RB_MAC_APP_DIR (tests) limits it to that folder
-        dirs = _mac_dirs() if os.environ.get("RB_MAC_APP_DIR", "").strip() else \
-            [Path("/Applications"), Path.home() / "Applications"]
-        for d in dirs:
-            app = d / f"{APP_NAME}.app"
+        for app in _mac_places():
             if app.is_symlink():
                 app.unlink()
             elif app.exists():
@@ -606,6 +614,14 @@ def _mac_bundle(app: Path) -> str:
     return f"Added {app}: open it from Launchpad or the Applications folder."
 
 
+def _remove(entry: Path) -> str:
+    try:
+        entry.unlink()
+    except FileNotFoundError:
+        return f"There was no app entry to remove ({entry})."
+    return f"Removed {entry}"
+
+
 def windows_shortcut_path() -> Path:
     """The Start menu entry (app/winshell.py gives an older one research brain's taskbar ID)."""
     programs = Path(os.environ.get("APPDATA", str(Path.home()))) / "Microsoft" / "Windows" / "Start Menu" / "Programs"
@@ -640,8 +656,7 @@ def _windows_shortcut(remove: bool) -> str:
     lnk = windows_shortcut_path()
     programs = lnk.parent
     if remove:
-        lnk.unlink(missing_ok=True)
-        return f"Removed {lnk}"
+        return _remove(lnk)
     programs.mkdir(parents=True, exist_ok=True)
     icon = paths.app_root() / "static" / "icons" / "icon.ico"
     from . import slots
@@ -718,8 +733,7 @@ def _linux_desktop(remove: bool) -> str:
     f = _linux_entry()
     apps = f.parent
     if remove:
-        f.unlink(missing_ok=True)
-        return f"Removed {f}"
+        return _remove(f)
     apps.mkdir(parents=True, exist_ok=True)
     icon = _linux_icon()
     f.write_text("[Desktop Entry]\nType=Application\n"

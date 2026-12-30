@@ -533,7 +533,6 @@ def build_parser() -> argparse.ArgumentParser:
     ia.set_defaults(fn=launcher.cmd_install_app)
 
     un = sub.add_parser("uninstall", help="remove research brain from this computer (your library stays)")
-    un.add_argument("--port", type=int, default=int(os.environ.get("RB_PORT", "8765")))
     un.set_defaults(fn=cmd_uninstall)
 
     w = sub.add_parser("where", help="print the data folder and which library would be used")

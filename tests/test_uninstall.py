@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 import time
@@ -10,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from research_brain import uninstall_run
+from research_brain import launcher, macwindow, uninstall_run
 
 SRC = Path(__file__).resolve().parent.parent / "src"
 HASH = "aabbccddeeff"
@@ -38,8 +39,8 @@ def _link(to: Path, at: Path) -> None:
 class Installed:
     """What the installers leave (install.sh, install.ps1), and a library beside it, in a home of its own."""
 
-    def __init__(self, tmp: Path):
-        self.home = tmp / "Émile home"
+    def __init__(self, tmp: Path, mac=sys.platform == "darwin"):
+        self.mac, self.home = mac, tmp / "Émile home"
         self.data = self.home / "data folder" / "research_brain"
         self.app = self.data / "app"
         self.docs = self.home / "Documents" / "research brain"
@@ -59,37 +60,62 @@ class Installed:
         _put(self.library / "text" / "one.txt")
         _put(self.library / "state" / "library.json", json.dumps({"documents": str(self.docs)}))
         _put(self.data / "settings.json", json.dumps({"active_profile": "default"}))
-        name, text = (("research-brain.cmd", f'@echo off\r\n"python" "{self.shim}" %*\r\n') if os.name == "nt" else
-                      ("research-brain", f'#!/bin/sh\nAPP_DIR="{self.app}"\nexec python "$APP_DIR/bin/shim.py" "$@"\n'))
-        self.command = _put(self.home / ".local" / "bin" / name, text)
+        self.command = _put(self.home / ".local" / "bin" / ("research-brain.cmd" if os.name == "nt" else "research-brain"), self.starts(self.app))
         self.other = _put(self.home / ".local" / "bin" / "another-program")
-        self.entry = _put(self.home / "Programs" / "Microsoft" / "Windows" / "Start Menu" / "Programs" / "research brain.lnk"
-                          if os.name == "nt" else self.home / "share" / "applications" / "research-brain.desktop")
+        if mac:  # the app, as launcher makes it, but not told to macOS
+            with pytest.MonkeyPatch.context() as m:
+                m.setenv("RB_MAC_APP_DIR", str(self.home / "Apps"))
+                m.setenv("RB_DATA_DIR", str(self.data))
+                m.setattr(macwindow, "available", lambda: True)
+                m.setattr(launcher, "_command", lambda: str(self.command))
+                m.setattr(launcher, "_mac_register", lambda app: None)
+                launcher._mac_app(False)
+            self.entry = self.home / "Apps" / "research brain.app"
+            assert (self.entry / "Contents" / "MacOS" / "research-brain").is_file()
+        else:
+            self.entry = _put(self.home / "Programs" / "Microsoft" / "Windows" / "Start Menu" / "Programs" / "research brain.lnk"
+                              if os.name == "nt" else self.home / "share" / "applications" / "research-brain.desktop")
         self.env = {**os.environ, "HOME": str(self.home), "USERPROFILE": str(self.home), "APPDATA": str(self.home / "Programs"),
                     "XDG_DATA_HOME": str(self.home / "share"), "XDG_CONFIG_HOME": str(self.home / "config"),
                     "RB_MAC_APP_DIR": str(self.home / "Apps"), "RB_DATA_DIR": str(self.data), "RB_SLOT_INSTALL": "1", "RB_NO_ALERT": "1",
-                    "PYTHONPATH": os.pathsep.join([str(SRC), *(p for p in sys.path if p)]), "RB_PORT": "8797"}
-        self.temp = tmp / "temp"
-        self.temp.mkdir()
-        self.env["TMPDIR"] = str(self.temp)
+                    "PYTHONPATH": os.pathsep.join([str(SRC), *(p for p in sys.path if p)]), "RB_LAUNCHD_DRY_RUN": "1"}
         for k in ("RB_VAULT", "RB_PROFILE", "RB_DOCUMENTS_DIR"):
             self.env.pop(k, None)
+
+    @staticmethod
+    def starts(app) -> str:
+        """The research-brain command, as the installers write it."""
+        return (f'@echo off\r\n"python" "{app}\\bin\\shim.py" %*\r\n' if os.name == "nt" else
+                f'#!/bin/sh\nif [ -n "${{RB_DATA_DIR:-}}" ]; then APP_DIR="$RB_DATA_DIR/app"; else APP_DIR="{app}"; fi\n'
+                f'exec "{sys.executable}" "$APP_DIR/bin/shim.py" "$@"\n')
 
     def yours(self) -> dict[str, bytes]:
         return _files(self.docs, self.library, self.other.parent / "none") | {str(p): p.read_bytes() for p in (self.data / "settings.json", self.other)}
 
     def uninstall(self, python=sys.executable) -> subprocess.CompletedProcess:
-        r = subprocess.run([str(python), "-m", "research_brain.cli", "uninstall"], env=self.env, cwd=self.home, capture_output=True, text=True,
-                           encoding="utf-8", errors="replace", timeout=120)
+        run = ("import sys; from research_brain import cli; " + ("sys.platform = 'darwin'; " if self.mac else "")
+               + "sys.exit(cli.main(['uninstall']))")
+        r = subprocess.run([str(python), "-c", run], env=self.env, cwd=self.home, capture_output=True, text=True, encoding="utf-8",
+                           errors="replace", timeout=120)
         end = time.monotonic() + 60
-        while any(self.temp.glob("rb-uninstall-*")) and time.monotonic() < end:
-            time.sleep(0.2)  # there it goes on after the command has returned
+        while os.name == "nt" and r.returncode == 0 and self.entry.exists() and time.monotonic() < end:
+            time.sleep(0.2)  # there it goes on after the command has returned, and the entry goes last
         return r
 
 
 @pytest.fixture()
 def installed(tmp_path):
     return Installed(tmp_path)
+
+
+@pytest.fixture()
+def another(installed):
+    """A second install, with another RB_DATA_DIR, from before the one that `installed` is: its folder, and its command, which
+    says what it was asked."""
+    app = installed.home / "first one" / "app"
+    _put(app / "current.json", "{}")
+    _put(app / "bin" / "shim.py", f"import os, sys\nopen({str(installed.home / 'asked')!r}, 'a').write(os.environ['RB_DATA_DIR'] + ' ' + sys.argv[1])\n")
+    return app
 
 
 def test_the_program_goes_and_the_library_stays(installed):
@@ -145,6 +171,9 @@ def test_nothing_is_deleted_through_a_link(installed, at):
     r = installed.uninstall()
     assert r.returncode == 0, r.stderr
     assert before and _files(real) == before and not os.path.lexists(where) and not installed.command.exists()
+    if os.name != "nt" and not at.endswith("lib"):  # (deep in a folder it is taken away with it)
+        said = r.stdout.split("the rest of the program")
+        assert len(said) == 2 and str(real) in said[1] and "not part of the program" not in r.stdout
 
 
 def test_settings_that_cannot_be_read_stop_it_unless_the_copy_says_where_things_are(installed):
@@ -176,7 +205,7 @@ def test_files_in_use_stop_it_before_anything_is_deleted(installed, monkeypatch)
     used = installed.app / "runtimes" / "env-ffeeddccbbaa" / "library.dll"
     _put(used)
     before = _files(installed.app)
-    plan = {"app": str(installed.app), "commands": [], "files": [str(installed.command)], "wait": 0.5, "said": "", "window": False}
+    plan = {"app": str(installed.app), "commands": [], "files": [str(installed.command)], "other": None, "wait": 0.5, "said": "", "window": False}
     real = os.rename
     if os.name != "nt":
         monkeypatch.setattr(uninstall_run.os, "rename", lambda a, b: real(a, b) if "ffeedd" not in str(a) else (_ for _ in ()).throw(PermissionError(13, "in use")))
@@ -190,17 +219,111 @@ def test_files_in_use_stop_it_before_anything_is_deleted(installed, monkeypatch)
 def test_what_could_not_be_deleted_is_said_and_no_command_is_left_that_starts_nothing(installed, monkeypatch):
     real = os.unlink
     monkeypatch.setattr(uninstall_run.os, "unlink", lambda p, **k: (_ for _ in ()).throw(PermissionError(13, "Permission denied")) if "current.json" in str(p) else real(p, **k))
-    plan = {"app": str(installed.app), "commands": [], "files": [str(installed.command)], "wait": 0, "said": "", "window": False}
+    plan = {"app": str(installed.app), "commands": [], "files": [str(installed.command)], "other": None, "wait": 0, "said": "", "window": False}
     code, text, tell = uninstall_run.main(plan)
     assert code == 1 and tell and "not removed completely" in text and "current.json" in text and not installed.command.exists()
     monkeypatch.undo()
     assert uninstall_run.main(plan)[0] == 0 and not installed.app.exists()
 
 
-def test_the_command_of_another_install_is_left(installed):
-    installed.command.write_text(installed.command.read_text(encoding="utf-8").replace("data folder", "another folder"), encoding="utf-8")
+@pytest.mark.skipif(os.name == "nt", reason="a full disk is played, with a file size limit")
+def test_it_works_on_a_full_disk(installed):
+    """The backup and the app's entry went, and then it stopped: its last step was written to a file first."""
+    import resource
+    before = installed.yours()
+    r = subprocess.run([sys.executable, "-m", "research_brain.cli", "uninstall"], env=installed.env, cwd=installed.home, capture_output=True,
+                       text=True, timeout=120, preexec_fn=lambda: resource.setrlimit(resource.RLIMIT_FSIZE, (0, 0)))
+    assert r.returncode == 0 and not installed.app.exists() and installed.yours() == before, r.stderr
+
+
+def test_the_command_of_another_install_is_left(installed, another):
+    """With what runs it: the app's entry and the nightly backup."""
+    installed.command.write_text(installed.starts(another), encoding="utf-8")
+    timer = _put(installed.home / "config" / "systemd" / "user" / "research-brain-backup.timer")
     r = installed.uninstall()
-    assert r.returncode == 0 and installed.command.exists()
+    assert r.returncode == 0 and not installed.app.exists(), r.stderr
+    assert installed.command.read_text(encoding="utf-8") == installed.starts(another) and os.path.lexists(installed.entry) and timer.exists()
+    assert str(another.parent) in r.stdout and "opens that one," in r.stdout
+
+
+@pytest.mark.skipif(os.name == "nt", reason="there it goes on after the command has returned")
+def test_the_command_goes_back_to_the_install_it_was_taken_from(installed, another):
+    kept = _put(installed.command.with_name(".research-brain.other"), installed.starts(another))
+    kept.chmod(0o755)
+    r = installed.uninstall()
+    assert r.returncode == 0 and not installed.app.exists() and not kept.exists(), r.stderr
+    assert installed.command.read_text(encoding="utf-8") == installed.starts(another) and "opens that one again" in r.stdout
+    assert (installed.home / "asked").read_text(encoding="utf-8") == f"{another.parent} install-app"  # the entry opens it too
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="the timer of systemd")
+def test_the_nightly_backup_goes_also_where_systemctl_is_gone(installed):
+    units = installed.home / "config" / "systemd" / "user"
+    for name in ("research-brain-backup.timer", "research-brain-backup.service"):
+        _put(units / name)
+    installed.env["PATH"] = str(installed.home)
+    r = installed.uninstall()
+    assert r.returncode == 0 and not list(units.iterdir()) and "crontab" not in r.stdout
+
+
+def test_a_kept_command_that_starts_nothing_any_more_does_not_come_back(installed, another):
+    kept = _put(installed.command.with_name(".research-brain.other"), installed.starts(installed.home / "deleted" / "app"))
+    assert installed.uninstall().returncode == 0 and not installed.command.exists() and not installed.entry.exists() and kept.exists()
+
+
+@pytest.mark.skipif(os.name == "nt", reason="the command of install.sh")
+@pytest.mark.parametrize("how", ["{}//app", "{}/./app", "{}/../data folder/research_brain/app"])
+def test_the_command_goes_however_its_folder_is_written(installed, how):
+    """An installer that was given RB_DATA_DIR with a slash at its end wrote it so."""
+    installed.command.write_text(installed.starts(how.replace("{}/../data folder", str(installed.data.parent)).format(installed.data)), encoding="utf-8")
+    installed.env["RB_DATA_DIR"] += "/"
+    r = installed.uninstall()
+    assert r.returncode == 0 and not installed.command.exists() and not installed.app.exists(), r.stderr
+
+
+def test_the_research_brain_of_somebody_else_does_not_stop_it(installed):
+    """On a shared computer it can be the one at the port."""
+    import http.server
+    import threading
+
+    class Theirs(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):  # noqa: N802
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(b'{"running": true}')
+    s = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Theirs)
+    threading.Thread(target=s.serve_forever, daemon=True).start()
+    try:
+        installed.env["RB_PORT"] = str(s.server_port)
+        r = installed.uninstall()
+        assert r.returncode == 0 and not installed.app.exists(), r.stderr
+    finally:
+        s.shutdown()
+
+
+@pytest.mark.skipif(os.name == "nt", reason="sys.platform is played")
+def test_on_a_mac_the_app_goes_and_what_starts_another_copy_at_login_stays(tmp_path):
+    import plistlib
+    it = Installed(tmp_path, mac=True)
+    agents = it.home / "Library" / "LaunchAgents"
+    agents.mkdir(parents=True)
+    checkout = _put(tmp_path / "checkout" / "scripts" / "vault_backup.sh")
+    for kind, runs in (("server", it.app / "versions" / "3.1.0" / "research_brain" / "run.sh"), ("backup", checkout)):
+        (agents / f"com.research_brain.{kind}.plist").write_bytes(plistlib.dumps({"ProgramArguments": ["/bin/bash", str(runs)]}))
+    r = it.uninstall()
+    assert r.returncode == 0 and not it.app.exists() and not it.entry.exists() and f"Removed {it.entry}" in r.stdout, r.stderr
+    assert [f.name for f in agents.iterdir()] == ["com.research_brain.backup.plist"]
+
+
+def test_it_says_removed_only_of_what_was_there(installed):
+    (shutil.rmtree if installed.entry.is_dir() else os.unlink)(installed.entry)
+    if os.name != "nt":
+        assert f"Removed {installed.entry}" not in installed.uninstall().stdout
+    assert "Removed" not in launcher._remove(installed.home / "none")
+
+
+def test_the_plan_fits_in_a_command_of_windows():
+    assert len(subprocess.list2cmdline([Path(uninstall_run.__file__).read_text(encoding="ascii")])) < 24000  # of 32767
 
 
 @pytest.mark.skipif(os.name == "nt", reason="a stand-in for uv, in a shell script")

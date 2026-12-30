@@ -1,13 +1,15 @@
-"""Deletes the program for `research-brain uninstall` (app/uninstall.py). Run on its own, from a folder of its own, by the
-Python beneath research brain's: the one research brain runs in is among what goes, and on Windows a running program can't
-delete itself. Standard library only.
+"""Deletes the program for `research-brain uninstall` (app/uninstall.py). Run on its own by the Python beneath research
+brain's: the one research brain runs in is among what goes, and on Windows a running program can't delete itself. Standard
+library only, and handed over whole, as this text and the plan: writing a file fails on a full disk, which is when people
+uninstall.
 
-    python -I -S uninstall_run.py plan.json
+    python -I -S -c "(uninstall_run.py)" "(the plan, in JSON)"
 
 The plan: "app" (the program's folder), "commands" (run first), "files" (deleted last: the research-brain command and the
-Start menu entry), "wait" (seconds in which a program still using the
-folder may end; 0 where one in use can be deleted: macOS and Linux), "said" (what to say at the end), "window" (say trouble in a message box: Windows, where this runs after the
-command has returned).
+Start menu entry), "wait" (seconds in which a program still using the folder may end; 0 where one in use can be deleted:
+macOS and Linux), "other" (another install of research brain, or null: "kept", its command, which takes the place of
+"command" unless it is ""; "data", its data folder; "entry", whether the app's entry is to be made again, for it), "said"
+(what to say at the end), "window" (say trouble in a message box: Windows, where this runs after the command has returned).
 
 Only what the installer puts there is deleted, by its names: anything else in the folder is left, and said. A link is taken
 away itself, never what it leads to.
@@ -40,7 +42,7 @@ def is_link(path):
 
 class Removal:
     def __init__(self):
-        self.failed, self.left = [], []
+        self.failed, self.left, self.linked = [], [], []
 
     def gone(self, path):
         """Delete a file, a folder with all that is in it, or a link itself."""
@@ -48,7 +50,8 @@ class Removal:
             if is_link(path):
                 to = os.path.realpath(path)
                 os.unlink(path)
-                self.left.append(f"{to} (the program's folder had a link to it, which is gone)")
+                if os.path.exists(to):
+                    self.linked.append(to)
             elif os.path.isdir(path):
                 shutil.rmtree(path, onerror=self._again)
             elif os.path.lexists(path):
@@ -145,28 +148,38 @@ def free(app, wait):
 def put_back(new, old):
     for i in range(40):  # (Windows: a scanner may hold it for a moment)
         try:
-            return os.rename(new, old)
+            return os.replace(new, old)
         except OSError:
             if i == 39:
                 raise
             time.sleep(0.25)
 
 
+def run(cmd, env=None):
+    """"" when the command did its work, else what it said."""
+    try:
+        out = subprocess.run(cmd, stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="replace", timeout=120, env=env,
+                             creationflags=0x08000000 if os.name == "nt" else 0)
+    except (OSError, subprocess.SubprocessError) as e:
+        return str(e)
+    return (out.stderr or out.stdout).strip()[-300:] or f"exit code {out.returncode}" if out.returncode else ""
+
+
 def main(plan):
     """(exit code, what to say, whether there is something to do or to know)"""
-    app, r = plan["app"], Removal()
+    app, other, r = plan["app"], plan["other"], Removal()
     if plan["wait"] and not free(app, plan["wait"]):
         return 1, ("Nothing was removed: a program is still using research brain's files. Close research brain, wait a few minutes, "
                    "and run research-brain uninstall again."), True
     for cmd in plan["commands"]:
-        try:
-            out = subprocess.run(cmd, stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="replace", timeout=120,
-                                 creationflags=0x08000000 if os.name == "nt" else 0)
-            if out.returncode:
-                r.failed.append(f"{' '.join(cmd)}: {(out.stderr or out.stdout).strip()[-300:]}")
-        except (OSError, subprocess.SubprocessError) as e:
-            r.failed.append(f"{' '.join(cmd)}: {e}")
+        if trouble := run(cmd):
+            r.failed.append(f"{' '.join(cmd)}: {trouble}")
     r.app(app)
+    if other and other["kept"]:  # (not sooner: cut short, the next uninstall would take the other one away)
+        try:
+            put_back(other["kept"], other["command"])
+        except OSError as e:
+            r.failed.append(f"{other['command']}: {e.strerror or e}")
     for f in plan["files"]:
         try:
             os.unlink(f)
@@ -183,7 +196,18 @@ def main(plan):
         said.append("research brain is removed.")
     if r.left:
         said.append("Left as it was, because it is not part of the program:\n  " + "\n  ".join(map(plain, r.left)))
-    return (1 if r.failed else 0), "\n".join([*said, plan["said"]]), bool(r.failed or r.left)
+    if r.linked:
+        said.append("The program's folder had a link to this, which is the rest of the program. Delete it yourself, once you have seen "
+                    "that nothing of yours is in it:\n  " + "\n  ".join(map(plain, r.linked)))
+    said.append(plan["said"])
+    undone = ""
+    if other and other["entry"]:
+        env = {k: v for k, v in os.environ.items() if k not in ("RB_SLOT_INSTALL", "PYTHONPATH", "RB_VAULT", "RB_PROFILE")}
+        env |= {"RB_DATA_DIR": other["data"], "PATH": os.pathsep.join([os.path.dirname(other["command"]), env.get("PATH", "")])}
+        undone = run([other["command"], "install-app"], env)
+    if undone:
+        said.append(f"The app's entry may not open that copy. To make it again: research-brain install-app. (It said: {undone})")
+    return (1 if r.failed else 0), "\n".join(said), bool(r.failed or r.left or r.linked or undone)
 
 
 def plain(path):
@@ -192,18 +216,13 @@ def plain(path):
 
 
 if __name__ == "__main__":
-    here = os.path.dirname(os.path.abspath(__file__))
-    with open(sys.argv[1], encoding="utf-8") as f:
-        job = json.load(f)
-    os.chdir(os.path.dirname(here))  # out of every folder that goes
-    try:
-        code, text, tell = main(job)
-        if sys.stdout is not None:
-            sys.stdout.reconfigure(errors="backslashreplace")
-            print(text, flush=True)
-        if job["window"] and tell:
-            import ctypes
-            ctypes.windll.user32.MessageBoxW(None, text, "research brain", 0x40 if not code else 0x10)
-    finally:
-        shutil.rmtree(here, ignore_errors=True)
+    job = json.loads(sys.argv[1])
+    os.chdir(os.path.abspath(os.sep))  # out of every folder that goes
+    code, text, tell = main(job)
+    if sys.stdout is not None:
+        sys.stdout.reconfigure(errors="backslashreplace")
+        print(text, flush=True)
+    if job["window"] and tell:
+        import ctypes
+        ctypes.windll.user32.MessageBoxW(None, text, "research brain", 0x40 if not code else 0x10)
     sys.exit(code)
