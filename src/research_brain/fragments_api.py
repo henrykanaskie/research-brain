@@ -10,7 +10,7 @@ from urllib.parse import unquote, urlsplit
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel
 
-from . import cloudfetch, metadata, netgate, paperlink, pdfmerge, privacy, scholar, unfinished, urlfetch, versions
+from . import cloudfetch, metadata, netgate, paperlink, pdfmerge, privacy, safety_api, scholar, unfinished, urlfetch, versions
 from .acquire import sha256_file
 from .pdftext import extract, guess_title, why_unreadable
 from .review import Review
@@ -27,6 +27,7 @@ class FragmentEditIn(BaseModel):
     body: str | None = None    # the note on the highlight ("" removes it)
     color: str | None = None   # one of FRAG_COLORS
     was: str | None = None     # the note as it was when this edit of it began
+    library: str | None = None  # the one the window opened (app/safety_api.py own_library)
 
 
 class FragmentRestoreIn(BaseModel):
@@ -127,6 +128,7 @@ def install(app: FastAPI, *, store, get_note, with_extras, match_url, engagement
     def api_edit_fragment(fid: str, body: FragmentEditIn):
         """Change a highlight's note or colour (the browser extension's card, the PDF viewer's sidebar). A note that was
         changed somewhere else since `was` is kept under Versions, and the answer says "replaced"."""
+        safety_api.own_library({"library": body.library}, typed=body.body is not None)
         with store.lock:
             f = _fragment(fid)
             if body.color is not None:

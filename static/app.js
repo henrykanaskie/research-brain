@@ -47,62 +47,7 @@
     get(k, d) { try { const v = localStorage.getItem('rb.' + k); return v === null ? d : JSON.parse(v); } catch { return d; } },
     set(k, v) { try { localStorage.setItem('rb.' + k, JSON.stringify(v)); } catch { /* ignore */ } },
   };
-  /** What is being typed and is nowhere else yet, kept in this browser at every keystroke, so that closing the app, a
-   *  crash or an update never loses it: the question in the chat box ('chat'), text of a note ('note.<id>') and a note on a
-   *  piece of evidence ('ev.<question>:<evidence>') until it is saved. Each is kept as <what it is>@<window>, so no window
-   *  writes over the text of another, and belongs to the library this window opened: with another one it is not shown, and
-   *  it is there again when its own is opened. */
-  const Drafts = {
-    lib: '',
-    win: Date.now().toString(36) + Math.random().toString(36).slice(2, 10),
-    key: (name) => `draft.in.${encodeURIComponent(Drafts.lib)}/${name}`,
-    own: (what) => `${what}@${Drafts.win}`,
-    all: () => { try { const at = 'rb.' + Drafts.key(''); return Drafts.lib ? Object.keys(localStorage).filter((k) => k.startsWith(at)).map((k) => k.slice(at.length)) : []; } catch { return []; } },
-    set(what, v) {
-      if (!Drafts.lib) return;
-      if (v) LS.set(Drafts.key(Drafts.own(what)), { ...v, at: Date.now() }); else Drafts.drop(Drafts.own(what));
-    },
-    drop(name) { try { localStorage.removeItem('rb.' + Drafts.key(name)); } catch { /* storage off */ } },
-    get: (name) => (Drafts.lib ? LS.get(Drafts.key(name), null) : null),
-    /** Marks what this window keeps of it with the id that the request it sends as it closes carries (kept_as). */
-    sent(what) {
-      const d = Drafts.get(Drafts.own(what)), id = Date.now().toString(36) + Math.random().toString(36).slice(2, 12);
-      if (d) Drafts.set(what, { ...d, sent: id });
-      return id;
-    },
-    /** What windows that are closed left of it, oldest first: [[name, kept]]. `what` ends in "." or ":" for all that start
-     *  so. Not what an open window is still at, nor what a closing one sent and research brain has saved. */
-    async left(what) {
-      const of = () => Drafts.all().filter((n) => { const w = n.split('@')[0]; return w === what || (/[.:]$/.test(what) && w.startsWith(what)); });
-      const isOpen = async () => {
-        let held = [];
-        try { held = (await navigator.locks.query()).held.map((l) => l.name); } catch { /* not known at this address: they count as closed */ }
-        return (n) => !n.endsWith('@' + Drafts.win) && held.includes('rb.window.' + n.split('@')[1]);
-      };
-      let names = of();
-      if (!names.length) return [];
-      let open = await isOpen();
-      if (names.some(open)) {  // one that closed just now can count as open for a moment
-        await new Promise((r) => setTimeout(r, 400));
-        open = await isOpen(); names = of();
-      }
-      const out = [];
-      for (const name of names.filter((n) => !open(n))) {
-        const d = Drafts.get(name);
-        if (d && d.sent && (await api('GET', `/api/kept/${d.sent}`).catch(() => ({}))).saved) Drafts.drop(name);
-        else if (d) out.push([name, d]);
-      }
-      return out.sort((a, b) => (a[1].at || 0) - (b[1].at || 0));
-    },
-    open(lib) {
-      Drafts.lib = lib;
-      const old = LS.get('draft.chat', '');  // the question an earlier version kept
-      if (old && typeof old === 'string') Drafts.set('chat', { text: old });
-      try { localStorage.removeItem('rb.draft.chat'); } catch { /* storage off */ }
-    },
-  };
-  // held for as long as this window is there, also when it goes without a word
-  try { navigator.locks.request('rb.window.' + Drafts.win, () => new Promise(() => {})).catch(() => {}); } catch { /* not at this address */ }
+  const Drafts = window.RBDrafts;  // what is being typed and is nowhere else yet (static/drafts.js)
 
   const S = {
     status: null,           // last /api/status
@@ -1225,7 +1170,12 @@
       if (S.unloaded === 'failed') refreshGraph();
       const back = !S.online || S.notThere;  // (also when it was away too shortly to be missed)
       S.status = st; S.online = true;
-      if (!Drafts.lib && st.vault) Drafts.open(st.vault);
+      if (!Drafts.lib && st.vault) {
+        Drafts.open(st.vault);
+        const old = LS.get('draft.chat', '');  // the question an earlier version kept
+        if (old && typeof old === 'string') Drafts.set('chat', { text: old });
+        try { localStorage.removeItem('rb.draft.chat'); } catch { /* storage off */ }
+      }
       // it was not there for a while: what could not be saved meanwhile is saved now (into the library it was typed in)
       if (back && S.saveErr && !S.gone && st.vault === Drafts.lib) doSave();
       // low on disk space: say so once (and again only if it gets lower), before adding a PDF fails (app/diskspace.py)
@@ -6390,10 +6340,15 @@
   /** As the app opens: the note with text that was never saved is opened (unless a link opens another), any more are named. */
   async function keptTexts(opened) {
     const named = new Set();
-    for (const [name, d] of [...await Drafts.left('note.'), ...await Drafts.left('ev.')]) {
-      const id = name.split(/[.:@]/)[1];
-      if (named.has(id)) continue;
+    for (const [name, d] of [...await Drafts.left('note.'), ...await Drafts.left('ev.'), ...await Drafts.left('hl.')]) {
+      const id = name.split(/[.:@]/)[1], pdf = name.startsWith('hl.');  // (typed on a highlight, beside its PDF)
+      if (named.has(pdf ? name.slice(0, 3) + id : id)) continue;
       if (await api('GET', `/api/notes/${encodeURIComponent(id)}`).then(() => false, (e) => e.status === 404)) { offerKept(name, d); continue; }
+      if (pdf) {
+        named.add('hl.' + id);
+        toast(`What you typed on a highlight in “${truncate(tt(d.title) || id, 50)}” has not been saved. It is there again when you open its PDF.`, 'info', { ms: 30000, action: { label: 'Open the PDF', fn: () => window.open(`/viewer/${encodeURIComponent(id)}`, '_blank') } });
+        continue;
+      }
       named.add(id);
       if (!opened) { opened = true; await openNote(id, { center: true }); }
       else if (S.opening !== id && (!S.cur || S.cur.id !== id)) toast(`What you typed in “${truncate(tt(d.title) || id, 50)}” has not been saved. It is there again when you open the note.`, 'info', { ms: 30000, action: { label: 'Open the note', fn: () => openNote(id, { center: true }) } });

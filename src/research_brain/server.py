@@ -1947,7 +1947,7 @@ def api_get_note(nid: str):
 @app.post("/api/notes", status_code=201)
 def api_create_note(body: NoteIn):
     data = body.model_dump()
-    safety_api.own_library(data)
+    safety_api.own_library(data, typed=bool(str(data.get("body") or "").strip()))
     t = data.get("type") or "note"
     if t not in ("note", "paper", "fragment", "question"):
         raise HTTPException(400, "type must be note, paper, fragment or question")

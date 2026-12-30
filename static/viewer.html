@@ -43,6 +43,7 @@
 <script defer src="/static/pages.js"></script>
 <script defer src="/static/slides.js"></script>
 <script defer src="/static/slidetext.js"></script>
+<script src="/static/drafts.js"></script>
 <script src="/static/commands.js"></script>
 <script src="/static/rbevents.js"></script>
 <script src="/static/viewerlink.js"></script>
@@ -532,7 +533,7 @@ const S = {
 /* ── utilities ──────────────────────────────────────── */
 function toast(msg, err = false) {
   const t = $("#toast"); t.textContent = msg; t.className = "show" + (err ? " err" : "");
-  clearTimeout(toast._t); toast._t = setTimeout(() => (t.className = err ? "err" : ""), err ? 4200 : 2200);
+  clearTimeout(toast._t); toast._t = setTimeout(() => (t.className = err ? "err" : ""), Math.max(err ? 4200 : 2200, 60 * msg.length));  // (long enough to read)
 }
 function showStatus(title, html, isErr = true) {
   const st = $("#status"); st.style.display = "flex";
@@ -619,7 +620,7 @@ async function init() {
   $("#pBy").innerHTML = by.map((x) => `<span>${esc(x)}</span>`).join("");
   S.frags = (note.fragments || []).slice();
   watchFragments();
-  sortFrags(); renderFrags();
+  sortFrags(); renderFrags(); bringNotesBack();
   if (!lib) return;
 
   if (note.has_pdf === false) { loading.destroy(); noPdf(); return; }
@@ -1023,7 +1024,7 @@ if (RBC) {
     description: "Saves the selected passage as a highlight (a fragment with no note). N does the same and opens a note.",
     aliases: ["highlight", "mark", "annotate", "quote"] });
   RBC.register({ id: "viewer.save", run: () => saveFrag(), when: popIsOpen });
-  RBC.layer({ id: "viewer.pop", order: 100, isOpen: popIsOpen, close: closePop });
+  RBC.layer({ id: "viewer.pop", order: 100, isOpen: popIsOpen, close: () => { if (escAgain(popTyped())) closePop(); } });
   RBC.layer({ id: "viewer.page-input", order: 60, isOpen: (c) => c && c.target === $("#pageIn"), close: () => { $("#pageIn").value = S.current; $("#pageIn").blur(); } });
   RBC.layer({ id: "viewer.selection", order: 50, isOpen: (c) => !(c && c.typing) && !!S.sel, close: () => { hideClipBtn(); window.getSelection().removeAllRanges(); } });
   RBC.layer({ id: "viewer.leave", order: 1, isOpen: (c) => !(c && c.typing) && window.getSelection().isCollapsed, close: () => { location.href = $("#backLink").href; } });
@@ -1036,14 +1037,7 @@ if (RBC) {
     if (popIsOpen()) {
       if (e.key === "Escape") {
         e.preventDefault();
-        // a note you've typed isn't thrown away by one key: Escape again (within 2 s) or Cancel discards it
-        if ($("#pBody").value.trim() && !(window.__escAt && Date.now() - window.__escAt < 2000)) {
-          window.__escAt = Date.now();
-          toast("Your note isn't saved. Press Esc again to discard it, or save it.", false);
-          return;
-        }
-        window.__escAt = 0;
-        closePop();
+        if (escAgain(popTyped())) closePop();
       }
       else if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); saveFrag(); }
       return;
@@ -1283,14 +1277,19 @@ function richBody(b) {
 function sortFrags() { S.frags.sort((a, b) => (a.page ?? 1e9) - (b.page ?? 1e9)); }
 function renderFrags() {
   const list = $("#fragItems");
-  // a note being typed stays open, with its text, whatever changes in the list (a highlight made in another window)
-  const open = list.querySelector(".edit"), at = open && open.dataset.id, typing = open && open.contains(document.activeElement);
+  // the notes being typed stay open, with their text, whatever changes in the list (a highlight made in another window)
+  const open = [...list.querySelectorAll(".edit")].filter((x) => !x.done), typing = open.find((x) => x.contains(document.activeElement));
   drawFrags(list);
-  if (!open || open.done) return;
-  const el = list.querySelector(`.frag[data-id="${CSS.escape(at)}"]`);
-  if (el) { const b = el.querySelector(".b"); b.style.display = "none"; b.after(open); }
-  else list.prepend(open);  // its highlight was deleted somewhere else: the text is still here to copy
-  if (typing) open.querySelector("textarea").focus();
+  open.forEach((box) => putBox(list, box));
+  if (typing) typing.querySelector("textarea").focus();
+}
+function putBox(list, box) {
+  const el = list.querySelector(`.frag[data-id="${CSS.escape(box.dataset.id)}"]`);
+  if (el) { const b = el.querySelector(".b"); b.style.display = "none"; b.after(box); }
+  else {  // its highlight was deleted somewhere else: the text is still here to copy
+    if (!box.querySelector(".gone")) box.insertAdjacentHTML("afterbegin", `<div class="gone">This highlight was deleted${box.quote ? `: “${esc(box.quote)}”` : ""}. The note you typed on it is here to copy.</div>`);
+    list.prepend(box);
+  }
 }
 function drawFrags(list) {
   $("#fragCount").textContent = S.frags.length ? String(S.frags.length) : "";
@@ -1380,7 +1379,7 @@ function repaintFrag(f) { const p = S.pages[(f.page || 0) - 1]; if (p) applyHigh
 function markMine(id) { (S.mine = S.mine || {})[id] = Date.now(); S.localRev = (S.localRev || 0) + 1; }
 async function patchFrag(f, fields) {
   markMine(f.id);
-  const out = await api(`/api/fragments/${encodeURIComponent(f.id)}`, { method: "PATCH", body: JSON.stringify(fields) });
+  const out = await api(`/api/fragments/${encodeURIComponent(f.id)}`, { method: "PATCH", body: JSON.stringify({ ...fields, library: Drafts.lib }) });
   markMine(f.id);
   Object.assign(f, { body: out.body ?? f.body, color: out.color ?? f.color });
   if (out.replaced) toast("This note was changed somewhere else meanwhile. That text is under Versions, at the foot of the highlight in research brain.");
@@ -1402,37 +1401,109 @@ async function copyFragText(f) {
   S.lastCopied = text;
   toast(ok ? "Copied" : "Couldn't copy. The clipboard was blocked.", !ok);
 }
+/* What is typed in a note on a highlight is kept in this browser at every keystroke until it is saved or given up, as the
+   text of a note is (static/drafts.js): closing the window asks first, and the text is back when the paper is opened again. */
+const Drafts = window.RBDrafts;
+const HL = `hl.${ID}:`;
+const KEPT = "Your text is kept in this browser.";
+const typedIn = (box) => !box.done && box.querySelector("textarea").value.trim() !== box.was.trim();
+const typedBoxes = () => [...document.querySelectorAll("#fragItems .edit")].filter(typedIn);
+let escAt = 0;
+/** A note you typed is not thrown away by one key: Esc again (within 2 s) or Cancel gives it up. */
+function escAgain(typed) {
+  if (!typed || Date.now() - escAt < 2000) { escAt = 0; return true; }
+  escAt = Date.now();
+  toast("Your note isn't saved. Press Esc again to discard it, or save it.");
+  return false;
+}
 function editFragNote(f) {
   document.body.classList.remove("side-hidden");
   const el = document.querySelector(`.frag[data-id="${CSS.escape(f.id)}"]`);
   if (!el) return;
   if (el.querySelector(".edit")) { el.querySelector(".edit textarea").focus(); return; }
-  const b = el.querySelector(".b");
-  const was = f.body || "";
-  const box = document.createElement("div"); box.className = "edit"; box.dataset.id = f.id;
-  box.innerHTML = `<textarea aria-label="Note"></textarea><div class="row"><button type="button" class="lnk" data-x="cancel">Cancel</button><button type="button" class="btn primary" data-x="save">Save</button></div>`;
-  const ta = box.querySelector("textarea"); ta.value = f.body || "";
-  b.style.display = "none"; b.after(box);
+  const box = editBox(f, f.body || "", f.body || "");
+  putBox($("#fragItems"), box);
   el.scrollIntoView({ block: "nearest" });
+  const ta = box.querySelector("textarea");
   ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length);
+}
+/** The box a note on a highlight is typed in. `was`: the note it started from. */
+function editBox(f, was, text) {
+  const box = document.createElement("div"); box.className = "edit"; box.dataset.id = f.id; box.was = was; box.quote = f.quote || "";
+  box.innerHTML = `<textarea aria-label="Note"></textarea><div class="row"><button type="button" class="lnk" data-x="cancel">Cancel</button><button type="button" class="btn primary" data-x="save">Save</button></div>`;
+  const ta = box.querySelector("textarea"); ta.value = text;
+  const keep = () => Drafts.set(HL + f.id, typedIn(box) ? { title: S.note && S.note.title, quote: f.quote, was, text: ta.value } : null);
+  ta.addEventListener("input", keep);
   const done = async (save) => {
     if (save) {
       f = S.frags.find((x) => x.id === f.id) || f;  // (the list may have been read again since)
-      try { if (!(await patchFrag(f, { body: ta.value.trim(), was })).replaced) toast(f.body ? "Note saved" : "Note removed"); }
-      catch (e) { toast(e.status ? `Couldn't save the note: ${e.message}` : "Couldn't reach research brain.", true); return; }
+      const btn = box.querySelector('[data-x="save"]'), sent = ta.value;
+      if (btn.disabled) return;
+      btn.disabled = true;
+      try { if (!(await patchFrag(f, { body: sent.trim(), was })).replaced) toast(f.body ? "Note saved" : "Note removed"); }
+      catch (e) {
+        toast(e.status === 404 ? `This highlight was deleted, so the note can't be saved. Copy it if you need it. ${KEPT}`
+          : e.status ? `Couldn't save the note: ${e.message}` : `Couldn't reach research brain. ${KEPT} Open research brain again, then press Save.`, true);
+        return;
+      } finally { btn.disabled = false; }
+      if (ta.value !== sent) { box.was = was = sent.trim(); keep(); return; }  // typed on meanwhile: that is not saved yet
     }
-    box.done = true;
+    box.done = true; Drafts.set(HL + f.id, null);
+    if (!S.frags.some((x) => x.id === f.id)) box.remove();
     renderFrags();
     const again = document.querySelector(`.frag[data-id="${CSS.escape(f.id)}"]`); if (again) again.focus();
+    bringNotesBack();  // (another window left one on it too)
   };
   box.querySelector('[data-x="save"]').onclick = (e) => { e.stopPropagation(); done(true); };
   box.querySelector('[data-x="cancel"]').onclick = (e) => { e.stopPropagation(); done(false); };
   ta.addEventListener("keydown", (e) => {
     e.stopPropagation();
-    if (e.key === "Escape") { e.preventDefault(); done(false); }
+    if (e.key === "Escape") { e.preventDefault(); if (escAgain(typedIn(box))) done(false); }
     else if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); done(true); }
   });
+  box.keep = keep;
+  return box;
 }
+/** The notes on highlights that closed windows left unsaved are in their boxes again. */
+async function bringNotesBack() {
+  await Drafts.ready;
+  let n = 0;
+  for (const [name, d] of await Drafts.left(HL)) {
+    const id = name.slice(HL.length).split("@")[0];
+    if (id === "new" || typedBoxes().some((b) => b.dataset.id === id)) continue;  // (you are typing in it: that comes first)
+    const f = S.frags.find((x) => x.id === id) || { id, quote: d.quote };
+    if ((f.body || "").trim() === d.text.trim()) { Drafts.drop(name); continue; }
+    document.querySelector(`#fragItems .edit[data-id="${CSS.escape(id)}"]`)?.remove();
+    const box = editBox(f, d.was || "", d.text);
+    putBox($("#fragItems"), box); box.keep();
+    if (name !== Drafts.own(HL + id)) Drafts.drop(name);
+    box.scrollIntoView({ block: "nearest" });
+    n++;
+  }
+  if (n) {
+    document.body.classList.remove("side-hidden");
+    if (curTab !== "notes") setTab("notes");
+    toast(n === 1 ? "A note you typed on a highlight had not been saved. It is back: press Save to keep it." : `${n} notes you typed on highlights had not been saved. They are back: press Save to keep each.`);
+  }
+  bringPopBack();
+}
+/** The same for a new highlight: the newest one is open again, the ones before it after that. */
+async function bringPopBack() {
+  await Drafts.ready;
+  const [name, d] = (await Drafts.left(HL + "new")).pop() || [];
+  if (!name || popIsOpen()) return;
+  fillPop(d);
+  placePop(innerWidth / 2, 120);
+  if (name !== Drafts.own(HL + "new")) Drafts.drop(name);
+  keepPop();
+  toast("A highlight you were writing had not been saved. It is back.");
+}
+// (the question typed about the paper needs no asking: it is in the box again the next time)
+addEventListener("beforeunload", (e) => {
+  if (!typedBoxes().length && !popTyped()) return;
+  e.preventDefault();
+  e.returnValue = "";
+});
 async function deleteFrags(list) {
   const gone = [];
   for (const f of list) {
@@ -1561,25 +1632,35 @@ $("#unHlBtn").addEventListener("click", () => {
 
 function openPop(sel) {
   const r = clipBtn.getBoundingClientRect();
-  pop.dataset.page = sel.page;
-  pop._ctx = selectionContext(sel.page, sel.range);
-  $("#pPage").textContent = `Page ${sel.page}`;
-  $("#pQuote").value = sel.text;
-  $("#pLoc").value = `p.${sel.page}`;
-  $("#pBody").value = "";
+  fillPop({ page: sel.page, ctx: selectionContext(sel.page, sel.range), was: sel.text, quote: sel.text, loc: `p.${sel.page}`, text: "" });
+  placePop(r.left + 30, r.top + 4);
+}
+function fillPop(d) {
+  pop.dataset.page = d.page;
+  pop._ctx = d.ctx; pop._was = d.was;
+  $("#pPage").textContent = `Page ${d.page}`;
+  $("#pQuote").value = d.quote;
+  $("#pLoc").value = d.loc;
+  $("#pBody").value = d.text;
   $("#pErr").style.display = "none";
   $("#pSave").disabled = false; $("#pSave").textContent = "Save";
-  attachEditors(sel.text);
+  attachEditors(d.quote);
+}
+function placePop(x, top) {
   clipBtn.style.display = "none";
   pop.style.display = "block";
   const pw = pop.offsetWidth, ph = pop.offsetHeight;
-  let left = Math.min(window.innerWidth - pw - 10, Math.max(10, r.left - pw / 2 + 30));
-  let top = r.top + 4;
   if (top + ph > window.innerHeight - 10) top = Math.max(58, window.innerHeight - ph - 10);
-  pop.style.left = `${left}px`; pop.style.top = `${top}px`;
+  pop.style.left = `${Math.min(window.innerWidth - pw - 10, Math.max(10, x - pw / 2))}px`; pop.style.top = `${top}px`;
   clampPop();
   $("#pBody").focus();
 }
+/** Something in it is yours: a note, or a quote or a locator you changed. */
+const popTyped = () => popIsOpen() && !!($("#pBody").value.trim() || $("#pQuote").value !== pop._was || $("#pLoc").value !== `p.${pop.dataset.page}`);
+function keepPop() {
+  Drafts.set(HL + "new", popTyped() ? { title: S.note && S.note.title, page: +pop.dataset.page, ctx: pop._ctx, was: pop._was, quote: $("#pQuote").value, loc: $("#pLoc").value, text: $("#pBody").value } : null);
+}
+pop.addEventListener("input", keepPop);
 // Keep the popover inside the viewport as previews grow or shrink.
 function clampPop() {
   if (pop.style.display !== "block") return;
@@ -1589,8 +1670,10 @@ function clampPop() {
 if (window.ResizeObserver) new ResizeObserver(clampPop).observe(pop);
 window.addEventListener("resize", clampPop);
 function closePop() {
+  Drafts.set(HL + "new", null);
   if (ED.quote) ED.quote.closeSymbols(); if (ED.body) ED.body.closeSymbols();
   pop.style.display = "none"; hideClipBtn(); viewer.focus({ preventScroll: true });
+  bringPopBack();
 }
 /* LaTeX input (shared /static/latex-editor.js): autocomplete on "\", Tab slots, Cmd+M, Symbols palette, live preview.
    The quote uses "math" mode when the selection looks like an equation (the whole field is then TeX), and
@@ -1636,8 +1719,8 @@ $("#pCancel").onclick = closePop;
 $("#pSave").onclick = () => saveFrag();
 document.addEventListener("mousedown", (e) => {
   if (pop.style.display === "block" && !pop.contains(e.target) && !(e.target.closest && e.target.closest(".le-pal, .le-pop"))) {
-    // click outside: close only if nothing typed in the note
-    if (!$("#pBody").value.trim()) closePop();
+    // click outside: close only if nothing was typed
+    if (!popTyped()) closePop();
   }
 });
 
@@ -1647,7 +1730,7 @@ async function highlightSelection() {
   if (!s) { toast("Select a passage or equation on a page first"); return; }
   hideClipBtn();
   const ctx = selectionContext(s.page, s.range);
-  const payload = { type: "fragment", parent: ID, quote: s.text, locator: `p.${s.page}`, page: s.page, body: "",
+  const payload = { type: "fragment", parent: ID, quote: s.text, locator: `p.${s.page}`, page: s.page, body: "", library: Drafts.lib,
                     selector: ctx ? { exact: ctx.exact, prefix: ctx.prefix, suffix: ctx.suffix, norm: true } : null };
   try {
     const n = await api("/api/notes", { method: "POST", body: JSON.stringify(payload) });
@@ -1674,7 +1757,7 @@ async function saveFrag() {
   const payload = {
     type: "fragment", parent: ID,
     quote: $("#pQuote").value.trim(), locator: $("#pLoc").value.trim(),
-    page, body: $("#pBody").value.trim(),
+    page, body: $("#pBody").value.trim(), library: Drafts.lib,
   };
   if (pop._ctx && payload.quote) payload.selector = { exact: pop._ctx.exact, prefix: pop._ctx.prefix, suffix: pop._ctx.suffix, norm: true };
   if (!payload.quote && !payload.body) { showPopErr("Add a quote or a note."); return; }
@@ -1690,7 +1773,7 @@ async function saveFrag() {
     closePop();
     toast(f.locator ? `Saved fragment at ${f.locator}` : "Saved fragment");
   } catch (e) {
-    showPopErr(e.status ? `Couldn't save the fragment: ${e.message}` : "Couldn't reach research brain. Open it again, then try again.");
+    showPopErr(e.status ? `Couldn't save the fragment: ${e.message}` : `Couldn't reach research brain. ${KEPT} Open research brain again, then press Save.`);
     btn.disabled = false; btn.textContent = "Save";
   }
 }
@@ -1864,6 +1947,7 @@ $("#focusOut").addEventListener("click", (e) => {
 async function loadAgent() {
   try {
     const st = await api("/api/status");
+    if (!Drafts.lib && st.vault) Drafts.open(st.vault);
     const SHORT = { claude: "Claude", codex: "Codex", antigravity: "Antigravity", copilot: "Copilot", opencode: "OpenCode", cursor: "Cursor", qwen: "Qwen", ollama: "your local model", "openai-local": "your local model" };
     ASK.ai = (st.agent && (SHORT[st.agent.id] || st.agent.name)) || "your AI";
     window.RB_AI = ASK.ai;  // RB.aiName() in commands.js
