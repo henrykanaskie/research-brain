@@ -14,7 +14,8 @@ import pytest
 from research_brain import slots, updates
 
 
-def _make_wheel(path: Path, version: str, *, broken: bool = False, requires: list[str] | None = None) -> Path:
+def _make_wheel(path: Path, version: str, *, broken: bool = False, requires: list[str] | None = None,
+                cli: str = "sys.exit(0)", server: str = "APP = 1\n") -> Path:
     """Create a minimal installable research_brain wheel (pure stdlib, <5 ms)."""
     with zipfile.ZipFile(path, "w") as zf:
         zf.writestr("research_brain/__init__.py", f'__version__ = "{version}"\n')
@@ -28,8 +29,9 @@ def _make_wheel(path: Path, version: str, *, broken: bool = False, requires: lis
                 "if '--version' in sys.argv:\n"
                 "    print(f'research_brain {__version__}')\n"
                 "    sys.exit(0)\n"
-                "sys.exit(0)\n",
+                + cli + "\n",
             )
+        zf.writestr("research_brain/server.py", server)
         zf.writestr("research_brain/static/index.html", "<!doctype html><title>rb</title>\n")
         meta = [f"Metadata-Version: 2.1", "Name: research-brain", f"Version: {version}"]
         for r in requires or []:
@@ -107,6 +109,7 @@ def test_stage_activate_rollback_and_cleanup(slot_env):
 
     # Re-activate 2.9.1, then 2.9.2 -> cleanup_old drops 2.9.0 (keeps current 2.9.2 and previous 2.9.1)
     slots.activate("2.9.1", dhash)
+    slots.back_file().unlink()  # 2.9.1 started (started_well)
     slots.stage_update(w3, "2.9.2", cons)
     slots.activate("2.9.2", dhash)
     slots.cleanup_old()
@@ -273,3 +276,186 @@ def test_update_run_switches_to_new_slot_and_rolls_back_if_new_slot_dies(slot_en
         assert slots.read_current()["version"] == "2.9.0"
     finally:
         _stop_standin(port2)
+
+
+# ---------------------------------------------------------------- a version that never started well, and a full disk
+@pytest.fixture()
+def two(slot_env):
+    """2.9.0, which works, is installed; two(cli) installs 2.9.1, which does `cli` when it is started."""
+    cons = slot_env / "constraints.txt"
+    cons.write_text("numpy==2.5.3\n", encoding="utf-8")
+    dhash = slots.deps_hash(cons)
+    _link_current_runtime(dhash)
+
+    def install(version, cli):
+        slots.stage_update(_make_wheel(slot_env / f"research_brain-{version}-py3-none-any.whl", version, cli=cli), version, cons)
+        slots.activate(version, dhash)
+    install("2.9.0", "print('2.9.0 runs', sys.argv[1:])")
+    slots.write_shim()
+    return lambda cli, version="2.9.1": install(version, cli)
+
+
+def _start(*args):
+    r = subprocess.run([sys.executable, str(slots.bin_dir() / "shim.py"), *args], capture_output=True, text=True, timeout=60)
+    return r.returncode, r.stdout, r.stderr
+
+
+def test_a_version_that_never_started_goes_back_at_the_next_start(two):
+    """The update was ended (the computer went off) before it went back: every start failed from then on."""
+    two("sys.exit('made-up fault')")
+    code, out, err = _start("--version")
+    assert "2.9.1" in out and slots.read_current()["version"] == "2.9.1"   # only a start decides
+    code, out, err = _start("serve", "--no-open")
+    assert code == 0 and "2.9.0 runs ['serve', '--no-open']" in out and "goes back to 2.9.0" in err
+    assert slots.read_current()["version"] == "2.9.0" and not slots.back_file().exists()
+    assert "2.9.0 runs" in _start()[1]
+
+
+def test_a_version_that_started_once_stays(two, monkeypatch):
+    two("sys.exit('made-up fault')")
+    monkeypatch.setattr(slots, "__version__", "2.9.1")
+    monkeypatch.setenv("RB_SLOT_INSTALL", "1")
+    (slots.bin_dir() / "shim.py").write_text(slots.SHIM_SOURCE + "# an older one\n", encoding="utf-8")
+    slots.started_well()
+    assert (slots.bin_dir() / "shim.py").read_text(encoding="utf-8") == slots.SHIM_SOURCE
+    assert _start("serve")[0] == 1 and slots.read_current()["version"] == "2.9.1"
+
+
+@pytest.mark.parametrize("cli, code", [("sys.exit(3)", 3), ("sys.exit(0)", 0), ("import os, signal; os.kill(os.getpid(), signal.SIGTERM)", -15)])
+def test_a_start_that_ends_for_another_reason_does_not_go_back(two, cli, code):
+    """3: the library can't be opened, which no other version could; or the start was ended by somebody."""
+    if code < 0 and os.name == "nt":
+        pytest.skip("no signals")
+    two(cli)
+    assert _start("serve")[0] in (code, 256 + code) and slots.read_current()["version"] == "2.9.1"
+
+
+def test_the_version_to_go_back_to_is_the_last_one_that_started(two):
+    two("sys.exit(1)")
+    two("sys.exit(1)", "2.9.2")
+    slots.cleanup_old()
+    assert slots.untried()["version"] == "2.9.0" and "2.9.0 runs" in _start("open")[1]
+
+
+def test_the_window_that_says_it_did_not_start_goes_back(two, monkeypatch, slot_env):
+    from research_brain import launcher
+    monkeypatch.setenv("RB_VAULT", str(slot_env / "vault"))
+    two("sys.exit(0)")
+    assert "goes back to 2.9.0" in launcher.why_not_started()
+    assert slots.read_current()["version"] == "2.9.0"
+
+
+@pytest.mark.parametrize("holds", ["", '{"version": "3.', "[]", '{"version": 5, "deps_hash": 5}', '{"version": "2.9.0", "deps_hash": "0123456789ab"}'])
+def test_a_damaged_pointer_is_said_in_plain_words(two, holds):
+    slots.current_file().write_text(holds, encoding="utf-8")
+    code, out, err = _start("open")
+    assert code == 1 and "Traceback" not in err and "Run the installer again" in err and "leaves your library as it is" in err
+
+
+def _full(*names):
+    """open() on a disk that is full: nothing can be written to a new file or to the end of one. (names: only these)"""
+    import builtins
+    import errno
+
+    def refuse(path, mode="r", *a, **k):
+        if set(mode) & set("wa+") and str(path) != os.devnull and (not names or any(n in str(path) for n in names)):
+            raise OSError(errno.ENOSPC, "No space left on device", str(path))
+        return builtins.open(path, mode, *a, **k)
+    return refuse
+
+
+@pytest.mark.parametrize("kept_room", [True, False])
+def test_the_old_version_is_started_again_on_a_full_disk(slot_env, monkeypatch, kept_room):
+    """Going back needed room on the disk too, and failed before the old server was started: nothing ran."""
+    from research_brain import update_run
+    dhash = "aabbccddeeff"
+    slots.write_current("2.9.0", dhash)
+    slots.activate("2.9.1", dhash)
+    if not kept_room:   # (an update prepared by an older version left no back.json)
+        slots.back_file().unlink()
+    d = updates.update_dir()
+    d.mkdir(parents=True)
+    port = _free_port()
+    old = _standin_server_script(slot_env, "srv_old", port, "2.9.0")
+    (d / "updating.json").write_text("{}", encoding="utf-8")
+    (d / "job.json").write_text(json.dumps({
+        "from": "2.9.0", "to": "2.9.1", "pids": [], "port": port, "serve": [sys.executable, "-c", "raise SystemExit(1)"],
+        "version_dir": "", "previous_serve": [sys.executable, str(old)], "previous_version_dir": "", "previous_deps_hash": dhash,
+        "current_file": str(slots.current_file()), "back_file": str(slots.back_file()), "marker": str(d / "updating.json"),
+        "applog": str(slot_env / "data" / "app.log"), "home": str(slot_env), "wait_seconds": 15}), encoding="utf-8")
+    monkeypatch.setattr(update_run, "open", _full(), raising=False)
+
+    def full(*a, **k):
+        raise OSError(28, "No space left on device")
+    monkeypatch.setattr(update_run.tempfile, "mkstemp", full)
+    try:
+        update_run.main(str(d / "job.json"))
+        assert update_run.answers(port, 1)
+        assert not (d / "updating.json").exists()
+        assert slots.read_current()["version"] == ("2.9.0" if kept_room else "2.9.1")
+    finally:
+        _stop_standin(port)
+
+
+@pytest.mark.parametrize("at", ["pending.json", "updating.json", "job.json", "update_run.py", "back.json", "current.json", "the program"])
+def test_an_update_that_cannot_be_prepared_changes_nothing(slot_env, monkeypatch, at):
+    """The app said that nothing was lost, and current.json named the new version already, with nothing to go back."""
+    dhash = "aabbccddeeff"
+    monkeypatch.setenv("RB_SLOT_INSTALL", "1")
+    monkeypatch.setenv("RB_VAULT", str(slot_env / "vault"))
+    py = slots.runtime_python(dhash)
+    py.parent.mkdir(parents=True)
+    py.write_text("")
+    for v in ("2.9.0", "2.9.1"):
+        slots.version_dir(v).mkdir(parents=True)
+    slots.write_current("2.9.0", dhash)
+    before = slots.current_file().read_bytes()
+    from research_brain import fsio
+    write, copy, started = fsio.write_atomic, updates.shutil.copyfile, []
+
+    def full(path):
+        if Path(path).name == at:
+            raise OSError(28, "No space left on device", str(path))
+    monkeypatch.setattr(fsio, "write_atomic", lambda path, data, tmp=None: full(path) or write(path, data, tmp))
+    monkeypatch.setattr(updates.shutil, "copyfile", lambda a, b, **k: full(b) or copy(a, b, **k))
+
+    def popen(cmd, **k):
+        full("the program")
+        started.append(cmd)
+    monkeypatch.setattr(updates.subprocess, "Popen", popen)
+    with pytest.raises(updates.UpdateError, match="disk is full"):
+        updates.start_install({}, staged={"version": "2.9.1", "deps_hash": dhash}, port=1, pids=[])
+    assert json.loads(slots.current_file().read_bytes())["version"] == "2.9.0" and not started
+    assert at == "the program" or slots.current_file().read_bytes() == before
+    assert updates.in_progress() is None and updates.last_result() is None and not slots.untried()
+    at = ""   # room again
+    updates.start_install({}, staged={"version": "2.9.1", "deps_hash": dhash}, port=1, pids=[])
+    assert started and slots.read_current()["version"] == "2.9.1" and slots.untried()["version"] == "2.9.0"
+
+
+def test_an_update_is_not_started_when_the_library_would_not_open_again(slot_env, monkeypatch):
+    """The app that runs has read library.json: damaged since, the new version stopped, and so did the old one."""
+    vault = slot_env / "vault"
+    (vault / "state").mkdir(parents=True)
+    (vault / "state" / "library.json").write_text('{"docu', encoding="utf-8")
+    monkeypatch.setenv("RB_SLOT_INSTALL", "1")
+    monkeypatch.setenv("RB_VAULT", str(vault))
+    slots.write_current("2.9.0", "aabbccddeeff")
+    with pytest.raises(updates.UpdateError, match="library.json is damaged"):
+        updates.start_install({}, staged={"version": "2.9.1", "deps_hash": "aabbccddeeff"}, port=1, pids=[])
+    assert slots.read_current()["version"] == "2.9.0"
+
+
+def test_what_the_new_version_said_is_in_the_log_the_window_shows(slot_env):
+    d = updates.update_dir()
+    d.mkdir(parents=True)
+    slots.write_current("2.9.1", "aabbccddeeff", previous="2.9.0", previous_deps_hash="aabbccddeeff")
+    (slot_env / "data" / "app.log").write_text("from an earlier start\n", encoding="utf-8")
+    (d / "pending.json").write_text(json.dumps({"from": "2.9.0", "to": "2.9.1"}), encoding="utf-8")
+    (d / "job.json").write_text(json.dumps({
+        "from": "2.9.0", "to": "2.9.1", "pids": [], "port": _free_port(), "serve": [sys.executable, "-c", "raise SystemExit('library.json is damaged')"],
+        "previous_serve": None, "previous_deps_hash": "aabbccddeeff", "current_file": str(slots.current_file()), "marker": str(d / "updating.json"),
+        "applog": str(slot_env / "data" / "app.log"), "home": str(slot_env), "wait_seconds": 15}), encoding="utf-8")
+    subprocess.run([sys.executable, "-I", "-S", str(Path(updates.__file__).with_name("update_run.py")), str(d / "job.json")], timeout=30, check=True)
+    said = updates.last_result()
+    assert not said["ok"] and "library.json is damaged" in said["log"] and "earlier start" not in said["log"]

@@ -368,7 +368,10 @@ def _run(vault: Path, target: int, log) -> dict:
         if have == target:
             if meta.get("app_version") != __version__ or meta.get("schema") != target:
                 meta.update(schema=target, app_version=__version__)
-                _write_meta(vault, meta)
+                try:
+                    _write_meta(vault, meta)
+                except OSError as e:  # only which version was here last: a full disk keeps nobody out for that
+                    say(f"{meta_path(vault)} could not be written: {e}")
             return {"from": have, "to": have, "backup": None, "applied": []}
         bk = backup(vault, f"pre-migration-v{have}-to-v{target}")
         say(f"Upgrading library {vault} from schema {have} to {target}; backup: {bk}")

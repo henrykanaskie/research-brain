@@ -111,6 +111,8 @@ async def _lifespan(_app):
         res = fn()
         if inspect.isawaitable(res):
             await res
+    from . import slots
+    slots.started_well()
     try:
         yield
     finally:

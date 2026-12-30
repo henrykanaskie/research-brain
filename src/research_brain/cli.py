@@ -120,7 +120,7 @@ def cmd_serve(a) -> int:
             from . import migrate
             if why := migrate.why_not():  # said in the window too (launcher.why_not_started)
                 print(why, file=sys.stderr)
-                return 1
+                return 3  # (no fault of this version: app/slots.py SHIM_SOURCE)
             if paths.load_settings().get("move_legacy_on_start"):
                 try:
                     dst = paths.move_legacy_vault()
@@ -399,7 +399,7 @@ def cmd_move_legacy(a) -> int:
 
 
 def cmd_update(a) -> int:
-    from . import updates
+    from . import slots, updates
     if a.source is not None:
         try:
             v = updates.set_source(a.source)
@@ -435,7 +435,9 @@ def cmd_update(a) -> int:
     if a.check:
         return 0
     if not a.to and not updates.newer(info["version"]):
-        print("You're up to date.")
+        back = slots.untried()
+        print("You're up to date." if not back else
+              f"{__version__} has not started yet. If it doesn't, the next start goes back to {back['version']} by itself.")
         return 0
     how = updates.how_installed()
     if how == "checkout":
@@ -459,8 +461,9 @@ def cmd_update(a) -> int:
     except updates.UpdateError as e:
         print(f"Not installed: {e}", file=sys.stderr)
         return 1
-    from . import slots
     slots.activate(staged["version"], staged["deps_hash"])
+    if not updates.newer(staged["version"]):  # an older one you asked for stays (it may not say that it started well)
+        slots.back_file().unlink(missing_ok=True)
     print(f"Updated to {staged['version']}. Start it with: research-brain")
     return 0
 

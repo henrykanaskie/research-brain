@@ -3,16 +3,21 @@
 Layout under `<data_dir>/app/` (separate from `<data_dir>/profiles/`):
 
     current.json                     atomic pointer: {"version", "deps_hash", "previous", "previous_deps_hash"}
+    back.json                        only until the version current.json names has started once: the last one that did,
+                                     {"version", "deps_hash", "instead_of"}. Going back is renaming it to current.json,
+                                     which a full disk doesn't stop
     runtimes/env-<deps_hash>/        Python venv holding ONLY third-party dependencies (rebuilt only when deps change)
     versions/<version>/              immutable unpacked wheel (research_brain/ + research_brain-*.dist-info/)
-    bin/shim.py                      tiny unchanging launcher that reads current.json and runs the active slot
+    bin/shim.py                      tiny launcher that reads current.json and runs the active slot, or the one in back.json
+                                     when that one stops at its first start
 
 Updates NEVER overwrite a running directory:
 1. Stage: unpack the verified wheel into `versions/<new>/`, build `runtimes/env-<new_hash>/` only if needed,
-   and smoke-test `research_brain.cli --version` while the current version keeps running.
-2. Activate: atomically replace `current.json` (recording `previous`).
-3. Restart: stop the old server and start the new slot (~2 s). If it doesn't answer, flip `current.json`
-   back to `previous` (1 ms, zero network, zero reinstall) and start the old slot.
+   and smoke-test it (smoke_check) while the current version keeps running.
+2. Activate: write `back.json`, then atomically replace `current.json` (recording `previous`).
+3. Restart: stop the old server and start the new slot (~2 s). If it doesn't answer, `back.json` becomes `current.json`
+   (1 ms, zero network, zero reinstall) and the old slot is started. The restarter may be ended before that (the computer
+   goes off): the shim does the same at the next start.
 4. Cleanup: lazily remove slots and runtimes not referenced by `current` or `previous`.
 """
 from __future__ import annotations
@@ -30,7 +35,7 @@ import time
 import zipfile
 from pathlib import Path
 
-from . import fsio, paths  # (the installers unpack only these beside this file)
+from . import __version__, fsio, paths  # (the installers unpack only these beside this file)
 
 NO_WINDOW = 0x08000000 if os.name == "nt" else 0
 _SAFE_VER = re.compile(r"^[0-9A-Za-z][0-9A-Za-z._+-]{0,63}$")
@@ -93,6 +98,10 @@ def current_file() -> Path:
     return app_dir() / "current.json"
 
 
+def back_file() -> Path:
+    return app_dir() / "back.json"
+
+
 def version_dir(version: str) -> Path:
     if not _SAFE_VER.fullmatch(version or ""):
         raise SlotError(f"Invalid version name: {version!r}")
@@ -127,14 +136,39 @@ def is_slot_install() -> bool:
 
 
 # ---------------------------------------------------------------- pointer (current.json)
-def read_current() -> dict | None:
+def _read(path: Path) -> dict | None:
     try:
-        data = json.loads(current_file().read_text(encoding="utf-8"))
-        if isinstance(data, dict) and data.get("version") and data.get("deps_hash"):
-            return data
-    except (OSError, ValueError):
-        pass
-    return None
+        data = json.loads(path.read_text(encoding="utf-8"))
+        version_dir(data["version"]), runtime_dir(data["deps_hash"])
+        return data
+    except (OSError, ValueError, KeyError, TypeError, RecursionError, SlotError):
+        return None
+
+
+def read_current() -> dict | None:
+    return _read(current_file())
+
+
+def untried() -> dict | None:
+    """The version to go back to while the current one has never started well, else None."""
+    cur, back = read_current(), _read(back_file())
+    if not cur or not back or back.get("instead_of") != cur["version"]:
+        return None
+    return back if version_dir(back["version"]).is_dir() and runtime_python(back["deps_hash"]).is_file() else None
+
+
+def started_well() -> None:
+    """The server of this version is up: it stays, whatever happens later. And the launcher in use is this version's."""
+    cur = read_current()
+    if not is_slot_install() or not cur or cur["version"] != __version__:
+        return
+    try:
+        back_file().unlink(missing_ok=True)
+        shim = bin_dir() / "shim.py"
+        if shim.is_file() and shim.read_text(encoding="utf-8") != SHIM_SOURCE:
+            write_shim()
+    except OSError as e:
+        print(f"[research_brain] {e}", file=sys.stderr)
 
 
 def write_current(version: str, dhash: str, *, previous: str | None = None,
@@ -151,16 +185,25 @@ def write_current(version: str, dhash: str, *, previous: str | None = None,
 
 
 def activate(version: str, dhash: str) -> dict:
-    """Atomically switch current.json to (version, dhash), keeping the prior slot as previous."""
+    """Atomically switch current.json to (version, dhash), keeping the prior slot as previous: the last one that started
+    well, also when the one in between never did."""
     cur = read_current()
-    prev = cur["version"] if cur and cur.get("version") != version else (cur.get("previous") if cur else None)
-    prev_hash = (cur["deps_hash"] if cur and cur.get("version") != version
-                 else (cur.get("previous_deps_hash") if cur else None))
-    return write_current(version, dhash, previous=prev, previous_deps_hash=prev_hash)
+    good = untried() or cur
+    if not good or good["version"] == version:
+        back_file().unlink(missing_ok=True)
+        same = cur if cur and cur["version"] == version else {}
+        return write_current(version, dhash, previous=same.get("previous"), previous_deps_hash=same.get("previous_deps_hash"))
+    paths.write_json_atomic(back_file(), {"version": good["version"], "deps_hash": good["deps_hash"], "instead_of": version})
+    return write_current(version, dhash, previous=good["version"], previous_deps_hash=good["deps_hash"])
 
 
 def rollback() -> dict | None:
     """Atomically flip current.json back to previous (1 ms, no network). Returns new current or None."""
+    back = untried()
+    if back:
+        fsio.replace(back_file(), current_file())  # needs no room on the disk
+        fsio.fsync_dir(app_dir())
+        return {"version": back["version"], "deps_hash": back["deps_hash"]}
     cur = read_current()
     if not cur or not cur.get("previous"):
         return None
@@ -374,9 +417,10 @@ def cleanup_old() -> None:
 
 
 SHIM_SOURCE = '''#!/usr/bin/env python3
-"""Unchanging launcher shim for research brain's side-by-side slot install."""
+"""Launcher shim for research brain's side-by-side slot install."""
 import json
 import os
+import signal
 import subprocess
 import sys
 from pathlib import Path
@@ -394,9 +438,72 @@ def _app_dir() -> Path:
     return Path(os.environ.get("XDG_DATA_HOME", "").strip() or str(home / ".local" / "share")) / "research_brain" / "app"
 
 
+def _read(path):
+    try:
+        d = json.loads(path.read_text(encoding="utf-8"))
+        return d if isinstance(d["version"], str) and isinstance(d["deps_hash"], str) else None
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+def _say(text):
+    if sys.stderr is not None:
+        print(text, file=sys.stderr)
+    elif os.name == "nt":
+        import ctypes
+        ctypes.windll.user32.MessageBoxW(None, text, "research brain", 0x10)
+
+
+# ended by somebody (Ctrl+C, the computer shutting down), or 3: the library can't be opened, which no other version could
+NOT_ITS_FAULT = {0, 3, 0xC000013A} | {c for s in (1, 2, 9, 15) for c in (-s, 128 + s, 256 - s)}
+
+
+def _first_start(cmd, env) -> int:
+    """The start of a version that never started well, watched."""
+    child = None
+
+    def pass_on(sig, _frame):
+        if child is not None and sig != signal.SIGINT:  # (Ctrl+C reaches it too)
+            child.send_signal(sig)
+    for s in (signal.SIGINT, signal.SIGTERM):
+        signal.signal(s, pass_on)
+    child = subprocess.Popen(cmd, env=env)
+    code = child.wait()
+    for s in (signal.SIGINT, signal.SIGTERM):
+        signal.signal(s, signal.SIG_DFL)
+    return code
+
+
 def main() -> int:
     app = _app_dir()
-    cur = json.loads((app / "current.json").read_text(encoding="utf-8"))
+    cur, back = _read(app / "current.json"), _read(app / "back.json")
+    if cur is None and back is None:
+        _say("research brain can't tell which of its versions to start: %s is damaged or missing. Your library is not in it. Run "
+             "the installer again: it puts this right and leaves your library as it is." % (app / "current.json"))
+        return 1
+    if cur is None:
+        return _run(app, back)
+    args = sys.argv[1:]
+    starts = not args or args[0] in ("serve", "open") or (args[0].startswith("--") and args[0] not in ("--version", "--help"))
+    if not starts or back is None or back.get("instead_of") != cur["version"]:
+        return _run(app, cur)
+    code = _run(app, cur, first=True)
+    if code in NOT_ITS_FAULT:
+        return code
+    if _read(app / "current.json") == cur:
+        if _read(app / "back.json") != back or not (app / "versions" / back["version"]).is_dir():
+            return code  # it did start, and stopped later
+        try:
+            os.replace(app / "back.json", app / "current.json")
+        except OSError as e:
+            _say("research brain %s did not start, and going back to %s failed: %s" % (cur["version"], back["version"], e))
+            return code
+        _say("research brain %s did not start, so it goes back to %s." % (cur["version"], back["version"]))
+    now = _read(app / "current.json")  # (the updater, or its window, may have gone back already)
+    return _run(app, now) if now and now["version"] != cur["version"] else code
+
+
+def _run(app, cur, first=False) -> int:
     ver, dhash = cur["version"], cur["deps_hash"]
     vdir = app / "versions" / ver
     rdir = app / "runtimes" / f"env-{dhash}"
@@ -408,9 +515,16 @@ def main() -> int:
     env["PYTHONPATH"] = os.pathsep.join([str(vdir), *kept])
     env["RB_SLOT_INSTALL"] = "1"
     cmd = [str(py), "-m", "research_brain.cli", *sys.argv[1:]]
-    if os.name != "nt":
-        os.execve(str(py), cmd, env)
-    return subprocess.call(cmd, env=env)
+    try:
+        if first:
+            return _first_start(cmd, env)
+        if os.name != "nt":
+            os.execve(str(py), cmd, env)
+        return subprocess.call(cmd, env=env)
+    except OSError as e:
+        _say("research brain %s can't be started: %s. Run the installer again: it puts this right and leaves your library as "
+             "it is." % (ver, e))
+        return 1
 
 
 if __name__ == "__main__":
@@ -419,11 +533,11 @@ if __name__ == "__main__":
 
 
 def write_shim() -> Path:
-    """Write the unchanging launcher shim at `<data_dir>/app/bin/shim.py`."""
+    """Write the launcher shim at `<data_dir>/app/bin/shim.py`."""
     bdir = bin_dir()
     bdir.mkdir(parents=True, exist_ok=True)
     shim = bdir / "shim.py"
-    shim.write_text(SHIM_SOURCE, encoding="utf-8", newline="\n")
+    fsio.write_atomic(shim, SHIM_SOURCE)
     try:
         shim.chmod(0o755)
     except OSError:

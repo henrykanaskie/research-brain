@@ -716,7 +716,13 @@ def stage(info: dict) -> dict:
     except slots.Cancelled as e:
         raise Cancelled(str(e)) from e
     except slots.SlotError as e:
-        raise UpdateError(str(e)) from e
+        from . import diskspace
+        if diskspace.is_disk_full(e):
+            raise UpdateError(diskspace.FULL_MESSAGE) from e
+        free = diskspace.free_bytes(slots.app_dir())
+        low = "" if free is None or free > 100 << 20 else (f". This computer's disk has only {diskspace.human(free)} free, which may be why: "
+                                                           "free up some space, then try again.")
+        raise UpdateError(f"{e}{low}") from e
 
 
 def _serve_args(port: int) -> list[str]:
@@ -783,20 +789,22 @@ def start_install(info: dict, *, staged: dict, port: int, pids: list[int]) -> di
     prev_ver = prev.get("version") or __version__
     prev_hash = prev.get("deps_hash") or ""
     new_ver, new_hash = staged["version"], staged["deps_hash"]
-    slots.activate(new_ver, new_hash)
+    from . import diskspace, migrate
+    if why := migrate.why_not():  # this one runs, with what it read when it started: the new one would not open it
+        raise UpdateError(f"The update was not installed, because research brain could not start again. {why}")
     d = update_dir()
-    d.mkdir(parents=True, exist_ok=True)
-    (d / "exit-code").unlink(missing_ok=True)
-    (d / "update.log").unlink(missing_ok=True)
     now = dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
     state = {"from": __version__, "to": new_ver, "started": now}
-    paths.write_json_atomic(d / "pending.json", state)
-    paths.write_json_atomic(_marker(), {**state, "starting": True})
     sargs = _serve_args(port)
     prev_serve = slots.slot_command(prev_ver, prev_hash, sargs) if prev_hash else None
     prev_vdir = str(slots.version_dir(prev_ver)) if prev_hash else ""
     env = {k: v for k, v in os.environ.items() if k not in ("RB_RESTART_FILE", "RB_PORT")}
-    try:
+    try:  # everything that needs room on the disk is written before the switch
+        d.mkdir(parents=True, exist_ok=True)
+        (d / "exit-code").unlink(missing_ok=True)
+        (d / "update.log").unlink(missing_ok=True)
+        paths.write_json_atomic(d / "pending.json", state)
+        paths.write_json_atomic(_marker(), {**state, "starting": True})
         job = {
             "from": prev_ver,
             "to": new_ver,
@@ -808,6 +816,7 @@ def start_install(info: dict, *, staged: dict, port: int, pids: list[int]) -> di
             "previous_version_dir": prev_vdir,
             "previous_deps_hash": prev_hash,
             "current_file": str(slots.current_file()),
+            "back_file": str(slots.back_file()),
             "marker": str(_marker()),
             "applog": str(paths.user_data_dir() / "app.log"),
             "home": str(Path.home()),
@@ -815,14 +824,19 @@ def start_install(info: dict, *, staged: dict, port: int, pids: list[int]) -> di
         paths.write_json_atomic(d / "job.json", job)
         run = d / "update_run.py"
         shutil.copyfile(Path(__file__).with_name("update_run.py"), run)
+        slots.activate(new_ver, new_hash)
         own = {"creationflags": 0x00000200 | 0x08000000} if _windows() else {"start_new_session": True}
         proc = subprocess.Popen([_base_python(), "-I", "-S", str(run), str(d / "job.json")], env=env, cwd=str(d),
                                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                                 close_fds=True, **own)
-        paths.write_json_atomic(_marker(), {**state, "pid": int(getattr(proc, "pid", 0) or 0) or None, "starting": True})
-    except OSError as e:
-        slots.rollback()
+    except (OSError, slots.SlotError) as e:
+        if (slots.read_current() or {}).get("version") == new_ver != prev_ver:
+            slots.rollback()
         _marker().unlink(missing_ok=True)
         (d / "pending.json").unlink(missing_ok=True)
-        raise UpdateError(f"Couldn't start the update: {e}") from e
+        raise UpdateError(diskspace.FULL_MESSAGE if diskspace.is_disk_full(e) else f"Couldn't start the update: {e}") from e
+    try:
+        paths.write_json_atomic(_marker(), {**state, "pid": int(getattr(proc, "pid", 0) or 0) or None, "starting": True})
+    except OSError:  # it runs all the same, and the marker without its number holds for the first half a minute
+        pass
     return state

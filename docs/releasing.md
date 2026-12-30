@@ -156,5 +156,10 @@ press the button on a real computer and are not part of CI.
 
 Nothing of the installed version is moved or changed, so an update cut off while it downloads, unpacks or installs
 packages leaves the old version as it was, and the next try starts again. `current.json` is replaced in one step, last.
+Everything else the switch needs is written before it, so a disk that fills up on the way changes nothing either.
+
 If the computer goes off after that and before the new version has answered, the new version (which passed its startup
-check) is the one that starts next.
+check) is the one that starts next. `app/back.json`, written before the switch, names the version that ran before, and is
+deleted as soon as the new one is up. As long as it is there and the new version stops at its start, that start goes back:
+`back.json` takes the place of `current.json` (a rename, which a full disk doesn't stop) and the version before is started.
+A version that started once is never gone back from by itself.

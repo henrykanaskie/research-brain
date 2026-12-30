@@ -186,3 +186,16 @@ def test_a_disk_still_full_at_the_start_keeps_the_work(client, srv, full):
     assert "tries again at the next start" in restart(srv) and record(srv)
     full(None)
     assert "The links to it" in restart(srv) and not record(srv)
+
+
+def test_a_new_version_opens_the_library_on_a_full_disk(srv, full, monkeypatch):
+    """Only which version was here last could not be written down, and the new version ended, as did the old one after it."""
+    from research_brain import migrate
+    root = srv.store.root
+    monkeypatch.setattr(migrate, "__version__", "99.0.0")
+    full(r"meta\.json$")
+    assert migrate.run(root)["applied"] == []
+    assert migrate.read_meta(root)["app_version"] != "99.0.0"
+    full(None)
+    migrate.run(root)
+    assert migrate.read_meta(root)["app_version"] == "99.0.0"

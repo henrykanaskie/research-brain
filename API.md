@@ -1268,7 +1268,8 @@ manifest and its service worker, which caches `/static/` only).
   project, or was changed since it was signed, `refused` says so, `can_install` is false and `reason` holds the same words.
 - `POST /api/update/install` `{}` → `{"ok", "from", "to"}`: downloads the new version, unpacks it beside
   the running one and tries it, then stops research brain; a small program starts the new version. 409 when up to date, already installing, or
-  this copy can't update itself (a source checkout: `reason`); 502 when the download fails, or when the release
+  this copy can't update itself (a source checkout: `reason`); 502 when the download fails, the disk is full, the
+  library could not be opened again (a file that says where things are is damaged, or a folder is not there), or when the release
   isn't signed by a key the app ships or a file doesn't have the SHA-256 its signed `latest.json` gives (the message says
   which; nothing is installed. SECURITY.md, "Updates").
 - `POST /api/update/ack` `{}` → `{"ok": true}`: the app has shown `result`.

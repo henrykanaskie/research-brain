@@ -25,7 +25,7 @@ import urllib.request
 import webbrowser
 from pathlib import Path
 
-from . import localauth, paths
+from . import __version__, localauth, paths
 
 APP_NAME = "research brain"
 
@@ -137,8 +137,12 @@ def _start_server(a, url: str) -> bool:
 
 def why_not_started() -> str:
     """What to tell a person whose app did not start: what is wrong with a file of the library, or where to look."""
-    from . import migrate
-    return migrate.why_not() or f"What it said is at the end of {paths.user_data_dir() / 'app.log'}"
+    from . import migrate, slots
+    if why := migrate.why_not():
+        return why
+    back = slots.rollback() if slots.untried() else None
+    return (f"This was the first start of version {__version__}. research brain goes back to {back['version']}: open it again. "
+            if back else "") + (f"What it said is at the end of {paths.user_data_dir() / 'app.log'}")
 
 
 def not_started_page(loading: str) -> str:
@@ -214,7 +218,8 @@ def cmd_open(a) -> int:
     why = why_not_started()
     print(f"research brain didn't start. {why}", file=sys.stderr)
     _tell("research brain didn't start", why)
-    return 1
+    from . import migrate
+    return 3 if migrate.why_not() else 1  # 3: no fault of this version (app/slots.py SHIM_SOURCE)
 
 
 def _tell(title: str, msg: str) -> None:
