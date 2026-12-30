@@ -137,6 +137,7 @@ fi
 [ -f "$WHEEL" ] || { echo "Wheel not found: $WHEEL" >&2; exit 2; }
 
 echo "→ Installing into side-by-side slot layout"
+HAD="$(cat "$DATA_DIR/app/current.json" 2>/dev/null || true)"
 "$BOOT_PY" -c 'import sys
 sys.path.insert(0, sys.argv[1])
 from research_brain import slots
@@ -167,12 +168,15 @@ if [ -n "$OTHER" ] && grep -qs "^ExecStart=.*/research-brain\"\{0,1\} backup" "$
   echo "  The nightly backup you set up runs for the copy that has the command: this one, now. To have it back up the one in"
   echo "  $OTHER, first update that one, then run:"
   echo "    RB_DATA_DIR=\"$OTHER\" research-brain backup --schedule"
-elif grep -qsF "$DATA_DIR/app/bin/shim.py" "$TIMER"; then  # this copy's: with the Python that is there now
-  "$WRAPPER" backup --schedule >/dev/null 2>&1 || echo "  ! The nightly backup could not be renewed. Run: research-brain backup --schedule"
+elif [ -L "${TIMER%/*}/timers.target.wants/research-brain-backup.timer" ] \
+    && grep -qsF "$(printf '%s' "$DATA_DIR" | sed 's/%/%%/g')/app/bin/shim.py" "$TIMER"; then  # this copy's, and on: with the Python that is there now
+  SAID="$("$WRAPPER" backup --schedule 2>&1)" || SAID="${SAID:-It could not be renewed}"
+  case "$SAID" in "Added "*) ;; *) echo "  ! The nightly backup: $SAID" ;; esac
 fi
 export PATH="$HOME/.local/bin:$PATH"
 
 echo "→ Installed: $("$WRAPPER" --version)"
+[ -z "$HAD" ] || echo "  If research brain is open, close its windows: the version from before runs until a few minutes after the last one."
 if [ "${RB_NO_DESKTOP:-}" != 1 ]; then
   if APP_MSG="$("$WRAPPER" install-app 2>&1)"; then echo "$APP_MSG" | sed 's/^/  /'
   else echo "  ! Couldn't add the app entry: $APP_MSG"; fi

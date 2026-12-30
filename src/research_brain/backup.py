@@ -142,11 +142,10 @@ def schedule(enable: bool = True) -> str:
     units = _units()
     if (there := shutil.which("systemctl")) or not enable and (units / "research-brain-backup.timer").exists():
         if not enable:
-            if there:
-                subprocess.run(["systemctl", "--user", "disable", "--now", "research-brain-backup.timer"], capture_output=True)
-            for f in ("research-brain-backup.service", "research-brain-backup.timer"):
+            told = there and subprocess.run(["systemctl", "--user", "disable", "--now", "research-brain-backup.timer"], capture_output=True).returncode == 0
+            for f in ("research-brain-backup.service", "research-brain-backup.timer", "timers.target.wants/research-brain-backup.timer"):
                 (units / f).unlink(missing_ok=True)
-            return "Removed the nightly snapshot timer."
+            return "Removed the nightly snapshot timer." + ("" if told else " (systemd could not be told now: it forgets it when you log out.)")
         units.mkdir(parents=True, exist_ok=True)
         (units / "research-brain-backup.service").write_text(
             "[Unit]\nDescription=research brain library snapshot\n\n[Service]\nType=oneshot\n"

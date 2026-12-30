@@ -588,3 +588,9 @@ def test_the_nightly_backup_stays_with_the_copy_that_set_it_up(monkeypatch, tmp_
     text = (tmp_path / "my lab's100% $lab XDG_CONFIG_HOME" / "systemd" / "user" / "research-brain-backup.service").read_text(encoding="utf-8")
     assert '"' + str(shim).replace("%", "%%").replace("$", "$$") + '" "backup"\n' in text and "research-brain backup" not in text
     assert str(shim) in backup.scheduled() and asked
+    # taken away where systemd does not answer (no session of yours there): no link to it is left, and that is said
+    units = tmp_path / "my lab's100% $lab XDG_CONFIG_HOME" / "systemd" / "user"
+    (units / "timers.target.wants").mkdir()
+    (units / "timers.target.wants" / "research-brain-backup.timer").symlink_to("../research-brain-backup.timer")
+    monkeypatch.setattr(backup.subprocess, "run", lambda cmd, **k: types.SimpleNamespace(returncode=1))
+    assert "could not be told" in backup.schedule(False) and [p.name for p in units.rglob("*")] == ["timers.target.wants"]

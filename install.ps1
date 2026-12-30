@@ -118,6 +118,7 @@ try {
   if (-not (Test-Path $Wheel -PathType Leaf)) { Fail "Wheel not found: $Wheel" }
 
   Write-Host "-> Installing into side-by-side slot layout"
+  $Had = Test-Path -LiteralPath (Join-Path $(if ($env:RB_DATA_DIR) { $env:RB_DATA_DIR } else { Join-Path $env:APPDATA "research_brain" }) "app\current.json")
   $BootScript = Join-Path $RbTmp "bootstrap.py"
   $PyCode = @'
 import os, sys
@@ -182,6 +183,7 @@ Add-UserPath $BinDir
 
 $Have = (Native { & $CmdPath --version 2>$null }) -join " "
 Write-Host "-> Installed: $Have"
+if ($Had) { Write-Host "  If research brain is open, close its windows: the version from before runs until a few minutes after the last one." }
 if ($Latest -and $Latest.version -and ($Have -notmatch [regex]::Escape([string]$Latest.version))) {
   Fail "This installer has version $($Latest.version), but $Have is installed."
 }

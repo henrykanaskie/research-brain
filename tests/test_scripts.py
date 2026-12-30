@@ -336,7 +336,7 @@ def test_a_second_copy_that_can_not_be_finished_leaves_the_first_ones_command(re
     assert "first update that one" in r.stdout and "Its nightly backup" not in r.stdout  # (whose it was is not known)
 
 
-@pytest.mark.parametrize("whose", ["its own", "the other's"])
+@pytest.mark.parametrize("whose", ["its own", "the other's", "its own, off"])
 def test_running_the_installer_again_puts_its_nightly_backup_right(release, whose):
     """The timer names the Python too, and an upgrade of the system can take that one away."""
     import zipfile
@@ -349,11 +349,16 @@ def test_running_the_installer_again_puts_its_nightly_backup_right(release, whos
             z.writestr(n, b)
     units = release.home_ / ".config" / "systemd" / "user"
     units.mkdir(parents=True)
-    app = release.data_ if whose == "its own" else release.home_ / "elsewhere"
+    data = release.home_ / "50% done"
+    app = str(release.home_ / "elsewhere" if whose == "the other's" else data).replace("%", "%%")
     (units / "research-brain-backup.service").write_text(f'[Service]\nExecStart="/gone/python3.12" "{app}/app/bin/shim.py" "backup"\n', encoding="utf-8")
-    r = release.run()
+    if whose != "its own, off":
+        (units / "timers.target.wants").mkdir()
+        (units / "timers.target.wants" / "research-brain-backup.timer").symlink_to("../research-brain-backup.timer")
+    r = release.run(RB_DATA_DIR=str(data))
     assert r.returncode == 0, r.stderr
     assert ("backup --schedule" in (release.home_ / "asked").read_text(encoding="utf-8")) == (whose == "its own")
+    assert "If research brain is open" not in r.stdout and "If research brain is open" in release.run(RB_DATA_DIR=str(data)).stdout
 
 
 def test_install_sh_refuses_a_folder_that_its_command_can_not_name(release):
