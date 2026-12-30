@@ -83,6 +83,16 @@ class ZipImportError(ValueError):
         self.status = status
 
 
+class ExportError(OSError):
+    """An export that would leave out what it can't open: refused, and str() says why. A file that says it holds the whole
+    library and doesn't is found out when the old computer is gone."""
+
+    def __init__(self, path, what: str, e: OSError | None = None):
+        super().__init__(f"{path}, {what}, can't be opened" + (f" ({e.strerror or e})" if e else "") + ". If it is on another drive, "
+                         "connect the drive; if another program is using it, close that; if it was moved or renamed just now, try "
+                         "again. Nothing was exported.")
+
+
 def _now() -> str:
     return dt.datetime.now().astimezone().isoformat(timespec="seconds")
 
@@ -129,19 +139,28 @@ def export_warning(include_pdfs: bool = True, vault: Path | None = None) -> dict
 
 
 def iter_files(vault: Path, include_pdfs: bool = True):
+    """(file, its name in the zip) of all that belongs in an export. Raises ExportError for a folder that is away or can't
+    be listed."""
     from . import paths
     from .papers import REMOVED, folder_for
     vault = Path(vault)
     docs = paths.documents_dir(vault)
     private = _private_files()
+
+    def unlisted(e: OSError):
+        raise ExportError(e.filename, "a folder of your library", e)
+    if not docs.is_dir():
+        raise ExportError(docs, "your documents folder")
     for top in EXPORT_DIRS:
         if top == PDFS_DIR and not include_pdfs:
             continue
         # the papers folder may live elsewhere (app/papers.py); in the zip it is PDFs/
         base = folder_for(vault) if top == PDFS_DIR else (docs / top if top in DOC_DIRS else vault / top)
         if not base.is_dir():
+            if top == PDFS_DIR and base != docs / PDFS_DIR:  # (one you chose; the library's own is made with the first PDF)
+                raise ExportError(base, "the folder with your PDFs")
             continue
-        for root, dirs, files in os.walk(base):
+        for root, dirs, files in os.walk(base, onerror=unlisted):
             dirs[:] = sorted(d for d in dirs if not d.startswith(".")
                              and not (top == PDFS_DIR and d == REMOVED))
             for f in sorted(files):
@@ -165,10 +184,11 @@ def iter_files(vault: Path, include_pdfs: bool = True):
 
 def left_out(vault: Path) -> dict:
     """What lies in the library's folders and is no part of an export, for the person to know: {"names": files and folders
-    beside the library's own, "links": how many links are not followed}."""
+    beside the library's own, "links": how many links are not followed, "hidden": how many files and folders are left out
+    for their name}."""
     from . import paths
     from .snapshots import SKIP_NAMES, SKIP_TOP
-    vault, names, links = Path(vault), set(), 0
+    vault, names, links, hidden = Path(vault), set(), 0, 0
     docs = paths.documents_dir(vault)
     for top in {vault, docs}:
         own = {*(EXPORT_DIRS if top == vault else DOC_DIRS), *SKIP_TOP, *SKIP_NAMES}
@@ -180,7 +200,9 @@ def left_out(vault: Path) -> dict:
     for name in DOC_DIRS:
         for root, dirs, files in os.walk(docs / name):
             links += sum(os.path.islink(os.path.join(root, f)) for f in (*dirs, *files))
-    return {"names": sorted(names), "links": links}
+            hidden += sum(f not in SKIP_NAMES and (f.startswith(".") or f.endswith(".tmp") and f in files) for f in (*dirs, *files))
+            dirs[:] = [d for d in dirs if not d.startswith(".")]
+    return {"names": sorted(names), "links": links, "hidden": hidden}
 
 
 def _left_out_words(vault: Path) -> str:
@@ -190,6 +212,9 @@ def _left_out_words(vault: Path) -> str:
             + f", which {'is' if len(names) == 1 else 'are'} in your library's folder beside the ones research brain keeps"] if names else []
     if links:
         said.append(f"{links} link{'' if links == 1 else 's'} (what a link points at is somewhere else)")
+    if got["hidden"]:
+        said.append(f"{got['hidden']} file{'' if got['hidden'] == 1 else 's'} or folder{'' if got['hidden'] == 1 else 's'} whose name "
+                    "starts with a dot or ends in .tmp")
     return f"Also not in the file: {'; and '.join(said)}." if said else ""
 
 
@@ -244,7 +269,7 @@ def export_zip(vault: Path, dest: Path, include_pdfs: bool = True, include_onlin
     except (OSError, ValueError):
         pass
     try:
-        with zipfile.ZipFile(tmp, "w", compression=zipfile.ZIP_DEFLATED, allowZip64=True) as z:
+        with zipfile.ZipFile(tmp, "w", compression=zipfile.ZIP_DEFLATED, allowZip64=True, strict_timestamps=False) as z:
             for p, rel in iter_files(vault, include_pdfs):
                 # PDFs are already compressed; storing them is much faster and barely bigger
                 pdf = rel.startswith(f"{PDFS_DIR}/")
@@ -254,7 +279,11 @@ def export_zip(vault: Path, dest: Path, include_pdfs: bool = True, include_onlin
                             counts["online_left_out"] = counts.get("online_left_out", 0) + 1
                             continue
                     except OSError:
-                        continue
+                        pass  # (opening it, below, says why)
+                try:
+                    open(p, "rb").close()
+                except OSError as e:
+                    raise ExportError(p, "a file of your library", e) from e
                 z.write(p, rel, compress_type=zipfile.ZIP_STORED if pdf else zipfile.ZIP_DEFLATED)
                 counts["files"] += 1
                 counts["bytes"] += p.stat().st_size

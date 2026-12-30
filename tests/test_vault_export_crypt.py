@@ -459,3 +459,77 @@ def test_what_lies_beside_the_library_s_own_folders_is_said_before_an_export(dir
         pytest.skip("this computer makes no links")
     said = c.get("/api/vault/export/plan").json()["warning"]["beside"]
     assert "“Drafts”, “Inbox.md”, which are in your library's folder beside" in said and "1 link (what" in said
+
+
+# ---------------------------------------------------------------- an export is whole, or it is refused and says why
+@pytest.fixture()
+def split(dirs, monkeypatch):
+    """A library whose documents folder is somewhere else, with a note in it."""
+    v, docs = dirs / "v", dirs / "docs"
+    (v / "state").mkdir(parents=True)
+    (docs / "Notes").mkdir(parents=True)
+    (v / "state" / "library.json").write_text(json.dumps({"documents": str(docs)}))
+    (docs / "Notes" / "a.md").write_text("---\nid: a\ntype: note\ntitle: A\n---\nfirst")
+    c, _ = client(monkeypatch, vault=v)
+    return c, v, docs
+
+
+def test_a_file_dated_before_1980_is_exported(split, dirs):
+    c, v, docs = split
+    os.utime(docs / "Notes" / "a.md", (0, 0))
+    r = c.get("/api/vault/export")
+    assert r.status_code == 200 and "Notes/a.md" in zipfile.ZipFile(io.BytesIO(r.content)).namelist()
+    from research_brain import migrate
+    old = dirs / "old"
+    (old / "notes").mkdir(parents=True)
+    (old / "notes" / "a.md").write_text("a")
+    os.utime(old / "notes" / "a.md", (0, 0))
+    assert migrate.backup(old, "before").exists()  # (what is kept before a library is upgraded)
+
+
+def test_an_export_without_the_documents_folder_is_refused(split, dirs, capsys):
+    c, v, docs = split
+    docs.rename(dirs / "unplugged")
+    for path in ("/api/vault/export/plan", "/api/vault/export"):
+        r = c.get(path)
+        assert r.status_code == 409 and str(docs) in r.json()["detail"] and "Nothing was exported" in r.json()["detail"]
+    assert leftovers(dirs) == []
+    from research_brain import cli
+    assert cli.main(["export", str(dirs / "x.zip")]) == 1
+    assert str(docs) in capsys.readouterr().err and not list(dirs.glob("x.zip*"))
+    (dirs / "unplugged").rename(docs)
+    assert c.get("/api/vault/export").status_code == 200
+
+
+def test_an_export_that_would_leave_out_what_it_cannot_open_is_refused(split, monkeypatch):
+    c, v, docs = split
+    real, real_open = os.scandir, open
+
+    def scandir(p="."):
+        if str(p) == str(docs / "Notes"):
+            raise PermissionError(13, "Permission denied", str(p))
+        return real(p)
+    with monkeypatch.context() as mp:
+        mp.setattr(os, "scandir", scandir)
+        r = c.get("/api/vault/export")
+        assert r.status_code == 409 and str(docs / "Notes") in r.json()["detail"]
+    from research_brain import vaultzip
+
+    def held(p, *a, **k):
+        if str(p).endswith("a.md"):
+            raise PermissionError(13, "Permission denied", str(p))
+        return real_open(p, *a, **k)
+    monkeypatch.setattr(vaultzip, "open", held, raising=False)
+    r = c.get("/api/vault/export")
+    assert r.status_code == 409 and "a.md" in r.json()["detail"]
+
+
+def test_hidden_and_tmp_files_of_yours_that_a_zip_leaves_out_are_said(split):
+    c, v, docs = split
+    assert c.get("/api/vault/export/plan").json()["warning"]["beside"] == ""
+    (docs / "Notes" / "data.tmp").write_text("mine")
+    (docs / "Notes" / ".draft.md").write_text("mine")
+    (docs / "Notes" / ".DS_Store").write_text("the Mac's")
+    (docs / "Notes" / ".obsidian").mkdir()
+    (docs / "Notes" / ".obsidian" / "app.json").write_text("{}")
+    assert "3 files or folders whose name starts with a dot or ends in .tmp" in c.get("/api/vault/export/plan").json()["warning"]["beside"]

@@ -295,6 +295,15 @@ def _ask_passphrase(prompt: str, confirm: bool = False) -> str | None:
 
 
 def cmd_export(a) -> int:
+    from . import vaultzip
+    try:
+        return _export(a)
+    except vaultzip.ExportError as e:
+        print(f"export: {e}", file=sys.stderr)
+        return 1
+
+
+def _export(a) -> int:
     from . import vaultcrypt, vaultzip
     r = paths.resolve(a.vault, a.profile)
     w = vaultzip.export_warning(not a.no_pdfs, r.vault)

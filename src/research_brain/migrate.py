@@ -254,7 +254,7 @@ def backup(vault: Path, label: str) -> Path:
     stamp = dt.datetime.now().strftime("%Y%m%d-%H%M%S")
     dest = dest_dir / f"{label}-{stamp}.zip"
     tmp = dest.with_suffix(".zip.tmp")
-    with zipfile.ZipFile(tmp, "w", compression=zipfile.ZIP_DEFLATED) as z:
+    with zipfile.ZipFile(tmp, "w", compression=zipfile.ZIP_DEFLATED, strict_timestamps=False) as z:
         for root, dirs, files in os.walk(vault):
             rel_root = Path(root).relative_to(vault)
             if rel_root == Path("."):
