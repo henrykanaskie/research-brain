@@ -224,6 +224,20 @@ def test_an_update_that_died_blocks_nothing(upd, monkeypatch):
     assert upd.shown_result()["to"] == "9.0.0"
 
 
+def test_an_update_cut_off_after_the_switch_is_not_said_to_have_failed(upd):
+    """The computer went off as the new version was put in place, before the restarter wrote how it went: the next start runs
+    the new version, and said "The update didn't finish"."""
+    d = upd.update_dir()
+    d.mkdir(parents=True, exist_ok=True)
+    pend = {"from": "1.0.0", "to": upd.__version__}
+    (d / "pending.json").write_text(json.dumps(pend), encoding="utf-8")
+    res = upd.last_result()
+    assert res["ok"] and "error" not in res and res["to"] == upd.__version__
+    (d / "pending.json").write_text(json.dumps({**pend, "to": "99.0.0"}), encoding="utf-8")   # still the old one
+    res = upd.last_result()
+    assert not res["ok"] and "didn't finish" in res["error"]
+
+
 def test_update_api_from_a_checkout(client):  # noqa: F811
     got = client.get("/api/update").json()
     assert got["can_install"] is False and "git pull" in got["reason"]

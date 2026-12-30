@@ -507,7 +507,8 @@ def last_result() -> dict | None:
         code = int((d / "exit-code").read_text(encoding="utf-8").strip() or "1")
     except (OSError, ValueError):
         code = None
-    ok = code == 0 and __version__ == pend.get("to")
+    # no code: the restarter was stopped before it wrote one (the computer went off). The new version runs all the same
+    ok = code in (0, None) and __version__ == pend.get("to")
     out = {"ok": ok, "from": pend.get("from"), "to": pend.get("to"), "version": __version__}
     if not ok:
         try:
