@@ -689,3 +689,20 @@ def test_a_busy_evidence_file_is_waited_for_and_never_read_as_empty(server, monk
     assert c.get("/api/questions").status_code == 200
     busy["n"] = 0
     assert [i["verdict"] for i in Q.load(srv.store, q["id"])["items"]] == ["new"]
+
+
+def test_open_questions_are_matched_after_the_map_is_there(server, monkeypatch):
+    """All at once at the start, the map of a big library came after the matching of every question."""
+    import threading
+    srv, _ = server
+    m, order, go = matcher(srv), [], threading.Event()
+    settle(srv)
+    monkeypatch.setattr(m, "debounce", 0)
+    monkeypatch.setattr(srv, "_graph_data", lambda **k: (go.wait(20), order.append("map")))
+    monkeypatch.setattr(m, "run_all", lambda force=None: order.append("questions"))
+    srv._warm_index()
+    m.poke()
+    assert not m.wait_idle(0.5) and order == []
+    go.set()
+    settle(srv)
+    assert order[:2] == ["map", "questions"]

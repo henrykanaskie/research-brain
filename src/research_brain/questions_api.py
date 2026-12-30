@@ -28,11 +28,13 @@ router = APIRouter()
 ctx = SimpleNamespace(store=None, matcher=None, index=None, passage_links=None, ask=None)
 
 
-def install(app, *, store, chunk_index, embedder, index_fn, event_bus=None, passage_links=None, ask=None):
+def install(app, *, store, chunk_index, embedder, index_fn, event_bus=None, passage_links=None, ask=None,
+            after=None):
     """index_fn() -> the server's note index ({ids, m, by_id}); passage_links(row, by_id) adds article links;
-    ask(instruction, context, purpose, sources) -> text from the active AI agent (used only when the privacy check allows)."""
+    ask(instruction, context, purpose, sources) -> text from the active AI agent (used only when the privacy check allows);
+    after: an Event that the background matching waits for."""
     ctx.store, ctx.index, ctx.passage_links, ctx.ask = store, index_fn, passage_links, ask
-    ctx.matcher = Q.Matcher(Q.Context(store, chunk_index, embedder, index_fn))
+    ctx.matcher = Q.Matcher(Q.Context(store, chunk_index, embedder, index_fn), after=after)
     store.listen(ctx.matcher.on_store)
     if event_bus is not None and hasattr(event_bus, "listen"):
         event_bus.listen(ctx.matcher.on_event)

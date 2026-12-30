@@ -5073,11 +5073,24 @@ def article_url(url: str, page: int | None, text: str, heading: str = "") -> str
     return f"{base}#:~:text={enc}"
 
 
+# Set once the map is worked out after a start. The rest that is done in the background then (the passages, the open
+# questions) waits for it: all at once, the map of a big library came after them, five times as late.
+_map_there = threading.Event()
+_map_there.set()
+
+
 @_on_life("startup")
 def _warm_index():
     # load the embedding model and index existing notes in the background so the first page load is quick
     # papers stored before abstracts were read from PDFs get theirs first (app/store.py fill_missing_abstracts)
-    threading.Thread(target=lambda: (_safe(store.fill_missing_abstracts), _safe(index)), daemon=True).start()
+    def warm():
+        try:
+            _safe(store.fill_missing_abstracts)
+            _safe(_graph_data)  # (not api_graph: that may ask your AI for the regions' names, with no window open)
+        finally:
+            _map_there.set()
+    _map_there.clear()
+    threading.Thread(target=warm, daemon=True).start()
 
 
 def _safe(fn):
@@ -5276,7 +5289,7 @@ async def _quiet_dropped_connections():
 def _warm_passages():
     # build/refresh the chat passage index in the background so the first question doesn't wait for it
     if not os.environ.get("RB_FAKE_CLAUDE"):
-        threading.Thread(target=lambda: _safe(_chunk_index.refresh), daemon=True).start()
+        threading.Thread(target=lambda: (_map_there.wait(), _safe(_chunk_index.refresh)), daemon=True).start()
 
 
 @app.get("/api/backfill/citations/{job_id}")
@@ -7373,7 +7386,7 @@ storage_api.install(app, store=store, resolved=RESOLVED, create_paper=_create_pa
 # ---------------------------------------------------------------- open questions (app/questions.py, app/questions_api.py)
 # Evidence is matched locally (passage index, note index, idea cards) in a background thread; nothing about a
 # question goes to an AI agent unless privacy.allow_ai says so.
-questions_api.install(app, store=store, chunk_index=_chunk_index, embedder=embedder, index_fn=index, event_bus=event_bus,
+questions_api.install(app, store=store, chunk_index=_chunk_index, embedder=embedder, index_fn=index, event_bus=event_bus, after=_map_there,
                       passage_links=passage_links, ask=lambda i, c, purpose="question summary", sources=None: _ask(i, c, purpose, sources))
 
 # ---------------------------------------------------------------- Find papers / On deck (app/finder.py, app/finder_api.py)

@@ -919,7 +919,9 @@ def graph_extras(store, by_id: dict) -> tuple[dict, list[dict]]:
 class Matcher:
     """Debounced background scans of every open question. poke() from anywhere; never blocks the caller."""
 
-    def __init__(self, ctx: Context, debounce: float = DEBOUNCE, poll: float = POLL):
+    def __init__(self, ctx: Context, debounce: float = DEBOUNCE, poll: float = POLL,
+                 after: threading.Event | None = None):
+        self.after = after  # what a scan waits for: the map, as the app starts (app/server.py)
         self.ctx, self.debounce, self.poll = ctx, debounce, poll
         self._wake = threading.Event()
         self._idle = threading.Event()
@@ -1004,6 +1006,8 @@ class Matcher:
                 force, self._force = self._force, set()
                 self._idle.clear()
             try:
+                if self.after:
+                    self.after.wait()
                 self.run_all(force=force)
             except Exception as e:
                 self.last_error = repr(e)
