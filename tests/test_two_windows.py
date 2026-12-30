@@ -92,3 +92,20 @@ def test_an_idea_card_is_not_saved_over(client):
     r = client.patch(url, json={"text": "other", "was": c["rev"]})
     assert r.status_code == 409 and r.json()["now"] == "long careful text"
     assert client.patch(url, json={"text": "other", "was": r.json()["rev"]}).json()["text"] == "other"
+
+
+def test_two_programs_that_write_the_same_memory_file_at_once_both_finish(tmp_path, monkeypatch):
+    """Where there is no lock between programs (Windows), each writes under a name of its own before it swaps its file in."""
+    from research_brain import fsio, memory
+    monkeypatch.setattr(memory, "fcntl", None)
+    one, two = (memory.Memory(tmp_path / "memory", note_exists=lambda i: True) for _ in range(2))
+    replace, inside = fsio.replace, []
+
+    def meanwhile(src, dst, *a, **k):
+        if not inside:
+            inside.append(1)
+            two._write("about.md", "two\n")
+        return replace(src, dst, *a, **k)
+    monkeypatch.setattr(fsio, "replace", meanwhile)
+    one._write("about.md", "one\n")
+    assert one.read("about.md") == "one\n" and not list((tmp_path / "memory").glob(".*.tmp"))

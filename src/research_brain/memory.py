@@ -308,7 +308,7 @@ class Memory:
         p = self._path(name)
         with self._locked():
             p.parent.mkdir(parents=True, exist_ok=True)
-            fsio.write_atomic(p, text)
+            fsio.write_atomic(p, text, p.with_name(f".{p.name}.{secrets.token_hex(4)}.tmp"))  # (Windows has no lock between programs)
 
     def _locked(self):
         mem = self
