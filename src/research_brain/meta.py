@@ -70,13 +70,14 @@ class MetaIndex:
         # moved or backed up can make files vanish for a moment; dropping them emptied the whole graph)
         self._missing: tuple[frozenset, float] | None = None
         self.rebuilds = 0
+        self._no_room = False                # the disk is full: kept in memory until the next start
         self._fields_sig = hashlib.sha1(",".join(sorted(store_fields(store))).encode()).hexdigest()[:12]
         self._open()
 
     # ------------------------------------------------------------ open / rebuild
     def _connect(self) -> sqlite3.Connection:
         # (a read-only library: made anew in memory at each start, so that searching it finds what is in the notes)
-        conn = sqlite3.connect(self.path if os.access(self.path.parent, os.W_OK) else ":memory:", check_same_thread=False, isolation_level=None, timeout=10)
+        conn = sqlite3.connect(self.path if os.access(self.path.parent, os.W_OK) and not self._no_room else ":memory:", check_same_thread=False, isolation_level=None, timeout=10)
         conn.execute("PRAGMA journal_mode=WAL")
         conn.execute("PRAGMA synchronous=NORMAL")
         return conn
@@ -193,7 +194,9 @@ class MetaIndex:
         self.notes, self.stat = notes, stat
 
     def _recover(self, err: Exception) -> None:
-        """A query failed mid-run (file deleted or corrupted underneath us): rebuild from the files."""
+        """A query failed mid-run (file deleted or corrupted underneath us, no room for it): rebuild from the files."""
+        from . import diskspace
+        self._no_room = self._no_room or diskspace.is_disk_full(err)
         print(f"[research_brain] metadata index error ({applog.why(err)}); rebuilding")
         with self.lock:
             self._close()

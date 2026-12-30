@@ -237,6 +237,27 @@ def test_a_restore_that_stopped_halfway_can_be_asked_for_again(client, srv, full
     assert client.post(f"/api/{what}/restore", json=token).status_code == 404
 
 
+def test_a_note_that_was_saved_is_not_said_to_be_lost_when_only_the_index_has_no_room(client, srv, monkeypatch):
+    """The note was written, and the index beside it had no room for its row: the answer was that nothing had been saved,
+    and the library could not be read any more."""
+    n = client.post("/api/notes", json={"type": "note", "title": "Plan", "body": "old"}).json()["id"]
+    meta = srv.store.meta
+    pages, connect = meta.conn.execute("PRAGMA page_count").fetchone()[0], type(meta)._connect
+
+    def small(self):  # no file of it can grow, also one that is made anew
+        conn = connect(self)
+        if conn.execute("PRAGMA database_list").fetchone()[2]:
+            conn.execute(f"PRAGMA max_page_count = {pages}")
+        return conn
+    monkeypatch.setattr(type(meta), "_connect", small)
+    meta.conn.execute(f"PRAGMA max_page_count = {pages}")
+    long = "a new sheath " * 20000 + "end"
+    r = client.put(f"/api/notes/{n}", json={"body": long})
+    assert r.status_code == 200 and srv.store.get(n)["body"] == long
+    assert [x["id"] for x in client.get("/api/search?q=sheath").json()] == [n]
+    assert client.get("/api/graph").status_code == 200
+
+
 def test_a_disk_still_full_at_the_start_keeps_the_work(client, srv, full):
     test_a_rename = client.post("/api/notes", json={"type": "note", "title": "Plan"}).json()["id"]
     client.post("/api/notes", json={"type": "question", "title": "Who", "body": "see [[Plan]]"})
