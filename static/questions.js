@@ -119,7 +119,7 @@
   document.head.appendChild(style);
 
   // ====================================================================== state
-  const Q = { evidence: new Map(), focus: null, total: 0, list: null, busy: new Set(), notes: new Map() };
+  const Q = { evidence: new Map(), focus: null, total: 0, list: null, busy: new Set(), notes: new Map(), told: new Set() };
 
   // ====================================================================== panel
   function statusRow(n) {
@@ -261,6 +261,7 @@
       return;
     }
     Q.evidence.set(qid, ev);
+    await bringNotesBack(qid, ev);
     if (!S.cur || S.cur.id !== qid) return;
     const rseg = $('.oq-reach'); if (rseg && rseg.__set && ev.question.reach) rseg.__set(ev.question.reach);
     drawEvidence(qid, { keepFocus });
@@ -360,9 +361,10 @@
     const note = h('input', { class: 'oq-note', type: 'text', maxlength: 2000, placeholder: it.verdict === 'new' ? 'Why, in a few words' : 'Your note on this', 'aria-label': 'Your note on this evidence', value: noteVal });
     note.value = noteVal;
     note.addEventListener('input', () => {
-      if (!Q.notes.has(draftKey)) Q.notes.set(draftKey, { was: evItem(qid, it.id).user_note || '' });
+      if (!Q.notes.has(draftKey)) Q.notes.set(draftKey, { title: S.cur.title, was: evItem(qid, it.id).user_note || '' });
       const d = Q.notes.get(draftKey);
       d.text = note.value;
+      keepNote(draftKey, d);
       clearTimeout(d.timer);
       d.timer = setTimeout(() => saveNote(qid, it.id), 700);
     });
@@ -387,8 +389,8 @@
       ext,
       h('div', { class: 'oq-acts' }, acts, note),
       mine && mine.there !== undefined ? rb.changedNow(mine.there, h('div', { class: 'dup-acts' },
-        h('button', { class: 'btn btn-sm', type: 'button', text: 'Save mine', onclick: () => { mine.was = mine.there; mine.there = undefined; saveNote(qid, it.id); drawEvidence(qid, { focusId: it.id }); } }),
-        h('button', { class: 'btn btn-sm', type: 'button', text: 'Keep that', onclick: () => { evItem(qid, it.id).user_note = mine.there; Q.notes.delete(draftKey); drawEvidence(qid, { focusId: it.id }); } }))) : null);
+        h('button', { class: 'btn btn-sm', type: 'button', text: 'Save mine', onclick: () => { mine.was = mine.there; mine.there = undefined; keepNote(draftKey, mine); saveNote(qid, it.id); drawEvidence(qid, { focusId: it.id }); } }),
+        h('button', { class: 'btn btn-sm', type: 'button', text: 'Keep that', onclick: () => { evItem(qid, it.id).user_note = mine.there; Q.notes.delete(draftKey); keepNote(draftKey, null); drawEvidence(qid, { focusId: it.id }); } }))) : null);
     row.addEventListener('keydown', (e) => onRowKey(e, qid, it, row));
     row.addEventListener('focus', () => { Q.focus = it.id; });
     return row;
@@ -491,6 +493,22 @@
   }
 
   const evItem = (qid, eid) => { const ev = Q.evidence.get(qid); return (ev && ev.items.find((x) => x.id === eid)) || {}; };
+  /** A note on evidence that is not saved yet is kept in the browser, as the text of a note is (static/app.js Drafts). */
+  const keepNote = (key, d) => rb.Drafts.set(`ev.${key}`, d && { title: d.title, was: d.was, text: d.text });
+  /** What closed windows left of them for this question is in its place again, and saved (saveNote). */
+  async function bringNotesBack(qid, ev) {
+    for (const [name, d] of await rb.Drafts.left(`ev.${qid}:`)) {
+      const key = name.slice(3).split('@')[0], it = ev.items.find((x) => x.id === key.split(':')[1]);
+      if (!it) { if (!Q.told.has(name)) { Q.told.add(name); rb.offerKept(name, d, `A piece of evidence for “${truncate(d.title, 50)}” is not there any more`); } continue; }
+      if (Q.notes.has(key)) continue;  // you are typing in it: that comes first
+      if (name !== rb.Drafts.own(`ev.${key}`)) rb.Drafts.drop(name);
+      if (d.text === (it.user_note || '')) continue;
+      const mine = { was: d.was, text: d.text, title: d.title };
+      Q.notes.set(key, mine); keepNote(key, mine);
+      if ((it.user_note || '') === d.was) toast(`Your note on a piece of evidence for “${truncate(d.title, 50)}” had not been saved. It is back.`, 'info', { ms: 12000 });
+      saveNote(qid, it.id);
+    }
+  }
   /** Saves what is typed in a note on evidence: one save at a time, each with the text it started from (app/versions.py
    *  same). When something else is there by now, nothing more is sent until you say which to keep (evRow). */
   async function saveNote(qid, eid) {
@@ -500,9 +518,10 @@
     const text = d.text;
     d.saving = true;
     try {
-      const r = await api('PUT', `/api/questions/${enc(qid)}/evidence/${enc(eid)}`, { user_note: text, was: d.was });
+      const r = await api('PUT', `/api/questions/${enc(qid)}/evidence/${enc(eid)}`, { user_note: text, was: d.was, kept_as: d.keptAs });
       d.was = evItem(qid, eid).user_note = r.item.user_note;
       if (d.text === text) Q.notes.delete(key);
+      keepNote(key, Q.notes.get(key));
     } catch (e) {
       if (e.status === 409 && e.data && e.data.code === 'changed') d.there = e.data.now;
       if (d.there !== undefined && S.cur && S.cur.id === qid) drawEvidence(qid, { keepFocus: true }); else toastErr(e, 'Could not save your note');
@@ -512,7 +531,7 @@
   }
   window.addEventListener('beforeunload', (e) => {
     if (!Q.notes.size) return;
-    for (const key of Q.notes.keys()) saveNote(...key.split(':'));
+    for (const [key, d] of Q.notes) { d.keptAs = rb.Drafts.sent(`ev.${key}`); saveNote(...key.split(':')); }
     e.preventDefault();
     e.returnValue = '';
   });

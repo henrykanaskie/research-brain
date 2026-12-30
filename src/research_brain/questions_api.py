@@ -21,7 +21,7 @@ from types import SimpleNamespace
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
-from . import budget, metadata, scout
+from . import budget, metadata, safety_api, scout
 from . import questions as Q
 
 router = APIRouter()
@@ -192,6 +192,7 @@ class VerdictIn(BaseModel):
     verdict: str | None = None
     user_note: str | None = None
     was: str | None = None   # the note it started from (app/versions.py same)
+    kept_as: str | None = None   # a closing window's copy of it (app/safety_api.py)
 
 
 @router.put("/api/questions/{qid}/evidence/{eid}")
@@ -203,6 +204,7 @@ def api_question_verdict(qid: str, eid: str, body: VerdictIn):
         raise HTTPException(404, "No such evidence for this question")
     except Q.QuestionError as e:
         raise HTTPException(400, str(e))
+    safety_api.saved_copy(body.kept_as)
     by_id = {n["id"]: n for n in ctx.store.all()}
     return {"item": _enrich(q, item, by_id), "counts": Q.counts(q, Q.load(ctx.store, qid))}
 

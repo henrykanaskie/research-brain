@@ -5,6 +5,8 @@ Run:  python -m pytest -q tests/e2e/test_two_windows_words_e2e.py
 """
 from __future__ import annotations
 
+import re
+
 import pytest
 
 pw_api = pytest.importorskip("playwright.sync_api")
@@ -336,3 +338,60 @@ def test_your_slide_style_in_two_windows(ctx, server):
     _conflict(p, foot, "Footer of two", save, "Second footer of one")
     assert now()["footer"] == "Footer of two"
     assert not p.errors
+
+
+def test_a_note_on_evidence_that_was_not_saved_is_kept_when_its_window_closes(ctx, server):
+    text = "The plume divergence of a krypton thruster grows with discharge voltage and background pressure."
+    _make(server, type="note", title=_engine(ctx, "Plume divergence"), body=text)
+    title = _engine(ctx, "What makes the plume of a krypton thruster diverge?")
+    qid = _make(server, type="question", title=title, body=text)
+    _call(server["base"], "POST", f"/api/questions/{qid}/rescan")
+
+    def opened():
+        p = _page(ctx, server)
+        p.on("dialog", lambda d: d.accept())
+        p.evaluate("id => window.__rb.openNote(id)", qid)
+        expect(p.locator(".oq-note").first).to_be_visible()
+        return p, p.locator(".oq-note").first
+
+    def closed(p):
+        p.close(run_before_unload=True)
+        a.wait_for_timeout(1200)
+
+    def write(words):
+        _call(server["base"], "PUT", f"/api/questions/{qid}/evidence/{eid}", {"user_note": words})
+
+    def drafts():
+        return a.evaluate("Object.keys(localStorage).filter((k) => /draft/.test(k))")
+    a = _page(ctx, server)
+    b, note = opened()
+    eid = b.locator(".oq-ev").first.get_attribute("data-eid")
+    write("from the first window")
+    note.fill("twenty words of the second")
+    expect(b.locator(".changed-now")).to_contain_text("from the first window")
+    closed(b)
+    b = _page(ctx, server)  # the app opened again: the question is there, with the text and the choice
+    note = b.locator(".oq-note").first
+    expect(note).to_have_value("twenty words of the second")
+    b.locator(".changed-now").get_by_role("button", name="Save mine").click()
+    b.wait_for_function("!Object.keys(localStorage).some((k) => /draft/.test(k))")
+    note.fill("typed, and closed at once")  # this one is saved as the window closes: not brought up again
+    b.on("dialog", lambda d: d.accept())
+    closed(b)
+    assert _get(server, f"/api/questions/{qid}/evidence")["items"][0]["user_note"] == "typed, and closed at once"
+    write("written later")
+    b, note = opened()
+    expect(note).to_have_value("written later")
+    expect(b.locator(".changed-now")).to_have_count(0)
+    assert drafts() == []
+    write("newer")
+    note.fill("of a question that is gone")
+    expect(b.locator(".changed-now")).to_be_visible()
+    closed(b)
+    _call(server["base"], "DELETE", f"/api/notes/{qid}")
+    b = _page(ctx, server)
+    b.locator(".toast", has_text="of a question that is gone").get_by_role("button", name="Save as a new note").click()
+    b.wait_for_function("window.__rb.S.cur")
+    expect(_body(b)).to_have_value(re.compile("of a question that is gone"))
+    assert drafts() == []
+    assert not a.errors, a.errors
