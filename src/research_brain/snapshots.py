@@ -2,8 +2,8 @@
 
 What is copied. The library folder (state, settings that belong to the library, memory, extracted text, trash,
 note versions), the documents folder when it is elsewhere (papers, notes, questions, highlights, regions) and the
-papers folder when it is elsewhere (the PDFs). Left out: what the app can make again or what is not the library
-(.index but for the two files stateshape.IN_INDEX names, exports, backups, a .git folder, temporary and lock files), links (a symbolic link or a junction is never
+papers folder when it is elsewhere (the PDFs). A folder of notes that is a link to one elsewhere is copied too. Left out: what the app can make again or what is not the library
+(.index but for the two files stateshape.IN_INDEX names, exports, backups, a .git folder, temporary and lock files), other links (a symbolic link or a junction is never
 followed, so nothing outside the library is ever read), files that are only in the cloud (reading one would
 download it; they are counted), and PDFs in your own folders of papers (app/linked.py: research brain keeps no copy
 of those, and the backup records where they are).
@@ -30,8 +30,9 @@ then thinned: one a day for a week, one a week for a month, one a month after th
 deleted.
 
 A backup never deletes the last good copy of anything because of something it could not see or check. While a folder of
-the library is away, or is not the one it was, no backup is made (_there, _emptied). What can't be read now stays listed as
-last copied ("kept_from"). Only lists that match their checksum are acted on, and while one doesn't no bytes are deleted.
+the library is away, or is not the one it was, no backup is made (_there, _emptied). What can't be read now, what is in a
+folder of notes that is gone (_doc_folders), and a note whose file was wiped or cut short (_torn) stay listed as last
+copied ("kept_from"). Only lists that match their checksum are acted on, and while one doesn't no bytes are deleted.
 
 Nothing is ever written inside the library by a backup (its settings, state/backup.json, are the app's own). A
 destination inside the library is refused; one on the same drive is allowed with a warning.
@@ -175,6 +176,34 @@ def library_of(vault) -> Library:
     return Library(vault=vault, roots=roots, name=re.sub(r"[^A-Za-z0-9_-]+", "-", vault.name).strip("-") or "library")
 
 
+def _doc_folders(lib: Library) -> dict:
+    """{(folder of the library, path in it): where it is} of Papers, Notes, Topics and the others the app keeps your documents in
+    (PDFs only while it is the papers folder)."""
+    from .layout import DOC_DIRS, PDFS_DIR
+    from .papers import folder_for
+    docs = paths.documents_dir(lib.vault)
+    root, at = "documents", ""
+    if root not in lib.roots:
+        try:
+            root, at = "library", _resolve(docs).relative_to(_resolve(lib.vault)).as_posix()
+        except ValueError:
+            return {}
+    own = [n for n in DOC_DIRS if n != PDFS_DIR or _same(folder_for(lib.vault), docs / n)]
+    return {(root, n if at in ("", ".") else f"{at}/{n}"): docs / n for n in own}
+
+
+def folders_gone(vault) -> list[Path]:
+    """The folders that held notes or regions when the library was last looked at, and are not there (Layout.ensure,
+    topics.topics_dir). Emptied, or made again, they are no such thing."""
+    from . import topics
+    from .layout import TOPICS_DIR, TYPE_DIRS
+    from .meta import last_known
+    docs = paths.documents_dir(vault)
+    away = [n for n in (*TYPE_DIRS.values(), TOPICS_DIR) if not os.path.isdir(docs / n)]
+    held = {TYPE_DIRS.get(n["type"]) for n in last_known(Path(vault) / ".index")} if away else set()
+    return [docs / n for n in away if n in held or n == TOPICS_DIR and any(p.parent == docs / n for p in list(topics._names))]
+
+
 YOURS = {"documents": "your documents folder (papers, notes, questions and highlights)", "papers": "the folder with your PDFs"}
 KEPT = "Nothing was backed up, and the earlier backups stay as they are."
 
@@ -292,7 +321,7 @@ def check_destination(lib: Library, dest) -> dict:
     d = Path(raw).expanduser()
     if not d.is_absolute():
         raise BackupError("Give the folder's whole path, for example /Volumes/Backup or E:\\Backups.")
-    for name, root in lib.roots.items():
+    for name, root in [*lib.roots.items(), *(("documents", p) for p in _doc_folders(lib).values())]:
         if _inside(d, root):
             what = {"library": "the library folder", "documents": "the library's documents folder",
                     "papers": "the papers folder"}[name]
@@ -347,8 +376,9 @@ def _same(a, b) -> bool:
     return a == b
 
 
-def _walk(root: Path, others: list[Path], counts: dict, unseen: list[str], skip_top=SKIP_TOP):
-    """Every regular file under `root` as (relative path with "/", os.DirEntry), never through a link and never
+def _walk(root: Path, others: list[Path], counts: dict, unseen: list[str], skip_top=SKIP_TOP, own=()):
+    """Every regular file under `root` as (relative path with "/", os.DirEntry), never through a link, unless it is one of
+    the app's own folders of documents that you keep elsewhere (own: their relative paths, _doc_folders), and never
     into another backed-up folder (it has its own turn). Of the library's .index only stateshape.IN_INDEX. unseen
     gets the relative path of each folder that can't be listed: what is in it is there and not known."""
     base = fsio.long(root, always=True)
@@ -367,10 +397,11 @@ def _walk(root: Path, others: list[Path], counts: dict, unseen: list[str], skip_
                 continue
             sub = f"{rel}/{name}" if rel else name
             try:
-                if _is_link(e):
+                linked = _is_link(e)
+                if linked and sub not in own:
                     counts["links"] += 1
                     continue
-                is_dir = e.is_dir(follow_symlinks=False)
+                is_dir = e.is_dir(follow_symlinks=linked)
                 is_file = e.is_file(follow_symlinks=False)
             except OSError:
                 counts["unreadable"] += 1
@@ -403,6 +434,21 @@ def _hash_file(path) -> str:
 def _link(src, dst) -> None:
     """os.link, as its own function so a drive without hard links can be simulated."""
     os.link(src, dst)
+
+
+def _torn(store: Path, sha: str, was: str) -> str | None:
+    """What is left of the text of a note whose file was wiped or cut short since it was last copied (store.torn), None
+    when nothing of the kind happened: an empty file, or one that never had properties, may be your own."""
+    from .store import torn
+
+    def text(sha: str) -> str:
+        return _obj(store, sha).read_bytes().decode("utf-8", "replace").replace("\r\n", "\n").removeprefix("\ufeff")
+    try:
+        old, now = text(was), text(sha)
+    except OSError:
+        return None
+    had = old.startswith("---\n")
+    return now.strip("\0 \t\n-") if torn(now, had) and not torn(old, had) else None
 
 
 # ---------------------------------------------------------------- the store at the destination
@@ -804,17 +850,21 @@ def _run(lib: Library, dest: Path, started: dt.datetime, progress, same: bool) -
         # there was of anything that can't be seen now.
         base = next((m for _sid, m in _lists(store) if m), {"files": []})
         prev = {(f["root"], f["path"]): f for f in base["files"]}
+        folders = _doc_folders(lib)
         trusted = {f["sha256"] for f in prev.values()}   # bytes a checked snapshot lists
         counts = {"links": 0, "temporary": 0, "unreadable": 0, "online_only": 0, "changed_while_reading": 0, "kept": 0}
         from .acquire import cloud_only
         entries, new, copied, copied_files, copied_bytes, total = [], [], set(), 0, 0, 0
 
-        def keep(old: dict | None) -> None:
+        def keep(old: dict | None) -> bool:
             """What is there and can't be read now: the copy the last backup made stays listed, so thinning the old
             backups never drops the only copy of it."""
             if old and _have(store, old["sha256"], old["size"]):
                 entries.append({**old, "kept_from": old.get("kept_from") or base.get("id", "")})
                 counts["kept"] += 1
+                return True
+            return False
+        torn: dict = {}   # notes wiped or cut short: {(folder, path): what is there now, when there is something in it}
         roots = {k: _resolve(v) for k, v in lib.roots.items()}
         done, ever = set(), set()   # what was dealt with, whatever came of it; what was listed at any look
         for look in range(LOOKS):   # until nothing new is there: a file renamed or moved meanwhile has another path now
@@ -823,7 +873,8 @@ def _run(lib: Library, dest: Path, started: dt.datetime, progress, same: bool) -
             for rname, root in lib.roots.items():
                 others = [r for k, r in roots.items() if k != rname]
                 unseen: list[str] = []
-                for rel, e in _walk(root, others, seen, unseen, SKIP_TOP if _same(root, lib.vault) else SKIP_TOP_OTHER):
+                for rel, e in _walk(root, others, seen, unseen, SKIP_TOP if _same(root, lib.vault) else SKIP_TOP_OTHER,
+                                    {at for r, at in folders if r == rname}):
                     key = (rname, rel)
                     here.add(key)
                     if key in done:
@@ -863,11 +914,19 @@ def _run(lib: Library, dest: Path, started: dt.datetime, progress, same: bool) -
                         keep(old)
                         continue
                     done.add(key)
+                    if (old and sha != old["sha256"] and rel.endswith(".md") and any(r == rname and rel.startswith(f"{at}/") for r, at in folders)
+                            and (now := _torn(store, sha, old["sha256"])) is not None and keep(old)):
+                        torn[key] = {"root": rname, "path": f"{rel}.cut-short", "size": size, "mtime_ns": st.st_mtime_ns, "sha256": sha} if now else None
+                        continue
                     entries.append({"root": rname, "path": rel, "size": size, "mtime_ns": st.st_mtime_ns, "sha256": sha})
                     total += size
                     if progress and len(entries) % 50 == 0:
                         progress({"files": len(entries), "bytes": total, "copied_bytes": copied_bytes})
                 hidden += [(rname, u) for u in unseen]
+            # one of the app's own folders that is not there, though the last backup has files of it: they are away, not deleted
+            away = [k for k, p in folders.items() if not os.path.isdir(p)
+                    and any(r == k[0] and path.startswith(f"{k[1]}/") for r, path in prev)]
+            hidden += away
             ever |= here
             if len(done) == before and not vanished:
                 break
@@ -880,13 +939,18 @@ def _run(lib: Library, dest: Path, started: dt.datetime, progress, same: bool) -
             counts["changed_while_reading"] += len(vanished)
         elif look > 1 and len(done) == before:  # what was copied under a name it no longer has is here under its new one
             entries = [f for f in entries if (f["root"], f["path"]) in here or is_hidden((f["root"], f["path"]))]
+        entries += [f for key, f in torn.items() if f and key in here]
+        torn = {key: f for key, f in torn.items() if key in here}
+        # (with nothing left of the whole documents folder but what is away, it is not the folder it was: _emptied)
+        docs_there = not away or any(key in here for key in prev if key[0] == "documents" and key[1] != paths.DOCS_MARKER)
+        there = here if docs_there else set(here), {f["sha256"] for f in entries}
         for key, old in prev.items():
             if key not in done and (is_hidden(key) or vanished and key in ever):
                 here.add(key)
                 keep(old)
         total = sum(f["size"] for f in entries)
         _there(lib)   # (and none of them went away meanwhile)
-        _emptied(lib, base, prev, here, {f["sha256"] for f in entries})
+        _emptied(lib, base, prev, there[0], {f["sha256"] for f in entries} if docs_there else there[1])
         # read back what this run wrote, from the destination, before anything says the backup exists
         for sha, size in new:
             if _hash_file(_obj(store, sha)) != sha:
@@ -933,7 +997,8 @@ def _run(lib: Library, dest: Path, started: dt.datetime, progress, same: bool) -
             "files": len(entries), "bytes": total, "copied_files": copied_files, "copied_bytes": copied_bytes,
             "unchanged_files": len(entries) - copied_files, "left_out": counts, "browsable": browsable,
             **checked, "removed": pruned["removed"], "freed": pruned["freed"],
-            "damaged_lists": pruned["damaged_lists"],
+            "damaged_lists": pruned["damaged_lists"], "torn": sorted(rel for _r, rel in torn),
+            "away": sorted({fsio.plain(folders[k]) for k in away} | {fsio.plain(p) for p in folders_gone(lib.vault)}),
             "snapshots": len(snapshot_ids(store)), "store_bytes": store_bytes(store),
             "seconds": round(time.monotonic() - t0, 2),
         }

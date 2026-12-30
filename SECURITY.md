@@ -813,13 +813,15 @@ Context builders filter first, but the guarantee is one check in the agents laye
   - It goes nowhere else and is never uploaded by the app. If that folder is in a synced or shared location, whoever can read
     the folder can read the library.
   - It holds no keys or tokens (they are not in the library).
-  - It never follows a link out of the library and never writes inside it. A restore only writes into a new, empty folder.
+  - It never follows a link out of the library, except when a folder of its own (Papers, Notes, Highlights and the others) is
+    one: what you keep there is copied. It never writes inside the library. A restore only writes into a new, empty folder.
     The files that say where a library's folders and backups are get their names last, already naming the new folder, so
     a restore that is cut off and opened by hand does not write into the library in use either. Until it is finished the
     folder holds `RESTORE NOT FINISHED.txt`.
-  - It deletes earlier backups only by their age, and stored files only when no backup lists them any more. It deletes none
-    while a folder of the library is away (no backup is made then), and no stored file while the list of any backup does not
-    match its checksum.
+  - It deletes earlier backups only by their age, and stored files only when no backup lists them any more. While
+    the documents or papers folder is away no backup is made, and none is deleted. What was in a folder of notes that is gone,
+    and a note whose file was wiped or cut short, stay in the new backup as they were last copied. No stored file is deleted
+    while the list of any backup does not match its checksum.
 
 ### What a library export holds, and the optional passphrase
 

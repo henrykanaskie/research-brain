@@ -405,3 +405,146 @@ def test_a_restore_cut_off_at_any_point_never_points_at_the_live_library(lib, tm
     cut_off = tmp_path / "r-open-3"
     with pytest.raises(S.BackupError, match="cut off"):
         S.restore(Path(r["store"]), r["id"], cut_off)
+
+
+# ---------------------------------------------------------------- one folder inside the documents folder that is gone
+def test_the_notes_of_a_folder_that_is_gone_stay_in_the_backup_until_a_new_one_is_made(lib, tmp_path):
+    first = _run(lib, tmp_path)
+    notes = _docs(lib) / "Notes"
+    away = notes.rename(tmp_path / "Notes.away")
+    for days, hours in ((0, 5), (1, 0), (9, 0), (40, 0), (70, 0)):
+        r = _run(lib, tmp_path, days, hours)
+        assert r["away"] == [str(notes)] and r["left_out"]["kept"] == 5
+        assert _listed(r["store"], r["id"])["documents/Notes/n0.md"]["kept_from"] == first["id"]
+    assert S.verify(Path(r["store"]), r["id"])["ok"]
+    away.rename(notes)
+    r = _run(lib, tmp_path, 71)
+    assert r["away"] == [] and r["left_out"]["kept"] == 0 and r["files"] == first["files"]
+    shutil.rmtree(notes)
+    notes.mkdir()                                            # as the window says, to go on without them
+    r = _run(lib, tmp_path, 72)
+    assert r["away"] == [] and not any("Notes/" in k for k in _listed(r["store"], r["id"]))
+
+
+def test_a_folder_of_notes_that_is_gone_stays_in_the_backup_of_a_library_in_one_folder(tmp_path, monkeypatch):
+    monkeypatch.delenv("RB_DOCUMENTS_DIR", raising=False)
+    vault = tmp_path / "vault"
+    for d in ("state", "Notes", "Highlights/A paper", "PDFs"):
+        (vault / d).mkdir(parents=True)
+    (vault / "state" / "library.json").write_text(json.dumps({"documents": str(vault)}))
+    (vault / "Notes" / "a.md").write_text("a note")
+    (vault / "Highlights" / "A paper" / "b.md").write_text("a highlight")
+    lib = S.library_of(vault)
+    (tmp_path / "drive").mkdir()
+    S.run(lib, tmp_path / "drive", now=DAY0)
+    shutil.rmtree(vault / "Highlights")
+    r = S.run(lib, tmp_path / "drive", now=DAY0 + dt.timedelta(hours=1))
+    assert r["away"] == [str(vault / "Highlights")] and "library/Highlights/A paper/b.md" in _listed(r["store"], r["id"])
+
+
+def _library(tmp_path, monkeypatch):
+    """A real one, looked at by the app: its index knows the notes."""
+    from research_brain import migrate
+    from research_brain.store import Store
+    monkeypatch.setenv("RB_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv("RB_DOCUMENTS_DIR", str(tmp_path / "docs"))
+    migrate.run(tmp_path / "vault", log=lambda m: None)
+    s = Store(tmp_path / "vault")
+    s.create({"type": "paper", "title": "A paper", "body": "x"})
+    note = s.create({"type": "note", "title": "Sheaths", "body": "mine", "tags": ["a"]})["id"]
+    s.all()
+    return s, note
+
+
+def test_an_export_without_a_folder_of_notes_that_is_gone_is_refused(tmp_path, monkeypatch, capsys):
+    from research_brain import cli, paths, vaultzip
+    s, _note = _library(tmp_path, monkeypatch)
+    notes = s.docs / "Notes"
+    notes.rename(tmp_path / "Notes.away")
+    for look in (lambda: vaultzip.plan_export(s.root), lambda: vaultzip.export_zip(s.root, tmp_path / "x.zip")):
+        with pytest.raises(paths.FolderGone):
+            look()
+    assert cli.main(["export", str(tmp_path / "x.zip"), "--vault", str(s.root)]) == 1 and str(notes) in capsys.readouterr().err
+    assert not (tmp_path / "x.zip").exists()
+    notes.mkdir()                                            # as it says, to go on without them
+    assert vaultzip.export_zip(s.root, tmp_path / "x.zip")["notes"] == 1
+    (tmp_path / "drive").mkdir()
+    notes.rmdir()                                            # a first backup has nothing of them to keep, and says so
+    assert S.run(S.library_of(s.root), tmp_path / "drive")["away"] == [str(notes)]
+
+
+def test_a_folder_of_notes_that_is_a_link_is_backed_up(lib, tmp_path):
+    notes, real = _docs(lib) / "Notes", tmp_path / "elsewhere"
+    notes.rename(real)
+    try:
+        notes.symlink_to(real, target_is_directory=True)
+        (real / "further").symlink_to(tmp_path, target_is_directory=True)
+    except OSError:
+        pytest.skip("no links here")
+    r = _run(lib, tmp_path)
+    assert "documents/Notes/n0.md" in _listed(r["store"], r["id"]) and r["left_out"]["links"] == 1  # (the one further in)
+    with pytest.raises(S.BackupError, match="inside"):
+        S.check_destination(lib, real / "my backups")
+    real.rename(tmp_path / "unplugged")
+    r = _run(lib, tmp_path, 1)
+    assert r["away"] == [str(notes)] and "documents/Notes/n0.md" in _listed(r["store"], r["id"])
+
+
+# ---------------------------------------------------------------- a note whose file was wiped or cut short
+NOTE = "---\nid: n0\ntitle: Sheaths\n---\nwhat I know of them\n"
+
+
+@pytest.mark.parametrize("left", ["", "\0" * 40, NOTE[:20], "---\n"], ids=["empty", "zeros", "cut", "dashes"])
+def test_a_note_wiped_or_cut_short_does_not_take_the_place_of_its_last_good_copy(lib, tmp_path, left):
+    f = _docs(lib) / "Notes" / "n0.md"
+    f.write_text(NOTE)
+    first = _run(lib, tmp_path)
+    f.write_text(left)
+    for hours in (1, 24, 24 * 9, 24 * 40):
+        r = _run(lib, tmp_path, 0, hours)
+        got = _listed(r["store"], r["id"])
+        assert got["documents/Notes/n0.md"]["kept_from"] == first["id"] and r["torn"] == ["Notes/n0.md"]
+        assert ("documents/Notes/n0.md.cut-short" in got) == (left == NOTE[:20])
+    S.restore(Path(r["store"]), r["id"], tmp_path / "back")
+    assert (tmp_path / "back" / "documents" / "Notes" / "n0.md").read_text() == NOTE
+    f.write_text(NOTE + "more")
+    r = _run(lib, tmp_path, 41)
+    assert r["torn"] == [] and "kept_from" not in _listed(r["store"], r["id"])["documents/Notes/n0.md"]
+    f.unlink()
+    r = _run(lib, tmp_path, 42)
+    assert not any("n0" in k for k in _listed(r["store"], r["id"]))
+
+
+def test_an_empty_file_of_your_own_is_backed_up_as_it_is(lib, tmp_path):
+    notes = _docs(lib) / "Notes"
+    (notes / "new.md").write_text("")
+    _run(lib, tmp_path)
+    (notes / "n0.md").write_text("")                         # it never had properties
+    r = _run(lib, tmp_path, 1)
+    assert r["torn"] == [] and [_listed(r["store"], r["id"])[f"documents/Notes/{n}.md"]["size"] for n in ("new", "n0")] == [0, 0]
+
+
+def test_a_folder_of_notes_that_is_gone_is_not_called_one_that_may_not_be_written_in(tmp_path, monkeypatch):
+    from rb_app import load_server
+    s, _note = _library(tmp_path, monkeypatch)
+    (s.docs / "Notes").rename(tmp_path / "Notes.away")
+    srv = load_server(monkeypatch, tmp_path, RB_MEMORY_WATCH="0", RB_WATCH="0", RB_BACKUP_SCHEDULER="0")
+    assert srv.store.layout.gone and not [n for n in srv.store.notices if "may not write" in n]
+
+
+def test_the_app_starts_while_the_folder_a_notes_folder_links_to_is_away(tmp_path, monkeypatch):
+    from research_brain.store import Store
+    s, note = _library(tmp_path, monkeypatch)
+    notes, real = s.docs / "Notes", tmp_path / "elsewhere"
+    notes.rename(real)
+    try:
+        notes.symlink_to(real, target_is_directory=True)
+    except OSError:
+        pytest.skip("no links here")
+    assert len(Store(s.root).all()) == 2
+    real.rename(tmp_path / "unplugged")
+    s = Store(s.root)
+    s.all()
+    assert s.layout.gone == [notes] and s.exists(note)
+    (tmp_path / "unplugged").rename(real)
+    assert len(Store(s.root).all()) == 2

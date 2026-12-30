@@ -215,6 +215,11 @@ def _full_backup(vault) -> int:
         return 1
     print(f"Backed up {r['files']} files ({snapshots.human(r['bytes'])}) to {r['store']}: "
           f"{snapshots.human(r['copied_bytes'])} new, every copied file checked.")
+    for d in r["away"]:
+        print(f"backup: the folder {d} is not there. What earlier backups have of it stays in this one as it was last copied. "
+              "Put the folder back, or make a new one of that name to go on without what was in it.", file=sys.stderr)
+    if r["torn"]:
+        print("backup: empty or cut short, and kept as last copied before that: " + ", ".join(r["torn"]), file=sys.stderr)
     return 0
 
 

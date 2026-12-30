@@ -69,7 +69,7 @@ CLAUDE_CONTEXT_CHARS = int(os.environ.get("RB_CLAUDE_CONTEXT_CHARS", "180000"))
 security.harden_process(VAULT)  # umask 077, vault folder 0700 (app/security.py)
 _migrate.run(VAULT)  # schema version check + migrations, backup first (app/migrate.py)
 store = Store(VAULT)
-if not all(os.access(d, os.W_OK) for d in (VAULT, store.notes_dir)):
+if not all(os.access(d, os.W_OK) for d in (VAULT, store.notes_dir) if os.path.isdir(d)):  # (one that is gone is told of: _notices)
     store.notices.append(fsio.Notice(f"This library is in a folder research brain may not write in ({store.notes_dir.parent}). You can read "
                                      "everything; nothing you change is saved until the folder is writable.", once=True))
 paperlink.use(store)

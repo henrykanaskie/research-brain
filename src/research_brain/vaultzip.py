@@ -140,9 +140,10 @@ def export_warning(include_pdfs: bool = True, vault: Path | None = None) -> dict
 
 def iter_files(vault: Path, include_pdfs: bool = True):
     """(file, its name in the zip) of all that belongs in an export. Raises ExportError for a folder that is away or can't
-    be listed."""
+    be listed, paths.FolderGone for one that held notes or regions."""
     from . import paths
     from .papers import REMOVED, folder_for
+    from .snapshots import folders_gone
     vault = Path(vault)
     docs = paths.documents_dir(vault)
     private = _private_files()
@@ -151,6 +152,8 @@ def iter_files(vault: Path, include_pdfs: bool = True):
         raise ExportError(e.filename, "a folder of your library", e)
     if not docs.is_dir():
         raise ExportError(docs, "your documents folder")
+    if gone := folders_gone(vault):
+        raise paths.FolderGone(gone[0])
     for top in EXPORT_DIRS:
         if top == PDFS_DIR and not include_pdfs:
             continue

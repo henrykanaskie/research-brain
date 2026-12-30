@@ -745,7 +745,8 @@ Logic in `src/research_brain/paths.py`, `src/research_brain/profiles.py`, `src/r
   only. The passphrase is never sent in a URL.
 - `GET /api/vault/export?pdfs=true|false[&pass_id=ID]` → `application/zip` download of the whole library (notes,
   pdfs, text, state, memory, topics + `research_brain-export.json` manifest; no `.index/.trash/exports/backups/.git`).
-  409, for this and the plan: a folder or file of the library can't be opened, so the zip would not be whole.
+  409, for this and the plan: a folder or file of the library can't be opened, so the zip would not be whole. 503: a folder that held notes
+  is not there.
   With `pass_id` the download is that zip encrypted with the passphrase (`application/octet-stream`, a file named
   `.rbvault`: scrypt and AES-256-GCM in chunks, see SECURITY.md); an id that is unknown, used or too old → 400,
   never a plain zip instead.
@@ -777,7 +778,8 @@ snapshot a day while the app runs. Settings live in `vault/state/backup.json`.
   "left_out": {"links","temporary","unreadable","online_only","changed_while_reading","kept"},"browsable","verified","removed": [ids],
   "freed","snapshots","store_bytes","seconds","checked_files","checked_bytes","mended": [files],"damaged": [files],
   "damaged_version": [files],"damaged_lists": [ids]}`. `left_out.kept`: files that could not be read now and stay listed as last
-  copied (`kept_from` in the manifest).
+  copied (`kept_from` in the manifest). `"away"`: folders of notes that are not there, whose files stay so listed; `"torn"`: notes whose
+  file was wiped or cut short, listed as last copied before that (what is there now, when it is anything, as `<name>.cut-short`).
   `checked_*`: how much of what earlier backups stored was read again (at most 512 MB, the longest unread first);
   `mended` were bad or missing and copied again from the library, of `damaged` no good copy is left in any backup, of
   `damaged_version` one version is bad or missing and another is good, `damaged_lists` are backups whose list of files does

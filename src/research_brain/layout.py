@@ -126,13 +126,14 @@ class Layout:
         """Make the folders. held: the types that had notes when the library was last open. A folder of theirs that is not
         there now is not made anew, which would hide that they are gone (gone) - unless there are no notes at all: then the
         library starts afresh."""
-        away = {n for t, n in TYPE_DIRS.items() if t in held and not os.path.lexists(self.docs / n)}
-        if away and any(next((self.docs / n).rglob("*.md"), None) for n in set(TYPE_DIRS.values()) - away):
+        away = {n for t, n in TYPE_DIRS.items() if t in held and not os.path.isdir(self.docs / n)}
+        if away and (any(os.path.islink(self.docs / n) for n in away)
+                     or any(next((self.docs / n).rglob("*.md"), None) for n in set(TYPE_DIRS.values()) - away)):
             self.had = {str(self.docs / n) for n in away}
         else:
             away = set()
         for name in DOC_DIRS:
-            if name not in away:
+            if name not in away and not os.path.islink(self.docs / name):  # (a link to a folder that is away)
                 (self.docs / name).mkdir(parents=True, exist_ok=True)
 
     # ---------------------------------------------------------------- reading the disk
