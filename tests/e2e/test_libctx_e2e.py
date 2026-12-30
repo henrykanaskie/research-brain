@@ -189,10 +189,14 @@ def test_the_ais_read_request_is_a_round_of_the_same_answer_never_a_message_of_y
         page.locator("#chat-input").press("Enter")
         assert _wait(page, "!window.__rb.S.chatBusy && window.__rb.S.chat.length === 4 && window.__rb.S.chat[3].content === 'Fine.'", 30000)
         nxt = json.loads(bodies[-1])
+        kept = f"/api/chats/{'general' if scope == 'general' else 'library'}"
+        for _ in range(50):  # the answer is saved a moment after it is shown: not cut off by closing the browser
+            if len(requests.get(srv.base + kept, timeout=10).json()["messages"]) == 4:
+                break
+            page.wait_for_timeout(100)
         threads = requests.get(srv.base + "/api/chats", timeout=10).json()
         b.close()
-    key = "general" if scope == "general" else "library"
-    saved = requests.get(srv.base + f"/api/chats/{key}", timeout=10).json()["messages"]
+    saved = requests.get(srv.base + kept, timeout=10).json()["messages"]
     for st in (live, again):
         assert [m["role"] for m in st["chat"]] == ["user", "assistant"]
         assert st["users"] == 1  # only your question
