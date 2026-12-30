@@ -504,8 +504,16 @@ class Store:
         except KeyError:
             return False
 
-    def save(self, note: dict, touch: bool = True) -> dict:
-        """Write the note. touch=False keeps its `updated` time (bookkeeping such as a citation key)."""
+    def _seen(self, nid: str) -> tuple | None:
+        try:
+            s = self.note_path(nid).stat()
+            return s.st_mtime_ns, s.st_size
+        except (KeyError, OSError):
+            return None
+
+    def save(self, note: dict, touch: bool = True, seen: tuple | None = None) -> dict:
+        """Write the note. touch=False keeps its `updated` time (bookkeeping such as a citation key). seen: the time and
+        size of its file as `note` was read from it (_seen): when a sync program has written it since, that is kept."""
         with self.lock:
             if note.get("_yaml_error"):
                 raise FrontmatterError(f"{self.note_path(note['id']).name} has invalid frontmatter ({note['_yaml_error']}). "
@@ -522,6 +530,10 @@ class Store:
             # leaves the old note or the new one, never an empty or half file. Disk full mid-write: the old one.
             if current is not None:  # the text as it was, kept as a version when this save changes it (app/versions.py)
                 from . import versions
+                if seen and self._seen(note["id"]) not in (seen, None):
+                    versions.keep_current(self, note["id"], "replaced")
+                    self.notices.append(f"“{note['title']}” was changed by another program just as it was saved here. What it "
+                                        "wrote is under Versions, at the foot of the note.")
                 versions.before_save(self, note, current)
             fsio.write_atomic(at, self._dump(note), tmp)
             if at != path:  # its title changed, or it moves to its folder: the file it is in is saved first and then
@@ -622,6 +634,7 @@ class Store:
 
     def update(self, nid: str, fields: dict) -> dict:
         with self.lock:
+            seen = self._seen(nid)
             note = self.get(nid)
             if "private" in fields:  # app/privacy.py: true/false in the frontmatter, None = the type's default
                 set_private(note, fields["private"])
@@ -656,14 +669,15 @@ class Store:
             if note.get("csl"):  # the CSL record follows edits of title/authors/year/venue/... (app/metadata.py)
                 from .metadata import sync_edit
                 sync_edit(note, [k for k in fields if k in EDITABLE])
-            return self.save(note)
+            return self.save(note, seen=seen)
 
     def set_fields(self, nid: str, **fields) -> dict:
         """Set non-editable/internal fields (s2_id, doi, critique...)."""
         with self.lock:
+            seen = self._seen(nid)
             note = self.get(nid)
             note.update(fields)
-            return self.save(note)
+            return self.save(note, seen=seen)
 
     def children(self, nid: str) -> list[dict]:
         if self._meta_ok():

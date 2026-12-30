@@ -758,3 +758,22 @@ def test_a_summary_given_up_for_another_window_s_can_be_seen_and_brought_back(cl
     assert n["summary"] == "mine, an hour of work" and n["body"] == "same text"
     back = next(v for v in client.get(f"/api/notes/{nid}/versions").json()["versions"] if v["why"] == "Before a restore")
     assert client.post(f"/api/notes/{nid}/versions/{back['id']}/restore").json()["summary"] == "theirs"
+
+
+@pytest.mark.parametrize("change", ["words written on the laptop", None])
+def test_what_a_sync_program_writes_between_the_read_and_the_write_is_kept(client, srv, monkeypatch, change):
+    """It was replaced, and a version of it was kept only when the last one was more than five minutes old."""
+    s = srv.store
+    nid = client.post("/api/notes", json={"type": "note", "title": "Plan", "body": "one"}).json()["id"]
+    client.put(f"/api/notes/{nid}", json={"body": "two"})  # (keeps a version, so the next one is not due)
+    target, path = s.layout.target, s.note_path(nid)
+
+    def meanwhile(note, current=None):
+        if change:
+            path.write_text(path.read_text(encoding="utf-8").replace("two", change), encoding="utf-8")
+        return target(note, current)
+    monkeypatch.setattr(s.layout, "target", meanwhile)
+    assert client.put(f"/api/notes/{nid}", json={"body": "three"}).json()["body"].strip() == "three"
+    kept = [v["preview"] for v in client.get(f"/api/notes/{nid}/versions").json()["versions"]]
+    assert kept == ([change] if change else []) + ["one"]
+    assert any("under Versions" in x for x in s.notices) == bool(change)
