@@ -311,6 +311,15 @@ def _walls():
         "slides: display math never closed": lambda: slides_math.canonical("\\[" * (BIG // 2)),
         "math as text": lambda: texplain.plain("\\(" * (BIG // 2)),
         "math as text, spaces": lambda: texplain.plain("$a" + " " * BIG + "b$"),
+        "where a paper is cited": lambda: refexplorer.citation_context(lines, title="Sheaths in argon", authors=["A. Smith"], year=2001),
+        "its numbered references": lambda: refexplorer._find_bib_number("[1] a" + lines, "smith", "2001", "Sheaths"),
+        "a paper's captions": lambda: libctx.read(lines, part="captions"),
+        "a paper's methods": lambda: libctx.read(lines, part="methods"),
+        "a paper's headings": lambda: libctx.headings(lines),
+        "the AI's requests": lambda: libctx.strip_markers("[[" + spaces),
+        "a paper for deep research": lambda: deepsearch._clip(lines),
+        "what the AI asks to read": lambda: (libctx.READ_RE.search("[[read: " + spaces), libctx.MORE_RE.search("[[search: " + spaces),
+                                             pdfvision.SHOW_RE.search("[[show: " + spaces)),
     }
 
 
@@ -327,3 +336,18 @@ def test_the_maths_in_a_text_is_found_the_same():
     for rx in (slides_math._SPAN, texplain._MATH):
         _fuzz(toks, lambda s: _same([(m.span(), next(g for g in m.groups() if g is not None)) for m in rx.finditer(s)],
                                     [(m.span(), latex) for m, _kind, latex in textscan.math_spans(rx, s)], s))
+
+
+def test_what_a_paper_is_read_for_is_found_the_same():
+    from research_brain import deepsearch, libctx, refexplorer
+    text = ("[[page 1]]\nA paper\n\n  1. Introduction\n\nWords [3].\n\n\n2. Experimental methods and procedures \n\nA probe.\n\n"
+            "Fig. 1. The chamber,\nseen from above.\n\nTable 2: Rates\n\n[[page 2]]\nIV. RESULTS\nMore.\n\n \n REFERENCES \n\n"
+            "[1] B. Lee, 1999.\n\n[2] A. Smith, Sheaths in\nargon, 2001.\n")
+    assert libctx.headings(text) == [(1, "1. Introduction"), (1, "2. Experimental methods and procedures"), (2, "IV. RESULTS")]
+    assert libctx.read(text, part="captions") == ("figure captions", "Fig. 1. The chamber,\nseen from above.\n\nTable 2: Rates")
+    where, got = libctx.read(text, part="methods")
+    assert where == "methods (from p. 1)" and got.startswith("2. Experimental methods and procedures")
+    m = refexplorer._REF_HEADING.search(text)
+    assert m.group(0).strip() == "REFERENCES"
+    assert refexplorer._find_bib_number(text[m.start():], "smith", "2001", "Sheaths in argon") == 2
+    assert deepsearch._clip("x " * 300 + "\n\nReferences\n[1] a") == "x " * 300

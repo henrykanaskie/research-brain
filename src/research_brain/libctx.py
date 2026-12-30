@@ -27,7 +27,7 @@ READ_CHARS = 9000        # characters of one [[read:]] request
 MAX_READS = 2            # [[read:]] requests answered per answer
 MAX_NAMED = 4            # papers a question can pull in by naming them
 
-READ_RE = re.compile(r"\[\[read:\s*((?:\[\[[^\[\]\n]{1,160}\]\]|[^\[\]\n]){1,200}?)\s*(?:(?:,\s*|\s+)(?:(?:p\.?|pp\.?|page)\s*(\d{1,4})(?:\s*[-–]\s*(\d{1,4}))?"
+READ_RE = re.compile(r"\[\[read:\s{0,20}(?!\s)((?:\[\[[^\[\]\n]{1,160}\]\]|[^\[\]\n]){1,200}?)\s{0,20}(?:(?:,\s{0,20}|\s{1,20})(?:(?:p\.?|pp\.?|page)\s*(\d{1,4})(?:\s*[-–]\s*(\d{1,4}))?"
                      r"|(methods?|methodology|experiment(?:al)?(?:\s+\w+)?|apparatus|results|introduction|discussion|"
                      r"conclusions?|abstract|captions|figure captions|(?:fig(?:ure)?s?\.?|tables?)\s*\d{1,3}|section\s+[\w.]{1,12})))?\s*\]\]", re.I)
 
@@ -253,7 +253,7 @@ def strip(answer: str) -> str:
 # A question is answered at once from what came with it. Only when that can't answer it well does the AI ask, once,
 # for more: more of the library, published papers beyond it, the web (General, when allowed), or a deep research
 # run (offered as a button, never started by itself). The page sends the question again with what was found.
-MORE_RE = re.compile(r"\[\[(search|papers|web|deep research):\s*([^\[\]\n]{2,200}?)\s*\]\]", re.I)
+MORE_RE = re.compile(r"\[\[(search|papers|web|deep research):\s{0,20}([^\[\]\n]{2,200}?)\s{0,20}\]\]", re.I)
 MAX_SEARCHES = 2         # [[search:]] and [[papers:]] requests answered per answer, each
 
 def more_requests(answer: str) -> dict:
@@ -294,7 +294,7 @@ def more_instruction(papers: bool, web: bool) -> str:
 
 # any [[read: ...]] or [[show: ...]] request (also one the patterns above can't use: it is still the AI's request to
 # the app, never text for the student), a paper's [[id]] inside it included
-MARKER_RE = re.compile(r"[ \t]*\[\[(?:read|show|search|papers|web|deep research):(?:\[\[[^\[\]\n]{0,160}\]\]|[^\[\]\n]){0,300}\]\][ \t]*", re.I)
+MARKER_RE = re.compile(r"(?:(?<![ \t])[ \t]+)?\[\[(?:read|show|search|papers|web|deep research):(?:\[\[[^\[\]\n]{0,160}\]\]|[^\[\]\n]){0,300}\]\][ \t]*", re.I)
 
 
 def strip_markers(text: str) -> str:
@@ -349,7 +349,7 @@ def read(text: str, page: int | None = None, to: int | None = None, part: str | 
     if part:
         p = part.lower()
         if "caption" in p:
-            caps = re.findall(r"(?:^|\n)\s*((?:Fig(?:ure)?\.?|FIG\.?|Table|TABLE)\s*\d+[.:][^\n]{0,600}(?:\n(?!\s*\n)[^\n]{0,400}){0,3})", text)
+            caps = re.findall(r"(?:^|\n)[^\S\n]*((?:Fig(?:ure)?\.?|FIG\.?|Table|TABLE)\s*\d+[.:][^\n]{0,600}(?:\n(?!\s*\n)[^\n]{0,400}){0,3})", text)
             if caps:
                 return "figure captions", _cap("\n\n".join(c.strip() for c in caps), limit)
         key = next((k for k in _SECTION_WORDS if p.startswith(k[:5])), None)
@@ -359,7 +359,7 @@ def read(text: str, page: int | None = None, to: int | None = None, part: str | 
             # ...and a heading may go on: "2. Experimental methods and procedures"
             # (only a numbered heading may go on; an unnumbered one stands alone, or running text would match)
             num = r"(?:\d+(?:\.\d+)*|[IVXL]{1,6}|[A-H])\.?\s+"
-            m = re.search(r"(?:^|\n)\s*(?:" + num + r"(?:" + pat + r")\b[^\n.]{0,60}|(?:" + pat + r"))\s*\n", text, re.I)
+            m = re.search(r"(?:^|\n)[^\S\n]*(?:" + num + r"(?:" + pat + r")\b[^\n.]{0,60}|(?:" + pat + r"))\s*\n", text, re.I)
             if m:
                 at = m.start()
                 before = text[:at]
@@ -374,7 +374,7 @@ def read(text: str, page: int | None = None, to: int | None = None, part: str | 
     return "the beginning", _cap(text, limit)
 
 
-_HEAD_RE = re.compile(r"^\s*((?:\d+(?:\.\d+)*|[IVXL]{1,6})\.?\s+[A-Z][^\n]{2,70})\s*$", re.M)
+_HEAD_RE = re.compile(r"^[^\S\n]*((?:\d+(?:\.\d+)*|[IVXL]{1,6})\.?\s+[A-Z][^\n]{2,70})[^\S\n]*$", re.M)
 
 
 def headings(text: str) -> list[tuple[int, str]]:

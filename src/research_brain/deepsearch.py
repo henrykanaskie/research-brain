@@ -612,9 +612,9 @@ class Search:
 def _clip(t: str) -> str:
     """The first TEXT_CHARS of a paper's text, page markers and runs of blank space squeezed, the references cut."""
     t = re.sub(r"\[\[page \d+\]\]", " ", t)
-    m = re.search(r"\n\s*(references|bibliography)\s*\n", t, re.I)
+    m = re.search(r"\n[^\S\n]*(references|bibliography)\s*\n", t, re.I)
     if m and m.start() > len(t) * 0.5:
-        t = t[:m.start()]
+        t = t[:m.start()].rstrip("\n")
     t = re.sub(r"[ \t]+", " ", re.sub(r"\n{3,}", "\n\n", t))
     return t[:TEXT_CHARS]
 

@@ -38,7 +38,7 @@ _THIS_RE = re.compile(r"\b(?:this|the current|the open|that)\s+(page|slide|figur
 COMPARE_RE = re.compile(r"\b(reproduc\w*|replicat\w*|recreat\w*|compar\w*|match\w*|look(?:s)? like|same as|"
                         r"differ\w*|faithful\w*|accurate\w*|how close|how well|check (?:it|your|the) )", re.I)
 # the AI asking to see something it wasn't shown: [[show: <paper title or id> p. 5]] or [[show: <paper> figure 2]]
-SHOW_RE = re.compile(r"\[\[show:\s*([^\[\]\n]{1,200}?)\s*(?:,\s*|\s+)(p\.?|page|slide|fig(?:ure)?\.?|table)\s*(\d{1,4})\s*\]\]", re.I)
+SHOW_RE = re.compile(r"\[\[show:\s{0,20}([^\[\]\n]{1,200}?)\s{0,20}(?:,\s{0,20}|\s{1,20})(p\.?|page|slide|fig(?:ure)?\.?|table)\s*(\d{1,4})\s*\]\]", re.I)
 
 
 def refs(question: str, page: int | None = None) -> list[dict]:

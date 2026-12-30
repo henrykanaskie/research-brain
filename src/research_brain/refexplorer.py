@@ -27,8 +27,8 @@ MAX_SCAN_PAPERS = 60
 
 _CACHE_LOCK = threading.Lock()
 _SENT_SPLIT = re.compile(r"(?<=[.!?])[\"')\]]?\s+(?=[A-Z0-9(\[])")
-_REF_HEADING = re.compile(r"(?im)^\s*(?:\d+\.?\s*)?(?:references|bibliography|works\s+cited|literature\s+cited)\s*$")
-_NUM_ENTRY = re.compile(r"(?m)^\s*(?:\[(\d{1,3})\]|(\d{1,3})\.)\s+(.+?)(?=\n\s*(?:\[\d{1,3}\]|\d{1,3}\.)\s+|\Z)", re.S)
+_REF_HEADING = re.compile(r"(?im)^[^\S\n]*(?:\d+\.?\s*)?(?:references|bibliography|works\s+cited|literature\s+cited)\s*$")
+_NUM_ENTRY = re.compile(r"(?m)^[^\S\n]*(?:\[(\d{1,3})\]|(\d{1,3})\.)\s+(.+?)(?=\n[^\S\n]*(?:\[\d{1,3}\]|\d{1,3}\.)\s+|\Z)", re.S)
 _BRACKET_CITE = re.compile(r"\[(\d{1,3}(?:\s*[-–—,]\s*\d{1,3})*)\]")
 _NORM_RE = re.compile(r"[^a-z0-9]+")
 
