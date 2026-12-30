@@ -270,3 +270,18 @@ def test_install_sh_says_in_a_sentence_why_it_could_not_install(release):
     r = release.run(PATH=f"{release.home_}:{release.env['PATH']}")
     assert r.returncode == 1 and "Traceback" not in r.stderr
     assert "is not installed. Couldn't create Python runtime: error: no room for it" in r.stderr
+
+
+@pytest.mark.parametrize("named_in, says", [(".bashrc", "open a new one"), (".profile", "logged out"), ("", "not in your PATH"), ("PATH", "")])
+def test_install_sh_says_how_the_command_is_found(release, named_in, says):
+    import sys
+    path = release.env["PATH"]
+    if named_in == "PATH":
+        path = f"{release.home_}/.local/bin:{path}"
+    elif named_in:
+        (release.home_ / named_in).write_text('PATH="$HOME/.local/bin:$PATH"\n', encoding="utf-8")
+    if sys.platform == "darwin" and named_in == ".profile":
+        says = "open a new one"  # there a new terminal logs in
+    r = release.run(PATH=path)
+    assert r.returncode == 0, r.stderr
+    assert (says in r.stdout and "~/.local/bin/research-brain open" in r.stdout) if says else "~/.local/bin" not in r.stdout

@@ -13,6 +13,8 @@ set -euo pipefail
 UV_VERSION="0.13.12"
 UV_INSTALLER_SHA256="7652f135d4710dcc40f4b243598d94a72b4f13bad3115ce560d66240fb6681a5"
 
+TERMINAL_PATH="$PATH"
+
 sha256_of() {
   if command -v shasum >/dev/null 2>&1; then shasum -a 256 "$1" | cut -d' ' -f1
   elif command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | cut -d' ' -f1
@@ -151,3 +153,20 @@ if [ "${RB_NO_DESKTOP:-}" != 1 ]; then
   else echo "  ! Couldn't add the app entry: $APP_MSG"; fi
 fi
 echo "  Open it from the app icon, or with: research-brain open"
+# a program can't add a folder to the terminal it was started from
+case ":$TERMINAL_PATH:" in
+  *":$HOME/.local/bin:"*) ;;
+  *)
+    case "${SHELL:-}" in
+      */zsh) NEW=("$HOME/.zshrc" "$HOME/.zshenv") ;;
+      */fish) NEW=("$HOME/.config/fish") ;;
+      *) NEW=("$HOME/.bashrc") ;;
+    esac
+    LOGIN=("$HOME/.profile" "$HOME/.bash_profile" "$HOME/.bash_login" "$HOME/.zprofile")
+    if [ "$(uname -s)" = Darwin ]; then NEW+=("${LOGIN[@]}"); fi  # there every new terminal logs in
+    if grep -rqs '\.local/bin' "${NEW[@]}"; then echo "  In this terminal the command isn't found yet: open a new one to use it."
+    elif grep -qs '\.local/bin' "${LOGIN[@]}"; then echo "  The command is found once you have logged out of the computer and in again."
+    else echo "  The command isn't found by its name alone, because $HOME/.local/bin is not in your PATH."; fi
+    echo "  This works right away:  ~/.local/bin/research-brain open"
+    ;;
+esac
