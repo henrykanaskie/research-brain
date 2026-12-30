@@ -515,23 +515,19 @@ class Store:
             current = self.layout.current(note["id"])  # no disk walk for a brand-new note
             path = self.layout.target(note, current)  # its type's folder, named after its title
             fsio.long(path.parent).mkdir(parents=True, exist_ok=True)
-            tmp = fsio.long(path.with_name(f".{path.name}.tmp"))  # hidden, so watchers and Obsidian ignore it
+            at = current or path
+            tmp = fsio.long(at.with_name(f".{at.name}.tmp"))  # hidden, so watchers and Obsidian ignore it
             # flushed to the disk before it is swapped in, and the folder after (fsio.write_atomic): a power cut
             # leaves the old note or the new one, never an empty or half file. Disk full mid-write: the old one.
             if current is not None:  # the text as it was, kept as a version when this save changes it (app/versions.py)
                 from . import versions
                 versions.before_save(self, note, current)
-            fsio.write_atomic(path, self._dump(note), tmp)
-            if current is not None and current != path:  # renamed (title changed) or moved to its folder
-                try:
-                    if not os.path.samefile(current, path):
-                        current.unlink()
-                    elif current.name != path.name:  # only the case changed: one file on macOS and Windows,
-                        mid = path.with_name(f".{path.name}.case")  # so rename it through another name
-                        fsio.replace(current, mid)
-                        fsio.replace(mid, path)
-                except OSError:
-                    pass
+            fsio.write_atomic(at, self._dump(note), tmp)
+            if at != path:  # its title changed, or it moves to its folder: the file it is in is saved first and then
+                try:        # renamed, so that there is one file of it whenever the app stops
+                    fsio.replace(at, path)
+                except OSError:  # held by another program: saved under its old name, and renamed by its next save
+                    path = at
             self.layout.remember(note["id"], path)
             if note.get("type") == "paper" and current is not None and current.stem != path.stem:
                 self.layout.move_highlights(current.stem, path.stem)  # its highlights folder follows
