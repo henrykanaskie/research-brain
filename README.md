@@ -720,9 +720,9 @@ takes effect at once.
 
 Agent CLIs run from an empty private folder, with their tools, extensions and project instructions switched off
 wherever the CLI allows it, and are stopped if they try to use a tool anyway. Research mode gets exactly one MCP
-server, research brain's own (read-only except for saving a short sourced finding), and the run is killed if any
+server, research brain's own (read-only except for proposing a short sourced finding, which you accept or not), and the run is killed if any
 other tool shows up. With web search on, your own writing goes along only after you confirm once. Details:
-[SECURITY.md](SECURITY.md).
+[SECURITY.md](SECURITY.md). For a lab that wants to know whether to use it: [two pages and ten hard questions](docs/security-for-labs.md).
 </details>
 
 ## Chrome extension (web clipping)
