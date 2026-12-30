@@ -562,6 +562,10 @@ def main(argv: list[str] | None = None) -> int:
     if not argv or argv[0].startswith("--") and argv[0] not in ("--version", "-h", "--help"):
         argv = ["serve", *argv]  # `research-brain --profile x` == `research-brain serve --profile x`
     a = ap.parse_args(argv)
+    from . import slots
+    if slots.is_slot_install():  # compiled when it was installed (slots.COMPILE)
+        sys.dont_write_bytecode = True
+        os.environ["PYTHONDONTWRITEBYTECODE"] = "1"
     for k in ("RB_DATA_DIR", "RB_VAULT", "RB_DOCUMENTS_DIR"):  # whole: the server it starts runs in another folder
         if v := os.environ.get(k, "").strip():
             os.environ[k] = str(Path(v).expanduser().absolute())

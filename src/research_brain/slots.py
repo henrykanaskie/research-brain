@@ -247,10 +247,22 @@ def slot_command(version: str, dhash: str, args: list[str], *, gui: bool = False
 
 
 # ---------------------------------------------------------------- staging
+def _is_whole(folder: Path, wheel_path: Path) -> bool:
+    """Whether every file of the wheel is in the folder as it is in the wheel."""
+    try:
+        with zipfile.ZipFile(wheel_path, "r") as zf:
+            return all((folder / m.filename).read_bytes() == zf.read(m) for m in zf.infolist() if not m.is_dir())
+    except (OSError, zipfile.BadZipFile):
+        return False
+
+
 def extract_wheel(wheel_path: Path, version: str) -> Path:
-    """Unpack wheel_path into versions/<version>/ atomically, guarding against zip-slip."""
+    """Unpack wheel_path into versions/<version>/ atomically, guarding against zip-slip. A folder that is there and is not
+    as the wheel has it (a power cut, a disk fault) is replaced."""
     dest = version_dir(version)
-    if dest.is_dir() and (dest / "research_brain" / "__init__.py").is_file():
+    if dest.is_dir() and _is_whole(dest, wheel_path):
+        for made in list(dest.rglob("__pycache__")):  # made here, and nothing says whether they are whole
+            shutil.rmtree(made, ignore_errors=True)
         return dest
     versions_dir().mkdir(parents=True, exist_ok=True)
     tmp = Path(tempfile.mkdtemp(prefix=f".{version}.", dir=str(versions_dir())))
@@ -268,11 +280,17 @@ def extract_wheel(wheel_path: Path, version: str) -> Path:
                 target.parent.mkdir(parents=True, exist_ok=True)
                 with zf.open(member, "r") as src, open(target, "wb") as dst:
                     shutil.copyfileobj(src, dst)
+                    dst.flush()
+                    os.fsync(dst.fileno())  # on the disk before current.json names it
         if not (tmp / "research_brain" / "__init__.py").is_file():
             raise SlotError("Wheel does not contain the research_brain package.")
-        if dest.exists():
-            shutil.rmtree(dest, ignore_errors=True)
+        if dest.exists():  # out of its name first, as cleanup_old does (which deletes what is left of it)
+            gone = dest.with_name(f".{dest.name}.gone")
+            shutil.rmtree(gone, ignore_errors=True)
+            fsio.replace(dest, gone)
+            shutil.rmtree(gone, ignore_errors=True)
         fsio.replace(tmp, dest)
+        fsio.fsync_dir(dest.parent)
         return dest
     except Exception as e:
         shutil.rmtree(tmp, ignore_errors=True)
@@ -350,6 +368,8 @@ def ensure_runtime(dhash: str, wheel_path: Path, constraints_path: Path | None =
         if rdir.exists():
             shutil.rmtree(rdir, ignore_errors=True)
         fsio.replace(venv_dir, rdir)
+        if hasattr(os, "sync"):  # on the disk before current.json names it
+            os.sync()
         return rdir
     except subprocess.TimeoutExpired as e:
         raise SlotError("Installing dependencies timed out. Check your internet connection and try again.") from e
@@ -357,15 +377,36 @@ def ensure_runtime(dhash: str, wheel_path: Path, constraints_path: Path | None =
         shutil.rmtree(tmp, ignore_errors=True)
 
 
-def smoke_check(version: str, dhash: str, timeout: float = 60.0) -> None:
-    """Verify the staged slot imports and prints its version before anything running is stopped."""
-    cmd = slot_command(version, dhash, ["--version"])
+# Compiled here, all of it, and read back: on a full disk Python can leave a cut compiled file under its right name, and the
+# version doesn't start again until it is deleted. A slot in use writes none (app/cli.py main).
+COMPILE = """import compileall, marshal, pathlib, sys
+done = compileall.compile_dir(sys.argv[1], quiet=1)
+for f in pathlib.Path(sys.argv[1]).rglob("*.pyc"):
+    marshal.loads(f.read_bytes()[16:])
+sys.exit(not done)"""
+
+
+def smoke_check(version: str, dhash: str, timeout: float = 180.0) -> None:
+    """Compile the staged slot, and verify that it prints its version and its server loads, before anything running is stopped. The server opens a
+    library as it loads: here an empty one that is deleted afterwards, never yours."""
+    empty = tempfile.mkdtemp(prefix="rb_check_")
+    env = {**slot_env(version), "RB_DATA_DIR": empty, "RB_VAULT": os.path.join(empty, "library"), "RB_OFFLINE": "1"}
+    for k in ("RB_PROFILE", "RB_DOCUMENTS_DIR", "RB_PORT", "RB_RESTART_FILE"):
+        env.pop(k, None)
+    py = str(runtime_python(dhash))
     try:
-        r = _run(cmd, env=slot_env(version), timeout=timeout)
+        for cmd, said in (([py, "-c", COMPILE, str(version_dir(version) / "research_brain")], ""),
+                          (slot_command(version, dhash, ["--version"]), version), ([py, "-c", "import research_brain.server"], "")):
+            r = _run(cmd, cwd=empty, env=env, timeout=timeout)
+            out = (r.stdout or "") + (r.stderr or "")
+            ok = r.returncode == 0 and said in out
+            if not ok:
+                break
     except (OSError, subprocess.SubprocessError) as e:
         raise SlotError(f"Couldn't run {version} to verify it: {e}") from e
-    out = (r.stdout or "") + (r.stderr or "")
-    if r.returncode != 0 or version not in out:
+    finally:
+        fsio.remove_tree(empty)
+    if not ok:
         tail = out.strip().splitlines()[-1] if out.strip() else f"exit code {r.returncode}"
         raise SlotError(f"{version} failed its startup check, so nothing was changed: {tail[:300]}")
 
@@ -386,7 +427,16 @@ def stage_update(wheel_path: Path, version: str, constraints_path: Path | None =
     try:
         extract_wheel(wheel_path, version)
         ensure_runtime(dhash, wheel_path, constraints_path, uv_bin=uv_bin, uv_python=uv_python, embeddings=embeddings, offline=offline)
-        smoke_check(version, dhash)
+        try:
+            smoke_check(version, dhash)
+        except Cancelled:
+            raise
+        except SlotError as e:
+            if not already_had_version:
+                raise
+            # its files are whole now, so what may still be damaged is the packages it uses
+            raise SlotError(f"{e}. If installing it again says the same, delete the folder {runtime_dir(dhash)} and install once "
+                            "more: the packages in it are then downloaded again.") from e
     except BaseException:
         if not already_had_version:
             shutil.rmtree(version_dir(version), ignore_errors=True)

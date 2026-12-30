@@ -352,6 +352,33 @@ def test_a_damaged_pointer_is_said_in_plain_words(two, holds):
     assert code == 1 and "Traceback" not in err and "Run the installer again" in err and "leaves your library as it is" in err
 
 
+@pytest.mark.parametrize("hurt", ["emptied", "gone", "changed", "only what is made from it"])
+def test_installing_again_repairs_a_damaged_version(two, hurt):
+    two("print('2.9.1 runs')")
+    pkg = slots.version_dir("2.9.1") / "research_brain"
+    for f in (pkg.glob("__pycache__/cli.*.pyc") if hurt.startswith("only") else [pkg / "server.py"]):
+        if hurt == "gone":
+            f.unlink()
+        else:
+            f.write_bytes({"emptied": b"", "changed": b"raise SystemExit(4)"}.get(hurt, f.read_bytes()[:40]))
+    two("print('2.9.1 runs')")
+    assert (pkg / "server.py").read_text() == "APP = 1\n" and "2.9.1 runs" in _start("serve")[1]
+    assert not [p.name for p in slots.versions_dir().iterdir() if p.name.startswith(".")]
+
+
+def test_a_version_whose_server_does_not_load_is_not_switched_to(slot_env, two, monkeypatch):
+    """Only `--version` was tried. And the trial never opens the library in use."""
+    monkeypatch.setenv("RB_VAULT", str(slot_env / "mine"))
+    seen = slot_env / "seen.txt"
+    look = f"import os\nopen({str(seen)!r}, 'w').write(os.environ['RB_VAULT'] + '|' + os.environ['RB_DATA_DIR'])\nraise RuntimeError('made-up fault')\n"
+    w = _make_wheel(slot_env / "research_brain-2.9.5-py3-none-any.whl", "2.9.5", server=look)
+    with pytest.raises(slots.SlotError, match="made-up fault$"):
+        slots.stage_update(w, "2.9.5", slot_env / "constraints.txt")
+    vault, data = seen.read_text().split("|")
+    assert str(slot_env / "mine") not in vault and data != str(slot_env / "data") and not Path(data).exists()
+    assert not slots.version_dir("2.9.5").exists() and slots.read_current()["version"] == "2.9.0"
+
+
 def _full(*names):
     """open() on a disk that is full: nothing can be written to a new file or to the end of one. (names: only these)"""
     import builtins
@@ -459,3 +486,22 @@ def test_what_the_new_version_said_is_in_the_log_the_window_shows(slot_env):
     subprocess.run([sys.executable, "-I", "-S", str(Path(updates.__file__).with_name("update_run.py")), str(d / "job.json")], timeout=30, check=True)
     said = updates.last_result()
     assert not said["ok"] and "library.json is damaged" in said["log"] and "earlier start" not in said["log"]
+
+
+def test_a_version_in_use_is_whole_and_writes_no_compiled_files(two, slot_env, monkeypatch):
+    """On a full disk Python left a compiled file cut in two, and the app didn't start again, with room on the disk too."""
+    from research_brain import cli
+    pkg = slots.version_dir("2.9.0") / "research_brain"
+    assert len(list(pkg.rglob("*.pyc"))) == len(list(pkg.rglob("*.py")))   # all of it, when it is installed
+    monkeypatch.setenv("RB_SLOT_INSTALL", "1")
+    monkeypatch.setenv("PYTHONDONTWRITEBYTECODE", "")
+    monkeypatch.setattr(sys, "dont_write_bytecode", False)
+    cli.main(["where"])
+    assert sys.dont_write_bytecode and os.environ["PYTHONDONTWRITEBYTECODE"] == "1"
+    broken = slot_env / "cut"
+    (broken / "__pycache__").mkdir(parents=True)
+    (broken / "a.py").write_text("x = 1\n", encoding="utf-8")
+    ok = [sys.executable, "-c", slots.COMPILE, str(broken)]
+    assert subprocess.run(ok).returncode == 0
+    (broken / "__pycache__" / "b.pyc").write_bytes(next(broken.rglob("a.*.pyc")).read_bytes()[:20])
+    assert subprocess.run(ok, capture_output=True).returncode != 0

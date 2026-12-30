@@ -163,3 +163,7 @@ check) is the one that starts next. `app/back.json`, written before the switch, 
 deleted as soon as the new one is up. As long as it is there and the new version stops at its start, that start goes back:
 `back.json` takes the place of `current.json` (a rename, which a full disk doesn't stop) and the version before is started.
 A version that started once is never gone back from by itself.
+
+The startup check compiles the new version's Python files and reads them back, and loads its server on an empty library in a
+temporary folder. Installing a version that is there already compares every file with the release and replaces a version
+that was damaged. On macOS and Linux everything, and on Windows the app's own files, are flushed to the disk before the switch.

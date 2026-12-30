@@ -920,11 +920,13 @@ With a passphrase the zip is encrypted (src/research_brain/vaultcrypt.py) and th
   write to your update source decides what is installed, as before signing.
 - **Going back.** Every version is unpacked into its own folder (`app/versions/` in the data folder), and
   `app/current.json` names the one that runs. The new version is unpacked, given its packages and started once for a
-  check while the old one still runs; only then
+  check (its server too, on an empty library in a temporary folder, never on yours) while the old one still runs; only then
   does `current.json` change. When the new version doesn't answer, `current.json` is pointed back at the previous one,
   which was never touched: nothing is downloaded or reinstalled. If that was cut short, the next start does it when the new
   version stops as it starts. It only ever goes back to the version that ran just before (`app/back.json`), and no longer
   once the new one has started.
+- **Installing the same version again** compares each file of it with the release's (checked as above) and replaces the
+  version when one differs.
 - **A specific version** (`research-brain update --to X.Y.Z`) is installed from that release's own signed
   `latest.json`; a version that has none is refused unless the override is on.
 - **What the signature does not cover.**
