@@ -1321,3 +1321,21 @@ def test_a_library_that_was_dropped_from_the_settings_does_not_come_back(two):
     paths.save_settings({"profile_paths": None, "active_profile": None})
     paths.settings_path().unlink()
     assert paths.resolve().profile == "default"
+
+
+def test_memory_about_you_that_was_turned_off_stays_off_when_its_file_is_gone_or_wiped(client, srv):
+    on = lambda: client.get("/api/memory/about").json()["on"]  # noqa: E731
+    mem = srv.memory
+    f = mem.root / "about.md"
+    assert on()
+    f.write_bytes(b"")
+    assert on()  # it was never off
+    client.put("/api/memory/about-on", json={"on": False})
+    for lose in (f.unlink, lambda: f.write_bytes(b""), lambda: f.write_bytes(b"\0" * 90)):
+        lose()
+        assert not on() and not type(mem)(mem.root).about()["on"]   # also after a new start
+    mem.add_about("Works on nozzles")
+    assert not on() and mem.about_for_ai() == ""
+    client.put("/api/memory/about-on", json={"on": True})
+    f.unlink()
+    assert on()

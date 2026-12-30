@@ -181,7 +181,8 @@ def note_had(state: Path, change) -> None:
 
 
 def folder_had(root: Path, name: str) -> bool:
-    """Whether the library's folder `name` (Topics, PDFs) held something of yours when last looked at. (Not known: it did.)"""
+    """Whether the library's folder `name` (Topics, PDFs) held something of yours when last looked at, or whatever else
+    note_folder was told of. (Not known: it did.)"""
     try:
         return _had(Path(root) / "state", name)
     except OSError:

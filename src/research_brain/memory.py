@@ -51,6 +51,7 @@ ABOUT_TEXT_MAX = 200
 ABOUT_HEAD = ("# About you\n\n"
               "What the AI remembers about you across conversations. Edit or delete lines in the app (Memory) or here; "
               "keep the `- [a-...]` prefixes.\n")
+ABOUT_OFF = "memory/about.md is off"  # in state/meta.json, while it is (privacy.note_folder)
 _ABOUT_LINE_RE = re.compile(r"^- \[(a-[0-9a-z]{8,16})\] (\d{4}-\d{2}-\d{2}) (.+)$")
 _ABOUT_ID_RE = re.compile(r"a-[0-9a-z]{8,16}")
 
@@ -286,6 +287,7 @@ class Memory:
         self.watched = None  # (key(), build()): what core.md is made of (app/server.py), for core()
         self._thread = None
         self._stop = threading.Event()
+        self._noted_off: bool | None = None  # as last noted (about)
         self.ensure_layout()
 
     # ---- files
@@ -476,6 +478,7 @@ class Memory:
     # ---- about you (memory across chats)
     def about(self) -> dict:
         """{"on": bool, "items": [{id, date, text}]} (oldest first)."""
+        from . import privacy
         raw = self.read("about.md")
         items = []
         self._about_own = []  # lines you wrote in the file without its prefix: kept in it, not shown or sent
@@ -485,7 +488,12 @@ class Memory:
                 items.append({"id": m.group(1), "date": m.group(2), "text": m.group(3).strip()})
             elif line.strip() and line.strip() not in (*ABOUT_HEAD.splitlines(), "<!-- off -->"):
                 self._about_own.append(line)
-        return {"on": "<!-- off -->" not in raw, "items": items, "max": ABOUT_MAX, "full": len(items) >= ABOUT_MAX}
+        # (a file that is gone or was wiped does not say: then as it was)
+        off = "<!-- off -->" in raw or (not items and ABOUT_HEAD.strip() not in raw.replace("\r\n", "\n") and privacy.folder_had(self.root.parent, ABOUT_OFF))
+        if off != self._noted_off:
+            self._noted_off = off
+            privacy.note_folder(self.root.parent, ABOUT_OFF, off)
+        return {"on": not off, "items": items, "max": ABOUT_MAX, "full": len(items) >= ABOUT_MAX}
 
     def _write_about(self, on: bool, items: list[dict]) -> None:
         body = ABOUT_HEAD + ("" if on else "<!-- off -->\n") + "\n" + "".join(
