@@ -159,3 +159,37 @@ def test_a_region_s_description_in_two_windows(ctx, server):
     page.wait_for_timeout(500)
     assert _call(server["base"], "GET", f"/api/topics/{slug}")[1]["description"] == "typed here"
     assert not page.errors, page.errors
+
+
+def test_a_note_whose_file_is_away_for_a_moment_keeps_what_is_typed(ctx, server):
+    """A sync program takes a file away and puts it back: what was typed meanwhile is still there, and is saved then."""
+    nid = _note(server, "Away for a moment", "before")
+    page = _page(ctx, server)
+    _open(page, nid)
+    expect(_body(page)).to_have_value("before")
+    f = _file(server, "Away for a moment")
+    away = server["vault"].parent / "away.md"
+    f.replace(away)
+    _body(page).fill("typed while it was away")
+    expect(page.locator(".toast", has_text="Save failed")).to_be_visible()
+    expect(_body(page)).to_have_value("typed while it was away")
+    away.replace(f)
+    _body(page).press("End")
+    _body(page).type(".")
+    _wait_body(page, server, nid, "typed while it was away.")
+    assert [p.name for p in f.parent.glob("Away for a moment*")] == [f.name]
+
+
+def test_a_summary_given_up_is_shown_under_versions(ctx, server):
+    nid = _note(server, "Given up", "the text", summary="saved")
+    _call(server["base"], "POST", f"/api/notes/{nid}/versions", {"fields": {"summary": "an hour of work"}})
+    page = _page(ctx, server)
+    _open(page, nid)
+    page.locator("#panel .ns-versions-btn").click()
+    row = page.locator(".ns-v", has_text="an hour of work")
+    row.get_by_role("button", name="Show").click()
+    expect(row.locator("pre")).to_contain_text("Summary: an hour of work")
+    row.get_by_role("button", name="Restore").click()
+    expect(page.locator(".toast", has_text="Restored the version")).to_be_visible()
+    assert _call(server["base"], "GET", f"/api/notes/{nid}")[1]["summary"] == "an hour of work"
+    assert not page.errors, page.errors
