@@ -132,3 +132,22 @@ def test_a_region_whose_file_cant_be_read_says_so_and_takes_no_typing(page, srv)
     expect(page.locator(".td .g-x")).to_have_count(0)
     assert file.read_text(encoding="utf-8") == text
     file.unlink()
+
+
+def test_a_region_whose_file_was_wiped_is_not_said_to_be_empty(page, srv):
+    file = srv.vault / "Topics" / "wiped-region.md"
+    file.write_bytes(b"\0" * 300)
+    page.goto(srv.base + "/")
+    page.locator("#btn-topics").click()
+    row = page.locator(".td .td-topic", has_text="wiped-region")
+    expect(row).to_contain_text("can’t be read")
+    expect(row).not_to_contain_text("0 papers")
+    row.click()
+    note = page.locator(".td .unreadable")
+    expect(note).to_contain_text("This region can’t be read: its file holds zeros where it was. Nothing is saved over it. Put back an earlier copy")
+    expect(note).to_contain_text("or delete the region")
+    expect(note).not_to_contain_text("text editor")
+    page.get_by_role("button", name="Delete region").click()  # what it says can be done
+    page.locator("#modal-ok").click()
+    expect(page.locator(".td .td-topic", has_text="wiped-region")).to_have_count(0)
+    assert not file.exists()

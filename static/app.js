@@ -6561,7 +6561,8 @@
 
   /** The line at the top of a note, paper or region whose file has properties that can't be read (app/store.py
    *  _yaml_error, app/topics.py unreadable): saving it would erase them, so it is shown and not edited here. */
-  const unreadableNote = (why, file, torn) => torn ? tornNote(why, file, torn) : h('div', { class: 'dup-box unreadable', role: 'note' },
+  const unreadableNote = (why, file, torn, what = 'note') => torn && what === 'note' ? tornNote(why, file, torn) : torn ? h('div', { class: 'dup-box unreadable', role: 'note' },
+    `This ${what} can’t be read: ${why}. Nothing is saved over it. Put back an earlier copy of the file, from a backup or your cloud service, or delete the ${what}: `, h('span', { class: 'file', text: file })) : h('div', { class: 'dup-box unreadable', role: 'note' },
     `Its properties can’t be read (${why}), so it can’t be changed here. To mend it, open its file in a text editor: `, h('span', { class: 'file', text: file }));
   function renderUnreadable(n) {
     return [unreadableNote(n._yaml_error, n.file, n._torn && n),

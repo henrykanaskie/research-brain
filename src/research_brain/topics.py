@@ -149,9 +149,10 @@ def _load(p: Path, slug: str) -> dict:
         from .noteimport import _decode
         raw, unreadable = _decode(p.read_bytes()), "not saved as UTF-8"
     raw = raw.replace("\r\n", "\n").removeprefix("\ufeff")
-    unreadable = unreadable or torn(raw, True)
+    cut = torn(raw, True)
+    unreadable = unreadable or cut
     if not unreadable and re.fullmatch(r"- ?(\[(\[[a-z0-9-]*\]?)?)?", raw.rsplit("\n", 1)[-1]):  # (each line is written whole)
-        unreadable = "its file ends in the middle of its list"
+        unreadable = cut = "its file ends in the middle of its list"
     meta, body = {}, raw
     if raw.startswith("---\n"):
         end = raw.find("\n---\n", 3)
@@ -176,6 +177,7 @@ def _load(p: Path, slug: str) -> dict:
         "slug": slug,
         # why its properties can't be read: it is shown, never saved over (_write), and named to no AI (regions.name_for_ai)
         "unreadable": unreadable,
+        "torn": bool(cut),  # wiped or cut short: there is nothing to mend in a text editor
         "name": str(meta.get("name") or (unreadable and _names.get(p)) or slug),
         "description": str(meta.get("description") or ""),
         "created": created.isoformat() if isinstance(created, (dt.date, dt.datetime)) else str(created or ""),
@@ -191,8 +193,9 @@ def _load(p: Path, slug: str) -> dict:
 
 def _write(store, t: dict) -> None:
     if t.get("unreadable"):
-        raise TopicError(f"The region file {t['slug']}.md can't be read ({t['unreadable']}). Fix it in a text editor, or put back an "
-                         "earlier copy; saving now would erase what it says.")
+        raise TopicError(f"The region file {t['slug']}.md can't be read ({t['unreadable']}). "
+                         + ("Put back an earlier copy, from a backup or your cloud service, or delete the region." if t.get("torn") else
+                            "Fix it in a text editor, or put back an earlier copy; saving now would erase what it says."))
     if not topics_dir(store).exists():
         raise paths.FolderGone(topics_dir(store))
     now = _now()
@@ -274,7 +277,8 @@ def list_topics(store, by_id: dict | None = None) -> list[dict]:
             continue
         live = [m for m in t["members"] if m in by_id]
         out.append({"slug": slug, "name": t["name"], "description": t["description"], "created": t["created"],
-                    "automatic": t["automatic"], "count": len(live), "counts": _counts(live, by_id), "members": live})
+                    "automatic": t["automatic"], "count": len(live), "counts": _counts(live, by_id), "members": live,
+                    **({"torn": True} if t["torn"] else {})})
     out.sort(key=lambda t: t["name"].casefold())
     return out
 
@@ -424,7 +428,7 @@ def topic_detail(store, slug: str) -> dict:
         groups.append({"status": s, "label": STATUS_LABEL[s], "count": len(items), "items": items})
     from . import privacy
     seen = {i: n for i, n in by_id.items() if not privacy.is_private_id(i)}
-    broken = {"unreadable": t["unreadable"], "file": str(_path(store, slug))} if t["unreadable"] else {"unreadable": ""}
+    broken = {"unreadable": t["unreadable"], "torn": t["torn"], "file": str(_path(store, slug))} if t["unreadable"] else {"unreadable": ""}
     hidden = not broken["unreadable"] and has_visible(t, seen) and not name_for_ai(t, seen)  # not told to a hosted AI until you say it may be
     return {"slug": slug, **broken, "name": t["name"], "description": t["description"], "created": t["created"],
             "count": len(live), "counts": _counts(live, by_id), "members": live, "groups": groups, "name_hidden": hidden,

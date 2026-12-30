@@ -404,7 +404,7 @@
       const c = t.counts || {};
       const bits = [];
       if (c['to-read']) bits.push(`${c['to-read']} to read`);
-      bits.push(`${t.count} paper${t.count === 1 ? '' : 's'}`);
+      bits.push(t.torn ? 'can’t be read' : `${t.count} paper${t.count === 1 ? '' : 's'}`);
       return h('button', { class: 'td-topic', onclick: () => { T.view = t.slug; render(); } },
         h('span', { class: 't-name', text: t.name, title: t.description || t.name }), h('span', { class: 't-sub', text: bits.join(', ') }));
     });
@@ -515,7 +515,7 @@
         catch (err) { e.target.disabled = false; toastErr(err); }
       } })) : null;
     return [
-      ...(broken ? [rb.unreadableNote(d.unreadable, d.file)] : []), h('h2', null, nameIn), ...(share ? [share] : []), ...(broken ? [] : [desc]),
+      ...(broken ? [rb.unreadableNote(d.unreadable, d.file, d.torn, 'region')] : []), h('h2', null, nameIn), ...(share ? [share] : []), ...(broken ? [] : [desc]),
       h('div', { class: 'td-tools' }, showBtn,
         rb.chatAboutTopics ? h('button', { class: 'btn btn-sm needs-claude', type: 'button', text: 'Ask about this region',
           title: 'The AI agent reads every paper in this region and answers with citations',
