@@ -43,6 +43,7 @@ from . import placing
 from . import programs_api
 from . import safety_api
 from . import unfinished
+from . import snapshots
 from . import region_edit
 from . import subsections as subsections_mod
 from . import duplicates
@@ -1548,6 +1549,8 @@ def _notices() -> list[dict]:
                    "be using the file, or your cloud folder has not downloaded it yet. What you see of it is as it was last read.")
     for gone in _HELD_SINCE.keys() - set(now):
         _HELD_SINCE.pop(gone, None)
+    if said := snapshots.overdue(VAULT):
+        lasting.append(said)
     out = [(n, n) for n in lasting] + [(f"{_HELD_SINCE.setdefault(n, time.time())} {n}", n) for n in now]
     for where, told in (("f", fsio.NOTICES), ("s", store.notices)):
         out += [(n if getattr(n, "once", False) else f"{_STARTED} {where}{i}", n) for i, n in enumerate(told)]

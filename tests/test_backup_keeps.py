@@ -273,3 +273,52 @@ def test_a_stored_file_made_good_again_is_good_in_the_older_backups_folder_too(l
     assert r["mended"] == ["documents/Notes/n0.md"]
     notes = Path(first["store"]) / "snapshots" / first["id"] / "files" / "documents" / "Notes"
     assert (notes / "n0.md").read_text() == "note 0 v1" and len(list(notes.iterdir())) == 5
+
+
+# ---------------------------------------------------------------- a backup that is not made is said
+def test_a_backup_that_fails_is_said_once_for_as_long_as_it_lasts(lib, tmp_path, monkeypatch):
+    S.set_destination(lib, tmp_path / "drive")
+    assert S.overdue(lib.vault) is None
+    S.run(lib)
+    assert S.overdue(lib.vault) is None
+    real = S._copy_in
+    monkeypatch.setattr(S, "_copy_in", lambda *a: (_ for _ in ()).throw(S._DestError(OSError(28, "No space left on device"))))
+    said = set()
+    for i in range(3):
+        (_docs(lib) / "Notes" / "n0.md").write_text(f"more {i}")
+        with pytest.raises(S.BackupError):
+            S.run(lib, now=S._now() + dt.timedelta(hours=i))
+        said.add(S.overdue(lib.vault))
+    assert len(said) == 1 and "is full" in next(iter(said))
+    monkeypatch.setattr(S, "_copy_in", real)
+    S.run(lib)
+    assert S.overdue(lib.vault) is None
+
+
+def test_a_drive_that_is_away_is_said_after_a_week(lib, tmp_path):
+    S.set_destination(lib, tmp_path / "drive")
+    S.run(lib)
+    (tmp_path / "drive").rename(tmp_path / "unplugged")
+    now = S._now()
+    for days, said in ((2, False), (8, True), (100, True)):
+        with pytest.raises(S.Skipped):
+            S.run(lib, now=now + dt.timedelta(days=days))
+        got = S.overdue(lib.vault, now + dt.timedelta(days=days))
+        assert bool(got) is said
+    assert "has not been backed up since" in got and str(tmp_path / "drive") in got
+    assert S.overdue(lib.vault, now + dt.timedelta(days=9)) == got   # the same words: told once
+    S.set_choice(lib, "off")
+    assert S.overdue(lib.vault, now + dt.timedelta(days=100)) is None
+
+
+def test_the_window_is_told(monkeypatch, tmp_path):
+    from fastapi.testclient import TestClient
+    from rb_app import load_server
+    monkeypatch.setenv("RB_DATA_DIR", str(tmp_path / "data"))
+    srv = load_server(monkeypatch, tmp_path, RB_MEMORY_WATCH="0", RB_WATCH="0", RB_BACKUP_SCHEDULER="0")
+    with TestClient(srv.app) as c:
+        S.save_config(srv.store.root, {"choice": "set", "destination": str(tmp_path / "gone"), "last": {"at": S._iso(S._now() - dt.timedelta(days=100))},
+                                       "skipped": {"at": S._iso(S._now()), "why": "The folder can't be reached."}})
+        told = [n for n in c.get("/api/status").json()["told"] if "backed up since" in n["text"]]
+        assert len(told) == 1 and told == [n for n in c.get("/api/status").json()["told"] if "backed up since" in n["text"]]
+        assert c.get("/api/backup").json()["overdue"] == told[0]["text"]

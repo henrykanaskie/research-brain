@@ -1,7 +1,8 @@
 """HTTP endpoints for the backup (app/snapshots.py). server.py calls install(app, store=...).
 
     GET  /api/backup                  the state: {choice: "set" | "off" | "later" | null, destination, ask, reachable,
-                                      same_volume, last: the last backup's report, skipped, error, next, running,
+                                      same_volume, last: the last backup's report, skipped, error, overdue: what the window
+                                      tells about backups that are not made, next, running,
                                       job: the last restore, ask_in_tests}
     PUT  /api/backup {destination}    back up to this folder from now on (refused inside the library; a folder on
                                       the library's drive is taken, with "warning")

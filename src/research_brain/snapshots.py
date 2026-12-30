@@ -72,6 +72,7 @@ CONFIG = "backup.json"            # <library>/state/backup.json
 EVERY = 24 * 3600                 # a backup a day
 RETRY = 3600                      # after a skipped or failed one, try again this much later
 ASK_AGAIN = 7 * 24 * 3600         # "not now": ask again after a week
+OVERDUE = 7 * 24 * 3600           # a backup folder that is away is said in the window after this long without a backup
 CHECK = 1 << 29                   # how much of what was stored before is read again by each backup
 BIG = 1 << 20                     # files this large are not read again when their size and time are unchanged
 LOCK_STALE = 6 * 3600
@@ -739,11 +740,11 @@ def run(lib: Library, dest=None, *, now: dt.datetime | None = None, progress=Non
         raise
     except Skipped as e:
         if remember:
-            save_config(lib.vault, {"skipped": {"at": _iso(started), "why": str(e)}, "last_try": _iso(started)})
+            save_config(lib.vault, {"skipped": {"at": _iso(started), "why": str(e)}, "error": None, "last_try": _iso(started)})
         raise
     except BackupError as e:
         if remember:
-            save_config(lib.vault, {"error": {"at": _iso(started), "why": str(e)}, "last_try": _iso(started)})
+            save_config(lib.vault, {"error": {"at": _iso(started), "why": str(e)}, "skipped": None, "last_try": _iso(started)})
         raise
     except (_DestError, OSError) as e:
         e = e.err if isinstance(e, _DestError) else e
@@ -754,7 +755,8 @@ def run(lib: Library, dest=None, *, now: dt.datetime | None = None, progress=Non
                     "backups are untouched. Free some room there or choose another folder." if full
                else f"The backup could not be written ({e.strerror or e}). Nothing was kept from this run.")
         if remember:
-            save_config(lib.vault, {("skipped" if gone else "error"): {"at": _iso(started), "why": msg}, "last_try": _iso(started)})
+            why = {"at": _iso(started), "why": msg}
+            save_config(lib.vault, {"skipped": why if gone else None, "error": None if gone else why, "last_try": _iso(started)})
         raise (Skipped(msg) if gone else BackupError(msg)) from e
     if remember:
         save_config(lib.vault, {"last": report, "last_try": _iso(started), "skipped": None, "error": None})
@@ -1233,6 +1235,20 @@ def next_run(cfg: dict, now: dt.datetime | None = None) -> dt.datetime | None:
     return due
 
 
+def overdue(vault, now: dt.datetime | None = None) -> str | None:
+    """What the window has to tell about backups that are not made: at once when one failed, after OVERDUE when only its
+    folder is away. The same words for as long as it lasts, so it is told once (server.py _notices)."""
+    cfg = load_config(vault)
+    failed = cfg.get("error") or cfg.get("skipped")
+    if cfg.get("choice") != "set" or not failed:
+        return None
+    last = _when((cfg.get("last") or {}).get("at"))
+    if last and not cfg.get("error") and (now or _now()) - last < dt.timedelta(seconds=OVERDUE):
+        return None
+    return ("Your library has not been backed up " + (f"since {last.day} {last:%B %Y}" if last else "yet") + f". {failed.get('why')} "
+            "Settings, Library, Backup shows more.")
+
+
 def status(lib: Library, notes: int | None = None) -> dict:
     cfg = load_config(lib.vault)
     choice = cfg.get("choice") if cfg.get("choice") in ("set", "off", "later") else None
@@ -1252,6 +1268,7 @@ def status(lib: Library, notes: int | None = None) -> dict:
         "last": cfg.get("last") if choice == "set" else None,
         "skipped": cfg.get("skipped") if choice == "set" else None,
         "error": cfg.get("error") if choice == "set" else None,
+        "overdue": overdue(lib.vault, now),
         "next": _iso(due) if due else None, "due": bool(due and due <= now),
         "ask_after": cfg.get("ask_after") if choice == "later" else None,
         "folders": {k: fsio.plain(v) for k, v in lib.roots.items()},

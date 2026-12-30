@@ -285,7 +285,7 @@
       fact('Next backup', run ? `Running now: ${Number(run.files || 0).toLocaleString()} files read, ${size(run.copied_bytes)} copied…`
         : st.reachable === false ? 'When the folder can be reached again.' : st.due ? 'Within the next minute or so.' : `${when(st.next).replace(/^./, (c) => c.toUpperCase())}, if research brain is open then; otherwise soon after it next starts.`, 'bk-next');
       kids.push(facts);
-      if (st.reachable === false) kids.push(el('p', { class: 'ls-p', id: 'bk-skip', text: `The folder can’t be reached right now (is the drive connected?). Nothing is wrong: the backup is made when it is back.${st.skipped ? ` Last tried ${when(st.skipped.at)}.` : ''}` }));
+      if (st.reachable === false) kids.push(el('p', { class: `ls-p${st.overdue ? ' bk-warn' : ''}`, id: 'bk-skip', text: `The folder can’t be reached right now (is the drive connected?). ${st.overdue ? `${st.last ? `The newest backup is from ${when(st.last.at)}` : 'There is no backup yet'}: connect the drive, or choose another folder. A backup is made as soon as this one is back.` : 'The backup is made when it is back.'}${st.skipped ? ` Last tried ${when(st.skipped.at)}.` : ''}` }));
       if (st.error && st.reachable !== false) kids.push(el('p', { class: 'ls-p bk-warn', id: 'bk-error', text: `The last backup (${when(st.error.at)}) was not made. ${st.error.why}` }));
       if (st.same_volume) kids.push(p('This folder is on the same drive as your library. If that drive fails, both are lost. A folder on another drive is safer.', 'bk-warn'));
       const out = (last && last.left_out) || {};
