@@ -594,6 +594,18 @@ def test_nothing_of_a_private_item_goes_into_memory_whichever_way(server):
     assert mem.remember("Pulsing helps.", [paper["id"]]) and mem.add_about("I work on thrusters.")
 
 
+def test_what_is_private_is_worked_out_from_one_table_of_the_notes(lib, monkeypatch):
+    """The table was made again for every note in it: seconds in a library of thousands, after each save, and the next
+    save waited for it."""
+    s, P = lib
+    for i in range(5):
+        s.create({"type": "note", "title": f"Note {i}"})
+    tables, compute = [], P._compute
+    monkeypatch.setattr(P, "_compute", lambda n, by_id, *a: tables.append(by_id) or compute(n, by_id, *a))
+    P.refresh()
+    assert len(tables) >= 5 and all(t is tables[0] for t in tables)
+
+
 def test_local_ai_exception(server):
     """With the local-AI exception on, a local server may get private notes (off by default), and the log
     says so."""

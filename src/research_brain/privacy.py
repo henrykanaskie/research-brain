@@ -700,7 +700,8 @@ def _rebuild(key) -> None:
         print(f"[research_brain] privacy: couldn't read {SEEN_FILE}: {type(e).__name__}")
         seen, failed = {}, True
     gone = {i: {"id": i, "private": True} for i in seen if i not in by_id}  # what hangs on one of them stays private too
-    private = {i for i, n in by_id.items() if held or _compute(n, {**gone, **by_id}, kinds_set)}
+    hangs_on = {**gone, **by_id}
+    private = {i for i, n in by_id.items() if held or _compute(n, hangs_on, kinds_set)}
     shingles: dict[int, str | tuple] = {}  # hash -> the item's id, or a tuple of ids when several hold the words
 
     def index(h: int, owner: str) -> None:
