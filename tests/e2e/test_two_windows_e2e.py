@@ -123,8 +123,11 @@ def test_leaving_a_note_changed_somewhere_else_asks_one_thing(ctx, server):
     expect(b.locator(".toast", has_text="“Asked once” stays open")).to_be_visible()
     on("Asked once")
     expect(_body(b)).to_have_value("one")
+    stays = b.locator(".toast", has_text="“Asked once” stays open")
+    stays.evaluate_all("ts => ts.forEach((t) => t.remove())")
     b.evaluate("() => { window.__rb.closePanel(); }")          # the panel does not close over it either
     ask.get_by_role("button", name="Decide later").click()
+    expect(stays).to_be_visible()  # (until then it is still the closing that was asked about)
     expect(b.locator("#panel")).to_be_visible()
     b.evaluate("id => { window.__rb.openNote(id); }", other)
     ask.get_by_role("button", name="Keep mine").click()
