@@ -1247,6 +1247,9 @@ manifest and its service worker, which caches `/static/` only).
   starts empty. The page calls it when the chat is opened on a conversation last used more than an hour ago; one
   used since then goes on. A paper's conversation is never put away.
 
+- A conversation whose file can't be opened just now: `GET`, `PUT` and `put-away` answer 503 in plain words and change
+  nothing; `GET /api/chats` lists it with `held: true` (and `count` 0).
+
 ## ADDED: Continue on your phone (src/research_brain/chats.py handoff)
 - `POST /api/chats/{key}/handoff` body `{"messages": [...], "title"}` (the chat's messages, as `PUT /api/chats/{key}`
   takes them; empty = the saved conversation) → `{"text", "messages", "left_out", "condensed"}`: the conversation

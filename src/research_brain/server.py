@@ -3714,11 +3714,10 @@ def api_chat_thread_save(key: str, body: ChatThreadIn):
     if not body.messages:  # New chat: the next question starts a new live session (app/chat_session.py)
         from . import chat_session
         chat_session.drop(key)
+    comp = chats_mod.compaction(store, key.split("~", 1)[0]) if "~" in key and body.messages else None
     out = _chat_call(chats_mod.save, store, key, body.messages, body.title, body.seen)
-    if "~" in key and body.messages and not out.get("compaction"):  # kept in Past chats: its compaction goes too
-        comp = chats_mod.compaction(store, key.split("~", 1)[0])
-        if comp:
-            chats_mod.set_compaction(store, key, {k: v for k, v in comp.items() if k != "prev"} | {"used": True}, keep_prev=False)
+    if comp and not out.get("compaction"):  # kept in Past chats: its compaction goes too
+        chats_mod.set_compaction(store, key, {k: v for k, v in comp.items() if k != "prev"} | {"used": True}, keep_prev=False)
     return _chat_marked(out)
 
 
@@ -6251,10 +6250,18 @@ _SEL_PREFIX = re.compile(r"^\[about the passage on p\. [^\n]*\]\n", re.S)
 from . import compaction as compaction_mod  # noqa: E402
 
 
+def _compaction_now(key: str | None) -> dict | None:
+    """The conversation's compaction for a question: while its file can't be opened, none (all of it is sent then)."""
+    try:
+        return chats_mod.compaction(store, key) if key else None
+    except OSError:
+        return None
+
+
 def _conversation(key: str | None, history: list[dict]) -> tuple[str, list[dict], int]:
     """(the condensed earlier conversation, the messages to send after it, how many leading messages that covers):
     your reviewed compaction where there is one, else the stored summary of folded messages and all of history."""
-    comp = chats_mod.compaction(store, key) if key else None
+    comp = _compaction_now(key)
     block, recent, upto = compaction_mod.conversation(list(history or []), comp, _ai_agent())
     if block is None:
         return chats_mod.summary_for_ai(chats_mod.summary_for(store, key), _ai_agent()), list(history or []), 0
@@ -6270,7 +6277,7 @@ def _conv_status(key: str | None, history: list[dict], sent_text: str, question:
     tokens = compaction_mod.estimate(sent_text)
     if sess is not None:
         tokens = max(chat_session.held(sess) + compaction_mod.estimate(question), 0) or tokens
-    comp = chats_mod.compaction(store, key) if key else None
+    comp = _compaction_now(key)
     upto = compaction_mod.locate(list(history or []), comp)
     return compaction_mod.status(tokens, compaction_mod.window_for(agent, sess), comp, upto)
 

@@ -364,6 +364,26 @@ def test_a_conversation_that_cannot_be_opened_is_not_taken_for_an_empty_one(clie
     assert client.post("/api/chats/library/put-away").json()["key"].startswith("library~")
 
 
+def test_a_conversation_that_cannot_be_opened_is_neither_shown_empty_nor_deleted(client, srv, held):
+    said = [{"role": "user", "content": "hello"}, {"role": "assistant", "content": "yes"}]
+    client.put("/api/chats/library", json={"messages": said, "title": "Mine"})
+    client.post("/api/notes", json={"type": "paper", "title": "Sheaths", "body": "x"})
+    f = srv.store.root / "state" / "chats" / "library.json"
+    before = f.read_bytes()
+    held.add("library.json")
+    for r in (client.get("/api/chats/library"), client.put("/api/chats/library", json={"messages": [], "seen": []}),
+              client.put("/api/chats/library", json={"messages": said[:1], "seen": []}),
+              client.put("/api/chats/library~abc123", json={"messages": said})):  # (its compaction would not go along)
+        assert r.status_code == 503 and "library.json can't be opened just now" in r.json()["detail"]
+    listed = client.get("/api/chats").json()
+    assert [(t["key"], t.get("held")) for t in listed] == [("library", True)]
+    assert client.post("/api/chat", json={**QUESTION, "thread": "library"}).status_code == 200  # a question goes on
+    assert f.read_bytes() == before and not (f.parent / "library~abc123.json").exists()
+    held.clear()
+    assert [m["content"] for m in client.get("/api/chats/library").json()["messages"]] == ["hello", "yes"]
+    assert not client.get("/api/chats").json()[0].get("held")
+
+
 def test_a_deleted_note_whose_record_cannot_be_opened_is_not_called_gone(client, held):
     nid = client.post("/api/notes", json={"type": "note", "title": "Plan"}).json()["id"]
     token = client.delete(f"/api/notes/{nid}").json()["restore"]["token"]

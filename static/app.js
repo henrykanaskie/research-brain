@@ -8600,16 +8600,17 @@
   function persistChat(key = chatKey(), thread = S.chat, title = chatTitle()) {
     S.chatThreads[key] = thread;
     const mine = keepable(thread), sent = new Set(kept(thread));
-    chatSaving = chatSaving.then(() => api('PUT', `/api/chats/${encodeURIComponent(key)}`, { messages: mine, title, seen: chatSeen[key] || [] }))
+    return chatSaving = chatSaving.then(() => api('PUT', `/api/chats/${encodeURIComponent(key)}`, { messages: mine, title, seen: chatSeen[key] || [] }))
       .then((d) => {
         chatSaveErr = '';
         chatSeen[key] = d.seen;
         if (key === chatKey()) S.chatSummarised = !!d.summary;
         if (d.merged && S.chatThreads[key] === thread) takeMerged(thread, d.merged, sent);
+        return true;
       })
       .catch((e) => {
         console.warn('could not save the conversation', e);
-        if (chatSaveErr !== e.message) toastErr(e, 'This conversation could not be saved. It stays here until you close the window');
+        if (chatSaveErr !== e.message) toastErr(e, mine.length ? 'This conversation could not be saved. It stays here until you close the window' : 'The conversation kept here before was not put away');
         chatSaveErr = e.message;
       });
   }
@@ -8657,7 +8658,10 @@
       S.chatSummarised = !!d.summary;
       chatSeen[key] = d.seen.filter((_, i) => !S.chat.length || S.chat.some((m) => sameMsg(m, d.messages[i])));
       if (d.messages && d.messages.length && !S.chat.length) { S.chat = tidyRounds(d.messages).map((m) => ({ ...m, passages: [] })); S.chatThreads[key] = S.chat; renderChat(); }
-    } catch (e) { console.warn('could not load the conversation', e); }
+    } catch (e) {
+      console.warn('could not load the conversation', e);
+      if (e.status === 503) toastErr(e, 'Your last conversation is not shown');  // (its file can't be opened just now)
+    }
   }
   function setChatScope(id, topics = null, general = false) {
     if (S.chatBusy) { toast(`Wait for ${ai()} to finish the current answer first.`, 'info'); return false; }
@@ -9799,10 +9803,13 @@
       body.replaceChildren(h('div', { class: 'pc-empty', text: 'Loading' }));
       let rows = [];
       try { const r = await api('GET', '/api/chats'); rows = Array.isArray(r) ? r : (r && r.threads) || []; } catch (e) { body.replaceChildren(h('div', { class: 'pc-empty', text: 'Could not load your conversations.' })); return; }
+      const held = rows.filter((t) => t.held).length;
       rows = rows.filter((t) => t.count > 0);
+      const heldNote = held ? h('div', { class: 'pc-empty', text: `${held === 1 ? 'One conversation is' : `${held} conversations are`} not listed: research brain can’t open ${held === 1 ? 'its file' : 'their files'} just now. Another program may be using ${held === 1 ? 'it' : 'them'}, or your cloud folder has not downloaded ${held === 1 ? 'it' : 'them'} yet. Nothing is lost: open Past chats again in a moment.` }) : null;
+      if (held && !rows.length) { body.replaceChildren(heldNote); return; }
       if (!rows.length) { body.replaceChildren(h('div', { class: 'pc-empty', text: 'No conversations yet. They’re kept here as you talk with ' + ai() + '.' })); return; }
       const cur = chatKey();
-      body.replaceChildren(h('div', { class: 'pc-list' }, rows.map((t) => {
+      body.replaceChildren(...(heldNote ? [heldNote] : []), h('div', { class: 'pc-list' }, rows.map((t) => {
         const [base, stamp] = t.key.split('~');
         const now = !stamp && base === cur;
         const del = h('button', { class: 'btn btn-text btn-sm pc-del', type: 'button', text: 'Delete', title: 'Delete this conversation',
@@ -9849,8 +9856,9 @@
       S.chatSummarised = !!d.summary;
       S.chatThreads[base] = S.chat;
       if (S.chatPaper) savePaperThread(S.chatPaper.id, S.chat);
-      persistChat(base, S.chat, d.title || chatTitle());
-      try { await api('DELETE', `/api/chats/${encodeURIComponent(t.key)}`); } catch { /* it stays listed; harmless */ }
+      if (await persistChat(base, S.chat, d.title || chatTitle())) {  // (not saved: it stays in Past chats)
+        try { await api('DELETE', `/api/chats/${encodeURIComponent(t.key)}`); } catch { /* it stays listed; harmless */ }
+      }
     } else {
       await restoreChat(base);
     }

@@ -369,11 +369,9 @@ def _tidy_summary(summary: str) -> str:
 
 
 def load(store, key: str) -> dict:
-    p = _path(store, key)
-    try:
-        d = fsio.load_json(p)
-    except OSError:
-        d = {}
+    """The conversation kept under `key`, an empty one when there is none. Raises OSError when its file can't be opened just
+    now: that is not an empty conversation, which New chat may forget and the window may start over."""
+    d = fsio.load_json(_path(store, key))
     if not d:
         return {"key": key, "title": "", "summary": "", "messages": [], "updated": 0}
     msgs = [c for c in (_clean(m) for m in tidy(d.get("messages") or [])) if c]
@@ -389,7 +387,7 @@ def summary_for(store, key: str | None) -> str:
         return ""
     try:
         return load(store, key)["summary"]
-    except ChatError:
+    except (ChatError, OSError):  # (a question goes on without it)
         return ""
 
 
@@ -462,10 +460,7 @@ def save(store, key: str, messages: list, title: str = "", seen=None) -> dict:
             return {**save(store, key, both, title), "merged": both}
         summary = cur["summary"]
         if not msgs:  # a new conversation: forget this one entirely
-            try:
-                _path(store, key).unlink()
-            except OSError:
-                pass
+            _path(store, key).unlink(missing_ok=True)
             return {"key": key, "title": title, "summary": "", "messages": [], "updated": 0}
         if len(msgs) > KEEP:
             cut = len(msgs) - KEEP
@@ -537,18 +532,17 @@ def set_compaction(store, key: str, comp: dict | None, keep_prev: bool = True) -
 
 def mark_compaction_used(store, key: str | None) -> None:
     """A message went out with the compaction: from now on it can't be undone."""
-    c = compaction(store, key)
-    if c and not c.get("used"):
-        c = {**c, "used": True, "prev": None}
-        set_compaction(store, key, c, keep_prev=False)
+    try:
+        c = compaction(store, key)
+        if c and not c.get("used"):
+            set_compaction(store, key, {**c, "used": True, "prev": None}, keep_prev=False)
+    except OSError as e:  # the answer is not held up for it
+        print(f"[research_brain] {key}: the compaction is not marked as used: {type(e).__name__}")
 
 
 def delete(store, key: str) -> None:
     with _lock:
-        try:
-            _path(store, key).unlink()
-        except OSError:
-            pass
+        _path(store, key).unlink(missing_ok=True)
 
 
 def put_away(store, key: str) -> dict:
@@ -581,8 +575,9 @@ def list_threads(store) -> list[dict]:
     out = []
     for p in _dir(store).glob("*.json"):
         try:
-            d = json.loads(p.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
+            d = fsio.load_json(p)
+        except OSError:  # it is there: listed, though what is in it can't be said just now
+            out.append({"key": p.stem, "title": "", "updated": 0, "count": 0, "summarised": False, "first": "", "held": True})
             continue
         msgs = tidy(d.get("messages") or [])
         first = next((m.get("content", "") for m in msgs if m.get("role") == "user"), "")
