@@ -662,7 +662,8 @@ def test_every_way_to_write_a_link_to_a_private_note_is_hidden(lib, link):
     assert out.startswith("Before ") and out.endswith("after [a paper](https://a.org/x_(1).md), [open](Open.md), a[0](1) and <b class='q'>.\nQuokkas.")
 
 
-@pytest.mark.parametrize("said", ["Notes/Quokka plan.md", "Quokka%20plan.md", "Quokka%2520plan.md", "file:///home/u/Quokka%20plan.md", "Quokka+plan.md"])
+@pytest.mark.parametrize("said", ["Notes/Quokka plan.md", "Quokka%20plan.md", "Quokka%2520plan.md", "file:///home/u/Quokka%20plan.md", "Quokka+plan.md",
+                                  "https://doi.org/10.1103/x with Quokka plan.md", "https://doi.org/10.1103/x\nQuokka plan.md"])
 def test_the_file_of_a_private_note_is_not_named(lib, said):
     s, P = lib
     s.create({"type": "note", "title": "R&D ideas", "body": "mine"})
@@ -683,7 +684,18 @@ def test_only_the_link_goes_and_no_other_word_of_the_request(lib):
     assert P.scrub(links + rest) == "[[a private note]] " * 5 + rest
 
 
-@pytest.mark.parametrize("text", ["](" + " " * 60000, "[a](" + " " * 60000 + "x", "](" + "\n" * 60000, "see notes.md " + "word " * 12000, "word " * 12000 + "notes.md",
+@pytest.mark.parametrize("line", ["[1]: Quokka%20plan.md", "- [1]: Quokka%20plan.md", "> 2. [1]: <Quokka plan.md>"])
+def test_each_item_of_a_request_has_its_own_numbered_links(lib, line):
+    s, P = lib
+    for title in ("Quokka plan", "Bohm diffusion"):
+        s.create({"type": "note", "title": title, "body": "mine"})
+    other = "as [Chen measured][1] in [12] (Bohm diffusion).\n\n[1]: https://doi.org/10.1/chen\n"
+    for text in (f"See [Quokka plan][1].\n\n{line}\n\n{other}", f"{other}\nSee [Quokka plan][1].\n\n{line}\n", f"{line}\n\nSee [Quokka plan][1].\n\n{other}"):
+        out = P.scrub(text)
+        assert other in out and "uokka" not in out and "See [[a private note]]." in out
+
+
+@pytest.mark.parametrize("text", ["https://a.org/x.md " * 8000, "aa.md" * 24000, "a+" * 30000 + "://x.md", "](" + " " * 60000, "[a](" + " " * 60000 + "x", "](" + "\n" * 60000, "see notes.md " + "word " * 12000, "word " * 12000 + "notes.md",
                                   "A" * 60000 + " x.md", "aa.md " * 10000, "[a\n" * 20000, "[" + "a\n" * 30000, "](" + "(a)" * 20000, "\\href{" * 9000,
                                   "\\href{a}{" + "{" * 60000, "obsidian://a " * 5000, "[a]:" + " " * 60000, "<a " * 20000 + "href=x.md", "%20" * 20000 + ".md",
                                   "[a] [" * 12000 + "\n[a]: x.md", "](a(" * 15000, "href=x " * 9000])

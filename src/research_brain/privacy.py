@@ -642,7 +642,7 @@ def _title_key(s: str) -> str:
 
 # What can hold a link that is not a [[link]]: (target), (<target with spaces> "title") after a [text], a [label]: target line
 # further down, <file.md>, an address of Obsidian's, href or src in HTML, and \\href{target}{text} in LaTeX
-_MD_LINK_RE = re.compile(r"(?im)\][ ]?\((?P<in>(?:[ \t]*\n[ \t]*)?[^()\n]*(?:\([^()\n]*\)[^()\n]*)*(?:\n[ \t]*(?:\"[^\"\n]*\"|'[^'\n]*'|\([^()\n]*\))\s*)?)\)|^[ \t>]{0,9}\[(?!\^)[^\[\]\n]+(?:\n[^\[\]\n]+)*\]:[ \t]*(?:\n[ \t]*)?(?P<ref><[^<>\n]+>|[^\s<>]+)(?:[ \t]+(?:\"[^\"\n]*\"|'[^'\n]*'|\([^()\n]*\)))?"
+_MD_LINK_RE = re.compile(r"(?im)\][ ]?\((?P<in>(?:[ \t]*\n[ \t]*)?[^()\n]*(?:\([^()\n]*\)[^()\n]*)*(?:\n[ \t]*(?:\"[^\"\n]*\"|'[^'\n]*'|\([^()\n]*\))\s*)?)\)|^(?:[ \t>]|[-*+][ \t]|\d{1,3}[.)][ \t]){0,9}\[(?!\^)[^\[\]\n]+(?:\n[^\[\]\n]+)*\]:[ \t]*(?:\n[ \t]*)?(?P<ref><[^<>\n]+>|[^\s<>]+)(?:[ \t]+(?:\"[^\"\n]*\"|'[^'\n]*'|\([^()\n]*\)))?"
                          r"|<(?P<auto>[^<>\n\"'=]+\.md(?:#[^<>\n]*)?)>|\b(?:href|src)[ \t]*=[ \t]*(?P<attr>\"[^\"\n]*\"|'[^'\n]*'|[^\s\"'<>]+)"
                          r"|\\href[ \t]*\{(?P<tex>[^{}\n]*)\}(?:[ \t]*\{(?:[^{}\n]|\{[^{}\n]*\})*\})?"
                          r"|(?P<obs>obsidian://[^\s<>()\[\]\"']+)(?:[ \t]+\"[^\"\n]*\")?")
@@ -691,6 +691,8 @@ def _text_starts(text: str, end: int) -> int:
 def _md_private(idx: dict, text: str, m: re.Match) -> str | None:
     """The private item a Markdown link goes to. K[x](t) and img[0](data) are maths and code, also when a note is called "data"."""
     hit = _linked_private(idx, t := _md_target(m))
+    if hit and m[0].startswith("] ") and ".md" not in t.lower():
+        return None  # "In [12] (Bohm diffusion)"
     if hit and m.lastgroup == "in" and re.fullmatch(r"\w{1,8}", t):
         at = _text_starts(text, m.start())
         if at and re.match(r"[\w)\]}]", text[at - 1]) or m[0].startswith("] "):
@@ -724,6 +726,7 @@ def _md_span(text: str, m: re.Match) -> tuple[int, int, str]:
 
 
 _QUOTED_RE = re.compile(r"\"[^\"]*\"|'[^']*'")
+_WEB_RE = re.compile(r"(?i)(?<![a-z0-9+.-])(?!file:)[a-z][a-z0-9+.-]{0,20}://\S*")
 _FILE_END_RE = re.compile(r"(?i)\.md\b")
 _FILE_CUT_RE = re.compile(r"(?i).*(?:[/\\\"<>\[\]{}=?#|\n]|%(?:25)?2f)", re.S)   # what comes before the file's own name
 _FILE_WORD_RE = re.compile(r"(?i)(?:[^\s%+]|%(?!(?:25)?20)|\+(?=\+))+")
@@ -734,11 +737,13 @@ def _files_named(idx: dict, text: str) -> list[tuple[int, int, str]]:
     the .md as make one (at most 16, in 200 characters)."""
     out, seen = [], {}
     for m in _FILE_END_RE.finditer(text):
-        start = max(0, m.start() - 200)
+        start, far = max(0, m.start() - 200), max(0, m.start() - 500)
+        web = [w.end() for w in _WEB_RE.finditer(text, far, m.end())] if text.find("://", far, m.start()) >= 0 else [0]
+        if web and web[-1] >= m.start():
+            continue  # a web address
+        start = max([start, *web])
         cut = _FILE_CUT_RE.match(text, start, m.start())
         start = cut.end() if cut else start
-        if re.search(r"(?i)\b(?!file:)[a-z][a-z0-9+.-]*://\S*$", text[max(0, start - 300):start]):
-            continue  # a web address
         before = text[start:m.start()]
         for w in list(_FILE_WORD_RE.finditer(before))[-16:]:
             name = before[w.start():]
@@ -1295,17 +1300,23 @@ def scrub(text: str, agent=None) -> str:
         return REDACTED if lost or _linked_private(idx, t) else m.group(0)
 
     text = _LINK_RE.sub(sub, text)
-    spans, labels = [], set()
+    spans, labels, lines = [], set(), {}   # lines: where each [label]: target is, and whether it goes to a private item
     for m in _MD_LINK_RE.finditer(text):
-        if _md_private(idx, text, m):
+        hit = bool(_md_private(idx, text, m))
+        if hit:
             spans.append(_md_span(text, m))
-            if m.lastgroup == "ref":
-                labels.add(" ".join(m[0][m[0].index("[") + 1:m[0].index("]")].split()).casefold())
+        if m.lastgroup == "ref":
+            label = " ".join(m[0][m[0].index("[") + 1:m[0].index("]")].split()).casefold()
+            lines.setdefault(label, []).append((m.start(), hit))
+            if hit:
+                labels.add(label)
     spans += _files_named(idx, text)
     if labels:  # [its title][1], [its title][] and [its title], whose line further down goes to it
         for m in re.finditer(r"!?\[([^\[\]\n]*(?:\n[^\[\]\n]+)?)\](?:[ ]?\[([^\[\]\n]*)\])?(?![:(])", text):
             label = " ".join((m[2] or m[1]).split()).casefold()
-            if label in labels and (m[2] is not None or len(label) > 3):
+            if label in labels and (m[2] is not None or len(label) > 3) and (
+                    # (the items of a request each have a [1] of their own: the next such line counts, else the last one)
+                    next((hit for at, hit in lines[label] if at > m.start()), lines[label][-1][1]) or _linked_private(idx, m[1])):
                 spans.append((*m.span(), REDACTED))
     out, end = [], 0
     for start, stop, put in sorted(spans):
