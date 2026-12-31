@@ -362,3 +362,17 @@ def test_all_that_was_typed_in_a_form_is_in_the_note_made_of_it(ctx, server):
     assert page.evaluate("window.__rb.S.cur.body").strip().endswith("p. 4")
     _private_note(page, server, "why?")
     assert [x for x in page.evaluate("window.__rb.S.cur.body").split("\n") if x] == ["> Ions enter", "why?", "p. 7"]
+
+
+def test_a_highlight_that_was_not_saved_keeps_where_it_is_and_an_equation_its_marks(ctx, server):
+    nid = _call(server.base, "POST", "/api/notes", {"type": "paper", "title": "Sheath", "body": "x"})[1]["id"]
+    page = _page(ctx, server)
+    page.wait_for_function("window.RBDrafts.lib && window.__rb.S.loaded")
+    page.evaluate("([what, d]) => RBDrafts.set(what, d)", [f"hl.{nid}:new", {"title": "Sheath", "page": 4, "was": "Ions", "quote": "Ions enter", "loc": "p.4, Fig. 2b", "text": "check it"}])
+    page.evaluate("([what, d]) => RBDrafts.set(what, d)", [f"card.{nid}:new", {"title": "Sheath", "boxes": {"text": "the density", "latex": "$$n_e = n_0$$", "value": ""}}])
+    _call(server.base, "DELETE", f"/api/notes/{nid}")
+    _start(page)
+    _private_note(page, server, "check it")
+    assert [x for x in page.evaluate("window.__rb.S.cur.body").split("\n") if x] == ["> Ions enter", "check it", "p.4, Fig. 2b"]
+    _private_note(page, server, "the density")
+    assert [x for x in page.evaluate("window.__rb.S.cur.body").split("\n") if x] == ["the density", "$$n_e = n_0$$"]
