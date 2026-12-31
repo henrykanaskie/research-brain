@@ -273,8 +273,11 @@
       return [f.row, local];
     }
 
+    let shown = '';  // the state that is drawn: the same one is not drawn again, which took a button away under a click
     function paint(st) {
       clearTimeout(timer);
+      if (shown && shown === JSON.stringify(st) && !st.running) return;
+      shown = JSON.stringify(st);
       const kids = [];
       const p = (text, cls) => el('p', { class: 'ls-p' + (cls ? ' ' + cls : ''), text });
       if (st.choice !== 'set') {
@@ -324,7 +327,7 @@
       if (last && (last.damaged_lists || []).length) kids.push(p(`The list of files of ${count(last.damaged_lists.length, 'earlier backup')} is damaged (${last.damaged_lists.join(', ')}). Nothing stored is deleted while it is there. If you don’t need it, delete its folder in ${st.store}, snapshots.`, 'bk-warn'));
       if (last && (last.damaged_version || []).length) kids.push(p(`Of some files one version in the backup is lost, and another one is good: ${some(last.damaged_version)}. The drive may be failing.`, 'bk-warn'));
       const now = el('button', { type: 'button', class: 'btn btn-primary', id: 'bk-now', text: run ? 'Backing up…' : 'Back up now', disabled: !!run || st.reachable === false, onclick: async () => {
-        now.disabled = true; now.textContent = 'Backing up…';
+        now.disabled = true; now.textContent = 'Backing up…'; shown = '';
         try { await call('POST', '/api/backup/run'); await sleep(150); paint(await call('GET', '/api/backup')); watch(st.last ? st.last.id : null); }
         catch (e) { say(e.message, true); now.disabled = false; now.textContent = 'Back up now'; }
       } });

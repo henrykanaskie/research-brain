@@ -367,3 +367,18 @@ def test_chats_gone_with_their_folder_are_said_and_can_be_let_go(ctx, server):
     _shot(page, "backup-lost")
     assert backed_up(lambda: sec.locator("#bk-let-go").click())["lost"] == {}
     expect(sec.locator("#bk-lost")).to_have_count(0)
+
+
+def test_the_button_stays_put_once_a_backup_is_done(ctx, server):
+    """The same state was drawn again half a second later: a click on "Back up now" just then went nowhere."""
+    _forget(server)
+    _call(server["base"], "PUT", "/api/backup", {"destination": str(server["drive"])})
+    page = _page(ctx, server)
+    page.evaluate("window.__rbSettings.open('backup')")
+    sec = page.locator("#ls-backup")
+    sec.locator("#bk-now").click()
+    expect(sec.locator("#bk-last")).to_contain_text("Today at")
+    expect(sec.locator("#bk-now")).to_be_enabled()
+    page.evaluate("window.__button = document.getElementById('bk-now')")
+    expect(page.get_by_text("Backed up", exact=False)).to_be_visible()   # (said when it was looked at again)
+    assert page.evaluate("window.__button.isConnected")
