@@ -151,7 +151,7 @@ def human(n: int) -> str:
 def _resolve(p) -> Path:
     try:
         return Path(p).expanduser().resolve()
-    except OSError:
+    except (OSError, RuntimeError):   # (RuntimeError: a link that goes round in a circle)
         return Path(os.path.abspath(os.path.expanduser(str(p))))
 
 
@@ -199,7 +199,7 @@ APP_FOLDERS = ("cards", "memory", "text", "versions", "attachments", ".rb/manim"
 
 
 # folders of the library that may be links to one elsewhere: the app works in them all the same
-MAY_LINK = {*APP_FOLDERS, "state", ".rb", ".index", ".trash"}
+MAY_LINK = {*APP_FOLDERS, "state", ".rb", ".index"}
 
 MARK = ".rb-folder"   # in each of them: a number of its own, so that one made anew is not taken for the one you emptied
 
@@ -453,7 +453,7 @@ def check_destination(lib: Library, dest) -> dict:
     if not d.is_absolute():
         raise BackupError("Give the folder's whole path, for example /Volumes/Backup or E:\\Backups.")
     for name, root in [*lib.roots.items(), *(("documents", p) for p in _doc_folders(lib).values()),
-                       *(("app", lib.vault / n) for n in sorted(MAY_LINK))]:
+                       *(("app", lib.vault / n) for n in sorted(MAY_LINK - {".index"}))]:   # (of .index two files are copied, whatever else is there)
         if _inside(d, root):
             what = {"library": "the library folder", "documents": "the library's documents folder",
                     "papers": "the papers folder", "app": "one of the library's own folders"}[name]
@@ -536,6 +536,8 @@ def _walk(root: Path, others: list[Path], counts: dict, unseen: list[str], skip_
                     continue
                 is_dir = e.is_dir(follow_symlinks=linked)
                 is_file = e.is_file(follow_symlinks=False)
+                if linked and not is_dir and sub == ".index":   # (away: APP_FOLDERS that are gone are said to be lost)
+                    unseen.append(sub)
             except OSError:
                 counts["unreadable"] += 1
                 unseen.append(sub)

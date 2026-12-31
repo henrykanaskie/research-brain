@@ -837,7 +837,7 @@ def test_a_lost_file_whose_name_is_used_again_stays_beside_the_new_one(lib, tmp_
     assert next(out.rglob("general.json.before-it-was-lost")).read_text() == '{"new": 75}'
 
 
-@pytest.mark.parametrize("name, file", [("cards", "p1.json"), ("state/chats", "p1.json"), ("state", "chats/p1.json"), (".index", "directions.json"), (".trash", "x/gone.md")])
+@pytest.mark.parametrize("name, file", [("cards", "p1.json"), ("state/chats", "p1.json"), ("state", "chats/p1.json")])
 def test_a_folder_of_the_apps_that_is_a_link_to_one_elsewhere_is_copied(lib, tmp_path, name, file):
     f = lib.vault / name / file
     f.parent.mkdir(parents=True, exist_ok=True)
@@ -899,3 +899,30 @@ def test_the_last_chat_deleted_is_not_a_folder_that_is_gone_and_a_gone_one_can_b
     r = _run(lib, tmp_path, 4)
     assert not r["lost"] and "library/state/chats/p1.json" not in _listed(r["store"], r["id"])
     assert not _run(lib, tmp_path, 5)["lost"] and "let_go" not in S.load_config(lib.vault)
+
+
+def test_the_indexs_own_files_behind_a_link_are_copied_and_kept_while_it_is_away(lib, tmp_path):
+    (lib.vault / ".index").mkdir(exist_ok=True)
+    (lib.vault / ".index" / "directions.json").write_text("{}")
+    shutil.move(lib.vault / ".index", tmp_path / "other disk")
+    try:
+        (lib.vault / ".index").symlink_to(tmp_path / "other disk", target_is_directory=True)
+    except OSError:
+        pytest.skip("no links here")
+    name = "library/.index/directions.json"
+    r = _run(lib, tmp_path)
+    assert name in _listed(r["store"], r["id"])
+    S.check_destination(lib, tmp_path / "other disk" / "backups")   # (nothing else in there is copied)
+    shutil.move(tmp_path / "other disk", tmp_path / "off")
+    r = _run(lib, tmp_path, 1)
+    assert name in _listed(r["store"], r["id"])
+
+
+def test_a_link_that_goes_round_in_a_circle_does_not_end_the_backup(lib, tmp_path):
+    (lib.vault / "notes.txt").write_text("x")
+    try:
+        (lib.vault / "cards").symlink_to("cards", target_is_directory=True)
+    except OSError:
+        pytest.skip("no links here")
+    r = _run(lib, tmp_path)
+    assert "library/notes.txt" in _listed(r["store"], r["id"])
