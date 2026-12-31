@@ -157,6 +157,7 @@
     else if (where && where.closest) { const m = where.closest('[data-mi]'); if (m) mi = Number(m.dataset.mi); }
     const detail = { lang: norm(lang), before, after };
     if (Number.isInteger(mi)) detail.mi = mi;
+    if (where && where.closest && !where.isConnected) detail.redrawn = true;  // its answer was drawn again since the edit
     try { window.dispatchEvent(new CustomEvent('rb:block-repaired', { detail })); } catch { /* old browser */ }
   }
 

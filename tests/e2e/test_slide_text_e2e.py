@@ -174,3 +174,30 @@ def test_the_text_panel_edits_are_kept_after_a_reload(engine, server):
     panel.get_by_role("button", name="Reset").click()
     page.wait_for_function("""() => { const c = window.__rb.S.chat; return !/"type"/.test(c[c.length - 1].content || ''); }""")
     ctx.close()
+
+
+def test_an_edit_just_made_outlives_the_conversation_being_drawn_again(engine, server):
+    """What another window said came into the conversation just after an edit of the slides: the messages moved down,
+    the edit was saved a moment later into the wrong one, and was gone without a word."""
+    ctx, page, _ = _open(engine, server, DECK_ANSWER, "Make slides for my group meeting")
+    box = page.locator("#chat-log .msg.assistant .md-visual-slides").last
+    expect(box.locator(".sl-th")).to_have_count(3)
+    page.wait_for_timeout(500)
+    box.locator(".sl-textbtn").click()
+    box.locator(".sl-text select[aria-labelledby$='-heading']").first.select_option("Cambria")
+    page.evaluate("""() => { const rb = window.__rb;
+      rb.S.chat.unshift({ role: 'user', content: 'Asked in another window' }, { role: 'assistant', content: 'Answered there.', sources: [], passages: [] });
+      rb.renderChat(); }""")
+    page.wait_for_function("""() => { const c = window.__rb.S.chat; return /Cambria/.test(c[c.length - 1].content || ''); }""", timeout=10_000)
+    # and what is on the screen is the slides with it: the next edit goes on from there
+    box = page.locator("#chat-log .msg.assistant .md-visual-slides").last
+    expect(box.locator(".sl-th")).to_have_count(3)
+    page.wait_for_timeout(600)
+    box.locator(".sl-textbtn").click()
+    expect(box.locator(".sl-text select[aria-labelledby$='-heading']").first).to_have_value("Cambria")
+    body = box.locator(".sl-text input[type=number][aria-labelledby$='-body']")
+    body.fill("20")
+    body.dispatch_event("change")
+    page.wait_for_function("""() => { const c = window.__rb.S.chat; const t = c[c.length - 1].content || '';
+      return /"body"/.test(t) && /Cambria/.test(t); }""", timeout=10_000)
+    ctx.close()

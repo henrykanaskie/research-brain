@@ -9517,19 +9517,21 @@
   // a block the AI fixed after it couldn't be drawn (static/blocks.js repair): the answer keeps the fixed version,
   // so it draws straight away next time and the corrected block is what's copied and saved
   window.addEventListener('rb:block-repaired', (e) => {
-    const { lang, before, after, to, mi } = (e && e.detail) || {};
+    const { lang, before, after, to, mi, redrawn } = (e && e.detail) || {};
     if (!lang || !before || !after) return;
     const fence = new RegExp('(```[ \\t]*' + lang.replace(/[^a-z0-9_+-]/g, '') + '[^\\n]*\\n)' + before.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(\\n?```)');
     // a polished block may come back as another kind (a mermaid flowchart redone as a ```diagram, static/harness.js)
     const head = to && to !== lang ? '```' + to.replace(/[^a-z0-9_+-]/g, '') + '\n' : null;
     let changed = false;
     // an edit you made (mi: the answer it was in) changes that answer only, not the same figure in another one
-    for (const m of Number.isInteger(mi) ? [S.chat[mi]].filter(Boolean) : S.chat) {
-      if (m.role !== 'assistant' || typeof m.content !== 'string' || !m.content.includes(before)) continue;
+    const has = (m) => !!m && m.role === 'assistant' && typeof m.content === 'string' && m.content.includes(before);
+    // (messages of another window came in meanwhile, and it has another number now: the last answer that holds it)
+    for (const m of Number.isInteger(mi) ? [has(S.chat[mi]) ? S.chat[mi] : [...S.chat].reverse().find(has)] : S.chat) {
+      if (!has(m)) continue;
       const next = m.content.replace(fence, (_, a, b) => (head || a) + after + b);
       if (next !== m.content) { m.content = next; changed = true; }
     }
-    if (changed) { if (S.chatPaper) savePaperThread(S.chatPaper.id, S.chat); persistChat(); }
+    if (changed) { if (S.chatPaper) savePaperThread(S.chatPaper.id, S.chat); persistChat(); if (redrawn) { chatEpoch++; renderChat(); } }
   });
   // a figure the app made from what the answer already holds (static/harness.js: a table as a chart, steps as a
   // diagram): added to the answer, so it's kept, copied and saved with it
