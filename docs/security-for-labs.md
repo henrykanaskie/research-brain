@@ -42,7 +42,7 @@ models look local and are not; the app treats them as an outside company ([test]
 ([code](../src/research_brain/privacy.py), [test](../tests/test_privacy.py)).
 
 **The AI remembers things about you.** Lines such as "I work on Hall thrusters" stand under *Memory › About you* and go along with
-**every** chat, whatever you ask. You write them, and an answer can add one without a click: it then shows "Remembered" with the line.
+**every** question you ask in a chat, whatever it is about. You write them, and an answer can add one without a click: it then shows "Remembered" with the line.
 A paper can steer an answer, so look through the list now and then. You can delete lines there, or switch their use off
 ([code](../src/research_brain/memory.py), [test](../tests/test_memory_capture.py)).
 

@@ -2224,6 +2224,7 @@ async function send(question, sel = ASK.sel) {
       (t) => { pending.live = t; if (!raf) raf = requestAnimationFrame(paint); });
     Object.assign(pending, { pending: false, content: r.answer || pending.live || "", sources: r.sources || [], ...((r.views || []).length ? { views: r.views } : {}), ...(r.sent ? { sent: r.sent } : {}), ...(r.citecheck ? { citecheck: r.citecheck } : {}) });
     delete pending.live;
+    if ((r.remembered || []).length) toast(`Remembered in Memory › About you: ${r.remembered.join(" ")}`);
   } catch (e) {
     Object.assign(pending, { pending: false, error: true, content: e.message || String(e), question, sel, ...(e.offline ? { offline: true } : {}) });
     delete pending.live;

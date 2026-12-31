@@ -464,3 +464,13 @@ def test_a_paper_window_of_another_library_sends_nothing_of_its_conversation(ctx
     server.start()
     page.evaluate("window.dispatchEvent(new Event('focus'))")
     expect(page.locator("#askInput")).to_be_enabled()
+
+
+def test_a_line_kept_about_you_beside_a_pdf_is_said(ctx, server):
+    """The app's own chat says "Remembered" when an answer adds a line to Memory; the chat beside a PDF kept quiet."""
+    page = _ask_tab(ctx, server, _paper(server))
+    done = {"answer": "Noted.", "sources": [], "remembered": ["I work on Hall thrusters."]}
+    page.route("**/api/chat/stream", lambda r: r.fulfill(status=200, content_type="text/event-stream", body=f"event: done\ndata: {json.dumps(done)}\n\n"))
+    page.locator("#askInput").fill("A question")
+    page.locator("#askSend").click()
+    expect(page.get_by_text("Remembered in Memory › About you: I work on Hall thrusters.")).to_be_visible()
