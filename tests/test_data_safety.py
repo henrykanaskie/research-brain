@@ -781,3 +781,18 @@ def test_what_a_sync_program_writes_between_the_read_and_the_write_is_kept(clien
     kept = [v["preview"] for v in client.get(f"/api/notes/{nid}/versions").json()["versions"]]
     assert kept == ([change] if change else []) + ["one"]
     assert any("under Versions" in x for x in s.notices) == bool(change)
+
+
+def test_a_library_on_a_disk_that_cannot_be_written_opens_as_it_is(tmp_path, monkeypatch):
+    """Also when not even the lock of its upgrade can be made (a read-only drive, not only a folder without the right)."""
+    import errno
+
+    from research_brain import migrate
+    migrate.run(tmp_path / "vault")
+
+    def refuse(self):
+        raise OSError(errno.EROFS, "Read-only file system", str(self.path))
+    monkeypatch.setattr(migrate._Lock, "__enter__", refuse)
+    assert migrate.run(tmp_path / "vault")["applied"] == []
+    with pytest.raises(OSError):
+        migrate.run(tmp_path / "new")

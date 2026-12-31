@@ -567,3 +567,18 @@ def test_a_new_version_that_never_answers_is_ended_with_the_server_it_started(sl
     while held() and time.time() < end:
         time.sleep(0.1)
     assert not held()
+
+
+def test_going_back_from_the_app_needs_no_room_on_the_disk(slot_env, monkeypatch):
+    dhash = "aabbccddeeff"
+    slots.write_current("2.9.0", dhash)
+    slots.activate("2.9.1", dhash)
+    slots.version_dir("2.9.0").mkdir(parents=True, exist_ok=True)
+    slots.runtime_python(dhash).parent.mkdir(parents=True, exist_ok=True)
+    slots.runtime_python(dhash).touch()
+
+    def full(*a, **k):
+        raise OSError(28, "No space left on device")
+    monkeypatch.setattr(slots, "write_current", full)
+    assert slots.rollback() == {"version": "2.9.0", "deps_hash": dhash}
+    assert slots.read_current()["version"] == "2.9.0"

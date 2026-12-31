@@ -99,6 +99,11 @@ def test_full_flow(client):
     # duplicate import
     r = client.post("/api/import/pdf", files={"file": ("again.pdf", pdf, "application/pdf")})
     assert r.json().get("duplicate") is True and r.json()["id"] == attn["id"]
+    # added again when its text was never read (the app was stopped in between): read now
+    from research_brain import server as srv
+    srv.store.text_path(attn["id"]).unlink()
+    client.post("/api/import/pdf", files={"file": ("again.pdf", pdf, "application/pdf")})
+    assert "multi-head" in srv.store.text_path(attn["id"]).read_text(encoding="utf-8")
 
     # non-pdf rejected
     assert client.post("/api/import/pdf", files={"file": ("x.pdf", b"hello", "application/pdf")}).status_code == 400
