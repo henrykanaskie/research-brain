@@ -404,8 +404,9 @@ def cmd_link(a) -> int:
     from . import launcher
     url = f"http://{HOST}:{a.port}"
     if not launcher._status_ok(url, 5):
-        print("research brain is not running, so there is no address to open. Start it with research-brain open, or with "
-              "research-brain serve --no-open, which goes on until you press Ctrl+C. Then run this again.", file=sys.stderr)
+        print(f"research brain is not running (nothing answers on port {a.port}), so there is no address to open. Start it with "
+              "research-brain open, or with research-brain serve --no-open, which goes on until you press Ctrl+C. Then run this "
+              "again. If you gave it another port, give the same one here: research-brain link --port 8991.", file=sys.stderr)
         return 1
     print(localauth.entry_url(url, a.path))
     return 0

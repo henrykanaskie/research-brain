@@ -644,3 +644,12 @@ def test_the_token_is_made_on_a_drive_without_hard_links(tmp_path, monkeypatch):
     monkeypatch.setattr(localauth.os, "link", no_links)
     tok = localauth.token()
     assert len(tok) == 43 and localauth.token_path().read_text().strip() == tok
+
+
+def test_link_says_where_it_looked_when_nothing_answers(monkeypatch, capsys):
+    """Started with a port of its own, the app runs and `link` said that it does not."""
+    from research_brain import cli, launcher
+    monkeypatch.setattr(launcher, "_status_ok", lambda *a, **k: False)
+    assert cli.main(["link", "--port", "8123"]) == 1
+    said = capsys.readouterr().err
+    assert "on port 8123" in said and "link --port" in said
