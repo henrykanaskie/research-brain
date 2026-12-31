@@ -109,11 +109,13 @@ def _sign_in_playwright():
         except Exception:  # noqa: BLE001  a Playwright without the event
             pass
         for srv in list(rb_testserver.LIVE.values()):
-            try:
-                if srv.token:
+            for _ in range(3 if srv.token else 0):  # (one lost request on a busy machine left the page locked for the whole test)
+                try:
                     context.request.get(srv.entry_url(), max_redirects=0, timeout=10_000)
-            except Exception:  # noqa: BLE001  a context that can't reach it (offline, a phone's headers): left as it is
-                pass
+                    if context.cookies(srv.base):
+                        break
+                except Exception:  # noqa: BLE001  a context that can't reach it (offline, a phone's headers): left as it is
+                    pass
         return context
 
     real_ctx, real_page, real_persist = Browser.new_context, Browser.new_page, BrowserType.launch_persistent_context
