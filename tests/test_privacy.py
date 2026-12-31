@@ -678,6 +678,7 @@ def test_only_the_link_goes_and_no_other_word_of_the_request(lib):
         s.create({"type": "note", "title": title, "body": "mine"})
     rest = ("[[electron-impact-ionization-of-helium]] Electron impact ionization of helium at 3.5 eV, Eq. (3), 5, E/N, 2026-10-12.\n"
             "What is electron impact ionization?")
+    rest += " https://a.org/3.5.md [w](https://a.org/x/3.5.md) in [ref]: 3.5 eV"
     links = "[[Electron impact ionization]] [it](Electron%20impact%20ionization.md) [[E/N]] [[3.5]] [[2026-10-12]] "
     assert P.scrub(links + rest) == "[[a private note]] " * 5 + rest
 

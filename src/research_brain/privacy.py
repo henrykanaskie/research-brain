@@ -642,7 +642,7 @@ def _title_key(s: str) -> str:
 
 # What can hold a link that is not a [[link]]: (target), (<target with spaces> "title") after a [text], a [label]: target line
 # further down, <file.md>, an address of Obsidian's, href or src in HTML, and \\href{target}{text} in LaTeX
-_MD_LINK_RE = re.compile(r"(?i)\][ ]?\((?P<in>(?:[ \t]*\n[ \t]*)?[^()\n]*(?:\([^()\n]*\)[^()\n]*)*(?:\n[ \t]*(?:\"[^\"\n]*\"|'[^'\n]*'|\([^()\n]*\))\s*)?)\)|\[(?!\^)[^\[\]\n]+(?:\n[^\[\]\n]+)*\]:[ \t]*(?:\n[ \t]*)?(?P<ref><[^<>\n]+>|[^\s<>]+)(?:[ \t]+(?:\"[^\"\n]*\"|'[^'\n]*'|\([^()\n]*\)))?"
+_MD_LINK_RE = re.compile(r"(?im)\][ ]?\((?P<in>(?:[ \t]*\n[ \t]*)?[^()\n]*(?:\([^()\n]*\)[^()\n]*)*(?:\n[ \t]*(?:\"[^\"\n]*\"|'[^'\n]*'|\([^()\n]*\))\s*)?)\)|^[ \t>]{0,9}\[(?!\^)[^\[\]\n]+(?:\n[^\[\]\n]+)*\]:[ \t]*(?:\n[ \t]*)?(?P<ref><[^<>\n]+>|[^\s<>]+)(?:[ \t]+(?:\"[^\"\n]*\"|'[^'\n]*'|\([^()\n]*\)))?"
                          r"|<(?P<auto>[^<>\n\"'=]+\.md(?:#[^<>\n]*)?)>|\b(?:href|src)[ \t]*=[ \t]*(?P<attr>\"[^\"\n]*\"|'[^'\n]*'|[^\s\"'<>]+)"
                          r"|\\href[ \t]*\{(?P<tex>[^{}\n]*)\}(?:[ \t]*\{(?:[^{}\n]|\{[^{}\n]*\})*\})?"
                          r"|(?P<obs>obsidian://[^\s<>()\[\]\"']+)(?:[ \t]+\"[^\"\n]*\")?")
@@ -657,7 +657,7 @@ def _linked(target: str, ids, links: dict) -> str | None:
     t = (target or "").strip().rstrip("\\").strip()
     for t in dict.fromkeys((t, unquote(t), html.unescape(t), unquote(unquote(t)), unquote(t.replace("+", " ")))):
         bare = re.sub(r"(?i)(\.md)\?.*", r"\1", t.split("#", 1)[0], flags=re.S).strip()
-        for c in dict.fromkeys((t, bare, re.sub(r"(?i)\.md$", "", re.split(r"[/\\]", bare)[-1]).strip())):
+        for c in dict.fromkeys((t, bare, re.sub(r"(?i)\.md$", "", re.split(r"[/\\]", bare)[-1]).strip(), re.sub(r"(?i)\.md$", "", bare))):
             if c and c.lower() in ids:
                 return c.lower()
             if c and (hit := links.get(_title_key(c))):
@@ -705,8 +705,9 @@ def _md_span(text: str, m: re.Match) -> tuple[int, int, str]:
     if m.lastgroup == "tex":
         return m.start(), m.end(), REDACTED
     if m.lastgroup == "ref":
-        label = m[0][1:m[0].index("]")]
-        return (m.start(), m.end(), REDACTED) if len(label) > 3 else (m.start("ref"), m.end(), "a private note")
+        at = m[0].index("[")
+        label = m[0][at + 1:m[0].index("]")]
+        return (m.start() + at, m.end(), REDACTED) if len(label) > 3 else (m.start("ref"), m.end(), "a private note")
     if m.lastgroup == "attr":
         start = text.rfind("<", max(0, m.start() - 2000), m.start())
         end = _QUOTED_RE.sub(lambda q: "_" * len(q[0]), text[m.end():m.end() + 2000]).find(">")
@@ -736,6 +737,8 @@ def _files_named(idx: dict, text: str) -> list[tuple[int, int, str]]:
         start = max(0, m.start() - 200)
         cut = _FILE_CUT_RE.match(text, start, m.start())
         start = cut.end() if cut else start
+        if re.search(r"(?i)\b(?!file:)[a-z][a-z0-9+.-]*://\S*$", text[max(0, start - 300):start]):
+            continue  # a web address
         before = text[start:m.start()]
         for w in list(_FILE_WORD_RE.finditer(before))[-16:]:
             name = before[w.start():]
@@ -1298,7 +1301,7 @@ def scrub(text: str, agent=None) -> str:
         if _md_private(idx, text, m):
             spans.append(_md_span(text, m))
             if m.lastgroup == "ref":
-                labels.add(" ".join(m[0][1:m[0].index("]")].split()).casefold())
+                labels.add(" ".join(m[0][m[0].index("[") + 1:m[0].index("]")].split()).casefold())
     spans += _files_named(idx, text)
     if labels:  # [its title][1], [its title][] and [its title], whose line further down goes to it
         for m in re.finditer(r"!?\[([^\[\]\n]*(?:\n[^\[\]\n]+)?)\](?:[ ]?\[([^\[\]\n]*)\])?(?![:(])", text):
