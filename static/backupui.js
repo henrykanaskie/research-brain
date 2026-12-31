@@ -273,10 +273,9 @@
       return [f.row, local];
     }
 
-    let shown = '';  // the state that is drawn: the same one is not drawn again, which took a button away under a click
+    let shown = '';  // the state that is drawn
     function paint(st) {
       clearTimeout(timer);
-      if (shown && shown === JSON.stringify(st) && !st.running) return;
       shown = JSON.stringify(st);
       const kids = [];
       const p = (text, cls) => el('p', { class: 'ls-p' + (cls ? ' ' + cls : ''), text });
@@ -327,7 +326,7 @@
       if (last && (last.damaged_lists || []).length) kids.push(p(`The list of files of ${count(last.damaged_lists.length, 'earlier backup')} is damaged (${last.damaged_lists.join(', ')}). Nothing stored is deleted while it is there. If you don’t need it, delete its folder in ${st.store}, snapshots.`, 'bk-warn'));
       if (last && (last.damaged_version || []).length) kids.push(p(`Of some files one version in the backup is lost, and another one is good: ${some(last.damaged_version)}. The drive may be failing.`, 'bk-warn'));
       const now = el('button', { type: 'button', class: 'btn btn-primary', id: 'bk-now', text: run ? 'Backing up…' : 'Back up now', disabled: !!run || st.reachable === false, onclick: async () => {
-        now.disabled = true; now.textContent = 'Backing up…'; shown = '';
+        now.disabled = true; now.textContent = 'Backing up…';
         try { await call('POST', '/api/backup/run'); await sleep(150); paint(await call('GET', '/api/backup')); watch(st.last ? st.last.id : null); }
         catch (e) { say(e.message, true); now.disabled = false; now.textContent = 'Back up now'; }
       } });
@@ -352,7 +351,7 @@
         let st;
         try { st = await call('GET', '/api/backup'); } catch { continue; }
         if (st.running) continue;
-        paint(st);
+        if (JSON.stringify(st) !== shown) paint(st);  // (drawn again for nothing, it took a button away under a click)
         if (st.last && st.last.id !== before) say(`Backed up ${count(st.last.files, 'file')} (${size(st.last.bytes)}): ${size(st.last.copied_bytes)} new or changed, every copied file checked.`);
         else if (st.reachable === false) say('The backup folder can’t be reached right now. Nothing was backed up.', true);
         else if (st.error) say(st.error.why, true);

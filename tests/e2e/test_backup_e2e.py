@@ -382,3 +382,9 @@ def test_the_button_stays_put_once_a_backup_is_done(ctx, server):
     page.evaluate("window.__button = document.getElementById('bk-now')")
     expect(page.get_by_text("Backed up", exact=False)).to_be_visible()   # (said when it was looked at again)
     assert page.evaluate("window.__button.isConnected")
+    # the same folder chosen again changes nothing: the pane is drawn, and its button can be used the next time
+    sec.locator("#bk-change").click()
+    sec.locator("#bk-use").click()
+    expect(sec.locator("#bk-use")).to_be_hidden()
+    sec.locator("#bk-change").click()
+    expect(sec.locator("#bk-use")).to_be_enabled()
