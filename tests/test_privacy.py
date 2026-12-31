@@ -649,7 +649,9 @@ def test_local_ai_exception(server):
     "[Quokka plan] and [Quokka plan][] and\n[Quokka plan]: Quokka%20plan.md", "[![Quokka](Quokka%20plan.md)](Quokka%20plan.md)", "[[Notes\\Quokka plan]]",
     "[Quokka plan](obsidian://vault/v/Notes/Quokka%20plan)", "[Quokka plan](\nQuokka%20plan.md)", "[Quokka\nplan][1]\n\n[1]: Quokka%20plan.md",
     "[Quokka plan][1]\n\n[1]:\n Quokka%20plan.md", "[Quokka \\] plan](Quokka%20plan.md)", '<a title="a > b" href="Quokka%20plan.md">Quokka plan</a>',
-    '[Quokka plan](Quokka%20plan.md\n"Quokka plan")', "[Quokka plan] (see [it](Quokka%20plan.md))", "[x](Quokka%20plan.md), my Quokka plan"])
+    '[Quokka plan](Quokka%20plan.md\n"Quokka plan")', "[Quokka plan] [1]\n\n[1]: Quokka%20plan.md", "\\href{Quokka plan.md}{Quokka {plan}}",
+    'obsidian://open?vault=v&file=Quokka%20plan "Quokka plan"', "[Quokka plan](obsidian://advanced-uri?vault=v&filepath=Notes%2FQuokka%20plan.md)",
+    "[Quokka plan](./Quokka+plan.md)", "[Quokka plan](/Quokka%20plan.md?x=1)"])
 def test_every_way_to_write_a_link_to_a_private_note_is_hidden(lib, link):
     s, P = lib
     s.create({"type": "note", "title": "Quokka plan", "body": "mine"})
@@ -660,12 +662,38 @@ def test_every_way_to_write_a_link_to_a_private_note_is_hidden(lib, link):
     assert out.startswith("Before ") and out.endswith("after [a paper](https://a.org/x_(1).md), [open](Open.md), a[0](1) and <b class='q'>.\nQuokkas.")
 
 
-@pytest.mark.parametrize("text", ["[Quokka plan](obsidian://advanced-uri?vault=v&filepath=Notes%2FQuokka%20plan.md)", "[Quokka plan](./Quokka+plan.md)",
-                                  "\\href{Quokka plan.md}{Quokka plan}", "[Quokka plan](/Quokka%20plan.md?x=1)", "read Quokka plan.md first"])
-def test_the_name_of_a_private_note_goes_with_its_file_in_any_form(lib, text):
+@pytest.mark.parametrize("said", ["Notes/Quokka plan.md", "Quokka%20plan.md", "Quokka%2520plan.md", "file:///home/u/Quokka%20plan.md", "Quokka+plan.md"])
+def test_the_file_of_a_private_note_is_not_named(lib, said):
+    s, P = lib
+    s.create({"type": "note", "title": "R&D ideas", "body": "mine"})
+    assert P.scrub("see x/R&D%20ideas.md") == "see x/a private note"
+    s.create({"type": "note", "title": "Quokka plan", "body": "mine"})
+    out = P.scrub(f"We read {said} first, and Open.md")
+    assert "quokka" not in out.lower() and out.startswith("We read ") and out.endswith("a private note first, and Open.md")
+
+
+def test_only_the_link_goes_and_no_other_word_of_the_request(lib):
+    s, P = lib
+    for title in ("Electron impact ionization", "E/N", "3.5", "2026-10-12"):
+        s.create({"type": "note", "title": title, "body": "mine"})
+    rest = ("[[electron-impact-ionization-of-helium]] Electron impact ionization of helium at 3.5 eV, Eq. (3), 5, E/N, 2026-10-12.\n"
+            "What is electron impact ionization?")
+    links = "[[Electron impact ionization]] [it](Electron%20impact%20ionization.md) [[E/N]] [[3.5]] [[2026-10-12]] "
+    assert P.scrub(links + rest) == "[[a private note]] " * 5 + rest
+
+
+@pytest.mark.parametrize("text", ["](" + " " * 60000, "[a](" + " " * 60000 + "x", "](" + "\n" * 60000, "see notes.md " + "word " * 12000, "word " * 12000 + "notes.md",
+                                  "A" * 60000 + " x.md", "aa.md " * 10000, "[a\n" * 20000, "[" + "a\n" * 30000, "](" + "(a)" * 20000, "\\href{" * 9000,
+                                  "\\href{a}{" + "{" * 60000, "obsidian://a " * 5000, "[a]:" + " " * 60000, "<a " * 20000 + "href=x.md", "%20" * 20000 + ".md",
+                                  "[a] [" * 12000 + "\n[a]: x.md", "](a(" * 15000, "href=x " * 9000])
+def test_no_text_of_an_ordinary_size_takes_long(lib, text):
+    import time
     s, P = lib
     s.create({"type": "note", "title": "Quokka plan", "body": "mine"})
-    assert "quokka" not in P.scrub(text).lower()
+    P.scrub("[[a]]")
+    began = time.process_time()
+    P.scrub(text)
+    assert time.process_time() - began < 2
 
 
 def test_maths_and_code_are_no_links_to_a_note_with_a_short_name(lib):

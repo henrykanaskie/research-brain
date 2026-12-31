@@ -641,11 +641,12 @@ def _title_key(s: str) -> str:
 
 
 # What can hold a link that is not a [[link]]: (target), (<target with spaces> "title") after a [text], a [label]: target line
-# further down, <file.md>, an address of Obsidian's, and href or src in HTML
-_MD_LINK_RE = re.compile(r"(?i)\]\((?P<in>\s*[^()\n]*(?:\([^()\n]*\)[^()\n]*)*(?:\n[ \t]*(?:\"[^\"\n]*\"|'[^'\n]*'|\([^()\n]*\))\s*)?)\)|\[(?!\^)[^\[\]\n]+(?:\n[^\[\]\n]+)*\]:[ \t]*(?:\n[ \t]*)?(?P<ref><[^<>\n]+>|[^\s<>]+)(?:[ \t]+(?:\"[^\"\n]*\"|'[^'\n]*'|\([^()\n]*\)))?"
+# further down, <file.md>, an address of Obsidian's, href or src in HTML, and \\href{target}{text} in LaTeX
+_MD_LINK_RE = re.compile(r"(?i)\][ ]?\((?P<in>(?:[ \t]*\n[ \t]*)?[^()\n]*(?:\([^()\n]*\)[^()\n]*)*(?:\n[ \t]*(?:\"[^\"\n]*\"|'[^'\n]*'|\([^()\n]*\))\s*)?)\)|\[(?!\^)[^\[\]\n]+(?:\n[^\[\]\n]+)*\]:[ \t]*(?:\n[ \t]*)?(?P<ref><[^<>\n]+>|[^\s<>]+)(?:[ \t]+(?:\"[^\"\n]*\"|'[^'\n]*'|\([^()\n]*\)))?"
                          r"|<(?P<auto>[^<>\n\"'=]+\.md(?:#[^<>\n]*)?)>|\b(?:href|src)[ \t]*=[ \t]*(?P<attr>\"[^\"\n]*\"|'[^'\n]*'|[^\s\"'<>]+)"
-                         r"|(?P<obs>obsidian://[^\s<>()\[\]\"']+)")
-_MD_HINTS = ("](", "]:", ".md", "obsidian:", "href", "src", "HREF", "SRC", ".MD")
+                         r"|\\href[ \t]*\{(?P<tex>[^{}\n]*)\}(?:[ \t]*\{(?:[^{}\n]|\{[^{}\n]*\})*\})?"
+                         r"|(?P<obs>obsidian://[^\s<>()\[\]\"']+)(?:[ \t]+\"[^\"\n]*\")?")
+_MD_HINTS = ("](", "] (", "]:", ".md", "obsidian:", "href", "src", "HREF", "SRC", ".MD")
 _MD_TITLE_RE = re.compile(r"(?<=\S)\s+(?:\"[^\"\n]*\"|'[^'\n]*'|\([^()\n]*\))\s*$")
 
 
@@ -654,8 +655,8 @@ def _linked(target: str, ids, links: dict) -> str | None:
     a block ([[note#heading]], [[note#^block]]), a folder, the file's name (Obsidian writes all of these), %20 for a space,
     and the \\ before the | of a link in a table."""
     t = (target or "").strip().rstrip("\\").strip()
-    for t in dict.fromkeys((t, unquote(t), html.unescape(t))):
-        bare = t.split("#", 1)[0].strip()
+    for t in dict.fromkeys((t, unquote(t), html.unescape(t), unquote(unquote(t)), unquote(t.replace("+", " ")))):
+        bare = re.sub(r"(?i)(\.md)\?.*", r"\1", t.split("#", 1)[0], flags=re.S).strip()
         for c in dict.fromkeys((t, bare, re.sub(r"(?i)\.md$", "", re.split(r"[/\\]", bare)[-1]).strip())):
             if c and c.lower() in ids:
                 return c.lower()
@@ -674,7 +675,7 @@ def _text_starts(text: str, end: int) -> int:
     depth = 0
     for i in range(end, max(-1, end - 2000), -1):
         c = text[i]
-        if c in "[]" and i < end and text[max(0, i - 1)] == "\\":
+        if c in "[]" and i < end and (text[max(0, i - 1)] == "\\" or text[max(0, i - 1):i + 2] in ("`[`", "`]`")):
             continue
         if c == "]":
             depth += 1
@@ -692,7 +693,7 @@ def _md_private(idx: dict, text: str, m: re.Match) -> str | None:
     hit = _linked_private(idx, t := _md_target(m))
     if hit and m.lastgroup == "in" and re.fullmatch(r"\w{1,8}", t):
         at = _text_starts(text, m.start())
-        if at and re.match(r"[\w)\]}]", text[at - 1]):
+        if at and re.match(r"[\w)\]}]", text[at - 1]) or m[0].startswith("] "):
             return None
     return hit
 
@@ -701,6 +702,8 @@ def _md_span(text: str, m: re.Match) -> tuple[int, int, str]:
     """(start, end, what goes there) of all that says what a link to a private item is called: its text, its title, the HTML element."""
     if m.lastgroup == "in":
         return _text_starts(text, m.start()), m.end(), REDACTED
+    if m.lastgroup == "tex":
+        return m.start(), m.end(), REDACTED
     if m.lastgroup == "ref":
         label = m[0][1:m[0].index("]")]
         return (m.start(), m.end(), REDACTED) if len(label) > 3 else (m.start("ref"), m.end(), "a private note")
@@ -720,22 +723,27 @@ def _md_span(text: str, m: re.Match) -> tuple[int, int, str]:
 
 
 _QUOTED_RE = re.compile(r"\"[^\"]*\"|'[^']*'")
-_FILE_RE = re.compile(r"(?i)([^/\\\n\"'()<>\[\]{}=&?#|]+)\.md\b")
+_FILE_END_RE = re.compile(r"(?i)\.md\b")
+_FILE_CUT_RE = re.compile(r"(?i).*(?:[/\\\"<>\[\]{}=?#|\n]|%(?:25)?2f)", re.S)   # what comes before the file's own name
+_FILE_WORD_RE = re.compile(r"(?i)(?:[^\s%+]|%(?!(?:25)?20)|\+(?=\+))+")
 
 
-def _names_of(idx: dict, text: str, hits: set[str]) -> list[tuple[int, int, str]]:
-    """Where a text that links to a private item, in whatever form, says its name as well: beside the link, in a form of link
-    not known here, as the file's name. (One short word is left alone: "data" is not only the note called "data".)"""
-    plain = unquote(unquote(text)).replace("+", " ") if ".md" in text or ".MD" in text else ""
-    for m in _FILE_RE.finditer(plain):
-        words = m[1].split()[-12:]
-        hits = hits | {h for i in range(len(words)) if (h := _linked_private(idx, " ".join(words[i:])))}
-    out = []
-    for name in {k for k, v in idx["links"].items() if v in hits} if hits else ():
-        words = re.findall(r"\w+", name)
-        if len(words) > 1 or len(name) >= 8:
-            for m in re.finditer(r"(?i)(?<!\w)" + r"(?:[^\w%]|%(?:25)*[0-9a-f]{2}){1,8}".join(map(re.escape, words)) + r"(?!\w)", text):
-                out.append((*m.span(), "a private note"))
+def _files_named(idx: dict, text: str) -> list[tuple[int, int, str]]:
+    """Where the file of a private item is named by itself: "see Notes/Quokka plan.md". Its name is as many of the words before
+    the .md as make one (at most 16, in 200 characters)."""
+    out, seen = [], {}
+    for m in _FILE_END_RE.finditer(text):
+        start = max(0, m.start() - 200)
+        cut = _FILE_CUT_RE.match(text, start, m.start())
+        start = cut.end() if cut else start
+        before = text[start:m.start()]
+        for w in list(_FILE_WORD_RE.finditer(before))[-16:]:
+            name = before[w.start():]
+            if name not in seen:
+                seen[name] = bool(re.search(r"\w", name) and not re.fullmatch(r"\w{1,3}", name) and _linked_private(idx, name))
+            if seen[name]:
+                out.append((start + w.start(), m.end(), "a private note"))
+                break
     return out
 
 
@@ -1284,19 +1292,17 @@ def scrub(text: str, agent=None) -> str:
         lost = idx["unknown"] and not _MARKER_RE.match(t) and not _linked(t, idx["all_ids"], idx["all_links"]) and t.strip().lower() not in idx["known"]
         return REDACTED if lost or _linked_private(idx, t) else m.group(0)
 
-    hits = {h for m in _LINK_RE.finditer(text) if (h := _linked_private(idx, m.group(1)))}
     text = _LINK_RE.sub(sub, text)
     spans, labels = [], set()
     for m in _MD_LINK_RE.finditer(text):
-        if hit := _md_private(idx, text, m):
-            hits.add(hit)
+        if _md_private(idx, text, m):
             spans.append(_md_span(text, m))
             if m.lastgroup == "ref":
-                labels.add(m[0][1:m[0].index("]")].strip().casefold())
-    spans += _names_of(idx, text, hits)
+                labels.add(" ".join(m[0][1:m[0].index("]")].split()).casefold())
+    spans += _files_named(idx, text)
     if labels:  # [its title][1], [its title][] and [its title], whose line further down goes to it
-        for m in re.finditer(r"!?\[([^\[\]\n]*)\](?:\[([^\[\]\n]*)\])?(?![:(])", text):
-            label = (m[2] or m[1]).strip().casefold()
+        for m in re.finditer(r"!?\[([^\[\]\n]*(?:\n[^\[\]\n]+)?)\](?:[ ]?\[([^\[\]\n]*)\])?(?![:(])", text):
+            label = " ".join((m[2] or m[1]).split()).casefold()
             if label in labels and (m[2] is not None or len(label) > 3):
                 spans.append((*m.span(), REDACTED))
     out, end = [], 0
