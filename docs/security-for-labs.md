@@ -11,13 +11,15 @@ approval for export-controlled, classified or contract-restricted work. No outsi
 - Your library is ordinary files on your own computer. There is no account, no server of ours and no usage tracking.
 - When you ask an AI something, **the text it needs goes to that AI's company**, unless the AI runs on your computer.
 - The notes, questions and highlights you make are private until you say otherwise, and private items are kept from the AI. **Papers are not
-  private until you say so, nor is what you write in a paper's own summary and Notes box.**
+  private until you say so, nor is what you write on the paper itself: its summary, tags and Notes box.**
 - It can't protect you from other programs running under your name, from a stolen unencrypted laptop, or from your own paraphrase.
+
+![What stays on your computer and what can leave it. Stays: papers, notes, highlights, chats, the search index, private items. Leaves only when you ask: the question and the passages it needs, to the company of your AI; private items are held back. Leaves by itself unless Offline is on: titles and DOIs of papers, private ones too, to paper indexes, and a check for a new version.](images/what-leaves.svg)
 
 ## What stays on your computer
 
 - Papers, notes, highlights, chats and the search index. Search, the map and "similar papers" are worked out here
-  ([what goes over the network](../SECURITY.md#what-goes-over-the-network); [test](../tests/test_offline.py)).
+  ([what goes over the network](../SECURITY.md#what-goes-over-the-network); [code](../src/research_brain/embed.py)).
 - Other devices can't open your library: the app answers this computer only ([test](../tests/test_this_computer_only.py)). Other
   accounts on the same computer need a key that only your account can read ([test](../tests/test_localauth.py)).
 - Websites you visit can't read or change it ([test](../tests/test_security.py)).
@@ -36,28 +38,33 @@ approval for export-controlled, classified or contract-restricted work. No outsi
 [test](../tests/test_offline_installs.py)). For the first row, use a model that runs on this computer. Watch out: Ollama's *cloud*
 models look local and are not; the app treats them as an outside company ([test](../tests/test_agents.py)).
 
-*Library settings › Privacy › What was sent to AI* lists each time something was sent, and from which items
+*Library settings › Permissions › What was sent to AI* lists each time something was sent, and from which items
 ([code](../src/research_brain/privacy.py), [test](../tests/test_privacy.py)).
 
 ## The four switches
 
-By default the AI only gets text and gives text back. It can't open files, browse or run anything. Four switches change that, and all are off:
+In a chat the AI gets text and gives text back. It can't open files, browse or run anything. Four switches in *Library settings ›
+Permissions* add to that, and all are off:
 
 1. **Web search with the globe.** The AI can search the web and open pages for that question. A page could try to make it put something of your
    question into a search ([test](../tests/test_chat_web_scopes.py)).
 2. **Antigravity's own Google search.** The same idea, for that one AI ([code](../src/research_brain/agents/policy.py),
    [test](../tests/test_agent_cli_adapters.py)).
-3. **Render video.** Runs a script that the AI wrote. It is shut in on a Mac, and on Linux where the tool for that works.
-   **On Windows it is only checked, not shut in** ([code](../src/research_brain/renderbox.py), [test](../tests/test_manim.py)).
+3. **Creations may use the internet.** Pages and figures that the AI makes may load things from the internet. They can't read your library,
+   but could send out what is written in them, which may quote it ([code](../src/research_brain/pages_api.py), [test](../tests/test_pages.py)).
 4. **Agent Video Studio.** The AI gets a command line. With Claude Code on a Mac or Linux it is held to one temporary folder. **With Codex it can
    read all your files, and with Claude Code on Windows nothing holds it** ([code](../src/research_brain/agent_video.py),
    [test](../tests/test_agent_video.py)). Leave this off on a computer with sensitive work.
+
+**One thing has no switch: *Render video*,** a button under a video script that the AI wrote. It works once you have installed Manim, and
+runs that script each time you press it. The script is shut in on a Mac, and on Linux where the tool for that works. **On Windows it is only
+checked, not shut in** ([code](../src/research_brain/renderbox.py), [test](../tests/test_manim.py)). Don't install Manim if you don't need it.
 
 ## What it does not protect against
 
 - **What an AI company does with what you send.** That depends on your account and its settings, not on this app.
 - **Papers you forgot to lock.** A colleague's draft or an internal report dropped in as a PDF counts as a paper, so the AI may read
-  it, with your summary and what is in its Notes box. Lock it, or make papers private by default first, in *Library settings › Privacy* ([test](../tests/test_privacy.py)).
+  it, with your summary and what is in its Notes box. Lock it, or make papers private by default first, in *Library settings › Permissions* ([test](../tests/test_privacy.py)).
 - **Your own rewording.** The app recognises copied words of a private item, not the same idea in other words. Of ten made-up private
   notes it stopped all ten when copied, and all ten with a word changed here and there, but **none** when the sentences were
   rewritten ([test](../tests/test_privacy_limits.py)).
@@ -96,7 +103,8 @@ miss a line ([the log](../SECURITY.md#the-audit-log)). It is a memory aid, not e
 
 **5. Can a paper with hidden instructions take over my computer?**
 With the four switches off the AI has nothing to do it with: its run is stopped if it reports any tool it shouldn't have
-([test](../tests/test_agent.py)). That relies on the AI's program reporting its tools honestly. With switch 3 on Windows, or 4 with Codex or on Windows, the risk is real.
+([test](../tests/test_agent.py)). That relies on the AI's program reporting its tools honestly. With Agent Video Studio on, with Codex or on Windows,
+or when you press *Render video* on Windows, the risk is real.
 
 **6. We share one workstation. Can the others read my library?**
 Not from their own accounts, on a normally set up computer ([test](../tests/test_security_hardening.py)). If you all use one account, yes, everything.

@@ -186,7 +186,7 @@ AI answers are treated as untrusted, since text in a paper can steer them.
   before 26) has the weaker half of it. What is left open: a page can make the browser open an empty connection to a
   server it names (a `preconnect` link, a move to another address that is then refused), which no policy stops
   either, so a name of its choosing can get out, one server name at a time. No request follows. One setting, off by default, opens the network
-  half of that: *Settings, Permissions, Interactive pages may use the internet*. With it on a page may load
+  half of that: *Settings, Permissions, Creations may use the internet*. With it on a page may load
   libraries and data over https (never http, so nothing on this computer or your network unless it answers over https,
   as a router's own page may), and the AI is told it
   may. The frame stays sealed from the app, your library and your files. What you accept by switching it on: a
@@ -691,7 +691,7 @@ Three smaller ways are not the library itself, but can carry words of it:
   is not known then. When it was damaged, or is gone although there was one, that stays so until you choose your AI again;
   Offline stays on until you turn it off.
 - A library saved with the first defaults (questions and standalone notes only) is upgraded to these.
-- Change the defaults in Library settings › Privacy. They are stored in the library (`state/privacy.json`), so they survive a
+- Change the defaults in Library settings › Permissions. They are stored in the library (`state/privacy.json`), so they survive a
   browser change and move with the library.
 - Change one item with the lock in its header (`POST /api/notes/{id}/privacy`). The graph shows a lock on private nodes.
 
@@ -820,7 +820,7 @@ Context builders filter first, but the guarantee is one check in the agents laye
 
 ### Local models
 
-- Library settings › Privacy › "Let a local model server read private items" (off by default) lets a model that runs on this
+- Library settings › Permissions › "Let a local model server read private items" (off by default) lets a model that runs on this
   computer see private items (`Backend.runs_here`: Ollama, LM Studio, an OpenAI-compatible server on 127.0.0.1).
 - Cloud CLIs and Ollama's cloud models never do.
 - The library map and memory leave private items out either way.
@@ -835,7 +835,7 @@ Context builders filter first, but the guarantee is one check in the agents laye
   written out.
 - Papers whose pages go along as pictures are named too.
 - It is rotated at 5 MB (the previous file is kept as `ai_log.1.jsonl`).
-- Library settings › Privacy › *What was sent to AI* shows it, with links to the items; `GET /api/privacy/log` returns it.
+- Library settings › Permissions › *What was sent to AI* shows it, with links to the items; `GET /api/privacy/log` returns it.
 
 ### Exports and backups
 
@@ -862,10 +862,10 @@ Context builders filter first, but the guarantee is one check in the agents laye
     a restore that is cut off and opened by hand does not write into the library in use either. Until it is finished the
     folder holds `RESTORE NOT FINISHED.txt`.
   - It deletes earlier backups only by their age, and stored files only when no backup lists them any more. While
-    the documents or papers folder is away no backup is made, and none is deleted. What was in a folder of notes that is gone (or in the
-    app's own folder of cards, chats, questions, weeks or versions),
+    the documents or papers folder is away no backup is made, and none is deleted. What was in a folder of notes that is gone,
+    in a folder of the app's that is gone (idea cards, chats, questions, weeks, the AI's memory; also when the app made it anew),
     a note whose file was wiped or cut short, and a PDF or a file of the app's that was wiped, stay in the new backup as they
-    were last copied. Two computers with a copy of one library, and one drive for both, have histories of their own. No stored file is deleted
+    were last copied, until it is back, or you say to go on without it. Two computers with a copy of one library, and one drive for both, have histories of their own. No stored file is deleted
     while the list of any backup does not match its checksum.
 
 ### What a library export holds, and the optional passphrase
@@ -1143,7 +1143,7 @@ Python or OS). All front-end code (KaTeX, marked, force-graph, PDF.js, fonts) is
   off if you don't need it.
 - **Papers are shareable by default, and lookups don't read the private flag.** That is right for published
   literature and wrong for an internal report dropped in as a PDF: mark such a paper private (the lock in its
-  header) or make papers private by default in Library settings › Privacy. Marking it private keeps it from the
+  header) or make papers private by default in Library settings › Permissions. Marking it private keeps it from the
   AI and from exports; adding it still looks its DOI, arXiv id or title up at Semantic Scholar, arXiv and
   Crossref unless Offline (or `RB_METADATA=0`) is on.
 - **Nothing is encrypted at rest.** The library and its backups are plain files unless you export a backup

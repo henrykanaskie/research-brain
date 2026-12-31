@@ -701,19 +701,20 @@ not gets shorter ones and the app does more of the design itself, so a small mod
 charts, diagrams, slides and pages. The check runs on **Check what it can do** and once when you choose an AI or
 model that has not been checked; it never runs when you ask a question. Details: [docs/agents.md](docs/agents.md).
 
-**What the AI may do** (Library settings › Permissions): by default the AI only writes text. Three things can be
-switched on, one by one or with a preset. **Barebones** is none of them, **Advanced** all three, **Custom** your
+**What the AI may do** (Library settings › Permissions): by default the AI only writes text. Four things can be
+switched on, one by one or with a preset. **Barebones** is none of them, **Advanced** all four, **Custom** your
 own mix.
 
 | Switch | What it adds |
 | --- | --- |
 | Web search with the globe | Claude Code may search the web for an answer when you turn on the globe (its tools are checked before each answer). For other AIs research brain searches published papers. Pressing the globe while this is off asks once. |
 | Antigravity's own Google search | With the globe on, Antigravity searches the web itself. The app cannot check its tools before it starts, so it watches every step and stops the answer if the AI tries anything but a web search. Asks before it is switched on. |
-| Agent Video Studio | Your AI's command-line tools render a video inside a sandbox held to one temporary folder. With Claude Code on a Mac or Linux this needs Anthropic's sandbox runtime (`npm install -g @anthropic-ai/sandbox-runtime`), which needs [Node.js](https://nodejs.org) 22.12 or newer (Ubuntu 24.04's own is 18), and on Linux also `sudo apt-get install bubblewrap socat ripgrep`; without them no video is made. Setup check (Settings › Checks) says what is missing or can't start, and what to do. On Windows, Claude Code has no sandbox: there its tools can read your files and reach the internet, the same as running Claude yourself. |
+| Agent Video Studio | Your AI's command-line tools render a video inside a sandbox held to one temporary folder. With Claude Code on a Mac or Linux this needs Anthropic's sandbox runtime (`npm install -g @anthropic-ai/sandbox-runtime`), which needs [Node.js](https://nodejs.org) 22.12 or newer (Ubuntu 24.04's own is 18), and on Linux also `sudo apt-get install bubblewrap socat ripgrep`; without them no video is made. Setup check (Settings › Checks) says what is missing or can't start, and what to do. On Windows, Claude Code has no sandbox: there its tools can read your files and reach the internet, the same as running Claude yourself. Codex can read all your files on any computer, private notes too, and what it reads goes to OpenAI. For these two the studio is off until you switch it on with that AI chosen. |
+| Creations may use the internet | Pages and figures the AI makes may load libraries and data from the internet. They still can't read your library, but could send what is written in them, which may quote your papers and notes, to a server. |
 
 Whatever is switched on, in a chat no AI can open, change or send your files, run programs, open a web address,
-use add-ons or start other agents, and private notes never go to an AI on the internet. Switching anything off
-takes effect at once.
+use add-ons or start other agents, and private notes never go to an AI on the internet. (Agent Video Studio is not a
+chat: see its row for Codex and Windows.) Switching anything off takes effect at once.
 
 <details>
 <summary>How it's locked down</summary>
@@ -827,7 +828,7 @@ shows a summary and the graph refreshes.
 | From Zotero | Becomes |
 | --- | --- |
 | Regular item (article, preprint, thesis…) | A paper: title, authors in order, year, DOI, arXiv id (from the URL, Extra or a `10.48550/arXiv.*` DOI), URL, abstract, venue, tags |
-| Child notes | Notes of yours on the paper, under its **Fragments** (HTML converted to Markdown). They are private like your other notes, until you unlock one or make notes shareable in Library settings › Privacy |
+| Child notes | Notes of yours on the paper, under its **Fragments** (HTML converted to Markdown). They are private like your other notes, until you unlock one or make notes shareable in Library settings › Permissions |
 | PDF attachment | Copied into `PDFs/` in your documents folder, with text extracted for the AI |
 | Highlights and comments | Fragments under the paper: the highlighted text is the quote, your comment is the note, and the page is filled in (`p. <page label>`) |
 </details>
@@ -850,7 +851,7 @@ paper's own panel (**Your summary** and **Notes**) goes with the paper: lock the
 it on your computer.
 
 - Private items never go to an AI and are left out of exports; search and the map still use them.
-- Click the lock in a note's header to switch one item, or change the defaults in **Library settings › Privacy**.
+- Click the lock in a note's header to switch one item, or change the defaults in **Library settings › Permissions**.
 - **What was sent to AI** in the same place logs every request (never the content).
 
 Details: [SECURITY.md](SECURITY.md#privacy-of-your-own-ideas-srcresearch_brainprivacypy).
@@ -900,8 +901,9 @@ another drive is best (an external drive, or a folder a sync service keeps a cop
   computer), PDFs that are only in the cloud, and PDFs in your own folders of papers (they stay where they are).
   What was backed up once and can't be read now (a PDF that became online only, a folder that can't be opened) stays
   in the backup as it was last copied. So does what was in a folder of notes that is gone (Notes, Papers and the others
-  in your documents folder; cards, chats, questions and weeks in the library), until it is back or you make a new folder of that name, and a note whose file was wiped or
-  cut short, until it is whole again or deleted. Settings names them. Such a folder may be a link to one elsewhere; other
+  in your documents folder), until it is back or you make a new folder of that name, and a note whose file was wiped or
+  cut short, until it is whole again or deleted. Idea cards, chats and the other things the app keeps in its own folders
+  stay too when they are gone with their folder, until they are back or you press *Go on without them*. Settings names them. Such a folder may be a link to one elsewhere; other
   links are not followed.
 - **When:** once a day while research brain is open, and soon after it starts when a day was missed. If the drive
   is not connected, the backup is skipped and made when it is back; after a week without one the window tells you. It

@@ -49,9 +49,9 @@ CLI, that the fault is likely the app's: the check runs inside the lockdown, whi
 ## Security mode: secure and normal
 
 One choice for the whole app, in **Library settings › Permissions › What the AI may do**
-(`src/research_brain/agents/policy.py`, `PUT /api/agents/mode`). The panel shows it as one of three switches, beside web search
-with the globe (the privacy setting `web_search`) and Agent Video Studio (`src/research_brain/agent_video.py`): **Barebones** is
-none of them, **Advanced** all three, **Custom** any mix. The preset is read off the switches; it is not a
+(`src/research_brain/agents/policy.py`, `PUT /api/agents/mode`). The panel shows it as one of four switches, beside web search
+with the globe (the privacy setting `web_search`), Agent Video Studio (`src/research_brain/agent_video.py`) and *Creations may
+use the internet* (`src/research_brain/pages_api.py`): **Barebones** is none of them, **Advanced** all four, **Custom** any mix. The preset is read off the switches; it is not a
 setting of its own, so each switch keeps its one home on the server. "Antigravity's own Google search" in the
 panel is normal mode below; switching it on asks first. Pressing the globe while web search is off asks once
 and switches it on for a yes (`static/aimode.js`).
@@ -82,8 +82,9 @@ which runs local JavaScript.
 The one exception is not a mode and not a chat: **Agent Video Studio** (`src/research_brain/agent_video.py`), a separate opt-in
 switch that is off by default. There the agent does get a shell and file tools, in a scratch folder inside an OS
 sandbox (Claude Code inside Anthropic's sandbox runtime on macOS and Linux; on Windows Claude Code has no sandbox
-and is not confined, which the page states). It uses none of the adapters on this page. See
-[SECURITY.md](../SECURITY.md#videos-appmanim_apipy-appagent_videopy).
+and is not confined; Codex's own sandbox holds what it writes, not what it reads, so it can read all your files. The page
+states both, and neither is on until you switch the studio on with that AI chosen). It uses none of the adapters on this page. See
+[SECURITY.md](../SECURITY.md#videos-srcresearch_brainmanim_apipy-srcresearch_brainagent_videopy).
 
 **Antigravity in normal mode.** Only a web answer (the globe on, web search allowed in Settings, and the one-time
 confirmation before your own writing goes along) differs from a secure run, and by one line: the agent file's

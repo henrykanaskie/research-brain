@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 520" font-family="Inter,Helvetica Neue,Helvetica,Arial,sans-serif" role="img" aria-labelledby="t"><title id="t">What stays on your computer and what can leave it</title>
+<defs><marker id="r" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0 0L10 5L0 10z" fill="#BD3A2C"/></marker><marker id="g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0 0L10 5L0 10z" fill="#61676C"/></marker></defs>
+<rect width="960" height="520" rx="14" fill="#F7F8F4"/>
+<rect x="24" y="24" width="420" height="472" rx="12" fill="#FFFFFF" stroke="#15181B" stroke-width="1.5"/>
+<text x="48" y="60" font-size="20" font-weight="600" fill="#15181B" text-anchor="start">Your computer</text>
+<rect x="48" y="82" width="372" height="126" rx="8" fill="#EEEFEB"/>
+<text x="66" y="110" font-size="15" font-weight="600" fill="#15181B" text-anchor="start">Stays on it</text>
+<text x="66" y="136" font-size="14.5" font-weight="400" fill="#15181B" text-anchor="start">The search index, the map and the backups</text>
+<text x="66" y="160" font-size="14.5" font-weight="400" fill="#15181B" text-anchor="start">The words of what you marked private, and by</text>
+<text x="66" y="184" font-size="14.5" font-weight="400" fill="#15181B" text-anchor="start">default your notes, highlights and questions</text>
+<rect x="48" y="226" width="372" height="126" rx="8" fill="#EEEFEB"/>
+<text x="66" y="254" font-size="15" font-weight="600" fill="#15181B" text-anchor="start">Sent to an AI only when a question needs it</text>
+<text x="66" y="280" font-size="14.5" font-weight="400" fill="#15181B" text-anchor="start">Your question and the chat so far</text>
+<text x="66" y="304" font-size="14.5" font-weight="400" fill="#15181B" text-anchor="start">Passages of papers, with your summary and tags</text>
+<text x="66" y="328" font-size="14.5" font-weight="400" fill="#15181B" text-anchor="start">and Notes box; notes you made shareable</text>
+<rect x="48" y="370" width="372" height="102" rx="8" fill="#EEEFEB"/>
+<text x="66" y="398" font-size="15" font-weight="600" fill="#15181B" text-anchor="start">Sent to look things up</text>
+<text x="66" y="424" font-size="14.5" font-weight="400" fill="#15181B" text-anchor="start">Title or DOI of a paper you add, a private one too</text>
+<text x="66" y="448" font-size="14.5" font-weight="400" fill="#15181B" text-anchor="start">Your search words; "is there a new version?"</text>
+<line x1="420" y1="289" x2="634" y2="289" stroke="#BD3A2C" stroke-width="2.5" marker-end="url(#r)"/>
+<line x1="420" y1="421" x2="634" y2="421" stroke="#61676C" stroke-width="2.5" marker-end="url(#g)"/>
+<line x1="420" y1="145" x2="500" y2="145" stroke="#15181B" stroke-width="2.5"/><line x1="500" y1="127" x2="500" y2="163" stroke="#15181B" stroke-width="4"/>
+<text x="518" y="150" font-size="14" font-weight="600" fill="#15181B" text-anchor="start">stays here</text>
+<text x="540" y="277" font-size="14" font-weight="600" fill="#BD3A2C" text-anchor="middle">when you ask*</text>
+<text x="540" y="409" font-size="14" font-weight="600" fill="#61676C" text-anchor="middle">by itself</text>
+<text x="540" y="443" font-size="14" font-weight="400" fill="#61676C" text-anchor="middle">Offline stops it</text>
+<rect x="642" y="232" width="294" height="114" rx="12" fill="#FFFFFF" stroke="#BD3A2C" stroke-width="1.5"/>
+<text x="662" y="264" font-size="16" font-weight="600" fill="#15181B" text-anchor="start">The company of the AI you chose</text>
+<text x="662" y="290" font-size="14.5" font-weight="400" fill="#15181B" text-anchor="start">What it keeps is up to your account.</text>
+<text x="662" y="314" font-size="14.5" font-weight="400" fill="#15181B" text-anchor="start">With a model that runs on your</text>
+<text x="662" y="333" font-size="14.5" font-weight="400" fill="#15181B" text-anchor="start">computer, nothing goes here.</text>
+<rect x="642" y="370" width="294" height="102" rx="12" fill="#FFFFFF" stroke="#61676C" stroke-width="1.5"/>
+<text x="662" y="402" font-size="16" font-weight="600" fill="#15181B" text-anchor="start">Paper indexes and GitHub</text>
+<text x="662" y="428" font-size="14.5" font-weight="400" fill="#15181B" text-anchor="start">Crossref, arXiv, Semantic Scholar,</text>
+<text x="662" y="449" font-size="14.5" font-weight="400" fill="#15181B" text-anchor="start">OpenAlex and others</text>
+<text x="540" y="311" font-size="13" font-weight="400" fill="#61676C" text-anchor="middle">* and four small jobs,</text><text x="540" y="328" font-size="13" font-weight="400" fill="#61676C" text-anchor="middle">see the table</text>
+<text x="642" y="64" font-size="13" font-weight="400" fill="#61676C" text-anchor="start">Not shown: other programs under your</text>
+<text x="642" y="82" font-size="13" font-weight="400" fill="#61676C" text-anchor="start">name, a synced folder, and Agent Video</text>
+<text x="642" y="100" font-size="13" font-weight="400" fill="#61676C" text-anchor="start">Studio with Codex or on Windows, which</text>
+<text x="642" y="118" font-size="13" font-weight="400" fill="#61676C" text-anchor="start">can read all of your files.</text>
+</svg>

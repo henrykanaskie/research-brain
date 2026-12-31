@@ -12,7 +12,7 @@ def _anchors(path: Path) -> set[str]:
     return {re.sub(r"[^\w\- ]", "", h.strip().lower()).replace(" ", "-") for h in heads}
 
 
-@pytest.mark.parametrize("name", ["SECURITY.md", "docs/security-for-labs.md"])
+@pytest.mark.parametrize("name", ["SECURITY.md", "docs/security-for-labs.md", "docs/agents.md"])
 def test_every_link_of_the_security_pages_leads_somewhere(name):
     page = ROOT / name
     bad = []
