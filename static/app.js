@@ -6360,8 +6360,9 @@
   }
   /** Text that was never saved, of something that is gone: it can become a new note, or be given up. */
   function offerKept(name, d, where = `“${truncate(tt(d.title), 50)}” is not in the library any more`) {
+    if (d.boxes) d = { ...d, quote: d.boxes.quote, text: [d.boxes.text, d.boxes.latex].filter(Boolean).join('\n\n') };  // (a form: Drafts.typing)
     const body = d.text ?? d.patch.body ?? '';
-    toast(`${where}, and text you typed in it had not been saved: “${truncate(String(body || Object.values(d.patch || {})[0] || '').trim(), 80)}”`, 'info', { ms: 30000,
+    toast(`${where}, and text you typed in it had not been saved: “${truncate(String(body || Object.values(d.patch || {})[0] || d.quote || '').trim(), 80)}”`, 'info', { ms: 30000,
       action: { label: 'Save as a new note', fn: async () => {
         try {
           // (a highlight without its paper is a note, with the words it was on)
@@ -6377,10 +6378,19 @@
   /** As the app opens: the note with text that was never saved is opened (unless a link opens another), any more are named. */
   async function keptTexts(opened) {
     const named = new Set();
-    for (const [name, d] of [...await Drafts.left('note.'), ...await Drafts.left('ev.'), ...await Drafts.left('hl.')]) {
+    for (const [name, d] of [...await Drafts.left('note.'), ...await Drafts.left('ev.'), ...await Drafts.left('hl.'), ...await Drafts.left('frag.'), ...await Drafts.left('card.')]) {
       const id = name.split(/[.:@]/)[1], pdf = name.startsWith('hl.');  // (typed on a highlight, beside its PDF)
       if (named.has(pdf ? name.slice(0, 3) + id : id)) continue;
       if (await api('GET', `/api/notes/${encodeURIComponent(id)}`).then(() => false, (e) => e.status === 404)) { offerKept(name, d); continue; }
+      const form = /^(frag|card)\./.test(name) ? name.split('.')[0] : '';
+      if (form) {
+        const card = form === 'card' && !name.includes(':new@') ? name.split(/[:@]/)[1] : '';
+        if (card && await api('GET', `/api/papers/${encodeURIComponent(id)}/cards`).then((r) => !r.unreadable && !r.cards.some((c) => c.id === card), () => false)) { offerKept(name, d, `A card of “${truncate(tt(d.title), 50)}” is gone`); continue; }
+        if (named.has(form + id)) continue;
+        named.add(form + id);
+        toast(`What you typed in ${form === 'card' ? 'an idea card' : 'a fragment'} of “${truncate(tt(d.title) || id, 50)}” has not been saved. It is there again when you ${card ? 'edit that card' : `choose Add ${form === 'card' ? 'card' : 'fragment'}`}.`, 'info', { ms: 30000, action: { label: 'Open the paper', fn: () => openNote(id, { center: true }) } });
+        continue;
+      }
       if (pdf) {
         named.add('hl.' + id);
         toast(`What you typed on a highlight in “${truncate(tt(d.title) || id, 50)}” has not been saved. It is there again when you open its PDF.`, 'info', { ms: 30000, action: { label: 'Open the PDF', fn: () => window.open(`/viewer/${encodeURIComponent(id)}`, '_blank') } });
@@ -7203,8 +7213,15 @@
       h('div', { class: 'frow' }, save, cancel));
     latex(q, qLive);
     latex(note, noteLive);
-    const toggle = h('button', { class: 'btn btn-sm', type: 'button', onclick: () => { form.hidden = !form.hidden; if (!form.hidden) q.focus(); } }, 'Add fragment');
-    cancel.onclick = () => { form.hidden = true; };
+    const toggle = h('button', { class: 'btn btn-sm', type: 'button', onclick: () => {
+      form.hidden = !form.hidden;
+      if (form.hidden) return;
+      q.focus();
+      if (!done) done = Drafts.typing('frag.' + n.id, { quote: q, where: loc, text: note }, () => ({ title: n.title, private: n.private }));
+    } }, 'Add fragment');
+    let done = null;  // kept in the browser until it is added or cancelled
+    const clear = () => { q.value = loc.value = note.value = ''; qLive.innerHTML = noteLive.innerHTML = ''; if (done) done(); };
+    cancel.onclick = () => { form.hidden = true; clear(); };
     form.addEventListener('keydown', (e) => { if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') { e.preventDefault(); form.requestSubmit(); } });
     form.addEventListener('submit', async (e) => {
       e.preventDefault();
@@ -7217,7 +7234,7 @@
         const created = await api('POST', '/api/notes', body);
         S.quoteIdx.set(created.id, created.quote || q.value);
         toast('Fragment added', 'ok', { action: { label: 'Open', fn: () => openNote(created.id, { center: true }) } });
-        q.value = loc.value = note.value = ''; qLive.innerHTML = noteLive.innerHTML = '';
+        clear();
         await refreshGraph();
         if (S.cur && S.cur.id === n.id) await reloadCur();
       } catch (err) {

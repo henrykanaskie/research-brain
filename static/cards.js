@@ -218,15 +218,18 @@
     kind.addEventListener('change', sync);
     sync();
     const save = h('button', { class: 'btn btn-primary btn-sm', type: 'submit', text: isNew ? 'Add card' : 'Save' });
-    const cancel = h('button', { class: 'btn btn-text btn-sm', type: 'button', text: 'Cancel', onclick: () => stopEdit() });
+    const cancel = h('button', { class: 'btn btn-text btn-sm', type: 'button', text: 'Cancel', onclick: () => giveUp() });
     form.append(isNew ? h('label', null, 'Kind', kind) : null, h('label', null, 'Text', text), eqRow, qRows, h('label', null, 'Quote', quote),
       h('label', { class: 'chk' }, priv, 'Private: never sent to the AI'), h('div', { class: 'frow' }, save, cancel));
     if (rb.latex) { try { rb.latex(text, null); } catch (e) { /* optional */ } }
     form.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); stopEdit(); }
+      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); giveUp(); }
       if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); form.requestSubmit(); }
     });
     let was = isNew ? null : c.rev;
+    const done = rb.Drafts.typing(`card.${P.pid}:${isNew ? 'new' : c.id}`, { ...(isNew ? { kind } : {}), text, latex: latexIn, quote, page, priv, name: qn, symbol: qs, value: qv, plus: qu, unit: qunit, where: qc },
+      () => ({ title: P.data.paper && P.data.paper.title, private: priv.checked, was }), (d) => { was = d.was; });
+    const giveUp = () => { done(); stopEdit(); };
     form.addEventListener('submit', async (e) => {
       e.preventDefault();
       const k = isNew ? kind.value : c.kind;
@@ -242,6 +245,7 @@
       try {
         if (isNew) await api('POST', `/api/papers/${enc(P.pid)}/cards`, body);
         else await api('PATCH', `/api/cards/${enc(c.id)}`, { ...body, was });
+        done();
         P.adding = false; P.editing = null;
         await load(P.pid, true);
         toast(isNew ? 'Card added' : 'Card saved', 'ok');

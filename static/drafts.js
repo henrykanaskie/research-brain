@@ -3,7 +3,7 @@
  * What is being typed is kept at every keystroke, so that closing the app, a crash or an update never loses it: the question
  * in the chat box ('chat') or about a paper beside its PDF ('ask.<paper>'), text of a note ('note.<id>'), a note on a piece of
  * evidence ('ev.<question>:<evidence>') and a note on a highlight in the PDF window ('hl.<paper>:<highlight>', ':new' for one
- * that is not saved yet), until it is saved. Each is kept as <what it is>@<window>, so no window writes over the text of
+ * that is not saved yet), and what is typed in a form (typing), until it is saved. Each is kept as <what it is>@<window>, so no window writes over the text of
  * another, and belongs to the library this window opened: with another one it is not shown, and it is there again when its own
  * is opened. So does everything else here that holds words or names of a library (at).
  */
@@ -59,6 +59,31 @@
         else if (d) out.push([name, d]);
       }
       return out.sort((a, b) => (a[1].at || 0) - (b[1].at || 0));
+    },
+    /** The boxes of a form ({name: input}, as they are when it opens) are kept under `what` from here on, and what was typed
+     *  in them and never saved is there again. about(): what else is kept with it; back(kept): it is there again. Returns
+     *  what to call once it was saved or given up. */
+    typing(what, boxes, about = () => ({}), back = () => {}) {
+      const els = Object.entries(boxes), prop = (el) => (el.type === 'checkbox' ? 'checked' : 'value');
+      const now = () => Object.fromEntries(els.map(([k, el]) => [k, el[prop(el)]])), first = now();
+      const typed = () => els.some(([k, el]) => el.type !== 'checkbox' && el.tagName !== 'SELECT' && el.value !== first[k]);
+      const keep = () => Drafts.set(what, typed() ? { ...about(), boxes: now() } : null);
+      const put = (d) => {
+        for (const [k, el] of els) if (k in d.boxes) el[prop(el)] = d.boxes[k];
+        back(d);
+        for (const [, el] of els) el.dispatchEvent(new Event(el.type === 'checkbox' || el.tagName === 'SELECT' ? 'change' : 'input', { bubbles: true }));
+        keep();
+      };
+      const own = Drafts.get(Drafts.own(what));
+      if (own) put(own);  // the form was drawn again
+      else Drafts.ready.then(() => Drafts.left(what)).then((left) => {
+        const [name, d] = left.pop() || [];
+        if (!d || typed() || !els.some(([, el]) => el.isConnected)) return;  // (you typed on, or the form was drawn again: the next time)
+        put(d);
+        if (name !== Drafts.own(what)) Drafts.drop(name);
+      });
+      for (const [, el] of els) { el.addEventListener('input', keep); el.addEventListener('change', keep); }
+      return () => Drafts.set(what, null);
     },
     /** With each request that changes something: the library this window opened. Another one may be open by now (server.py
      *  _of_this_library). Not with what is the app's own: opening a library, stopping, updating, the voice, the PDF windows. */
