@@ -6358,10 +6358,18 @@
     if (!Object.keys(patch).length || name !== Drafts.own('note.' + id)) Drafts.drop(name);
     return pick !== null;
   }
+  /** All that was typed in a form (static/cards.js, the fragment form) as the text of a note; its quote stands above it. */
+  function formText(b) {
+    const said = (k) => String(b[k] || '').trim(), card = 'value' in b;
+    const what = [said('name'), said('symbol') && (said('name') ? `(${said('symbol')})` : said('symbol'))].filter(Boolean).join(' ');
+    const amount = [said('value'), said('plus') && `± ${said('plus')}`, said('unit')].filter(Boolean).join(' ');
+    const line = [[what, amount].filter(Boolean).join(' = '), said('where')].filter(Boolean).join(', ');
+    return [said('text'), said('latex') && `$$${said('latex')}$$`, card ? line : said('where'), said('page') && `p. ${said('page').replace(/^p\.?\s*/i, '')}`].filter(Boolean).join('\n\n');
+  }
   /** Text that was never saved, of something that is gone: it can become a new note, or be given up. The note is private: what
    *  the text was typed in may have been, or become it since, and that can't be asked any more. */
   function offerKept(name, d, where = `“${truncate(tt(d.title), 50)}” is not in the library any more`) {
-    if (d.boxes) d = { ...d, quote: d.boxes.quote, text: [d.boxes.text, d.boxes.latex].filter(Boolean).join('\n\n') };  // (a form: Drafts.typing)
+    if (d.boxes) d = { ...d, quote: d.boxes.quote, text: formText(d.boxes) };  // (a form: Drafts.typing)
     const body = d.text ?? d.patch.body ?? '';
     toast(`${where}, and text you typed in it had not been saved: “${truncate(String(body || Object.values(d.patch || {})[0] || d.quote || '').trim(), 80)}”. A note made of it is private until you say otherwise.`, 'info', { ms: 30000,
       action: { label: 'Save as a new note', fn: async () => {

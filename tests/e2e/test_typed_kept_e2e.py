@@ -345,3 +345,20 @@ def test_a_review_that_was_closed_starts_with_an_empty_answer(ctx, server):
     page.evaluate("window.__rb.openReview()")
     expect(page.locator("#rv-recall")).to_be_focused()
     expect(page.locator("#rv-recall")).to_have_value("")
+
+
+def test_all_that_was_typed_in_a_form_is_in_the_note_made_of_it(ctx, server):
+    """A quantity card without a sentence was offered as nothing, saved as an empty note, and given up."""
+    nid = _call(server.base, "POST", "/api/notes", {"type": "paper", "title": "Sheath", "body": "x"})[1]["id"]
+    page = _page(ctx, server)
+    page.wait_for_function("window.RBDrafts.lib && window.__rb.S.loaded")
+    boxes = {"kind": "quantity", "text": "", "latex": "", "quote": "", "page": "4", "priv": True, "name": "electron temperature", "symbol": "T_e", "value": "23.7",
+             "plus": "2", "unit": "eV", "where": "300 V, xenon"}
+    page.evaluate("([what, d]) => RBDrafts.set(what, d)", [f"card.{nid}:new", {"title": "Sheath", "boxes": boxes}])
+    page.evaluate("([what, d]) => RBDrafts.set(what, d)", [f"frag.{nid}", {"title": "Sheath", "boxes": {"quote": "Ions enter", "where": "p. 7", "text": "why?"}}])
+    _call(server.base, "DELETE", f"/api/notes/{nid}")
+    _start(page)
+    _private_note(page, server, "electron temperature (T_e) = 23.7 ± 2 eV, 300 V, xenon")
+    assert page.evaluate("window.__rb.S.cur.body").strip().endswith("p. 4")
+    _private_note(page, server, "why?")
+    assert [x for x in page.evaluate("window.__rb.S.cur.body").split("\n") if x] == ["> Ions enter", "why?", "p. 7"]
