@@ -289,3 +289,46 @@ def test_words_of_something_that_is_gone_become_a_private_note(ctx, server, kind
     _call(server.base, "DELETE", f"/api/notes/{nid}")
     _start(page)
     _private_note(page, server, WORDS)
+
+
+def test_words_of_a_line_or_a_note_that_was_deleted_are_offered_as_the_app_opens(ctx, server):
+    base = server.base
+    _call(base, "PUT", "/api/weeks/settings", {"on": True})
+    wk = _call(base, "GET", "/api/weeks")[1]["current"]
+    lines = [_call(base, "POST", f"/api/weeks/{wk}/entries", {"text": t})[1]["entry"]["id"] for t in ("first line", "second line")]
+    abouts = [_call(base, "POST", "/api/memory/about", {"text": t})[1]["id"] for t in ("I study one thing", "I like short answers")]
+    nid = _call(base, "POST", "/api/notes", {"type": "note", "title": "Plan", "body": "x"})[1]["id"]
+    _call(base, "POST", "/api/notes", {"type": "note", "title": "Stays", "body": "x"})
+    page = _page(ctx, server)
+    page.wait_for_function("window.RBDrafts.lib && window.__rb.S.loaded")
+    page.evaluate("window.RB.commands.run('weeks.open')")
+    for text, words in (("first line", "week words"), ("second line", "week stays")):
+        page.locator(".wk-entry", has_text=text).hover()
+        page.locator(".wk-entry", has_text=text).locator(".wk-edit").click()
+        page.locator(".wk-entry textarea:focus").fill(words)
+    page.locator(".mm-ab", has_text="I study one thing").get_by_role("button", name="Edit").click()
+    page.locator("li.mm-ab input").fill("memory words")
+    page.locator(".mm-ab", has_text="I like short answers").get_by_role("button", name="Edit").click()
+    page.locator("li.mm-ab input:focus").fill("memory stays")
+    page.locator(".mm-head").get_by_role("button", name="Close").click()
+    page.evaluate("id => window.__rb.openNote(id)", nid)
+    page.locator("#wr-sec textarea").fill("writing words")
+    page.evaluate("id => RBDrafts.set('recall.' + id, { boxes: { text: 'recall words' } })", nid)
+    _start(page)
+    page.wait_for_timeout(1500)
+    expect(page.locator(".toast", has_text="had not been saved")).to_have_count(0)  # each has its place still
+    _call(base, "DELETE", f"/api/weeks/{wk}/entries/{lines[0]}")
+    _call(base, "DELETE", f"/api/memory/about/{abouts[0]}")
+    _call(base, "DELETE", f"/api/notes/{nid}")
+    _start(page)
+    offers = page.locator(".toast", has_text="had not been saved")
+    expect(offers).to_have_count(4)
+    page.locator(".toast", has_text="recall words").get_by_role("button", name="Discard").click()
+    page.wait_for_function(f"!({KEPT})('recall words')")
+    for words in ("memory words", "week words", "writing words"):
+        _private_note(page, server, words)
+    _start(page)
+    page.wait_for_timeout(1500)
+    expect(offers).to_have_count(0)
+    assert page.evaluate(KEPT, "week stays") and page.evaluate(KEPT, "memory stays")
+    assert not page.errors

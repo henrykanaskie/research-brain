@@ -6376,13 +6376,28 @@
       } },
       also: { label: 'Discard', fn: () => Drafts.drop(name) } });
   }
+  /** What a line of Memory or of a week is called when it was deleted, '' when it is there or that is not known (its box has the
+   *  text again then), undefined for a draft of something else. */
+  async function lineGone(name) {
+    const [, kind, week, id] = name.match(/^(memory|week)\.(?:([^:@]*):)?([^@]*)@/) || [];
+    if (!kind) return undefined;
+    try {
+      const of = await Promise.all((kind === 'week' ? [`/api/weeks/${encodeURIComponent(week)}`] : ['/api/memory/about', '/api/memory']).map((p) => api('GET', p)));
+      if (of.some((r) => r.error || [...(r.items || []), ...(r.findings || []), ...(r.entries || []), ...(r.lines || [])].some((x) => x.id === id))) return '';
+      return kind === 'week' ? `A line of week ${week}` : 'A line of Memory';
+    } catch { return ''; }
+  }
   /** As the app opens: the note with text that was never saved is opened (unless a link opens another), any more are named. */
   async function keptTexts(opened) {
     const named = new Set();
-    for (const [name, d] of [...await Drafts.left('note.'), ...await Drafts.left('ev.'), ...await Drafts.left('hl.'), ...await Drafts.left('frag.'), ...await Drafts.left('card.')]) {
+    for (const [name, d] of [...await Drafts.left('note.'), ...await Drafts.left('ev.'), ...await Drafts.left('hl.'), ...await Drafts.left('frag.'), ...await Drafts.left('card.'),
+      ...await Drafts.left('memory.'), ...await Drafts.left('week.'), ...await Drafts.left('write.'), ...await Drafts.left('recall.')]) {
       const id = name.split(/[.:@]/)[1], pdf = name.startsWith('hl.');  // (typed on a highlight, beside its PDF)
-      if (named.has(pdf ? name.slice(0, 3) + id : id)) continue;
-      if (await api('GET', `/api/notes/${encodeURIComponent(id)}`).then(() => false, (e) => e.status === 404)) { offerKept(name, d); continue; }
+      const line = await lineGone(name);
+      if (line) offerKept(name, { ...d, title: line }, `${line} is not there any more`);
+      if (line !== undefined) continue;
+      if (await api('GET', `/api/notes/${encodeURIComponent(id)}`).then(() => false, (e) => e.status === 404)) { offerKept(name, { ...d, title: d.title || id }); continue; }
+      if (/^(write|recall)\./.test(name)) continue;  // back in its box when you come to it
       const form = /^(frag|card)\./.test(name) ? name.split('.')[0] : '';
       if (form) {
         const card = form === 'card' && !name.includes(':new@') ? name.split(/[:@]/)[1] : '';
@@ -6392,6 +6407,7 @@
         toast(`What you typed in ${form === 'card' ? 'an idea card' : 'a fragment'} of “${truncate(tt(d.title) || id, 50)}” has not been saved. It is there again when you ${card ? 'edit that card' : `choose Add ${form === 'card' ? 'card' : 'fragment'}`}.`, 'info', { ms: 30000, action: { label: 'Open the paper', fn: () => openNote(id, { center: true }) } });
         continue;
       }
+      if (named.has(pdf ? name.slice(0, 3) + id : id)) continue;
       if (pdf) {
         named.add('hl.' + id);
         toast(`What you typed on a highlight in “${truncate(tt(d.title) || id, 50)}” has not been saved. It is there again when you open its PDF.`, 'info', { ms: 30000, action: { label: 'Open the PDF', fn: () => window.open(`/viewer/${encodeURIComponent(id)}`, '_blank') } });

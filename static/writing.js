@@ -97,7 +97,7 @@
       sugg.hidden = !list.length;
     });
     req.addEventListener('input', refresh);
-    const done = rb.Drafts.typing(`write.${n.id}`, { text: req });
+    const done = rb.Drafts.typing(`write.${n.id}`, { text: req }, () => ({ title: n.title }));
     draft.addEventListener('change', refresh);
     const t = bodyEl();
     if (t) t.addEventListener('mouseup', () => setTimeout(refresh, 0));

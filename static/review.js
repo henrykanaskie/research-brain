@@ -184,7 +184,7 @@
     cur.ta = ta;
     view.replaceChildren(h('div', { class: 'rv-col' }, header(), promptEl(it), write, h('div', { id: 'rv-after' })));
     rb.latex(ta, live);
-    cur.done = rb.Drafts.typing(`recall.${it.id}`, { text: ta });
+    cur.done = rb.Drafts.typing(`recall.${it.id}`, { text: ta }, () => ({ title: it.prompt.title || it.prompt.paper_title }));
     ta.addEventListener('keydown', (e) => { if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') { e.preventDefault(); doReveal(); } });
     view.scrollTop = 0;
     setTimeout(() => ta.focus({ preventScroll: true }), 0);
