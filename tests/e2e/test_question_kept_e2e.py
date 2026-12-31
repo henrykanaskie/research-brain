@@ -271,10 +271,11 @@ def test_questions_two_closed_windows_left_are_both_in_the_box(ctx, server):
 
 def test_a_question_that_could_not_be_saved_goes_to_past_chats_only(ctx, server):
     page = _chat(ctx, server)
-    page.route("**/api/chats/library", lambda r: r.abort() if r.request.method == "PUT" else r.fallback())
+    away = [True]
+    page.route("**/api/chats/library", lambda r: r.abort() if away and r.request.method == "PUT" else r.fallback())
     _ask(page, Q)
     _answered(page, 1)
-    page.unroute("**/api/chats/library")
+    away.clear()
     page.locator("#btn-chat-clear").click()
     expect(page.locator("#chat-log .msg.user")).to_have_count(0)
     page.wait_for_function("async () => !(await (await fetch('/api/chats/library')).json()).messages.length")
