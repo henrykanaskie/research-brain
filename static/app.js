@@ -6324,7 +6324,7 @@
   function keepText() {
     const c = S.cur, mine = { ...(S.inflight || {}), ...S.patch };
     const patch = Object.fromEntries(Object.entries(mine).filter(([k]) => k === 'tags' || (c.revs && k in c.revs)));
-    Drafts.set('note.' + c.id, Object.keys(patch).length ? { title: c.title, type: c.type, private: c.private, quote: c.quote, patch, revs: c.revs, tagsWas: c.tagsWas } : null);
+    Drafts.set('note.' + c.id, Object.keys(patch).length ? { title: c.title, type: c.type, quote: c.quote, patch, revs: c.revs, tagsWas: c.tagsWas } : null);
   }
   /** What was typed in this note and is not on disk is given up, or has gone somewhere else. */
   function dropText() {
@@ -6358,15 +6358,16 @@
     if (!Object.keys(patch).length || name !== Drafts.own('note.' + id)) Drafts.drop(name);
     return pick !== null;
   }
-  /** Text that was never saved, of something that is gone: it can become a new note, or be given up. */
+  /** Text that was never saved, of something that is gone: it can become a new note, or be given up. The note is private: what
+   *  the text was typed in may have been, or become it since, and that can't be asked any more. */
   function offerKept(name, d, where = `“${truncate(tt(d.title), 50)}” is not in the library any more`) {
     if (d.boxes) d = { ...d, quote: d.boxes.quote, text: [d.boxes.text, d.boxes.latex].filter(Boolean).join('\n\n') };  // (a form: Drafts.typing)
     const body = d.text ?? d.patch.body ?? '';
-    toast(`${where}, and text you typed in it had not been saved: “${truncate(String(body || Object.values(d.patch || {})[0] || d.quote || '').trim(), 80)}”`, 'info', { ms: 30000,
+    toast(`${where}, and text you typed in it had not been saved: “${truncate(String(body || Object.values(d.patch || {})[0] || d.quote || '').trim(), 80)}”. A note made of it is private until you say otherwise.`, 'info', { ms: 30000,
       action: { label: 'Save as a new note', fn: async () => {
         try {
           // (a highlight without its paper is a note, with the words it was on)
-          const made = await api('POST', '/api/notes', { ...d.patch, private: d.private ?? true, title: (d.patch && d.patch.title) || d.title, type: !d.type || d.type === 'fragment' ? 'note' : d.type,
+          const made = await api('POST', '/api/notes', { ...d.patch, private: true, title: (d.patch && d.patch.title) || d.title, type: !d.type || d.type === 'fragment' ? 'note' : d.type,
             body: d.quote ? `> ${d.quote}\n\n${body}` : body, library: Drafts.lib });
           Drafts.drop(name);
           await refreshGraph();
@@ -7217,7 +7218,7 @@
       form.hidden = !form.hidden;
       if (form.hidden) return;
       q.focus();
-      if (!done) done = Drafts.typing('frag.' + n.id, { quote: q, where: loc, text: note }, () => ({ title: n.title, private: n.private }));
+      if (!done) done = Drafts.typing('frag.' + n.id, { quote: q, where: loc, text: note }, () => ({ title: n.title }));
     } }, 'Add fragment');
     let done = null;  // kept in the browser until it is added or cancelled
     const clear = () => { q.value = loc.value = note.value = ''; qLive.innerHTML = noteLive.innerHTML = ''; if (done) done(); };

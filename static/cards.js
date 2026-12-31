@@ -228,7 +228,7 @@
     });
     let was = isNew ? null : c.rev;
     const done = rb.Drafts.typing(`card.${P.pid}:${isNew ? 'new' : c.id}`, { ...(isNew ? { kind } : {}), text, latex: latexIn, quote, page, priv, name: qn, symbol: qs, value: qv, plus: qu, unit: qunit, where: qc },
-      () => ({ title: P.data.paper && P.data.paper.title, private: priv.checked, was }), (d) => { was = d.was; });
+      () => ({ title: P.data.paper && P.data.paper.title, was }), (d) => { was = d.was; });
     const giveUp = () => { done(); stopEdit(); };
     form.addEventListener('submit', async (e) => {
       e.preventDefault();

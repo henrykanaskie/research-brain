@@ -249,3 +249,43 @@ def test_what_is_recalled_in_a_review_is_back_until_it_is_graded(ctx, server):
     page.locator(".rv-grade.good").click()
     expect(page.locator(".rv-done, #rv-recall").first).to_be_visible()
     page.wait_for_function(f"!({KEPT})({WORDS!r})")
+
+
+def _start(page):
+    _loaded_again(page)
+    page.wait_for_function("window.RBDrafts.lib && window.__rb.S.loaded")
+
+
+def _private_note(page, server, words):
+    """The offer says that the note will be private; the note made of it is."""
+    said = page.locator(".toast", has_text=words)
+    expect(said).to_be_visible()
+    told = said.inner_text()
+    said.get_by_role("button", name="Save as a new note").click()
+    page.wait_for_function("w => window.__rb.S.cur && window.__rb.S.cur.body.includes(w)", arg=words)
+    note = _call(server.base, "GET", f"/api/notes/{page.evaluate('window.__rb.S.cur.id')}")[1]
+    assert note["private"] is True and note["type"] == "note"
+    assert "private" in told
+    page.wait_for_function(f"!({KEPT})({words!r})")
+
+
+@pytest.mark.parametrize("kind", ["fragment", "card", "note", "highlight"])
+def test_words_of_something_that_is_gone_become_a_private_note(ctx, server, kind):
+    # (a paper and a note that may be shared: neither says that what is typed in them may be)
+    nid = _call(server.base, "POST", "/api/notes", {"type": "note" if kind == "note" else "paper", "title": "Sheath", "body": "x", "private": False})[1]["id"]
+    page = _page(ctx, server)
+    page.wait_for_function("window.RBDrafts.lib && window.__rb.S.loaded")
+    if kind in ("fragment", "card"):
+        _open(page, nid)
+    if kind == "fragment":
+        _type_fragment(page)
+    elif kind == "card":
+        page.locator("[data-act=ideas-add]").click()
+        page.locator("form.ic-form .chk input").uncheck()
+        page.locator("form.ic-form textarea").first.fill(WORDS)
+    else:  # as a window that was closed left it
+        page.evaluate("([what, d]) => RBDrafts.set(what, d)", ["note." + nid, {"title": "Sheath", "type": "note", "private": False, "patch": {"body": WORDS}, "revs": {}}]
+                      if kind == "note" else [f"hl.{nid}:new", {"title": "Sheath", "quote": "Ions", "text": WORDS}])
+    _call(server.base, "DELETE", f"/api/notes/{nid}")
+    _start(page)
+    _private_note(page, server, WORDS)
