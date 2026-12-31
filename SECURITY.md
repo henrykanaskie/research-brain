@@ -752,8 +752,9 @@ This holds until you unlock it. The few cases that can't be told are under *Limi
 
 - a `[[link]]` by id, title, alias (Obsidian's `aliases`) or file name, with a heading, a block or a label;
 - a Markdown link to its file (`[text](note.md)`, also with `%20` in it, as a reference, as `<note.md>`, in an HTML
-  `href` or `src`, or as an `obsidian://` address).
-- A web address is left alone.
+  `href` or `src`, in LaTeX's `\href`, or as an `obsidian://` address), and the file's name written by itself (`note.md`).
+- A web address is left alone. So is the title written as plain words in something that may be sent: the app can't tell a
+  title such as "Data" from the word. Copied text of the note is still found (see below).
 
 **Sent as before:** the shareable papers that the question needs (with your summary and notes in their panel), the notes,
 questions and highlights you marked shareable, and what you type.

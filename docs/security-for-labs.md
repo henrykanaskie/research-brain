@@ -67,7 +67,7 @@ checked, not shut in** ([code](../src/research_brain/renderbox.py), [test](../te
   it, with your summary and what is in its Notes box. Lock it, or make papers private by default first, in *Library settings › Permissions* ([test](../tests/test_privacy.py)).
 - **Your own rewording.** The app recognises copied words of a private item, not the same idea in other words. Of ten made-up private
   notes it stopped all ten when copied, and all ten with a word changed here and there, but **none** when the sentences were
-  rewritten ([test](../tests/test_privacy_limits.py)).
+  rewritten ([test](../tests/test_privacy_limits.py)). The title of a private note, typed as plain words into something the AI may read, is sent too.
 - **Other programs under your name.** Anything you run, and some browser extensions, can read the library, as can an administrator.
 - **A lost laptop or a synced folder.** Nothing is encrypted on the disk, backups included. If the library is in iCloud, OneDrive or
   Dropbox, that company has it too ([code](../src/research_brain/snapshots.py)).
