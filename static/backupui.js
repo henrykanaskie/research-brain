@@ -61,6 +61,9 @@
     for (const [u, s] of [['GB', 2 ** 30], ['MB', 2 ** 20], ['KB', 2 ** 10]]) if (n >= s) return `${n < 10 * s ? (n / s).toFixed(1) : Math.round(n / s)} ${u}`;
     return `${n} bytes`;
   }
+  const LOST = { cards: 'idea cards', memory: 'the AI’s memory', text: 'the text of your papers', versions: 'earlier versions of notes', attachments: 'attachments',
+    '.rb/manim': 'videos', slides: 'slides', 'state/chats': 'chats', 'state/questions': 'what was found for your questions', 'state/weeks': 'your weeks',
+    'state/ai-summaries': 'the AI’s summaries' };
   const count = (n, one, many) => `${Number(n).toLocaleString()} ${n === 1 ? one : many || one + 's'}`;
   function when(iso) {
     const d = new Date(iso);
@@ -305,6 +308,15 @@
           out.kept ? `Of what was not copied, the backup still has ${count(out.kept, 'file')} as last copied.` : ''].filter(Boolean).join(' '), last.left_out.unreadable ? 'bk-warn' : ''));
       }
       if (last && (last.away || []).length) kids.push(el('p', { class: 'ls-p bk-warn', id: 'bk-away', text: `${last.away.length === 1 ? 'This folder was' : 'These folders were'} not there at the last backup: ${last.away.join(', ')}. What earlier backups here have of ${last.away.length === 1 ? 'it' : 'them'} stays in the backup as it was last copied. Put ${last.away.length === 1 ? 'it' : 'them'} back; or, to go on without what was in ${last.away.length === 1 ? 'it' : 'them'}, make a new folder of that name there.` }));
+      const lost = Object.entries((last && last.lost) || {}).map(([k, n]) => `${LOST[k] || k} (${count(n, 'file')})`);
+      if (lost.length) {
+        kids.push(el('p', { class: 'ls-p bk-warn', id: 'bk-lost', text: `Gone from your library with the folder they were in: ${lost.join(', ')}. The backup keeps them as last copied. Restore gets them back, into a new folder.` }),
+          el('button', { type: 'button', class: 'btn', id: 'bk-let-go', text: 'Go on without them', disabled: !!run || st.reachable === false, onclick: async (e) => {
+            e.target.disabled = true;
+            try { await call('POST', '/api/backup/let-go'); await sleep(150); paint(await call('GET', '/api/backup')); watch(st.last ? st.last.id : null); }
+            catch (err) { e.target.disabled = false; const r = rb(); if (r && r.toast) r.toast(err.message, 'error'); }
+          } }));
+      }
       if (last && (last.torn || []).length) kids.push(el('p', { class: 'ls-p bk-warn', id: 'bk-torn', text: `Empty or cut short in your library: ${last.torn.slice(0, 5).join(', ')}${last.torn.length > 5 ? ` and ${last.torn.length - 5} more` : ''}. The backup keeps ${last.torn.length === 1 ? 'it' : 'each'} as last copied before that: Restore gets ${last.torn.length === 1 ? 'it' : 'them'} back, into a new folder.` }));
       const some = (files) => files.slice(0, 5).map((f) => f.replace(/^[^/]*\//, '')).join(', ') + (files.length > 5 ? ` and ${files.length - 5} more` : '');
       if (last && (last.mended || []).length) kids.push(p(`Some of what the backup held had gone bad or was missing, and was copied again from your library: ${some(last.mended)}. The drive may be failing.`, 'bk-warn'));

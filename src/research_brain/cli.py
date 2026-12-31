@@ -224,6 +224,9 @@ def _full_backup(vault) -> int:
     for d in r["away"]:
         print(f"backup: the folder {d} is not there. What earlier backups have of it stays in this one as it was last copied. "
               "Put the folder back, or make a new one of that name to go on without what was in it.", file=sys.stderr)
+    if r["lost"]:
+        print("backup: gone from the library with its folder, and kept as last copied: "
+              + ", ".join(f"{n} ({c} files)" for n, c in r["lost"].items()), file=sys.stderr)
     if r["torn"]:
         print("backup: empty or cut short, and kept as last copied before that: " + ", ".join(r["torn"]), file=sys.stderr)
     return 0

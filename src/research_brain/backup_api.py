@@ -8,6 +8,8 @@
                                       the library's drive is taken, with "warning")
     PUT  /api/backup {choice}         "off": don't back up. "later": ask again in a week.
     POST /api/backup/run              back up now, in the background (202; GET /api/backup shows "running", then "last")
+    POST /api/backup/let-go           back up now, without what is gone with its folder ("lost" in "last"); what earlier
+                                      backups have of it goes as they get old
     GET  /api/backup/snapshots        {snapshots: [{id, at, files, bytes}], store, others: the backups of other libraries in
                                       the same folder}
     POST /api/backup/restore {snapshot, into, store?}   restore into a NEW folder, in the background; the report (every
@@ -95,6 +97,18 @@ def api_run_backup():
         raise HTTPException(409, "A backup is already running.")
     threading.Thread(target=ctx.scheduler.backup, daemon=True, name="rb-backup-now").start()
     return {"started": True}
+
+
+@router.post("/api/backup/let-go", status_code=202)
+def api_let_go():
+    if ctx.scheduler.running:
+        raise HTTPException(409, "A backup is running. Try again when it is done.")
+    snapshots.save_config(ctx.store.root, {"let_go": True})
+    try:
+        return api_run_backup()
+    except HTTPException:
+        snapshots.save_config(ctx.store.root, {"let_go": None})
+        raise
 
 
 def _store_dir(name: str = "") -> Path:

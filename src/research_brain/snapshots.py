@@ -198,6 +198,35 @@ def _doc_folders(lib: Library) -> dict:
 APP_FOLDERS = ("cards", "memory", "text", "versions", "attachments", ".rb/manim", "state/chats", "state/questions", "state/weeks", "state/ai-summaries")
 
 
+def _folder_ids(vault: Path) -> dict:
+    """{app folder: which folder it is}, so that one the app made anew at a start is not taken for the one you emptied."""
+    out = {}
+    for n in APP_FOLDERS:
+        try:
+            st = os.stat(vault / n)
+            out[n] = f"{st.st_dev:x}-{st.st_ino:x}"
+        except OSError:
+            pass
+    return out
+
+
+def _lost(base: dict, prev: dict, here: set, ids: dict, entries: list) -> dict:
+    """{app folder: [(folder, path) of what it held]}: what is gone with its folder, not deleted. The folder is missing, or is
+    another one and holds nothing of the old (the app writes a few files anew, with today's date); what an earlier backup found lost is so until it is back, or you let it go."""
+    out: dict = {}
+    when = {(f["root"], f["path"]): f["mtime_ns"] for f in entries}
+    old = {k for k in here if k in prev and abs(when.get(k, prev[k]["mtime_ns"]) - prev[k]["mtime_ns"]) < 3e9}
+    for n in APP_FOLDERS:
+        had = {k: f for k, f in prev.items() if k[0] == "library" and k[1].startswith(f"{n}/")}
+        gone = [k for k, f in had.items() if f.get("away") and k not in here]
+        rest = [k for k, f in had.items() if not f.get("away")]
+        if n not in ids or ids[n] != base.get("app_folders", {}).get(n) and not any(k in old for k in rest):
+            gone += [k for k in rest if k not in here]
+        if gone:
+            out[n] = gone
+    return out
+
+
 def folders_gone(vault) -> list[Path]:
     """The folders that held notes or regions when the library was last looked at, and are not there (Layout.gone,
     privacy.folder_had). Emptied, made again, or with their notes in another one, they are no such thing."""
@@ -927,7 +956,7 @@ def run(lib: Library, dest=None, *, now: dt.datetime | None = None, progress=Non
             why = {"at": _iso(started), "why": msg}
             save_config(lib.vault, {"skipped": why if gone else None, "error": None if gone else why, "last_try": _iso(started)})
         raise (Skipped(msg) if gone else BackupError(msg)) from e
-    save_config(lib.vault, {"by": _me(lib)})
+    save_config(lib.vault, {"by": _me(lib), "let_go": None})
     if remember:
         known = {"elsewhere": not info["same_volume"]} if str(dest) == cfg.get("destination") else {}
         save_config(lib.vault, {**known, "last": report, "last_try": _iso(started), "skipped": None, "error": None})
@@ -1043,11 +1072,10 @@ def _run(lib: Library, dest: Path, started: dt.datetime, progress, same: bool, c
                         progress({"files": len(entries), "bytes": total, "copied_bytes": copied_bytes})
                 hidden += [(rname, u) for u in unseen]
             # one of the app's own folders that is not there, though the last backup has files of it: they are away, not
-            # deleted, unless they are in another folder now (what you moved: the app moves none of its own)
+            # deleted, unless they are in another folder now
             names, shas = {path.rsplit("/", 1)[-1] for _r, path in here}, {f["sha256"] for f in entries}
-            watched = {**{("library", n): lib.vault / n for n in APP_FOLDERS}, **folders}
-            away = [k for k, p in watched.items() if not os.path.isdir(p)
-                    and any(r == k[0] and path.startswith(f"{k[1]}/") and (k not in folders or path.rsplit("/", 1)[-1] not in names and f["sha256"] not in shas)
+            away = [k for k, p in folders.items() if not os.path.isdir(p)
+                    and any(r == k[0] and path.startswith(f"{k[1]}/") and path.rsplit("/", 1)[-1] not in names and f["sha256"] not in shas
                             for (r, path), f in prev.items())]
             hidden += away
             ever |= here
@@ -1067,8 +1095,17 @@ def _run(lib: Library, dest: Path, started: dt.datetime, progress, same: bool, c
         # (with nothing left of the whole documents folder but what is away, it is not the folder it was: _emptied)
         docs_there = not away or any(key in here for key in prev if key[0] == "documents" and key[1] != paths.DOCS_MARKER)
         there = here if docs_there else set(here), {f["sha256"] for f in entries}
+        ids = _folder_ids(lib.vault)
+        lost = {} if load_config(lib.vault).get("let_go") else _lost(base, prev, here | {k for k in prev if is_hidden(k)}, ids, entries)
+        for name in list(lost):
+            kept = [k for k in lost[name] if keep(prev[k])]
+            for e in entries[len(entries) - len(kept):]:
+                e["away"] = True
+            here.update(kept)
+            lost[name] = len(kept)
+        lost = {n: c for n, c in lost.items() if c}
         for key, old in prev.items():
-            if key not in done and (is_hidden(key) or vanished and key in ever):
+            if key not in done and key not in here and (is_hidden(key) or vanished and key in ever):
                 here.add(key)
                 keep(old)
         total = sum(f["size"] for f in entries)
@@ -1101,7 +1138,7 @@ def _run(lib: Library, dest: Path, started: dt.datetime, progress, same: bool, c
         try:
             work.mkdir(parents=True)
             browsable = _link_tree(store, work / "files", entries)
-            sid = _finish(store, work, sid, started, lib, browsable, entries, total, counts, checked)
+            sid = _finish(store, work, sid, started, lib, browsable, entries, total, counts, checked, ids)
         except BaseException:   # the drive filled up while the list was written: no half snapshot folder stays
             try:
                 _rmtree(work)
@@ -1121,8 +1158,8 @@ def _run(lib: Library, dest: Path, started: dt.datetime, progress, same: bool, c
             "unchanged_files": len(entries) - copied_files, "left_out": counts, "browsable": browsable,
             **checked, "removed": pruned["removed"], "freed": pruned["freed"],
             "damaged_lists": pruned["damaged_lists"], "torn": sorted(rel for _r, rel in torn),
-            "away": sorted({fsio.plain(watched[k]) for k in away} | {fsio.plain(p) for p in folders_gone(lib.vault)}),
-            "snapshots": len(snapshot_ids(store)), "store_bytes": store_bytes(store),
+            "away": sorted({fsio.plain(folders[k]) for k in away} | {fsio.plain(p) for p in folders_gone(lib.vault)}),
+            "lost": lost, "snapshots": len(snapshot_ids(store)), "store_bytes": store_bytes(store),
             "seconds": round(time.monotonic() - t0, 2),
         }
 
@@ -1236,14 +1273,14 @@ def _mend(lib: Library, store: Path, bad: Path, sha: str, files: list[dict]) -> 
 
 
 def _finish(store: Path, work: Path, sid: str, started, lib, browsable: bool, entries: list, total: int, counts: dict,
-            checked: dict) -> str:
+            checked: dict, ids: dict) -> str:
     """Write the manifest and its checksum into the work folder, then give the folder its name: the one step
     that makes a snapshot exist. Before it there is no snapshot; after it there is a whole one."""
     manifest = {
         "format": FORMAT, "id": sid, "at": _iso(started), "app_version": __version__, "library": lib.name, "by": _me(lib),
         "roots": {k: fsio.plain(v) for k, v in lib.roots.items()}, "browsable": browsable,
         "totals": {"files": len(entries), "bytes": total},
-        "left_out": counts, "verified": checked["verified"], "files": entries,
+        "left_out": counts, "verified": checked["verified"], "app_folders": ids, "files": entries,
     }
     raw = json.dumps(manifest, ensure_ascii=False, indent=0).encode("utf-8")
     fsio.write_atomic(work / "manifest.json", raw)

@@ -200,7 +200,11 @@ def test_settings_shows_the_state_and_back_up_now_makes_a_snapshot_and_restore_c
     # a second one copies no PDF again
     sec.locator("#bk-now").click()
     st2 = _until(server, lambda s: s["last"]["id"] != st["last"]["id"] and not s["running"], page=page)
-    assert st2["last"]["copied_bytes"] < len(PDF) and st2["last"]["files"] == st["last"]["files"]
+    snap = next(d for d in Path(st2["last"]["store"]).glob("snapshots/*") if d.name == st2["last"]["id"])
+    now = {f["path"] for f in json.loads((snap / "manifest.json").read_text())["files"]}
+    assert st2["last"]["copied_bytes"] < len(PDF) and st2["last"]["files"] == len(now)
+    # (a file of the app's own, such as what it did this week, can be first written between the two)
+    assert names <= now and not [n for n in now - names if not n.startswith(("state/", "memory/"))], now ^ names
     # Restore: into a new folder, with the report
     sec.locator("#bk-restore").click()
     dlg = page.locator(".bk-card[aria-label='Restore from a backup']")
@@ -338,3 +342,28 @@ def test_a_folder_of_notes_that_is_gone_and_a_wiped_note_are_said_with_the_last_
         away.rename(lib / "Highlights")
         note.write_text(text)
     assert not page.errors, page.errors
+
+
+def test_chats_gone_with_their_folder_are_said_and_can_be_let_go(ctx, server):
+    _library(server)
+    page = _page(ctx, server)
+    chats = server["vault"] / "state" / "chats"
+    chats.mkdir(parents=True, exist_ok=True)
+    (chats / "library.json").write_text('{"messages": []}', encoding="utf-8")
+    _call(server["base"], "PUT", "/api/backup", {"destination": str(server["drive"])})
+
+    def backed_up(act):
+        before = (_call(server["base"], "GET", "/api/backup")["last"] or {}).get("id")
+        act()
+        return _until(server, lambda st: not st["running"] and st["last"] and st["last"]["id"] != before, page=page)["last"]
+    backed_up(lambda: _call(server["base"], "POST", "/api/backup/run"))
+    chats.rename(server["tmp"] / "chats-away")
+    chats.mkdir()
+    assert backed_up(lambda: _call(server["base"], "POST", "/api/backup/run"))["lost"] == {"state/chats": 1}
+    page.evaluate("window.__rbSettings.open('backup')")
+    sec = page.locator("#ls-backup")
+    expect(sec.locator("#bk-lost")).to_contain_text("chats (1 file)")
+    sec.locator("#bk-let-go").scroll_into_view_if_needed()
+    _shot(page, "backup-lost")
+    assert backed_up(lambda: sec.locator("#bk-let-go").click())["lost"] == {}
+    expect(sec.locator("#bk-lost")).to_have_count(0)

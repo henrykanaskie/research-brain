@@ -799,6 +799,8 @@ snapshot a day while the app runs. Settings live in `vault/state/backup.json`.
   `{"choice": "off"}`: don't back up. `{"choice": "later"}`: ask again in a week.
 - `POST /api/backup/run` → 202 `{"started": true}`; the backup runs in the background (`running`, then `last`,
   `skipped` or `error` in `GET /api/backup`). 400 without a folder, 409 while one runs.
+- `POST /api/backup/let-go` → the same, without what is gone with its folder (`last.lost`: `{folder: files}`), which the
+  backups otherwise go on keeping.
 - `GET /api/backup/snapshots` → `{"snapshots": [{"id","at","files","notes","pdfs","bytes","browsable"} | {"id","damaged": true}],
   "store", "reachable", "others": [{"store","library","folder","snapshots"}]}`, newest first. `others`: the backups of other
   libraries in the same folder (`folder`: where that library was).

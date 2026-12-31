@@ -774,17 +774,46 @@ def test_what_stays_stored_stays_read_only_when_an_old_backup_is_deleted(lib, tm
     assert left and not any(left)
 
 
-@pytest.mark.parametrize("name", ["cards", "state/chats", "state/questions"])
-def test_a_folder_of_the_apps_own_that_is_gone_stays_in_the_backup(lib, tmp_path, name):
+@pytest.mark.parametrize("name", ["cards", "state/chats", "state/questions", "memory"])
+@pytest.mark.parametrize("made_anew", [False, True])   # (as the app does when it starts)
+def test_what_is_gone_with_a_folder_of_the_apps_own_stays_in_the_backup(lib, tmp_path, name, made_anew):
     f = lib.vault / name / "p1.json"
     f.parent.mkdir(parents=True)
     f.write_text('{"yours": 1}')
+    kept = f"library/{name}/p1.json"
+    (f.parent / "README.md").write_text("the app's")
+    os.utime(f.parent / "README.md", (1e9, 1e9))
     _run(lib, tmp_path)
     shutil.move(f.parent, tmp_path / "away")
+    if made_anew:
+        f.parent.mkdir()
+        (f.parent / "README.md").write_text("the app's")
     for days in (1, 9, 40, 60):
         r = _run(lib, tmp_path, days)
-        assert r["away"] == [str(lib.vault / name)] and f"library/{name}/p1.json" in _listed(r["store"], r["id"])
-    shutil.move(tmp_path / "away", f.parent)
-    f.unlink()  # deleted by you: the folder is there
+        assert r["lost"] == {name: 2 - made_anew} and kept in _listed(r["store"], r["id"])
+        f.parent.mkdir(exist_ok=True)
+        (f.parent / f"new{days}.json").write_text('{"since": 1}')   # work goes on in the new one
+    shutil.copytree(tmp_path / "away", f.parent, dirs_exist_ok=True)   # put back
     r = _run(lib, tmp_path, 61)
-    assert r["away"] == [] and f"library/{name}/p1.json" not in _listed(r["store"], r["id"])
+    assert not r["lost"] and kept in _listed(r["store"], r["id"])
+    f.unlink()   # deleted by you: the folder is the same
+    r = _run(lib, tmp_path, 62)
+    assert not r["lost"] and kept not in _listed(r["store"], r["id"])
+
+
+def test_the_last_chat_deleted_is_not_a_folder_that_is_gone_and_a_gone_one_can_be_let_go(lib, tmp_path):
+    f = lib.vault / "state" / "chats" / "p1.json"
+    f.parent.mkdir(parents=True)
+    f.write_text("{}")
+    _run(lib, tmp_path)
+    f.unlink()
+    r = _run(lib, tmp_path, 1)
+    assert not r["lost"] and "library/state/chats/p1.json" not in _listed(r["store"], r["id"])
+    f.write_text("{}")
+    _run(lib, tmp_path, 2)
+    shutil.move(f.parent, tmp_path / "away")
+    assert _run(lib, tmp_path, 3)["lost"] == {"state/chats": 1}
+    S.save_config(lib.vault, {"let_go": True})
+    r = _run(lib, tmp_path, 4)
+    assert not r["lost"] and "library/state/chats/p1.json" not in _listed(r["store"], r["id"])
+    assert not _run(lib, tmp_path, 5)["lost"] and "let_go" not in S.load_config(lib.vault)
