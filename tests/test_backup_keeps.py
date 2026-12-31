@@ -837,9 +837,9 @@ def test_a_lost_file_whose_name_is_used_again_stays_beside_the_new_one(lib, tmp_
     assert next(out.rglob("general.json.before-it-was-lost")).read_text() == '{"new": 75}'
 
 
-@pytest.mark.parametrize("name", ["cards", "state/chats", "state"])
-def test_a_folder_of_the_apps_that_is_a_link_to_one_elsewhere_is_copied(lib, tmp_path, name):
-    f = lib.vault / name / ("chats/p1.json" if name == "state" else "p1.json")
+@pytest.mark.parametrize("name, file", [("cards", "p1.json"), ("state/chats", "p1.json"), ("state", "chats/p1.json"), (".index", "directions.json"), (".trash", "x/gone.md")])
+def test_a_folder_of_the_apps_that_is_a_link_to_one_elsewhere_is_copied(lib, tmp_path, name, file):
+    f = lib.vault / name / file
     f.parent.mkdir(parents=True, exist_ok=True)
     f.write_text("{}")
     _run(lib, tmp_path)
@@ -850,6 +850,8 @@ def test_a_folder_of_the_apps_that_is_a_link_to_one_elsewhere_is_copied(lib, tmp
         pytest.skip("no links here")
     r = _run(lib, tmp_path, 1)
     assert not r["lost"] and f"library/{f.relative_to(lib.vault).as_posix()}" in _listed(r["store"], r["id"])
+    with pytest.raises(S.BackupError, match="own folders"):   # (each backup would take the ones before along)
+        S.check_destination(lib, tmp_path / "other disk" / "backups")
 
 
 @pytest.mark.parametrize("wiped", [b"", b"\0" * 17, b"\xff\xfe"])

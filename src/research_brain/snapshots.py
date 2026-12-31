@@ -2,7 +2,7 @@
 
 What is copied. The library folder (state, settings that belong to the library, memory, extracted text, trash,
 note versions), the documents folder when it is elsewhere (papers, notes, questions, highlights, regions) and the
-papers folder when it is elsewhere (the PDFs). A folder of notes, or one of the app's own (APP_FOLDERS), that is a link to one elsewhere is copied too. Left out: what the app can make again or what is not the library
+papers folder when it is elsewhere (the PDFs). A folder of notes, or one of the app's own (MAY_LINK), that is a link to one elsewhere is copied too. Left out: what the app can make again or what is not the library
 (.index but for the two files stateshape.IN_INDEX names, exports, backups, a .git folder, temporary and lock files), other links (a symbolic link or a junction is never
 followed, so nothing outside the library is ever read), files that are only in the cloud (reading one would
 download it; they are counted), and PDFs in your own folders of papers (app/linked.py: research brain keeps no copy
@@ -197,6 +197,9 @@ def _doc_folders(lib: Library) -> dict:
 # and the app's own folders in the library with something of yours, or of the AI's work for you
 APP_FOLDERS = ("cards", "memory", "text", "versions", "attachments", ".rb/manim", "state/chats", "state/questions", "state/weeks", "state/ai-summaries")
 
+
+# folders of the library that may be links to one elsewhere: the app works in them all the same
+MAY_LINK = {*APP_FOLDERS, "state", ".rb", ".index", ".trash"}
 
 MARK = ".rb-folder"   # in each of them: a number of its own, so that one made anew is not taken for the one you emptied
 
@@ -449,10 +452,11 @@ def check_destination(lib: Library, dest) -> dict:
     d = Path(raw).expanduser()
     if not d.is_absolute():
         raise BackupError("Give the folder's whole path, for example /Volumes/Backup or E:\\Backups.")
-    for name, root in [*lib.roots.items(), *(("documents", p) for p in _doc_folders(lib).values())]:
+    for name, root in [*lib.roots.items(), *(("documents", p) for p in _doc_folders(lib).values()),
+                       *(("app", lib.vault / n) for n in sorted(MAY_LINK))]:
         if _inside(d, root):
             what = {"library": "the library folder", "documents": "the library's documents folder",
-                    "papers": "the papers folder"}[name]
+                    "papers": "the papers folder", "app": "one of the library's own folders"}[name]
             raise BackupError(f"That folder is inside {what} ({fsio.plain(root)}). A backup kept inside the library "
                               "is lost with it. Choose a folder somewhere else, best on another drive.")
     same = same_volume(d, lib.vault)
@@ -507,7 +511,7 @@ def _same(a, b) -> bool:
 
 def _walk(root: Path, others: list[Path], counts: dict, unseen: list[str], skip_top=SKIP_TOP, own=()):
     """Every regular file under `root` as (relative path with "/", os.DirEntry), never through a link, unless it is one of
-    the app's own folders that you keep elsewhere (own: their relative paths, _doc_folders and APP_FOLDERS), and never
+    the app's own folders that you keep elsewhere (own: their relative paths, _doc_folders and MAY_LINK), and never
     into another backed-up folder (it has its own turn). Of the library's .index only stateshape.IN_INDEX. unseen
     gets the relative path of each folder that can't be listed: what is in it is there and not known."""
     base = fsio.long(root, always=True)
@@ -1008,8 +1012,7 @@ def _run(lib: Library, dest: Path, started: dt.datetime, progress, same: bool, c
         base = next((m for _sid, m in _lists(store) if m), {"files": []})
         prev = {(f["root"], f["path"]): f for f in base["files"]}
         folders, ids = _doc_folders(lib), _folder_ids(lib.vault, base)
-        # folders of the library that may be links to one elsewhere: the app works in them all the same
-        own = {k: {at for r, at in folders if r == k} | ({*APP_FOLDERS, "state", ".rb"} if k == "library" else set()) for k in lib.roots}
+        own = {k: {at for r, at in folders if r == k} | (MAY_LINK if k == "library" else set()) for k in lib.roots}
         trusted = {f["sha256"] for f in prev.values()}   # bytes a checked snapshot lists
         counts = {"links": 0, "temporary": 0, "unreadable": 0, "online_only": 0, "changed_while_reading": 0, "kept": 0}
         from .acquire import cloud_only
