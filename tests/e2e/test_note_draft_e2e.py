@@ -135,8 +135,10 @@ def test_text_kept_is_not_put_over_newer_text_without_asking(ctx, server, pick, 
     page.locator(pick).click()
     _wait_body(page, server, nid, stays)
     expect(_body(page)).to_have_value(re.compile(rf"^{stays}\s*$"))
-    given_up = _call(server.base, "GET", f"/api/notes/{nid}/versions")[1]["versions"]
-    assert any(({"newer", "mine"} - {stays}).pop() in v["preview"] for v in given_up)
+    gone, end = ({"newer", "mine"} - {stays}).pop(), time.monotonic() + 15
+    while not any(gone in v["preview"] for v in _call(server.base, "GET", f"/api/notes/{nid}/versions")[1]["versions"]):
+        assert time.monotonic() < end, "what was given up is in the note's versions"   # (sent after the press)
+        page.wait_for_timeout(200)
     page.wait_for_function("!Object.keys(localStorage).some((k) => /draft/.test(k))")
 
 
