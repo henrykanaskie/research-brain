@@ -79,6 +79,7 @@ def test_a_figure_being_written_is_one_line_then_the_figure(srv, engine):
             q = "Make it FAKE-ANSWER:" + base64.urlsafe_b64encode(ANSWER.encode()).decode()
             page.locator("#chat-input").fill(q)
             page.keyboard.press("Enter")
+            page.wait_for_function("() => window.__rb.S.chatBusy", timeout=30_000)  # (not at once after Enter)
             page.wait_for_function("() => !window.__rb.S.chatBusy", timeout=60_000)
             page.evaluate("window.__stop = true")
             frames = page.evaluate("window.__ph")

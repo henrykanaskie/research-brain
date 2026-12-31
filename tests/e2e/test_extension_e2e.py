@@ -366,6 +366,7 @@ def test_annotate_html_page(env):
 
     # 3. Esc cancels a note; H key highlights
     drag_select(page, "#t4")
+    expect(page.locator("#rb-annotate-host .bar")).to_be_visible()  # (the keys work once it is there)
     page.keyboard.press("n")
     expect(frame.locator("#note")).to_be_focused()
     # Esc is queued inside the note iframe rather than sent with page.keyboard: the iframe (an extension page, so
@@ -382,6 +383,7 @@ def test_annotate_html_page(env):
     page.keyboard.press("Escape")
     expect(bar).to_be_hidden()
     drag_select(page, "#t4")
+    expect(page.locator("#rb-annotate-host .bar")).to_be_visible()  # (the keys work once it is there)
     page.keyboard.press("h")
     expect(page.locator("#rb-annotate-host .tab .n")).to_have_text("3")
 
@@ -1334,6 +1336,7 @@ def test_the_key_is_out_of_reach_of_everything_that_runs_in_a_page(env):
     assert page.locator("#rb-annotate-host .panel").is_hidden()
     # nothing in the page itself holds the key, nor the address of the note's frame
     drag_select(page, "#h1")
+    expect(page.locator("#rb-annotate-host .bar")).to_be_visible()  # (the keys work once it is there)
     page.keyboard.press("n")
     expect(page.locator("#rb-annotate-host .note")).to_be_visible()
     seen = page.evaluate("""() => JSON.stringify([document.documentElement.outerHTML, Object.keys(window), {...localStorage}, document.cookie,
@@ -1352,6 +1355,7 @@ def test_a_page_and_another_extension_get_no_answer_from_this_one(env, tmp_path)
     page.goto(url)
     annotate(env, url)
     drag_select(page, "#h1")
+    expect(page.locator("#rb-annotate-host .bar")).to_be_visible()  # (the keys work once it is there)
     page.keyboard.press("n")  # a note is open, so there is something to answer about
     expect(page.locator("#rb-annotate-host .note")).to_be_visible()
     before = api(env, "GET", "/api/library")

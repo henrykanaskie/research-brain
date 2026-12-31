@@ -140,6 +140,7 @@ def test_a_long_answer_streams_without_redoing_the_whole_answer(srv, engine):
         page.evaluate(PROBE)
         page.locator("#chat-input").fill("Explain the breathing mode")
         page.keyboard.press("Enter")
+        page.wait_for_function("() => window.__rb.S.chatBusy", timeout=30_000)  # (not at once after Enter)
         page.wait_for_function("() => !window.__rb.S.chatBusy", timeout=120000)
         page.evaluate("window.__stop = true")
         tex, forced = page.evaluate("window.__tex"), page.evaluate("window.__forced")

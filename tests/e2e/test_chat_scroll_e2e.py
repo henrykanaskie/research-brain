@@ -167,6 +167,7 @@ def test_sending_puts_your_message_at_the_top_and_the_answer_writes_below_it_sti
     page = _bursty_chat(ctx, server)
     page.locator("#chat-input").fill("Explain the breathing mode")  # an earlier exchange, so there is history above
     page.keyboard.press("Enter")
+    page.wait_for_function("() => window.__rb.S.chatBusy", timeout=30_000)  # (not at once after Enter)
     page.wait_for_function("() => !window.__rb.S.chatBusy", timeout=60000)
     page.evaluate("""() => { const L = document.querySelector('#chat-log'); window.__f = [];
       const tick = () => { window.__f.push([L.scrollTop, L.scrollHeight]); if (!window.__stop) requestAnimationFrame(tick); };
@@ -210,6 +211,7 @@ def test_a_short_answer_still_leaves_your_message_at_the_top(ctx, server):
     for q in ("First question", "Second question"):
         page.locator("#chat-input").fill(q)
         page.keyboard.press("Enter")
+        page.wait_for_function("() => window.__rb.S.chatBusy", timeout=30_000)  # (not at once after Enter)
         page.wait_for_function("() => !window.__rb.S.chatBusy", timeout=20000)
     page.wait_for_timeout(2500)
     print("DBG", page.evaluate(f"""() => {{ const L = document.querySelector('#chat-log'); return [({USER_TOP})(), L.scrollTop, L.scrollHeight - L.clientHeight, [...L.children].map(c => c.className + ':' + c.getBoundingClientRect().height.toFixed(2) + ':' + (c.style.minHeight||''))]; }}"""))
