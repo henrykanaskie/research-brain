@@ -732,3 +732,30 @@ def test_tutorials_set_up_your_own_library_step_by_step_from_app_events(ctx, ser
     page.keyboard.press("Escape")
     expect(coach).to_have_count(0)
     assert page.errors == []
+
+
+def test_an_older_answer_about_the_ai_does_not_replace_a_newer_one(ctx, server):
+    """Two asked at once can be answered the other way round: the app then said that the AI was there although it had
+    just gone, or "Not running" although research brain was back."""
+    page = open_app(ctx, server)
+    page.wait_for_function("window.__rb.S.status")
+    got = page.evaluate("""async () => {
+      const real = window.fetch, S = window.__rb.S, st = await (await real('/api/status')).json(), out = [];
+      const say = (ok) => new Response(JSON.stringify({ ...st, claude: { ...st.claude, available: ok } }), { headers: { 'Content-Type': 'application/json' } });
+      for (const [older, newer] of [[() => say(true), false], [() => { throw new TypeError('Failed to fetch'); }, true]]) {
+        let go; const wait = new Promise((ok) => { go = ok; }); let first = true;
+        window.fetch = (u, o) => {
+          if (!String(u.url || u).includes('/api/status')) return real(u, o);
+          if (first) { first = false; return wait.then(older); }
+          return Promise.resolve(say(newer));
+        };
+        const a = window.__rb.loadStatus();
+        await window.__rb.loadStatus();
+        go(); await a;
+        out.push([S.online, S.claudeOK]);
+      }
+      window.fetch = real;
+      return out;
+    }""")
+    assert got == [[True, False], [True, True]]
+    page.close()

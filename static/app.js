@@ -1164,10 +1164,14 @@
   // in that moment was refused as "no AI" and left in the box: it waits for the status and is sent then.
   let statusKnown = false, statusSeen = () => {};
   const firstStatus = new Promise((r) => { statusSeen = () => { statusKnown = true; r(); }; });
+  let statusAsked = 0, statusTold = 0;
   async function loadStatus() {
     const el = $('#status');
+    const mine = ++statusAsked;  // two asked at once can be answered the other way round: the later question counts
+    const old = () => { if (mine < statusTold) return true; statusTold = mine; return false; };
     try {
       const st = await api('GET', '/api/status');
+      if (old()) return;
       if (S.unloaded === 'failed') refreshGraph();
       const back = !S.online || S.notThere;  // (also when it was away too shortly to be missed)
       S.status = st; S.online = true;
@@ -1237,6 +1241,7 @@
         setThreshold(typeof saved === 'number' ? saved : def, false);
       }
     } catch (e) {
+      if (old()) return;
       S.online = false; S.claudeOK = false; S.claudeWhy = NOT_THERE;
       el.className = 'status down';
       const logoEl = $('.status-logo', el);
