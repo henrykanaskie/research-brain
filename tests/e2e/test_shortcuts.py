@@ -568,14 +568,14 @@ def test_tutorials_set_up_your_own_library_step_by_step_from_app_events(ctx, ser
 
     # 1. connect your AI: follows the status the app reads (rb:status), whichever way it goes
     expect(coach.locator(".c-title")).to_have_text("Connect your AI")
-    def not_there(route):  # (said by the server itself: the app looks again by itself, at any moment)
-        r = route.fetch()
-        route.fulfill(response=r, json={**r.json(), "claude": {**(r.json().get("claude") or {}), "available": False}})
-    page.route("**/api/status", not_there)
+    said = page.evaluate("fetch('/api/status').then((r) => r.json())")
+    said["claude"] = {**(said.get("claude") or {}), "available": False}
+    away = [True]   # (said by the server itself: the app looks again by itself, at any moment)
+    page.route("**/api/status", lambda r: r.fulfill(json=said) if away else r.fallback())
     page.evaluate("window.__rb.loadStatus()")
     expect(coach).to_have_attribute("data-task", "waiting")
     expect(coach.locator(".c-act button", has_text="Skip")).to_be_visible()
-    page.unroute("**/api/status")
+    away.clear()
     page.evaluate("window.__ev = []")
     page.evaluate("window.__rb.loadStatus()")  # the fake agent is there: the app's own status read finds it
     page.wait_for_function("window.__ev.includes('status')")
