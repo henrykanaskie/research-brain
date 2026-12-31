@@ -6170,7 +6170,7 @@
     // read is kept and saved. It was thrown away, so a status chosen in that moment silently went back.
     const fresh = !S.cur || S.cur.id !== id || S.cur._yaml_error;  // (one that can be read again: its kept text comes back)
     S.cur = withMine(note);
-    S.saveErr = null;
+    if (fresh || !Object.keys(S.patch).length) S.saveErr = null;  // (why the text that is still here was not saved)
     renderPanel();
     if (fresh) bringBack(id).catch((e) => console.error(e));
     emit('panel', { id: note.id, type: note.type || 'note' });

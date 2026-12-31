@@ -29,6 +29,7 @@ def test_the_button_that_loses_your_changes_is_the_red_one(ctx, server):
     assert page.locator("#modal-alt").inner_text() == "Discard changes" and page.locator("#modal-alt").evaluate(red)
     assert not page.locator("#modal-ok").evaluate(red)
     page.locator("#modal-cancel").click()
+    page.evaluate("id => window.__rb.openNote(id)", nid)   # (read again, as when another program touched its file)
     page.evaluate("() => { window.__rb.askBeforeClose(); }")
     expect(box).to_contain_text(f"The last save didn’t go through. {why} Your changes are still here.")
     assert page.locator("#modal-alt").inner_text() == "Close without saving" and page.locator("#modal-alt").evaluate(red)
