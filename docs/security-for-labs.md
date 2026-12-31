@@ -14,7 +14,7 @@ approval for export-controlled, classified or contract-restricted work. No outsi
   private until you say so, nor is what you write on the paper itself: its summary, tags and Notes box.**
 - It can't protect you from other programs running under your name, from a stolen unencrypted laptop, or from your own paraphrase.
 
-![What stays on your computer and what can leave it. Stays: papers, notes, highlights, chats, the search index, private items. Leaves only when you ask: the question and the passages it needs, to the company of your AI; private items are held back. Leaves by itself unless Offline is on: titles and DOIs of papers, private ones too, to paper indexes, and a check for a new version.](images/what-leaves.svg)
+![What stays on your computer and what can leave it. Stays: papers, notes, highlights, chats, the search index, private items. Leaves only when you ask: the question, the passages it needs and what Memory says about you, to the company of your AI; private items are held back. Leaves by itself unless Offline is on: titles and DOIs of papers, private ones too, to paper indexes, and a check for a new version.](images/what-leaves.svg)
 
 ## What stays on your computer
 
@@ -28,7 +28,7 @@ approval for export-controlled, classified or contract-restricted work. No outsi
 
 | What | Where to | When |
 | --- | --- | --- |
-| Your question, the passages, notes and summaries it needs, and that chat | The company of the AI you chose | When you ask. Four small jobs run without a press: names for groups on the map, a check of a new paper's details when they look wrong, the repair of a figure that didn't draw, and a weekly search for a question you set to it ([code](../src/research_brain/privacy.py), [test](../tests/test_privacy.py)) |
+| Your question, the passages, notes and summaries it needs, that chat, and what the app's Memory says about you | The company of the AI you chose | When you ask. Four small jobs run without a press: names for groups on the map, a check of a new paper's details when they look wrong, the repair of a figure that didn't draw, and a weekly search for a question you set to it ([code](../src/research_brain/privacy.py), [test](../tests/test_privacy.py)) |
 | A paper's DOI, id or title | Crossref, arXiv, Semantic Scholar, OpenAlex, Unpaywall and other paper indexes | When a paper is added, **a private one too**, and when you look things up ([code](../src/research_brain/metadata.py), [test](../tests/test_metadata.py)) |
 | Search words | arXiv, OpenAlex, Semantic Scholar, Crossref | When you search for papers, or leave a question on Scout ([code](../src/research_brain/finder.py), [test](../tests/test_finder.py)) |
 | A question whether there is a new version | GitHub | When the app opens, then hourly ([code](../src/research_brain/updates.py), [test](../tests/test_updates.py)) |
@@ -40,6 +40,11 @@ models look local and are not; the app treats them as an outside company ([test]
 
 *Library settings › Permissions › What was sent to AI* lists each time something was sent, and from which items
 ([code](../src/research_brain/privacy.py), [test](../tests/test_privacy.py)).
+
+**The AI remembers things about you.** Lines such as "I work on Hall thrusters" stand under *Memory › About you* and go along with
+**every** chat, whatever you ask. You write them, and an answer can add one without a click: it then shows "Remembered" with the line.
+A paper can steer an answer, so look through the list now and then. You can delete lines there, or switch their use off
+([code](../src/research_brain/memory.py), [test](../tests/test_memory_capture.py)).
 
 ## The four switches
 
@@ -104,7 +109,7 @@ miss a line ([the log](../SECURITY.md#the-audit-log)). It is a memory aid, not e
 **5. Can a paper with hidden instructions take over my computer?**
 With the four switches off the AI has nothing to do it with: its run is stopped if it reports any tool it shouldn't have
 ([test](../tests/test_agent.py)). That relies on the AI's program reporting its tools honestly. With Agent Video Studio on, with Codex or on Windows,
-or when you press *Render video* on Windows, the risk is real.
+or when you press *Render video* on Windows, the risk is real. It can also try to put a made-up line about you in Memory (see above).
 
 **6. We share one workstation. Can the others read my library?**
 Not from their own accounts, on a normally set up computer ([test](../tests/test_security_hardening.py)). If you all use one account, yes, everything.

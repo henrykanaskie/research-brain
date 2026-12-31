@@ -10,7 +10,7 @@
 <text x="66" y="184" font-size="14.5" font-weight="400" fill="#15181B" text-anchor="start">default your notes, highlights and questions</text>
 <rect x="48" y="226" width="372" height="126" rx="8" fill="#EEEFEB"/>
 <text x="66" y="254" font-size="15" font-weight="600" fill="#15181B" text-anchor="start">Sent to an AI only when a question needs it</text>
-<text x="66" y="280" font-size="14.5" font-weight="400" fill="#15181B" text-anchor="start">Your question and the chat so far</text>
+<text x="66" y="280" font-size="14.5" font-weight="400" fill="#15181B" text-anchor="start">Your question, the chat, and Memory: About you</text>
 <text x="66" y="304" font-size="14.5" font-weight="400" fill="#15181B" text-anchor="start">Passages of papers, with your summary and tags</text>
 <text x="66" y="328" font-size="14.5" font-weight="400" fill="#15181B" text-anchor="start">and Notes box; notes you made shareable</text>
 <rect x="48" y="370" width="372" height="102" rx="8" fill="#EEEFEB"/>
