@@ -203,8 +203,9 @@ class _Response:
         self.headers = {k: v for k, v in resp.getheaders()}
 
     def end_at(self, deadline: float) -> None:
-        """Shut the connection then: what frames the answer (the size of a chunk, a trailer) is read to its end in one go."""
-        self._late = threading.Timer(max(0.0, deadline - time.monotonic()), _shut, (self._conn,))
+        """Shut the connection then: what frames the answer (the size of a chunk, a trailer) is read to its end in one go.
+        (A moment after it, so that by the clock it is late: a timer can go off early on Windows.)"""
+        self._late = threading.Timer(max(0.0, deadline - time.monotonic()) + 0.05, _shut, (self._conn,))
         self._late.daemon = True
         self._late.start()
 
@@ -212,6 +213,8 @@ class _Response:
         while True:  # read1: what has come, so that the caller sees the time also when little comes at once
             chunk = self._resp.read1(n)
             if not chunk:
+                if getattr(self._resp, "length", None):  # it said how much there would be
+                    raise http.client.IncompleteRead(b"", self._resp.length)
                 return
             yield chunk
 
@@ -510,6 +513,8 @@ def fetch_local(port: int, path: str, *, method: str = "GET", data: bytes | None
                        f"http://127.0.0.1:{port}{path}")
     except (socket.timeout, TimeoutError):
         raise FetchError(f"127.0.0.1:{port} stopped sending data", 504)
+    except (OSError, http.client.HTTPException) as e:
+        raise FetchError(f"The answer of 127.0.0.1:{port} broke off ({e.__class__.__name__})", 502)
     finally:
         try:
             r.close()

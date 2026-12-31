@@ -440,6 +440,26 @@ def test_a_site_that_drips_is_given_up_on_time(monkeypatch, where):
         lst.close()
 
 
+def test_an_answer_that_breaks_off_is_not_taken_for_a_whole_one():
+    import socket
+    import threading
+
+    from research_brain import urlfetch
+    lst = socket.create_server(("127.0.0.1", 0))
+
+    def half():
+        c, _ = lst.accept()
+        c.recv(4096)
+        c.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 1000\r\n\r\nhalf")
+        c.close()
+    threading.Thread(target=half, daemon=True).start()
+    try:
+        with pytest.raises(urlfetch.FetchError):
+            urlfetch.fetch_local(lst.getsockname()[1], "/web")
+    finally:
+        lst.close()
+
+
 def test_only_allowed_hosts_public_addresses_and_plain_small_answers(net, resolver, monkeypatch):
     """Compressed or oversized answers are refused; redirects to other hosts aren't followed; every request goes
     over https to an allowed API host; a private address is refused before connecting; the local fetch only
