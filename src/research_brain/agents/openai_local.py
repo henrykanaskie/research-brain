@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from typing import Iterator
 
 from . import model_for, register, url_for
@@ -62,8 +63,8 @@ class OpenAILocalBackend(Backend):
         base = self.base_url().removesuffix("/v1")
         try:
             v = get_json(base + "/api/version", timeout=3)
-        except AgentError:
-            return True  # another server
+        except AgentError as e:
+            return bool(re.search(r"answered 4\d\d|isn't JSON", str(e)))  # another server, which has no such page; no answer: not known
         if not isinstance(v, dict) or not v.get("version"):
             return True
         try:

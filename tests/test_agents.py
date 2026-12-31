@@ -1144,6 +1144,9 @@ def test_ollamas_cloud_model_is_none_of_this_computer_through_the_other_agent_ei
         assert privacy.local_exception(other) is here and weeks.hosted(other) is not here, model
     said.clear()  # another server, which knows nothing of Ollama's questions
     assert privacy.local_exception(other)
+    for why, here in (("answered 404: Not Found", True), ("timed out", False)):  # no such page there; no answer: not known
+        monkeypatch.setattr(openai_local, "get_json", lambda *a, w=why, **k: (_ for _ in ()).throw(agents.AgentError(w)))
+        assert privacy.local_exception(other) is here
 
 
 def test_ollamas_default_is_a_model_on_this_computer(fake_ollama):
