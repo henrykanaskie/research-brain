@@ -53,6 +53,8 @@ def _being_answered(page, server, question=Q, key="library"):
     _ask(page, question)
     page.wait_for_function("window.__rb.S.chatBusy")
     page.wait_for_function("async ([k, q]) => (await (await fetch('/api/chats/' + k)).json()).messages.some((m) => m.content === q)", arg=[key, question])
+    # and the page knows that it is saved (until then it is in the box as well, so that it can't be lost in between)
+    page.wait_for_function("q => !JSON.stringify(window.RBDrafts.get(window.RBDrafts.own('chat')) || '').includes(q)", arg=question)
 
 
 def test_a_question_being_answered_is_there_when_the_window_was_closed(ctx, server):
