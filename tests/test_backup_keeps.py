@@ -801,6 +801,56 @@ def test_what_is_gone_with_a_folder_of_the_apps_own_stays_in_the_backup(lib, tmp
     assert not r["lost"] and kept not in _listed(r["store"], r["id"])
 
 
+@pytest.mark.parametrize("how", ["moved", "deleted"])   # (a folder deleted and made anew often gets its old place on the disk)
+def test_a_lost_file_whose_name_is_used_again_stays_beside_the_new_one(lib, tmp_path, how):
+    chats = lib.vault / "state" / "chats"
+    chats.mkdir(parents=True)
+    for n in ("general", "p1", "p2"):
+        (chats / f"{n}.json").write_text(f'{{"old": "{n}"}}')
+    _run(lib, tmp_path)
+    shutil.copytree(chats, tmp_path / "away")
+    shutil.rmtree(chats)
+    chats.mkdir()
+    (chats / "general.json").write_text('{"new": 1}')   # one question more in the same chat
+    if how == "moved":
+        shutil.copy2(tmp_path / "away" / "p1.json", chats)   # and one file is put back
+    here = "library/state/chats/"
+    kept = {f"{here}general.json.before-it-was-lost", here + "p2.json"} | ({here + "p1.json"} if how == "deleted" else set())
+    for days in (1, 9, 40, 75):
+        r = _run(lib, tmp_path, days)
+        assert r["lost"] == {"state/chats": len(kept)} and kept <= set(_listed(r["store"], r["id"]))
+        (chats / "general.json").write_text(f'{{"new": {days}}}')
+    out = tmp_path / "restored"
+    S.restore(Path(r["store"]), r["id"], out)
+    assert (next(out.rglob("general.json.before-it-was-lost"))).read_text() == '{"old": "general"}'
+    # what was lost is put back: nothing of it is missing any more
+    for n in ("p1", "p2"):
+        shutil.copy2(tmp_path / "away" / f"{n}.json", chats)
+    shutil.copy2(tmp_path / "away" / "general.json", chats / "general-1.json")
+    r = _run(lib, tmp_path, 76)
+    assert not r["lost"] and f"{here}general.json.before-it-was-lost" not in _listed(r["store"], r["id"])
+    # or the whole folder, over the new one: now it is the newer chat that is not there any more
+    shutil.copytree(tmp_path / "away", chats, dirs_exist_ok=True)
+    r = _run(lib, tmp_path, 77)
+    out = tmp_path / "again"
+    S.restore(Path(r["store"]), r["id"], out)
+    assert next(out.rglob("general.json.before-it-was-lost")).read_text() == '{"new": 75}'
+
+
+def test_only_what_was_said_to_be_lost_is_let_go(lib, tmp_path):
+    for n in ("state/chats", "cards"):
+        (lib.vault / n).mkdir(parents=True)
+        (lib.vault / n / "p1.json").write_text(f'"{n}"')
+    _run(lib, tmp_path)
+    shutil.rmtree(lib.vault / "state" / "chats")
+    assert _run(lib, tmp_path, 1)["lost"] == {"state/chats": 1}
+    S.save_config(lib.vault, {"let_go": True})   # and the drive is away: that backup is skipped
+    shutil.rmtree(lib.vault / "cards")
+    r = _run(lib, tmp_path, 2)
+    assert r["lost"] == {"cards": 1} and "library/cards/p1.json" in _listed(r["store"], r["id"])
+    assert "library/state/chats/p1.json" not in _listed(r["store"], r["id"])
+
+
 def test_the_last_chat_deleted_is_not_a_folder_that_is_gone_and_a_gone_one_can_be_let_go(lib, tmp_path):
     f = lib.vault / "state" / "chats" / "p1.json"
     f.parent.mkdir(parents=True)

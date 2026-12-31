@@ -198,30 +198,49 @@ def _doc_folders(lib: Library) -> dict:
 APP_FOLDERS = ("cards", "memory", "text", "versions", "attachments", ".rb/manim", "state/chats", "state/questions", "state/weeks", "state/ai-summaries")
 
 
+MARK = ".rb-folder"   # in each of them: a number of its own, so that one made anew is not taken for the one you emptied
+
+
 def _folder_ids(vault: Path) -> dict:
-    """{app folder: which folder it is}, so that one the app made anew at a start is not taken for the one you emptied."""
+    """{app folder: the number in its MARK}, which it gets here if it has none. (Which folder it is on the disk says nothing:
+    one that is made anew often gets the same place.)"""
     out = {}
     for n in APP_FOLDERS:
+        f = vault / n / MARK
         try:
-            st = os.stat(vault / n)
-            out[n] = f"{st.st_dev:x}-{st.st_ino:x}"
-        except OSError:
+            if not f.is_file() and f.parent.is_dir():
+                fsio.write_atomic(f, secrets.token_hex(8) + "\n")
+            out[n] = f.read_text(encoding="utf-8").strip()[:40]
+        except (OSError, UnicodeDecodeError):
             pass
     return out
 
 
-def _lost(base: dict, prev: dict, here: set, ids: dict, entries: list) -> dict:
-    """{app folder: [(folder, path) of what it held]}: what is gone with its folder, not deleted. The folder is missing, or is
-    another one and holds nothing of the old (the app writes a few files anew, with today's date); what an earlier backup found lost is so until it is back, or you let it go."""
+def _lost(base: dict, prev: dict, let_go: bool, ids: dict, there: dict, unseen) -> dict:
+    """{app folder: the files of it that are gone with it and not deleted, as the backup goes on listing them}. there: {(folder,
+    path): what is there now}; unseen(key): it can't be seen just now. The folder is missing, or is another one. A file whose name has
+    been used again since is kept beside the new one. What an earlier backup found lost is so until it is back, or you let it go."""
     out: dict = {}
-    when = {(f["root"], f["path"]): f["mtime_ns"] for f in entries}
-    old = {k for k in here if k in prev and abs(when.get(k, prev[k]["mtime_ns"]) - prev[k]["mtime_ns"]) < 3e9}
+    shas = {f["sha256"] for f in there.values()}
+    when = {k: f["mtime_ns"] for k, f in there.items()}
     for n in APP_FOLDERS:
-        had = {k: f for k, f in prev.items() if k[0] == "library" and k[1].startswith(f"{n}/")}
-        gone = [k for k, f in had.items() if f.get("away") and k not in here]
-        rest = [k for k, f in had.items() if not f.get("away")]
-        if n not in ids or ids[n] != base.get("app_folders", {}).get(n) and not any(k in old for k in rest):
-            gone += [k for k in rest if k not in here]
+        had = {k: f for k, f in prev.items() if k[0] == "library" and k[1].startswith(f"{n}/") and not k[1].endswith(f"/{MARK}")}
+        was, now, gone = base.get("app_folders", {}).get(n) or "", ids.get(n), []
+        known = re.fullmatch(r"[0-9a-f]{16}", was)
+        rest = {k: f for k, f in had.items() if not f.get("away")}
+        # (the last backup was made by a version that marked no folders: another one if nothing in it is as it was)
+        anew = not now or (was != now if known else not any(k in there and abs(when[k] - f["mtime_ns"]) < 3e9 or unseen(k) for k, f in rest.items()))
+        for k, f in had.items():
+            if f.get("away"):
+                back = f["sha256"] in shas or k in there and now and now == f["away"]  # (the folder itself is back, and was worked in)
+                if let_go or back or unseen(k):
+                    continue
+            elif not anew or unseen(k) or k in there and (not known or there[k]["sha256"] == f["sha256"]):
+                continue
+            path, i = k[1], 1
+            while ("library", path) in there or path != k[1] and ("library", path) in had:
+                path, i = f"{k[1]}.before-it-was-lost{'' if i == 1 else f'-{i}'}", i + 1
+            gone.append({**f, "path": path, "away": f.get("away") or was or "?"})
         if gone:
             out[n] = gone
     return out
@@ -980,7 +999,7 @@ def _run(lib: Library, dest: Path, started: dt.datetime, progress, same: bool, c
         # there was of anything that can't be seen now.
         base = next((m for _sid, m in _lists(store) if m), {"files": []})
         prev = {(f["root"], f["path"]): f for f in base["files"]}
-        folders = _doc_folders(lib)
+        folders, ids = _doc_folders(lib), _folder_ids(lib.vault)
         trusted = {f["sha256"] for f in prev.values()}   # bytes a checked snapshot lists
         counts = {"links": 0, "temporary": 0, "unreadable": 0, "online_only": 0, "changed_while_reading": 0, "kept": 0}
         from .acquire import cloud_only
@@ -1095,13 +1114,10 @@ def _run(lib: Library, dest: Path, started: dt.datetime, progress, same: bool, c
         # (with nothing left of the whole documents folder but what is away, it is not the folder it was: _emptied)
         docs_there = not away or any(key in here for key in prev if key[0] == "documents" and key[1] != paths.DOCS_MARKER)
         there = here if docs_there else set(here), {f["sha256"] for f in entries}
-        ids = _folder_ids(lib.vault)
-        lost = {} if load_config(lib.vault).get("let_go") else _lost(base, prev, here | {k for k in prev if is_hidden(k)}, ids, entries)
+        lost = _lost(base, prev, bool(load_config(lib.vault).get("let_go")), ids, {(f["root"], f["path"]): f for f in entries}, is_hidden)
         for name in list(lost):
-            kept = [k for k in lost[name] if keep(prev[k])]
-            for e in entries[len(entries) - len(kept):]:
-                e["away"] = True
-            here.update(kept)
+            kept = [f for f in lost[name] if keep(f)]
+            here.update((f["root"], f["path"]) for f in kept)
             lost[name] = len(kept)
         lost = {n: c for n, c in lost.items() if c}
         for key, old in prev.items():

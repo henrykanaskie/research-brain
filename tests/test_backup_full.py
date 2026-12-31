@@ -90,7 +90,7 @@ def test_backup_holds_pdfs_versions_and_state_and_leaves_links_and_derived_data_
     assert r["copied_bytes"] >= 2 * len(PDF) and r["files"] == len(have)
     # the library itself: nothing written in it but the backup's own settings
     after = _tree(tmp_path / "lib")
-    assert {k for k in after if after[k] != before.get(k)} == {"vault/state/backup.json"}
+    assert {k for k in after if after[k] != before.get(k)} - {"vault/text/.rb-folder"} == {"vault/state/backup.json"}
     assert S.load_config(lib.vault)["last"]["id"] == r["id"]
 
 
@@ -205,7 +205,7 @@ def test_missing_destination_is_skipped_calmly_and_tried_again_later(lib, tmp_pa
     assert st["skipped"] and "can't be reached" in st["skipped"]["why"] and st["error"] is None and st["reachable"] is False
     assert sched.tick(now + dt.timedelta(minutes=10)) is None          # not hammered
     after = _tree(tmp_path / "lib")
-    assert {k for k in after if after[k] != before.get(k)} == {"vault/state/backup.json"}
+    assert {k for k in after if after[k] != before.get(k)} - {"vault/text/.rb-folder"} == {"vault/state/backup.json"}
     dest.mkdir()                                             # plugged in again
     assert sched.tick(now + dt.timedelta(minutes=61)) == "done"
     assert S.status(lib)["skipped"] is None and S.status(lib)["last"]["ok"]
