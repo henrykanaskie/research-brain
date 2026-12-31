@@ -249,7 +249,10 @@ def run_server(vault, *, env: dict | None = None, app: str = "research_brain.ser
                 break
             except OSError:
                 if proc.poll() is not None or time.monotonic() > deadline:
-                    raise RuntimeError(f"research_brain server didn't start:\n{srv.log()}")
+                    over = proc.poll()
+                    how = "still starting" if over is None else f"it ended with {over}"
+                    raise RuntimeError(f"research_brain server didn't start ({how} after {time.monotonic() - deadline + startup_timeout:.0f} s, "
+                                       f"token {'there' if srv.token else 'not made'}):\n{srv.log()}")
                 time.sleep(0.2)
         yield srv
     finally:
