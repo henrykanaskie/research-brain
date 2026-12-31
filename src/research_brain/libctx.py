@@ -125,22 +125,21 @@ def catalog(papers: list[dict], question: str = "", limit: int = CATALOG_CHARS) 
             + "\n".join(lines))
 
 
-def _title_hits(tw: list[str], ql: str, qw: set) -> float:
+def _title_hits(tw: list[str], said: list[str], at: dict[str, list[int]], qw: set) -> float:
     """How strongly a question names a title: the longest run of the title's words found together in the question
-    ("differential cross sections" = 3), or most of the title's words."""
+    ("differential cross sections" = 3), or most of the title's words. said: the question's words, at: where each is."""
     if len(tw) < 2:
         return 0.0
-    best, there = 0, [w in ql for w in tw]
+    best = 0
     for i in range(len(tw)):
-        for j in range(len(tw), i + 1, -1):
-            if j - i <= best:
-                break
-            if not all(there[i:j]):  # (no need to look for the run: thousands of titles share a word or two with a question)
-                continue
-            # the words in order, allowing small words between them ("cross sections for electron impact")
-            if re.search(r"\b" + r"\W+(?:\w+\W+){0,2}?".join(map(re.escape, tw[i:j])) + r"\b", ql):
-                best = j - i
-                break
+        if len(tw) - i <= best:
+            break
+        ends, j = at.get(tw[i], ()), i + 1
+        while ends and j < len(tw):  # the next word follows, up to two others between ("cross sections for electron impact")
+            ends = {k for e in ends for k in range(e + 1, min(e + 4, len(said))) if said[k] == tw[j]}
+            j += bool(ends)
+        if j - i > max(best, 1):
+            best = j - i
     share = len(set(tw) & qw) / len(set(tw))
     if best >= 3 or share >= 0.6:
         return 0.6 + min(best, 6) * 0.05 + share * 0.1
@@ -154,10 +153,13 @@ def resolve(text: str, papers: list[dict], limit: int = MAX_NAMED) -> list[str]:
     q = str(text or "")[:6000]
     ql = q.lower()
     qw = set(_words(q))
+    said, at = re.findall(r"\w+", ql), {}
+    for k, w in enumerate(said):
+        at.setdefault(w, []).append(k)
     years = set(re.findall(r"\b(1[89]\d\d|20\d\d)\b", q))
     scored: dict[str, float] = {}
     for p in papers:
-        s = _title_hits(_words(p.get("title")), ql, qw)
+        s = _title_hits(_words(p.get("title")), said, at, qw)
         year = str(p.get("year") or "")
         for k, a in enumerate((p.get("authors") or [])[:8]):
             sur = surname(a)

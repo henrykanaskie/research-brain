@@ -234,3 +234,20 @@ def test_the_links_of_many_idea_cards_are_found_in_seconds(tmp_path):
     began = time.process_time()
     links = C.compute_links(cards, C.CardIndex(C.CardStore(tmp_path)))
     assert links and time.process_time() - began < 10
+
+
+def test_the_papers_a_long_pasted_text_names_are_found_at_once():
+    """Each run of a title's words was looked for by itself: a pasted page and 5,000 papers held the answer up for long."""
+    import random
+
+    from research_brain import libctx
+    rnd = random.Random(1)
+    words = ("plasma electron ion thruster cathode hall effect discharge magnetic field energy model simulation density wave "
+             "sheath transport cross sections collision argon xenon neutral flow probe laser kinetic fluid particle").split()
+    papers = [{"id": f"p{i}", "title": " ".join(rnd.choice(words) for _ in range(12)), "authors": [], "year": 2000} for i in range(3000)]
+    text = " ".join(rnd.choice(words) for _ in range(600)) + " breathing oscillations, of the annular anode"
+    began = time.process_time()
+    assert libctx.resolve(text, papers)
+    assert time.process_time() - began < 2
+    one = [{"id": "named", "title": "Breathing oscillations of an annular anode in krypton and bismuth", "authors": [], "year": 2001}]
+    assert libctx.resolve(text, one) == ["named"] and not libctx.resolve(text.replace("annular", "ring"), one)
