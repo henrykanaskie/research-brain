@@ -216,3 +216,21 @@ def test_the_map_reads_how_often_notes_were_opened_once(small, monkeypatch):
     read.clear()
     assert len(client.get("/api/graph").json()["nodes"]) == n
     assert read.count("engagement.json") == 1, read.count("engagement.json")
+
+
+def test_the_links_of_many_idea_cards_are_found_in_seconds(tmp_path):
+    """Every card was compared with every other in plain Python after each change: a minute for 4,800 cards."""
+    import random
+
+    from research_brain import cards as C
+    rnd, words = random.Random(3), [f"w{i}" for i in range(3000)]
+    cards = []
+    for i in range(3000):
+        kind = rnd.choice(["claim", "claim", "method", "quantity"])
+        cards.append({"id": f"c{i}", "paper": f"p{i // 12}", "kind": kind, "status": "confirmed", "latex": "", "locator": {},
+                      "text": " ".join(rnd.choices(words, [1 / (k + 3) for k in range(3000)], k=18)),
+                      **({"quantity": {"name": rnd.choice(["electron temperature", "thrust"]), "symbol": "", "unit": "eV",
+                                       "value": str(rnd.randint(1, 90)), "conditions": ""}} if kind == "quantity" else {})})
+    began = time.process_time()
+    links = C.compute_links(cards, C.CardIndex(C.CardStore(tmp_path)))
+    assert links and time.process_time() - began < 10

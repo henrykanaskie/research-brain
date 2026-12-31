@@ -41,7 +41,7 @@ import numpy as np
 
 from . import applog, fsio, paths, versions
 from . import units
-from .textvec import dots
+from .textvec import dot_blocks
 
 KINDS = ("claim", "equation", "quantity", "method")
 STATUSES = ("suggested", "confirmed", "edited", "rejected")
@@ -1187,8 +1187,14 @@ def quantity_conflict(a: dict, b: dict) -> tuple[bool, bool]:
     values disagree under comparable conditions."""
     if not same_family(a, b):
         return False, False
-    ca = units.canonical(a.get("value"), a.get("unit") or "", a.get("name") or "", a.get("symbol") or "", a.get("uncertainty"))
-    cb = units.canonical(b.get("value"), b.get("unit") or "", b.get("name") or "", b.get("symbol") or "", b.get("uncertainty"))
+    return _conflict(a, b, _canonical(a), _canonical(b))
+
+
+def _canonical(q: dict):
+    return units.canonical(q.get("value"), q.get("unit") or "", q.get("name") or "", q.get("symbol") or "", q.get("uncertainty"))
+
+
+def _conflict(a: dict, b: dict, ca, cb) -> tuple[bool, bool]:
     if not units.same_dim(ca, cb):
         return False, False
     if not units.comparable_conditions(a.get("conditions") or "", b.get("conditions") or ""):
@@ -1199,12 +1205,22 @@ def quantity_conflict(a: dict, b: dict) -> tuple[bool, bool]:
 def compute_links(cards: list[dict], index: CardIndex | None = None, top: int = 6) -> list[dict]:
     out: list[dict] = []
     qs = [c for c in cards if c["kind"] == "quantity" and c.get("quantity")]
-    for i in range(len(qs)):
+    kin: dict = {}    # {(what one is called, what the other is): the same quantity}: far fewer than pairs of cards
+    names = [(str(c["quantity"].get("name") or ""), str(c["quantity"].get("symbol") or "")) for c in qs]
+    canon: dict = {}
+    for i, a in enumerate(qs):
         for j in range(i + 1, len(qs)):
-            a, b = qs[i], qs[j]
+            b, key = qs[j], (names[i], names[j])
             if a["paper"] == b["paper"]:
                 continue
-            linked, conflict = quantity_conflict(a["quantity"], b["quantity"])
+            if key not in kin:
+                kin[key] = kin[key[::-1]] = same_family(a["quantity"], b["quantity"])
+            if not kin[key]:
+                continue
+            for k in (i, j):
+                if k not in canon:
+                    canon[k] = _canonical(qs[k]["quantity"])
+            linked, conflict = _conflict(a["quantity"], b["quantity"], canon[i], canon[j])
             if linked:
                 out.append(_link(a, b, 1.0, conflict))
     others = [c for c in cards if c["kind"] != "quantity"]
@@ -1212,13 +1228,14 @@ def compute_links(cards: list[dict], index: CardIndex | None = None, top: int = 
         index = index or CardIndex(CardStore(Path(".")))
         m, mode = index.vectors(others)
         thr = LINK_ST if mode == "dense" else LINK_TFIDF
-        sims = dots(m, m)
+        _, kinds = np.unique([c["kind"] for c in others], return_inverse=True)
+        _, papers = np.unique([c["paper"] for c in others], return_inverse=True)
+        rows = (row for _, block in dot_blocks(m, m) for row in block) if not isinstance(m, np.ndarray) else (r @ m.T for r in m)
         seen: set = set()
-        for i, a in enumerate(others):
-            cand = [(float(sims[i, j]), j) for j in range(len(others))
-                    if j != i and others[j]["kind"] == a["kind"] and others[j]["paper"] != a["paper"]]
-            for s, j in sorted(cand, reverse=True)[:top]:
-                b = others[j]
+        for i, (a, row) in enumerate(zip(others, rows)):
+            may = np.flatnonzero((kinds == kinds[i]) & (papers != papers[i]))
+            for j in may[np.lexsort((-may, -row[may]))[:top]]:
+                b, s = others[j], float(row[j])
                 same_eq = a["kind"] == "equation" and a.get("latex") and b.get("latex") and \
                     _norm(a["latex"], False) == _norm(b["latex"], False)
                 if s < thr and not same_eq:
