@@ -97,6 +97,7 @@
       sugg.hidden = !list.length;
     });
     req.addEventListener('input', refresh);
+    const done = rb.Drafts.typing(`write.${n.id}`, { text: req });
     draft.addEventListener('change', refresh);
     const t = bodyEl();
     if (t) t.addEventListener('mouseup', () => setTimeout(refresh, 0));
@@ -106,6 +107,7 @@
       go.disabled = true; go.textContent = 'Writing…';
       try {
         const r = await api('POST', `/api/notes/${enc(n.id)}/write`, { request: req.value, sources: (chosen || []).filter((i) => !unticked.has(i)), include_draft: draft.checked, selection });
+        done();
         const md = h('div', { class: 'wr-out md' });
         md.innerHTML = rb.renderMD(r.text || '');
         const ins = h('button', { class: 'btn btn-sm', type: 'button', text: 'Add below my draft', onclick: async () => {

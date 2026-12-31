@@ -134,12 +134,13 @@
   }
 
   function form() {
-    const topic = h('input', { id: 'fp-topic', type: 'text', maxlength: 300, placeholder: 'A topic, e.g. “breathing mode oscillations in Hall thrusters”', 'aria-label': 'Topic', value: F.draft.topic });
-    topic.value = F.draft.topic;
+    const topic = h('input', { id: 'fp-topic', type: 'text', maxlength: 300, placeholder: 'A topic, e.g. “breathing mode oscillations in Hall thrusters”', 'aria-label': 'Topic' });
     const since = h('select', { 'aria-label': 'Published' }, SINCE.map(([v, l]) => h('option', { value: v, text: l })));
     since.value = F.draft.since;
     const detail = h('textarea', { maxlength: 1500, placeholder: 'Optional: what you’re after (reviews, a method, a specific result, what to leave out)', 'aria-label': 'What you’re after' });
-    detail.value = F.draft.detail;
+    const done = rb.Drafts.typing('find', { topic, detail });
+    if (F.draft.topic) topic.value = F.draft.topic;
+    if (F.draft.detail) detail.value = F.draft.detail;
     const go = h('button', { class: 'btn btn-primary', type: 'button', text: 'Find papers' });
     // which open question the search is for: papers you add from it are linked to that question
     const qsel = h('select', { class: 'fp-q', 'aria-label': 'For which open question' },
@@ -160,7 +161,7 @@
         const r = await api('POST', '/api/finder/search', { topic: t, detail: detail.value.trim(), since: since.value, question: qsel.value });
         if (r && r.search) F.watching.add(r.search.id);
         F.draft = { topic: '', detail: '', since: since.value, question: 'auto' };
-        topic.value = ''; detail.value = '';
+        topic.value = ''; detail.value = ''; done();
         F.startToast = toast('Searching. It takes a minute or two: close this and keep working, and you’ll be told when the papers are on deck.', 'ok', { ms: 6000 });
         await refresh();
       } catch (e) { toastErr(e, 'Could not start the search'); }

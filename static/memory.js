@@ -129,16 +129,19 @@
   /** Said in place of "nothing yet": what is remembered could not be read, which is not that there is none. */
   const unread = (d) => (d.error ? h('p', { class: 'mm-ab-full', role: 'alert', text: d.error }) : null);
 
+  /** What is typed in the box of a line is kept in the browser until it was saved (done) or given up (over). */
+  const kept = (x, box, end, about, back) => { const done = rb.Drafts.typing(`memory.${x.id}`, { text: box }, about, back); return { done, over: () => { done(); end(); } }; };
   function aboutSection() {
     const items = about.items || [];
     const sw = h('input', { type: 'checkbox', 'aria-label': 'Use what it remembers in chats' });
     sw.checked = !!about.on;
     sw.onchange = async () => { try { about = await api('PUT', '/api/memory/about-on', { on: sw.checked }); paint(); } catch (e) { toastErr(e, "Couldn't change that"); } };
-    const lineEdit = (it, over) => {
+    const lineEdit = (it, end) => {
       const inp = h('input', { type: 'text', class: 'mm-ab-in', maxlength: 200 }); inp.value = it.text;
       let was = it.text;
+      const { over, done } = kept(it, inp, end, () => ({ was }), (d) => { was = d.was; });
       const save = async () => {
-        try { await api('PUT', `/api/memory/about/${encodeURIComponent(it.id)}`, { text: inp.value, was }); edits.delete(it.id); load(); } catch (e) {
+        try { await api('PUT', `/api/memory/about/${encodeURIComponent(it.id)}`, { text: inp.value, was }); done(); edits.delete(it.id); load(); } catch (e) {
           const now = rb.changedElsewhere(e, (line) => inp.closest('li').append(line));
           if (now) was = now.now; else toastErr(e, "Couldn't save");
         }
@@ -156,10 +159,11 @@
           try { await api('DELETE', `/api/memory/about/${encodeURIComponent(it.id)}`); load(); } catch (e) { toastErr(e, "Couldn't delete"); } } }));
     };
     const add = aboutAdd || h('input', { type: 'text', class: 'mm-ab-in', maxlength: 200, placeholder: 'Add something for it to remember, e.g. “I study iodine Hall thrusters”' });
+    const added = aboutAdd ? null : rb.Drafts.typing('memory', { text: add });
     if (!aboutAdd) (aboutAdd = add).addEventListener('keydown', async (e) => {
       if (e.key !== 'Enter' || !add.value.trim()) return;
       e.preventDefault();
-      try { await api('POST', '/api/memory/about', { text: add.value }); add.value = ''; load(); } catch (err) { toastErr(err, "Couldn't add it"); }
+      try { await api('POST', '/api/memory/about', { text: add.value }); add.value = ''; added(); load(); } catch (err) { toastErr(err, "Couldn't add it"); }
     });
     // models on this computer (small) add to memory only when you allow it: one filled it with lines about papers
     const loc = h('input', { type: 'checkbox', 'aria-label': 'Let AI models on this computer add to memory' });
@@ -200,7 +204,7 @@
 
   const findingBox = (f) => h('article', { class: 'mm-f', 'data-id': f.id }, h('div', { class: 'meta' }, h('span', { class: 'ai', text: data.label || 'Added via AI' }),
     h('span', { class: 'tnum', text: f.date }), f.edited ? h('span', { text: `edited ${f.edited}` }) : null));
-  function findingEdit(f, over) {
+  function findingEdit(f, end) {
     const box = findingBox(f);
     const ta = h('textarea', { 'aria-label': 'Finding text', maxlength: 400 });
     ta.value = f.text;
@@ -208,10 +212,11 @@
     const upd = () => { count.textContent = `${ta.value.length} / 400`; count.classList.toggle('over', ta.value.length > 400); };
     ta.addEventListener('input', upd); upd();
     let was = f.text;
+    const { over, done } = kept(f, ta, end, () => ({ was }), (d) => { was = d.was; });
     const save = async () => {
       try {
         await api('PUT', `/api/memory/findings/${encodeURIComponent(f.id)}`, { text: ta.value, was });
-        edits.delete(f.id); toast('Finding saved', 'info'); load();
+        done(); edits.delete(f.id); toast('Finding saved', 'info'); load();
       } catch (e) {
         const now = rb.changedElsewhere(e, (line) => ta.after(line));
         if (now) was = now.now; else toastErr(e, "Couldn't save");

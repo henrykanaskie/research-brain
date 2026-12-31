@@ -184,6 +184,7 @@
     cur.ta = ta;
     view.replaceChildren(h('div', { class: 'rv-col' }, header(), promptEl(it), write, h('div', { id: 'rv-after' })));
     rb.latex(ta, live);
+    cur.done = rb.Drafts.typing(`recall.${it.id}`, { text: ta });
     ta.addEventListener('keydown', (e) => { if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') { e.preventDefault(); doReveal(); } });
     view.scrollTop = 0;
     setTimeout(() => ta.focus({ preventScroll: true }), 0);
@@ -245,15 +246,16 @@
   async function grade(key) {
     if (!cur || !cur.revealed || grading) return;
     grading = true;
+    const kept = cur.done;
     try {
       await api('POST', `/api/review/${encodeURIComponent(cur.it.id)}/grade`, { grade: key, recalled_text: cur.ta.value });
-      done++; pos++;
+      kept(); done++; pos++;
       if (pos >= queue.length) await fetchMore();
       show();
       loadStats();
     } catch (e) {
       toastErr(e, 'Could not save the grade');
-      if (/no longer exists/.test(e.message || '')) { pos++; show(); }
+      if (/no longer exists/.test(e.message || '')) { kept(); pos++; show(); }
     } finally { grading = false; }
   }
 

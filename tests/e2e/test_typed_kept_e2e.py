@@ -185,3 +185,67 @@ def test_an_edited_idea_card_that_was_kept_is_not_saved_over_a_newer_one(ctx, se
     page.locator(".toast", has_text=WORDS).get_by_role("button", name="Save as a new note").click()
     page.wait_for_function("window.__rb.S.cur")
     assert WORDS in page.evaluate("window.__rb.S.cur.body") and not page.evaluate(KEPT, WORDS)
+
+
+def test_the_boxes_of_memory_weeks_the_search_and_writing_help_keep_what_is_typed(ctx, server):
+    base = server.base
+    _call(base, "PUT", "/api/weeks/settings", {"on": True})
+    wk = _call(base, "GET", "/api/weeks")[1]["current"]
+    _call(base, "POST", f"/api/weeks/{wk}/entries", {"text": "first line"})
+    _call(base, "POST", "/api/memory/about", {"text": "I study one thing"})
+    nid = _call(base, "POST", "/api/notes", {"type": "note", "title": "Plan", "body": "x"})[1]["id"]
+    page = _page(ctx, server)
+
+    def boxes():
+        page.wait_for_function("window.RBDrafts.lib && window.__rb.S.loaded")
+        page.evaluate("window.RB.commands.run('weeks.open')")
+        page.locator(".wk-entry", has_text="first line").hover()
+        page.locator(".wk-entry", has_text="first line").locator(".wk-edit").click()
+        page.locator(".mm-ab", has_text="I study one thing").get_by_role("button", name="Edit").click()
+        yield page.locator(".wk-entry textarea")
+        yield page.locator("li.mm-ab input")
+        yield page.locator(".wk-add-in")
+        yield page.get_by_placeholder("Add something for it to remember")
+        page.locator(".mm-head").get_by_role("button", name="Close").click()
+        page.locator("#btn-finder").click()
+        yield page.locator("#fp-topic")
+        yield page.locator(".fp-form textarea")
+        page.keyboard.press("Escape")
+        page.evaluate("id => window.__rb.openNote(id)", nid)
+        yield page.locator("#wr-sec textarea")
+    for i, box in enumerate(boxes()):
+        box.fill(f"{WORDS} {i}")
+        if i == 2:
+            page.locator(".wk-keep input").check()
+    _loaded_again(page)
+    for i, box in enumerate(boxes()):
+        expect(box).to_have_value(f"{WORDS} {i}")
+        if i == 2:
+            expect(page.locator(".wk-keep input")).to_be_checked()
+    page.evaluate("window.RB.commands.run('weeks.open')")
+    page.locator(".wk-add-btn").click()
+    expect(page.locator(".wk-entry", has_text=f"{WORDS} 2")).to_be_visible()
+    page.locator(".wk-entry", has=page.locator("textarea")).get_by_role("button", name="Save").click()
+    expect(page.locator(".wk-entry", has_text=f"{WORDS} 0")).to_be_visible()
+    page.locator("li.mm-ab").get_by_role("button", name="Cancel").click()
+    page.get_by_placeholder("Add something for it to remember").press("Enter")
+    expect(page.locator(".mm-ab", has_text=f"{WORDS} 3")).to_be_visible()
+    for i in range(4):
+        assert not page.evaluate(KEPT, f"{WORDS} {i}")
+    assert not page.errors
+
+
+def test_what_is_recalled_in_a_review_is_back_until_it_is_graded(ctx, server):
+    _call(server.base, "POST", "/api/notes", {"type": "paper", "title": "Sheath", "body": "x", "summary": "The sheath accelerates ions to the Bohm speed."})
+    page = _page(ctx, server)
+    page.wait_for_function("window.RBDrafts.lib && window.__rb.S.loaded")
+    page.evaluate("window.__rb.openReview()")
+    page.locator("#rv-recall").fill(WORDS)
+    _loaded_again(page)
+    page.wait_for_function("window.RBDrafts.lib && window.__rb.S.loaded")
+    page.evaluate("window.__rb.openReview()")
+    expect(page.locator("#rv-recall")).to_have_value(WORDS)
+    page.locator("#rv-recall").press("Control+Enter")
+    page.locator(".rv-grade.good").click()
+    expect(page.locator(".rv-done, #rv-recall").first).to_be_visible()
+    page.wait_for_function(f"!({KEPT})({WORDS!r})")

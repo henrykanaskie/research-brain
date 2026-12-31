@@ -243,10 +243,13 @@
   }
   /** The rows being written in whose line another window deleted: they stay, so the words can be copied. */
   const orphans = (cls, rows) => [...edits].filter(([k, el]) => k.startsWith(`${wk.week} `) && el.classList.contains(cls) && !rows.some((x) => editKey(x) === k)).map(([, el]) => el);
-  function entryEdit(e, week, over) {
+  /** The box of a line that is being changed: what is typed in it is kept in the browser until it is over. */
+  const kept = (x, week, box, over, about, back) => { const done = rb.Drafts.typing(`week.${week}:${x.id}`, { text: box }, about, back); return () => { done(); over(); }; };
+  function entryEdit(e, week, end) {
     const ta = h('textarea', { class: 'wk-in', 'aria-label': 'Your line', maxlength: 2000 });
     ta.value = e.text;
     let was = e.text;
+    const over = kept(e, week, ta, end, () => ({ was }), (d) => { was = d.was; });
     const save = async () => {
       if (!ta.value.trim()) { toast('Write something, or delete the line.', 'info'); return; }
       if (await act(() => api('PUT', `/api/weeks/${week}/entries/${encodeURIComponent(e.id)}`, { text: ta.value, was }), '', { put: (line) => ta.after(line), was: (now) => { was = now; } })) over();
@@ -280,17 +283,18 @@
   function addBox() {
     const ta = h('textarea', { class: 'wk-in wk-add-in', maxlength: 2000, 'aria-label': 'Add what else you did or what happened',
       placeholder: 'Add what else you did or what happened, e.g. “Ran the probe sweep on Tuesday; the trace was clean.”' });
-    ta.value = draft;
     const count = h('span', { class: 'wk-count' });
     const keep = h('input', { type: 'checkbox' });
-    keep.checked = draftLocked;
     keep.onchange = () => { draftLocked = keep.checked; };
+    const done = rb.Drafts.typing('week', { text: ta, keep });
+    if (draft) ta.value = draft;
+    keep.checked = draftLocked;
     const btn = h('button', { type: 'button', class: 'btn btn-sm wk-add-btn', text: 'Add' });
     const upd = () => { draft = ta.value; count.textContent = ta.value.length > 1500 ? `${ta.value.length} / 2000` : ''; btn.disabled = !ta.value.trim(); };
     const add = async () => {
       if (!ta.value.trim()) return;
       const text = ta.value, locked = keep.checked;
-      if (await act(() => api('POST', `/api/weeks/${wk.week}/entries`, { text, locked }), "Couldn't add it")) { draft = ''; draftLocked = false; focusAdd = true; paint(); }
+      if (await act(() => api('POST', `/api/weeks/${wk.week}/entries`, { text, locked }), "Couldn't add it")) { done(); draft = ''; draftLocked = false; focusAdd = true; paint(); }
     };
     ta.addEventListener('input', upd);
     ta.addEventListener('keydown', (ev) => {
@@ -304,10 +308,11 @@
       h('label', { class: 'wk-keep', title: 'A line kept on this computer is never given to an AI, not even with the week.' }, keep, ' Keep on this computer'),
       h('span', { class: 'spacer' }), count, btn));
   }
-  function lineEdit(ln, week, over) {
+  function lineEdit(ln, week, end) {
     const inp = h('input', { type: 'text', class: 'wk-in', maxlength: 500, 'aria-label': 'This line, in your words' });
     inp.value = ln.text;
     let was = ln.text;
+    const over = kept(ln, week, inp, end, () => ({ was }), (d) => { was = d.was; });
     const save = (text) => act(() => api('PUT', `/api/weeks/${week}/lines`, { id: ln.id, text, was }), '', { put: (line) => inp.after(line), was: (now) => { was = now; } }).then((ok) => { if (ok) over(); });
     inp.addEventListener('keydown', (ev) => {
       if (ev.key === 'Enter') { ev.preventDefault(); save(inp.value); }
