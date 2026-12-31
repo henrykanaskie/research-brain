@@ -128,6 +128,7 @@
   function closeReview() {
     if (!open) return;
     open = false;
+    if (cur) cur.done();  // an answer not graded is given up: the next review asks afresh (a reload or a crash keeps it)
     view.remove(); view = null; cur = null;
     document.body.classList.remove('review-open');
     loadStats();

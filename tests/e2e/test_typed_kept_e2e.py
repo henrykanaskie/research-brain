@@ -332,3 +332,16 @@ def test_words_of_a_line_or_a_note_that_was_deleted_are_offered_as_the_app_opens
     expect(offers).to_have_count(0)
     assert page.evaluate(KEPT, "week stays") and page.evaluate(KEPT, "memory stays")
     assert not page.errors
+
+
+def test_a_review_that_was_closed_starts_with_an_empty_answer(ctx, server):
+    _call(server.base, "POST", "/api/notes", {"type": "paper", "title": "Sheath", "body": "x", "summary": "The sheath accelerates ions to the Bohm speed."})
+    page = _page(ctx, server)
+    page.wait_for_function("window.RBDrafts.lib && window.__rb.S.loaded")
+    page.evaluate("window.__rb.openReview()")
+    page.locator("#rv-recall").fill("half an answer")
+    page.locator(".rv-head").get_by_role("button", name="Close").click()
+    assert not page.evaluate(KEPT, "half an answer")
+    page.evaluate("window.__rb.openReview()")
+    expect(page.locator("#rv-recall")).to_be_focused()
+    expect(page.locator("#rv-recall")).to_have_value("")
