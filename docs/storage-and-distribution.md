@@ -250,10 +250,13 @@ works because the request is then same-origin.
   using a temp file and an atomic rename. Review history, open counts, topics and memory are files
   in the vault.
 - **Until it is on disk it is in the browser.** Text typed in a note, or in a note on a piece of evidence, is kept in
-  localStorage at every keystroke until the save has gone through, as the question in the chat box is until it is sent;
-  each window keeps its own. If research brain stops meanwhile, the text is saved when it is back, or is there again when
+  localStorage at every keystroke until the save has gone through, as the question in the chat box is until it is sent.
+  So is what you type in a note on a highlight, a fragment, an idea card, a line of Memory or of a week, a search for papers,
+  a request for writing help and an answer in a review: it is in its box again when you come back to it, until it is
+  saved, sent, graded or cancelled. Closing a review gives up the answer you had begun.
+  Each window keeps its own. If research brain stops meanwhile, the text of a note is saved when it is back, or is there again when
   a window is opened the next time; when the note was changed since, you are asked which to keep, and when it is gone you
-  can save the text as a new note or discard it. It belongs to one library: with another one open in the same browser it
+  can save the text as a new note, which is private, or discard it. It belongs to one library: with another one open in the same browser it
   is not shown and not saved there, and it is there again when its own is opened.
 - **UI state that matters lives in the library, not the browser.** `static/settings.js` mirrors these
   keys to `state/ui.json` (`PUT /api/ui-state`, every few seconds and when the tab is hidden): panel

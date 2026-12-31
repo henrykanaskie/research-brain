@@ -161,9 +161,12 @@ nothing it could sign in with.
 - Zotero: stored attachments must resolve inside Zotero's `storage/<key>/` folder; linked files must be
   real `.pdf` files that start with `%PDF`. Zotero itself is never modified (the app reads a copy of its
   database).
-- Text you typed in a note, in a note on a piece of evidence or on a highlight beside its PDF that is not saved yet, and a
-  question that is not sent yet, are also in the browser's (or the app window's) own storage for this address, with the
-  library they belong to (`static/drafts.js`). Each is removed when it is saved, sent or discarded. The conversation about a
+- Text you typed in a note, in a note on a piece of evidence or on a highlight beside its PDF, in a fragment or an idea card,
+  in a line of Memory or of a week that is not saved yet, and a question, a search for papers, a request for writing help
+  or an answer in a review that is not sent or graded yet, are also in the browser's (or the app window's) own storage for
+  this address, with the library they belong to (`static/drafts.js`), whether or not they are private. Each is removed when
+  it is saved, sent or discarded (an answer in a review also when you close the review). Text whose note, paper or line was
+  deleted meanwhile is offered when the app opens: it can become a new note, always a private one, or be discarded. The conversation about a
   paper, the saved views and filter of the map and what is attached to General are kept there the same way, and stay. When
   another library is opened there they stay, not shown and not saved into that one, until their own library is opened again:
   on a browser you share, save first, or clear the browser's data for this address. Versions before this one kept a paper's
