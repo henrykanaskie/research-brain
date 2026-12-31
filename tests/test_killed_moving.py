@@ -17,7 +17,7 @@ from pathlib import Path
 import pytest
 
 from research_brain import fsio
-from test_killed_midway import Library
+from test_killed_midway import Library, disarm
 
 HERE = Path(__file__).parent
 PASS = "a pass phrase"
@@ -55,7 +55,7 @@ class Program:
                     PYTHONPATH=os.pathsep.join([str(HERE), os.environ.get("PYTHONPATH") or str(HERE.parent / "src")]), **env)
         r = subprocess.run([sys.executable, "-c", "import sys, crash_hook; " + code, *map(str, args)], env=full, cwd=self.tmp,
                            capture_output=True, text=True, timeout=60, input=PASS + "\n")
-        self.arm.unlink(missing_ok=True)
+        disarm(self.arm)
         if kill and r.returncode in (-9, 9):
             return None
         assert r.returncode == 0, r.stdout + r.stderr

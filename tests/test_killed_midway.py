@@ -21,6 +21,17 @@ from test_api import make_pdf
 pytest.importorskip("reportlab")
 
 
+def disarm(arm) -> None:
+    """Takes the file away. The server looks at it at each of its steps, and Windows refuses while it does: then again."""
+    for left in range(100, -1, -1):
+        try:
+            return arm.unlink(missing_ok=True)
+        except PermissionError:
+            if not left:
+                raise
+            time.sleep(0.05)
+
+
 class Library:
     def __init__(self, tmp_path):
         self.tmp, self.vault, self.arm, self.srv = tmp_path, tmp_path / "vault", tmp_path / "arm.json", None
@@ -73,7 +84,7 @@ class Library:
             assert self.srv.proc.wait(10) != 0
             return True
         finally:
-            self.arm.unlink()
+            disarm(self.arm)
 
     def paper(self, title, text, **fields):
         """A paper with a stored PDF, its text, a highlight and an idea card."""
@@ -255,7 +266,7 @@ def test_an_imported_pdf_is_never_there_unread(lib):
                 assert n > 4
                 break
             finally:
-                lib.arm.unlink()
+                disarm(lib.arm)
         with lib.open() as lib.srv:
             lib.add_pdf(pdf)
             notes = lib.files("Papers")
@@ -280,7 +291,7 @@ def test_a_pdf_saved_from_the_browser_is_never_there_unread(lib, attach):
             except OSError:
                 pass
             finally:
-                lib.arm.unlink()
+                disarm(lib.arm)
         with lib.open() as lib.srv:
             assert lib.files("text") or not lib.files("PDFs"), n
             if any(not f.endswith(".tmp") for f in lib.files("Papers")) and not lib.files("PDFs") and not attach:
@@ -430,7 +441,7 @@ def test_a_paper_left_without_the_pdf_it_was_added_from_is_said(lib):
             except OSError:
                 pass
             finally:
-                lib.arm.unlink()
+                disarm(lib.arm)
         with lib.open() as lib.srv:
             notes = [x for x in lib.ask("GET", "/api/graph")["nodes"] if x["type"] == "paper"]
             if notes and not lib.ask("GET", "/api/notes/" + notes[0]["id"])["has_pdf"]:
@@ -471,7 +482,7 @@ def test_an_import_from_zotero_that_was_cut_off_is_said(lib, tmp_path, monkeypat
         except OSError:
             pass  # (killed before it could answer)
         assert lib.srv.proc.wait(20) != 0
-        lib.arm.unlink()
+        disarm(lib.arm)
     with lib.open() as lib.srv:
         some = len(lib.files("Papers"))
         assert lib.told("importing from Zotero. Import from Zotero again")
