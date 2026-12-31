@@ -649,7 +649,7 @@ GitHub never sees the vault: the code is on GitHub, your library lives in your d
 Three smaller ways are not the library itself, but can carry words of it:
 
 - **Searches.** A web search with the globe and the paper lookups send words of your question or a paper's title.
-- **Pages the AI makes.** With "Pages may use the internet" on (off by default) a page can send what it holds, and one you
+- **Pages the AI makes.** With "Creations may use the internet" on (off by default) a page can send what it holds, and one you
   save as a file keeps that right outside the app.
 - **Your own programs.** A library, papers folder or backup inside OneDrive, iCloud Drive or Dropbox is uploaded whole by that
   program, private items too. A browser that syncs its history syncs the titles of the pages you opened here.
@@ -857,7 +857,9 @@ Context builders filter first, but the guarantee is one check in the agents laye
     the folder can read the library.
   - It holds no keys or tokens (they are not in the library).
   - It never follows a link out of the library, except when a folder of its own (Papers, Notes, Highlights and the others) is
-    one: what you keep there is copied. It never writes inside the library. A restore only writes into a new, empty folder.
+    one: what you keep there is copied. In the library it writes its own settings (`state/backup.json`)
+    and, in the app's folders with something of yours, a small file `.rb-folder` with a random number, which tells it later whether that
+    is still the same folder. A restore only writes into a new, empty folder.
     The files that say where a library's folders and backups are get their names last, already naming the new folder, so
     a restore that is cut off and opened by hand does not write into the library in use either. Until it is finished the
     folder holds `RESTORE NOT FINISHED.txt`.
@@ -865,7 +867,9 @@ Context builders filter first, but the guarantee is one check in the agents laye
     the documents or papers folder is away no backup is made, and none is deleted. What was in a folder of notes that is gone,
     in a folder of the app's that is gone (idea cards, chats, questions, weeks, the AI's memory; also when the app made it anew),
     a note whose file was wiped or cut short, and a PDF or a file of the app's that was wiped, stay in the new backup as they
-    were last copied, until it is back, or you say to go on without it. Two computers with a copy of one library, and one drive for both, have histories of their own. No stored file is deleted
+    were last copied, until it is back, or you say to go on without it. When the name of a lost file was used again (you went on in the
+    same chat), the old one stays beside it as `<name>.before-it-was-lost`. (The first backup after an update from a version that
+    did not mark its folders can't tell such a file from one you changed.) Two computers with a copy of one library, and one drive for both, have histories of their own. No stored file is deleted
     while the list of any backup does not match its checksum.
 
 ### What a library export holds, and the optional passphrase
@@ -1039,7 +1043,7 @@ older switch: it turns the paper lookups off, not the rest.
   Crossref too (`src/research_brain/litsearch.py`).
 - **The web, for a question you ask with the globe on**: your AI's own web search, so the search words go to its provider, and it can
   open sites that it picks. Off for each question until you turn it on.
-- **AI-made pages**, only with "Pages may use the internet" on in Settings (off by default): such a page can load libraries and data
+- **AI-made pages**, only with "Creations may use the internet" on in Settings (off by default): such a page can load libraries and data
   from any https address, and so could send what is written in it to one (`src/research_brain/pages_api.py`). Offline stops it.
 - **Unpaywall** (`api.unpaywall.org`; `src/research_brain/acquire.py`): a paper's DOI and the contact email you set, to find a
   free copy: when you ask for it, and by itself when a paper is added, unless you turn that off in Settings (or `RB_ACQUIRE=0`).

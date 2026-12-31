@@ -8,7 +8,7 @@ ideas together, and ask questions of everything you have read.
 If you want, an AI you already have (or a free one) can critique your summaries, explain why two papers are
 connected, and answer questions about your library with page numbers. It never needs an API key, and
 research brain itself costs nothing. Your library is plain files on your computer: nothing is uploaded, and
-the ideas you mark private never leave it.
+the ideas you mark private stay there, unless you [say otherwise yourself](SECURITY.md#what-is-sent-to-an-ai-provider-and-what-isnt).
 
 - **New here?** Follow [Install it](#install-it-no-coding-needed) below, step by step. No coding needed.
 - **Want the free AI?** See [Add an AI (optional, can be free)](#add-an-ai-optional-can-be-free).
@@ -850,7 +850,8 @@ Notes, open questions and highlights are **private** by default. Papers are shar
 paper's own panel (**Your summary** and **Notes**) goes with the paper: lock the paper, or write a separate note, to keep
 it on your computer.
 
-- Private items never go to an AI and are left out of exports; search and the map still use them.
+- Private items don't go to an AI and are left out of exports (with Codex, Agent Video Studio is the exception: it can read every file
+  on your computer, so it is off until you agree to that); search and the map still use them.
 - Click the lock in a note's header to switch one item, or change the defaults in **Library settings › Permissions**.
 - **What was sent to AI** in the same place logs every request (never the content).
 
@@ -903,7 +904,7 @@ another drive is best (an external drive, or a folder a sync service keeps a cop
   in the backup as it was last copied. So does what was in a folder of notes that is gone (Notes, Papers and the others
   in your documents folder), until it is back or you make a new folder of that name, and a note whose file was wiped or
   cut short, until it is whole again or deleted. Idea cards, chats and the other things the app keeps in its own folders
-  stay too when they are gone with their folder, until they are back or you press *Go on without them*. Settings names them. Such a folder may be a link to one elsewhere; other
+  stay too when they are gone with their folder, until they are back or you press *Go on without them*, also when you went on in a new file of the same name. Settings names them. Such a folder may be a link to one elsewhere; other
   links are not followed.
 - **When:** once a day while research brain is open, and soon after it starts when a day was missed. If the drive
   is not connected, the backup is skipped and made when it is back; after a week without one the window tells you. It

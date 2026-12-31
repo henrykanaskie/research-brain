@@ -22,8 +22,8 @@
 <line x1="420" y1="145" x2="500" y2="145" stroke="#15181B" stroke-width="2.5"/><line x1="500" y1="127" x2="500" y2="163" stroke="#15181B" stroke-width="4"/>
 <text x="518" y="150" font-size="14" font-weight="600" fill="#15181B" text-anchor="start">stays here</text>
 <text x="540" y="277" font-size="14" font-weight="600" fill="#BD3A2C" text-anchor="middle">when you ask*</text>
-<text x="540" y="409" font-size="14" font-weight="600" fill="#61676C" text-anchor="middle">by itself</text>
-<text x="540" y="443" font-size="14" font-weight="400" fill="#61676C" text-anchor="middle">Offline stops it</text>
+<text x="540" y="409" font-size="14" font-weight="600" fill="#61676C" text-anchor="middle">when you add or search</text>
+<text x="540" y="443" font-size="14" font-weight="400" fill="#61676C" text-anchor="middle">some of it by itself;</text><text x="540" y="461" font-size="14" font-weight="400" fill="#61676C" text-anchor="middle">Offline stops it</text>
 <rect x="642" y="232" width="294" height="114" rx="12" fill="#FFFFFF" stroke="#BD3A2C" stroke-width="1.5"/>
 <text x="662" y="264" font-size="16" font-weight="600" fill="#15181B" text-anchor="start">The company of the AI you chose</text>
 <text x="662" y="290" font-size="14.5" font-weight="400" fill="#15181B" text-anchor="start">What it keeps is up to your account.</text>
