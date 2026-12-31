@@ -2,7 +2,7 @@
 
 What is copied. The library folder (state, settings that belong to the library, memory, extracted text, trash,
 note versions), the documents folder when it is elsewhere (papers, notes, questions, highlights, regions) and the
-papers folder when it is elsewhere (the PDFs). A folder of notes that is a link to one elsewhere is copied too. Left out: what the app can make again or what is not the library
+papers folder when it is elsewhere (the PDFs). A folder of notes, or one of the app's own (APP_FOLDERS), that is a link to one elsewhere is copied too. Left out: what the app can make again or what is not the library
 (.index but for the two files stateshape.IN_INDEX names, exports, backups, a .git folder, temporary and lock files), other links (a symbolic link or a junction is never
 followed, so nothing outside the library is ever read), files that are only in the cloud (reading one would
 download it; they are counted), and PDFs in your own folders of papers (app/linked.py: research brain keeps no copy
@@ -34,7 +34,7 @@ the library is away, or is not the one it was, no backup is made (_there, _empti
 folder of notes that is gone (_doc_folders), and a note whose file was wiped or cut short (_torn) stay listed as last
 copied ("kept_from"). Only lists that match their checksum are acted on, and while one doesn't no bytes are deleted.
 
-Nothing is ever written inside the library by a backup (its settings, state/backup.json, are the app's own). A
+Inside the library a backup writes its settings (state/backup.json) and a small file in each of APP_FOLDERS (MARK). A
 destination inside the library is refused; one on the same drive is allowed with a warning.
 
 Restore puts a snapshot into a NEW folder (never over the library in use), then reads every restored file again
@@ -201,18 +201,26 @@ APP_FOLDERS = ("cards", "memory", "text", "versions", "attachments", ".rb/manim"
 MARK = ".rb-folder"   # in each of them: a number of its own, so that one made anew is not taken for the one you emptied
 
 
-def _folder_ids(vault: Path) -> dict:
+def _folder_ids(vault: Path, base: dict) -> dict:
     """{app folder: the number in its MARK}, which it gets here if it has none. (Which folder it is on the disk says nothing:
-    one that is made anew often gets the same place.)"""
+    one that is made anew often gets the same place.) A folder made anew has no such file, so where it is and can't be read,
+    or was wiped, the folder is the one the last backup knew."""
     out = {}
     for n in APP_FOLDERS:
-        f = vault / n / MARK
+        f, was = vault / n / MARK, base.get("app_folders", {}).get(n) or ""
+        known = re.fullmatch(r"[0-9a-f]{16}", was)
         try:
-            if not f.is_file() and f.parent.is_dir():
-                fsio.write_atomic(f, secrets.token_hex(8) + "\n")
-            out[n] = f.read_text(encoding="utf-8").strip()[:40]
-        except (OSError, UnicodeDecodeError):
-            pass
+            there = f.exists()
+            got = f.read_bytes().decode("utf-8", "replace").strip() if there else ""
+            if not re.fullmatch(r"[0-9a-f]{16}", got):
+                if not f.parent.is_dir():
+                    continue
+                got = was if there and known else secrets.token_hex(8)
+                fsio.write_atomic(f, got + "\n")
+            out[n] = got
+        except OSError:
+            if known and os.path.isdir(f.parent) and os.path.lexists(f):
+                out[n] = was
     return out
 
 
@@ -499,7 +507,7 @@ def _same(a, b) -> bool:
 
 def _walk(root: Path, others: list[Path], counts: dict, unseen: list[str], skip_top=SKIP_TOP, own=()):
     """Every regular file under `root` as (relative path with "/", os.DirEntry), never through a link, unless it is one of
-    the app's own folders of documents that you keep elsewhere (own: their relative paths, _doc_folders), and never
+    the app's own folders that you keep elsewhere (own: their relative paths, _doc_folders and APP_FOLDERS), and never
     into another backed-up folder (it has its own turn). Of the library's .index only stateshape.IN_INDEX. unseen
     gets the relative path of each folder that can't be listed: what is in it is there and not known."""
     base = fsio.long(root, always=True)
@@ -999,7 +1007,9 @@ def _run(lib: Library, dest: Path, started: dt.datetime, progress, same: bool, c
         # there was of anything that can't be seen now.
         base = next((m for _sid, m in _lists(store) if m), {"files": []})
         prev = {(f["root"], f["path"]): f for f in base["files"]}
-        folders, ids = _doc_folders(lib), _folder_ids(lib.vault)
+        folders, ids = _doc_folders(lib), _folder_ids(lib.vault, base)
+        # folders of the library that may be links to one elsewhere: the app works in them all the same
+        own = {k: {at for r, at in folders if r == k} | ({*APP_FOLDERS, "state", ".rb"} if k == "library" else set()) for k in lib.roots}
         trusted = {f["sha256"] for f in prev.values()}   # bytes a checked snapshot lists
         counts = {"links": 0, "temporary": 0, "unreadable": 0, "online_only": 0, "changed_while_reading": 0, "kept": 0}
         from .acquire import cloud_only
@@ -1019,7 +1029,7 @@ def _run(lib: Library, dest: Path, started: dt.datetime, progress, same: bool, c
         had, fresh = {st.st_size for _p, st in _stored(store)}, set()
         for rname, root in lib.roots.items():
             for _rel, e in _walk(root, [p for k, p in roots.items() if k != rname], dict.fromkeys(counts, 0), [],
-                                 SKIP_TOP if _same(root, lib.vault) else SKIP_TOP_OTHER, {at for r, at in folders if r == rname}):
+                                 SKIP_TOP if _same(root, lib.vault) else SKIP_TOP_OTHER, own[rname]):
                 try:
                     st = e.stat(follow_symlinks=False)
                     if not cloud_only(st):
@@ -1037,7 +1047,7 @@ def _run(lib: Library, dest: Path, started: dt.datetime, progress, same: bool, c
                 others = [r for k, r in roots.items() if k != rname]
                 unseen: list[str] = []
                 for rel, e in _walk(root, others, seen, unseen, SKIP_TOP if _same(root, lib.vault) else SKIP_TOP_OTHER,
-                                    {at for r, at in folders if r == rname}):
+                                    own[rname]):
                     key = (rname, rel)
                     here.add(key)
                     if key in done:

@@ -837,6 +837,36 @@ def test_a_lost_file_whose_name_is_used_again_stays_beside_the_new_one(lib, tmp_
     assert next(out.rglob("general.json.before-it-was-lost")).read_text() == '{"new": 75}'
 
 
+@pytest.mark.parametrize("name", ["cards", "state/chats", "state"])
+def test_a_folder_of_the_apps_that_is_a_link_to_one_elsewhere_is_copied(lib, tmp_path, name):
+    f = lib.vault / name / ("chats/p1.json" if name == "state" else "p1.json")
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_text("{}")
+    _run(lib, tmp_path)
+    shutil.move(lib.vault / name, tmp_path / "other disk")
+    try:
+        (lib.vault / name).symlink_to(tmp_path / "other disk", target_is_directory=True)
+    except OSError:
+        pytest.skip("no links here")
+    r = _run(lib, tmp_path, 1)
+    assert not r["lost"] and f"library/{f.relative_to(lib.vault).as_posix()}" in _listed(r["store"], r["id"])
+
+
+@pytest.mark.parametrize("wiped", [b"", b"\0" * 17, b"\xff\xfe"])
+def test_a_folder_whose_mark_was_wiped_is_the_same_folder(lib, tmp_path, wiped):
+    cards = lib.vault / "cards"
+    cards.mkdir()
+    for n in ("p1", "p2", "p3"):
+        (cards / f"{n}.json").write_text("{}")
+    _run(lib, tmp_path)
+    mark = (cards / S.MARK).read_text()
+    (cards / S.MARK).write_bytes(wiped)
+    (cards / "p1.json").unlink()   # deleted by you
+    r = _run(lib, tmp_path, 1)
+    assert not r["lost"] and "library/cards/p1.json" not in _listed(r["store"], r["id"])
+    assert (cards / S.MARK).read_text() == mark
+
+
 def test_only_what_was_said_to_be_lost_is_let_go(lib, tmp_path):
     for n in ("state/chats", "cards"):
         (lib.vault / n).mkdir(parents=True)
