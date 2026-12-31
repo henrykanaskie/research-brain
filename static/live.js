@@ -284,7 +284,13 @@
     if (document.getElementById('rb-stopped')) return null;
     const d = document.createElement('div');
     d.id = 'rb-stopped'; d.className = 'rb-stopped'; d.setAttribute('role', 'status');
+    // nothing that lies under it takes a key: a form left open there would save (static/commands.js keeps the shortcuts off)
+    const under = [...document.body.children].filter((x) => !x.inert), at = document.activeElement;
+    for (const x of under) x.inert = true;
+    d.uncover = () => { d.remove(); for (const x of under) x.inert = false; if (at && at.isConnected) at.focus({ preventScroll: true }); };
+    d.tabIndex = -1; d.style.outline = 'none';
     document.body.appendChild(d);
+    d.focus();
     return d;
   }
   /** research brain has another library open than this window's (static/app.js loadStatus). */
@@ -315,7 +321,7 @@
       const st = await fetch('/api/status', { cache: 'no-store' }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
       if (!st || !st.vault) continue;
       if (!own || st.vault === own) {
-        d.remove();
+        d.uncover();
         if (window.RBEvents) window.RBEvents.open(); else connect();
         if (rb()) { rb().loadStatus(); rb().refreshGraph(); }
         return;

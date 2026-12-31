@@ -81,6 +81,11 @@ def _unsaved(page, server, ta, text):
     expect(page.locator("#save-indicator")).to_have_text("Not saved")
 
 
+def _unaware(page):
+    """A window that has not noticed yet that another library is open: once it has, it is covered and nothing can be typed in it."""
+    page.evaluate("window.__rbOther = null")
+
+
 def _loaded_again(page):
     page.reload()
     page.wait_for_function("window.__rb && window.__rb.openNote && window.__rbSafety")
@@ -307,6 +312,7 @@ def test_a_window_does_not_bring_up_what_another_one_is_still_typing(ctx, server
 def test_nothing_is_saved_into_another_library_opened_under_a_window(ctx, server):
     nid = _note(server)
     page, ta = _opened(ctx, server, nid)
+    _unaware(page)
     server.crash()
     server.start("other")
     ta.fill("a thought of the first library")

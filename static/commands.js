@@ -599,6 +599,12 @@
 
   // keys while the overlay is open: handled here first (window, capture), and kept from the page
   window.addEventListener('keydown', (e) => {
+    const over = document.getElementById('rb-stopped');  // it covers the window (static/live.js): no key goes to what lies under it
+    if (over) {
+      e.stopImmediatePropagation();
+      if (!over.contains(e.target) && e.target !== document.body) e.preventDefault();
+      return;
+    }
     if (!isOpen()) return;
     const mod = e.metaKey || e.ctrlKey;
     const stop = () => { e.preventDefault(); e.stopPropagation(); };

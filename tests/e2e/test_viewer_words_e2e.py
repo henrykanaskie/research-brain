@@ -13,7 +13,7 @@ pytest.importorskip("playwright.sync_api")
 from playwright.sync_api import expect  # noqa: E402
 
 from test_data_safety_e2e import _call, _page  # noqa: E402
-from test_note_draft_e2e import pytestmark, server  # noqa: E402,F401  (the fixture: research brain at one address, which can stop)
+from test_note_draft_e2e import _unaware, pytestmark, server  # noqa: E402,F401  (the fixture: research brain at one address, which can stop)
 
 NOTE = "twenty words of thought about this line"
 
@@ -363,6 +363,7 @@ def test_a_window_left_open_does_not_save_its_conversation_into_another_library(
     page = _page(ctx, server)
     page.locator("#btn-chat").click()
     _ask(page, "asked in the first library")
+    _unaware(page)
     server.crash()
     server.start("other")
     _ask(page, "asked with another one open")
@@ -402,6 +403,7 @@ def test_a_note_on_evidence_is_saved_once_research_brain_is_there_again(ctx, ser
     page = _page(ctx, server)
     page.evaluate("id => window.__rb.openNote(id)", qid)
     expect(page.locator(".oq-note").first).to_be_visible()
+    _unaware(page)
 
     def saved():
         return _call(server.base, "GET", f"/api/questions/{qid}/evidence")[1]["items"][0]["user_note"]
