@@ -53,8 +53,6 @@ def _being_answered(page, server, question=Q, key="library"):
     _ask(page, question)
     page.wait_for_function("window.__rb.S.chatBusy")
     page.wait_for_function("async ([k, q]) => (await (await fetch('/api/chats/' + k)).json()).messages.some((m) => m.content === q)", arg=[key, question])
-    # and the page knows that it is saved (until then it is in the box as well, so that it can't be lost in between)
-    page.wait_for_function("q => !JSON.stringify(window.RBDrafts.get(window.RBDrafts.own('chat')) || '').includes(q)", arg=question)
 
 
 def test_a_question_being_answered_is_there_when_the_window_was_closed(ctx, server):
@@ -62,6 +60,8 @@ def test_a_question_being_answered_is_there_when_the_window_was_closed(ctx, serv
     _ask(page, "Before it")
     _answered(page, 1)
     _being_answered(page, server)
+    # and the page knows that it is saved (until then it is in the box as well, so that it can't be lost in between)
+    page.wait_for_function("q => !JSON.stringify(window.RBDrafts.get(window.RBDrafts.own('chat')) || '').includes(q)", arg=Q)
     _ask(page, NEXT)
     page.close()
     page = _chat(ctx, server)
@@ -178,6 +178,7 @@ def test_a_question_that_was_not_sent_is_in_the_box_and_not_in_the_conversation(
     page.route("**/api/chat/stream", lambda r: r.fulfill(status=409, content_type="application/json", body=json.dumps(
         {"detail": "held", "code": "usage_buffer", "name": "Claude", "label": "Session"})))
     _ask(page, Q)
+    page.wait_for_function("async (q) => (await (await fetch('/api/chats/library')).json()).messages.some((m) => m.content === q)", arg=Q)
     page.locator(".ug-card").get_by_role("button", name="Stop").click()
     expect(page.locator("#chat-input")).to_have_value(Q)
     page.wait_for_function("async () => (await (await fetch('/api/chats/library')).json()).messages.length === 2")
@@ -243,7 +244,9 @@ def test_an_answer_another_window_has_by_now_is_not_asked_for_again(ctx, server)
     b.get_by_role("button", name="Ask again").click()
     _answered(b, 1)
     b.wait_for_timeout(500)
-    c.get_by_role("button", name="Ask again").click()
+    again = c.get_by_role("button", name="Ask again")
+    if again.count():  # (it goes by itself once the other window's answer has come here)
+        again.evaluate("(b) => b.click()")
     _answered(c, 1)
     c.wait_for_timeout(500)
     _until(lambda: [r for r, _ in _kept(server)] == ["user", "assistant"], c)
