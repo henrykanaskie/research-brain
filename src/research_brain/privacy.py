@@ -642,8 +642,8 @@ def _title_key(s: str) -> str:
 
 # What can hold a link that is not a [[link]]: (target), (<target with spaces> "title") after a [text], a [label]: target line
 # further down, <file.md>, an address of Obsidian's, and href or src in HTML
-_MD_LINK_RE = re.compile(r"(?i)\]\((?P<in>[^()\n]*(?:\([^()\n]*\)[^()\n]*)*)\)|\[[^\[\]\n]+\]:[ \t]*(?P<ref><[^<>\n]+>|[^\s<>]+)"
-                         r"|<(?P<auto>[^<>\n\"'=]+\.md(?:#[^<>\n]*)?)>|\b(?:href|src)[ \t]*=[ \t]*(?P<attr>\"[^\"\n]*\"|'[^'\n]*')"
+_MD_LINK_RE = re.compile(r"(?i)\]\((?P<in>[^()\n]*(?:\([^()\n]*\)[^()\n]*)*)\)|\[[^\[\]\n]+\]:[ \t]*(?P<ref><[^<>\n]+>|[^\s<>]+)(?:[ \t]+(?:\"[^\"\n]*\"|'[^'\n]*'|\([^()\n]*\)))?"
+                         r"|<(?P<auto>[^<>\n\"'=]+\.md(?:#[^<>\n]*)?)>|\b(?:href|src)[ \t]*=[ \t]*(?P<attr>\"[^\"\n]*\"|'[^'\n]*'|[^\s\"'<>]+)"
                          r"|(?P<obs>obsidian://[^\s<>()\[\]\"']+)")
 _MD_HINTS = ("](", "]:", ".md", "obsidian:", "href", "src", "HREF", "SRC", ".MD")
 _MD_TITLE_RE = re.compile(r"(?<=\S)\s+(?:\"[^\"\n]*\"|'[^'\n]*'|\([^()\n]*\))\s*$")
@@ -685,12 +685,43 @@ def _text_starts(text: str, end: int) -> int:
     return end
 
 
+def _md_private(idx: dict, text: str, m: re.Match) -> str | None:
+    """The private item a Markdown link goes to. K[x](t) and img[0](data) are maths and code, also when a note is called "data"."""
+    hit = _linked_private(idx, t := _md_target(m))
+    if hit and m.lastgroup == "in" and re.fullmatch(r"\w{1,8}", t):
+        at = _text_starts(text, m.start())
+        if at and re.match(r"[\w)\]}]", text[at - 1]):
+            return None
+    return hit
+
+
+def _md_span(text: str, m: re.Match) -> tuple[int, int, str]:
+    """(start, end, what goes there) of all that says what a link to a private item is called: its text, its title, the HTML element."""
+    if m.lastgroup == "in":
+        return _text_starts(text, m.start()), m.end(), REDACTED
+    if m.lastgroup == "ref":
+        label = m[0][1:m[0].index("]")]
+        return (m.start(), m.end(), REDACTED) if len(label) > 3 else (m.start("ref"), m.end(), "a private note")
+    if m.lastgroup == "attr":
+        start = text.rfind("<", max(0, m.start() - 2000), m.start())
+        end = text.find(">", m.end(), m.end() + 2000)
+        if start < 0 or ">" in text[start:m.start()]:
+            return m.start("attr"), m.end("attr"), '"a private note"'
+        end = m.end() if end < 0 else end + 1
+        if re.match(r"(?i)<a\b", text[start:start + 3]):
+            close = re.compile(r"(?i)</a\s*>").search(text, end, end + 5000)
+            line = text.find("\n", end)
+            end = close.end() if close else len(text) if line < 0 else line
+        return start, end, REDACTED
+    return m.start(), m.end(), "a private note"
+
+
 def _md_target(m: re.Match) -> str:
     """What a Markdown link (_MD_LINK_RE) goes to, as a [[target]]; a web address goes to nothing here."""
     t = (m[m.lastgroup] or "").strip()
     t = t.strip("\"'") if m.lastgroup == "attr" else _MD_TITLE_RE.sub("", t).strip("<>")
     if t.lower().startswith("obsidian:"):
-        t = (parse_qs(urlsplit(t).query).get("file") or [""])[0]
+        t = (parse_qs(urlsplit(html.unescape(t)).query).get("file") or [""])[0]
     elif re.match(r"(?i)(?!file:)[a-z][a-z0-9+.-]*://|mailto:", t):
         return ""
     return t
@@ -1139,7 +1170,7 @@ def find_leaks(text: str, min_matches: int = MIN_MATCHES, *, sources=()) -> list
                 found[hit] = None
     if any(h in text for h in _MD_HINTS):
         for m in _MD_LINK_RE.finditer(text):
-            hit = _linked_private(idx, _md_target(m))
+            hit = _md_private(idx, text, m)
             if hit:
                 found[hit] = None
     low = text.lower()
@@ -1229,20 +1260,23 @@ def scrub(text: str, agent=None) -> str:
         return REDACTED if lost or _linked_private(idx, t) else m.group(0)
 
     text = _LINK_RE.sub(sub, text)
-    out: list[str] = []
-    end = len(text)
-    for m in reversed(list(_MD_LINK_RE.finditer(text))):  # from the end: a link round another one goes with all that is in it
-        if m.end() > end or not _linked_private(idx, _md_target(m)):
-            continue
-        start, put = m.span(m.lastgroup)[0], "a private note"
-        tail = m.end(m.lastgroup)
-        if m.lastgroup == "in":
-            start, tail, put = _text_starts(text, m.start()), m.end(), REDACTED
-        elif m.lastgroup == "attr":
-            put = '"a private note"'
-        out += [text[tail:end], put]
-        end = start
-    return "".join(reversed([*out, text[:end]])) if out else text
+    spans, labels = [], set()
+    for m in _MD_LINK_RE.finditer(text):
+        if _md_private(idx, text, m):
+            spans.append(_md_span(text, m))
+            if m.lastgroup == "ref":
+                labels.add(m[0][1:m[0].index("]")].strip().casefold())
+    if labels:  # [its title][1], [its title][] and [its title], whose line further down goes to it
+        for m in re.finditer(r"!?\[([^\[\]\n]*)\](?:\[([^\[\]\n]*)\])?(?![:(])", text):
+            label = (m[2] or m[1]).strip().casefold()
+            if label in labels and (m[2] is not None or len(label) > 3):
+                spans.append((*m.span(), REDACTED))
+    out, end = [], 0
+    for start, stop, put in sorted(spans):
+        if start >= end:  # (a link round another one goes with all that is in it)
+            out += [text[end:start], put]
+        end = max(end, stop)
+    return "".join([*out, text[end:]]) if out else text
 
 
 def copies_private(text: str) -> list[str]:

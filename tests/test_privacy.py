@@ -643,7 +643,10 @@ def test_local_ai_exception(server):
 @pytest.mark.parametrize("link", [
     "[see [1] here](Notes/Quokka%20plan.md)", "[![p](x.png)](Quokka%20plan.md)", "[over\ntwo lines](Quokka%20plan.md)",
     "[a](Quokka%20plan.md (its title))", "[a](Quokka%20plan.md 'its title')", "<Quokka%20plan.md>", "<a href='Quokka%20plan.md'>it</a>", '<img src="Notes/Quokka plan.md">',
-    "obsidian://open?vault=v&file=Notes%2FQuokka%20plan", "[[Notes\\Quokka plan]]"])
+    "obsidian://open?vault=v&file=Notes%2FQuokka%20plan",
+    '<a class="x" href="Quokka plan.md">Quokka plan</a>', "<a href=Quokka%20plan.md>Quokka <b>plan</b></a>",
+    '<a href="obsidian://open?vault=v&amp;file=Quokka%20plan">Quokka plan</a>', "[Quokka plan][1] and\n[1]: Quokka%20plan.md 'Quokka plan'\n",
+    "[Quokka plan] and [Quokka plan][] and\n[Quokka plan]: Quokka%20plan.md", "[![Quokka](Quokka%20plan.md)](Quokka%20plan.md)", "[[Notes\\Quokka plan]]"])
 def test_every_way_to_write_a_link_to_a_private_note_is_hidden(lib, link):
     s, P = lib
     s.create({"type": "note", "title": "Quokka plan", "body": "mine"})
@@ -652,6 +655,15 @@ def test_every_way_to_write_a_link_to_a_private_note_is_hidden(lib, link):
     out = P.scrub(text)
     assert "quokka" not in out.lower().replace("quokkas", "") and "a private note" in out and P.find_leaks(text) == ["quokka-plan"]
     assert out.startswith("Before ") and out.endswith("after [a paper](https://a.org/x_(1).md), [open](Open.md), a[0](1) and <b class='q'>.\nQuokkas.")
+
+
+def test_maths_and_code_are_no_links_to_a_note_with_a_short_name(lib):
+    s, P = lib
+    for title in ("t", "data"):
+        s.create({"type": "note", "title": title, "body": "mine"})
+    text = r"$K[\rho](t)$ and img[0](data), f[x][y](t)"
+    assert P.scrub(text) == text and not P.find_leaks(text)
+    assert P.scrub("see [it](data) and [it](data.md)") == "see [[a private note]] and [[a private note]]"
 
 
 @pytest.mark.parametrize("line, locked", [
