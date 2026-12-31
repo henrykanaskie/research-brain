@@ -64,7 +64,7 @@ class OpenAILocalBackend(Backend):
         try:
             v = get_json(base + "/api/version", timeout=3)
         except AgentError as e:
-            return bool(re.search(r"answered 4\d\d|isn't JSON", str(e)))  # another server, which has no such page; no answer: not known
+            return bool(re.match(r"The local model server answered 4(?!08|29)\d\d:|.*isn't JSON", str(e)))  # another server, which has no such page; no answer: not known
         if not isinstance(v, dict) or not v.get("version"):
             return True
         try:
