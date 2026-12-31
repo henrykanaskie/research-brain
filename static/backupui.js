@@ -252,7 +252,7 @@
     const body = el('div', { id: 'bk-body' });
     const sec = el('section', { class: 'ls-sec', id: 'ls-backup' }, el('div', { class: 'ls-h', text: 'Backup' }), body);
     let timer = null;
-    const poll = () => { clearTimeout(timer); timer = setTimeout(async () => { if (!sec.isConnected) return; try { paint(await call('GET', '/api/backup')); } catch { /* next time */ } }, 1000); };
+    const poll = () => { clearTimeout(timer); timer = setTimeout(async () => { if (!sec.isConnected) return; try { paint(await call('GET', '/api/backup'), true); } catch { /* next time */ } }, 1000); };
 
     function chooser(label, st) {
       const local = el('p', { class: 'bk-msg', role: 'status' });
@@ -273,8 +273,9 @@
       return [f.row, local];
     }
 
-    let shown = '';  // the state that is drawn
-    function paint(st) {
+    let shown = '', more = null;  // the state that is drawn; the open "Change folder…"
+    /** going: drawn because a backup goes on or is over, not for something you did: a folder being chosen meanwhile stays. */
+    function paint(st, going) {
       clearTimeout(timer);
       shown = JSON.stringify(st);
       const kids = [];
@@ -315,7 +316,7 @@
         kids.push(el('p', { class: 'ls-p bk-warn', id: 'bk-lost', text: `Gone from your library with the folder they were in: ${lost.join(', ')}. The backup keeps them as last copied. Restore gets them back, into a new folder.` }),
           el('button', { type: 'button', class: 'btn', id: 'bk-let-go', text: 'Go on without them', disabled: !!run || st.reachable === false, onclick: async (e) => {
             e.target.disabled = true;
-            try { await call('POST', '/api/backup/let-go'); await sleep(150); paint(await call('GET', '/api/backup')); watch(st.last ? st.last.id : null); }
+            try { await call('POST', '/api/backup/let-go'); await sleep(150); paint(await call('GET', '/api/backup'), true); watch(st.last ? st.last.id : null); }
             catch (err) { e.target.disabled = false; const r = rb(); if (r && r.toast) r.toast(err.message, 'error'); }
           } }));
       }
@@ -327,7 +328,7 @@
       if (last && (last.damaged_version || []).length) kids.push(p(`Of some files one version in the backup is lost, and another one is good: ${some(last.damaged_version)}. The drive may be failing.`, 'bk-warn'));
       const now = el('button', { type: 'button', class: 'btn btn-primary', id: 'bk-now', text: run ? 'Backing up…' : 'Back up now', disabled: !!run || st.reachable === false, onclick: async () => {
         now.disabled = true; now.textContent = 'Backing up…';
-        try { await call('POST', '/api/backup/run'); await sleep(150); paint(await call('GET', '/api/backup')); watch(st.last ? st.last.id : null); }
+        try { await call('POST', '/api/backup/run'); await sleep(150); paint(await call('GET', '/api/backup'), true); watch(st.last ? st.last.id : null); }
         catch (e) { say(e.message, true); now.disabled = false; now.textContent = 'Back up now'; }
       } });
       const restore = el('button', { type: 'button', class: 'btn', id: 'bk-restore', text: 'Restore…', onclick: openRestore });
@@ -338,9 +339,11 @@
         if (!ok) return;
         try { paint(await call('PUT', '/api/backup', { choice: 'off' })); say('Backups are off. The ones already made stay in the folder.'); } catch (e) { say(e.message, true); }
       } });
-      const more = el('div', { hidden: true }, p('Backups already made stay in the old folder; the new folder starts with a full copy.'), ...chooser('Use this folder', st));
+      const typing = document.activeElement, choosing = going && more && !more.hidden;
+      if (!choosing) more = el('div', { hidden: true }, p('Backups already made stay in the old folder; the new folder starts with a full copy.'), ...chooser('Use this folder', st));
       kids.push(el('div', { class: 'ls-row' }, now, restore, change, off), more);
       body.replaceChildren(...kids);
+      if (choosing && more.contains(typing)) typing.focus();
       if (run) poll();
     }
     /** After "Back up now": say how it went once it is over. */
@@ -351,7 +354,7 @@
         let st;
         try { st = await call('GET', '/api/backup'); } catch { continue; }
         if (st.running) continue;
-        if (JSON.stringify(st) !== shown) paint(st);  // (drawn again for nothing, it took a button away under a click)
+        if (JSON.stringify(st) !== shown) paint(st, true);  // (drawn again for nothing, it took a button away under a click)
         if (st.last && st.last.id !== before) say(`Backed up ${count(st.last.files, 'file')} (${size(st.last.bytes)}): ${size(st.last.copied_bytes)} new or changed, every copied file checked.`);
         else if (st.reachable === false) say('The backup folder can’t be reached right now. Nothing was backed up.', true);
         else if (st.error) say(st.error.why, true);

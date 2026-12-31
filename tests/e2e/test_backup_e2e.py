@@ -388,3 +388,19 @@ def test_the_button_stays_put_once_a_backup_is_done(ctx, server):
         expect(sec.locator("#bk-use")).to_be_enabled()
         sec.locator("#bk-use").click()
         expect(sec.locator("#bk-use")).to_be_hidden()
+
+
+def test_a_folder_being_chosen_stays_while_a_backup_ends(ctx, server):
+    _forget(server)
+    _call(server["base"], "PUT", "/api/backup", {"destination": str(server["drive"])})
+    page = _page(ctx, server)
+    page.evaluate("window.__rbSettings.open('backup')")
+    sec = page.locator("#ls-backup")
+    sec.locator("#bk-change").click()
+    sec.locator("#bk-path").fill("/typed/half")
+    sec.locator("#bk-now").evaluate("(b) => b.click()")
+    expect(sec.locator("#bk-last")).to_contain_text("Today at")
+    expect(page.get_by_text("Backed up", exact=False)).to_be_visible()
+    expect(sec.locator("#bk-path")).to_be_visible()
+    expect(sec.locator("#bk-path")).to_have_value("/typed/half")
+    expect(sec.locator("#bk-path")).to_be_focused()
