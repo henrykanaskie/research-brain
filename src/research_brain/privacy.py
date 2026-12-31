@@ -64,6 +64,7 @@ Nothing here imports numpy or the web stack.
 """
 from __future__ import annotations
 
+import bisect
 import datetime as dt
 import errno
 import functools
@@ -691,8 +692,10 @@ def _text_starts(text: str, end: int) -> int:
 def _md_private(idx: dict, text: str, m: re.Match) -> str | None:
     """The private item a Markdown link goes to. K[x](t) and img[0](data) are maths and code, also when a note is called "data"."""
     hit = _linked_private(idx, t := _md_target(m))
-    if hit and m[0].startswith("] ") and ".md" not in t.lower():
+    if hit and m[0].startswith("] ") and not re.search(r"(?i)\.md|[%/:]", m["in"] or "") and not ("-" in t and t.lower() in idx["private"]):
         return None  # "In [12] (Bohm diffusion)"
+    if hit and m.lastgroup == "ref" and re.fullmatch(r"\w+", t) and re.match(r"[ \t]*[^\s]", text[m.end():m.end() + 50]):
+        return None  # "[1]: Data from Smith"
     if hit and m.lastgroup == "in" and re.fullmatch(r"\w{1,8}", t):
         at = _text_starts(text, m.start())
         if at and re.match(r"[\w)\]}]", text[at - 1]) or m[0].startswith("] "):
@@ -726,7 +729,7 @@ def _md_span(text: str, m: re.Match) -> tuple[int, int, str]:
 
 
 _QUOTED_RE = re.compile(r"\"[^\"]*\"|'[^']*'")
-_WEB_RE = re.compile(r"(?i)(?<![a-z0-9+.-])(?!file:)[a-z][a-z0-9+.-]{0,20}://\S*")
+_WEB_RE = re.compile(r"(?i)(?<![a-z0-9+.-])(?!file:)[a-z][a-z0-9+.-]{0,20}://[^\s\"'<>]*")
 _FILE_END_RE = re.compile(r"(?i)\.md\b")
 _FILE_CUT_RE = re.compile(r"(?i).*(?:[/\\\"<>\[\]{}=?#|\n]|%(?:25)?2f)", re.S)   # what comes before the file's own name
 _FILE_WORD_RE = re.compile(r"(?i)(?:[^\s%+]|%(?!(?:25)?20)|\+(?=\+))+")
@@ -1300,14 +1303,16 @@ def scrub(text: str, agent=None) -> str:
         return REDACTED if lost or _linked_private(idx, t) else m.group(0)
 
     text = _LINK_RE.sub(sub, text)
-    spans, labels, lines = [], set(), {}   # lines: where each [label]: target is, and whether it goes to a private item
+    spans, labels, lines = [], set(), {}   # lines: where the [label]: target lines are, and which of them go to a private item
     for m in _MD_LINK_RE.finditer(text):
         hit = bool(_md_private(idx, text, m))
         if hit:
             spans.append(_md_span(text, m))
         if m.lastgroup == "ref":
             label = " ".join(m[0][m[0].index("[") + 1:m[0].index("]")].split()).casefold()
-            lines.setdefault(label, []).append((m.start(), hit))
+            ats, hits = lines.setdefault(label, ([], []))
+            ats.append(m.start())
+            hits.append(hit)
             if hit:
                 labels.add(label)
     spans += _files_named(idx, text)
@@ -1315,8 +1320,9 @@ def scrub(text: str, agent=None) -> str:
         for m in re.finditer(r"!?\[([^\[\]\n]*(?:\n[^\[\]\n]+)?)\](?:[ ]?\[([^\[\]\n]*)\])?(?![:(])", text):
             label = " ".join((m[2] or m[1]).split()).casefold()
             if label in labels and (m[2] is not None or len(label) > 3) and (
-                    # (the items of a request each have a [1] of their own: the next such line counts, else the last one)
-                    next((hit for at, hit in lines[label] if at > m.start()), lines[label][-1][1]) or _linked_private(idx, m[1])):
+                    # (the items of a request each have a [1] of their own. Which one a line belongs to can't be told: the next
+                    # such line counts and the one before)
+                    any(lines[label][1][max(0, (at := bisect.bisect(lines[label][0], m.start())) - 1):at + 1]) or _linked_private(idx, m[1])):
                 spans.append((*m.span(), REDACTED))
     out, end = [], 0
     for start, stop, put in sorted(spans):

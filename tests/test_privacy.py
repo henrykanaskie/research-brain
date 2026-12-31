@@ -640,7 +640,7 @@ def test_local_ai_exception(server):
         agents.unregister(fb.id)
 
 
-@pytest.mark.parametrize("link", [
+@pytest.mark.parametrize("link", ["[Quokka plan] (obsidian://open?vault=v&file=Quokka%20plan)", "[Quokka plan] (Notes/Quokka%20plan)", "[Quokka plan] (quokka-plan)", 
     "[see [1] here](Notes/Quokka%20plan.md)", "[![p](x.png)](Quokka%20plan.md)", "[over\ntwo lines](Quokka%20plan.md)",
     "[a](Quokka%20plan.md (its title))", "[a](Quokka%20plan.md 'its title')", "<Quokka%20plan.md>", "<a href='Quokka%20plan.md'>it</a>", '<img src="Notes/Quokka plan.md">',
     "obsidian://open?vault=v&file=Notes%2FQuokka%20plan",
@@ -687,15 +687,19 @@ def test_only_the_link_goes_and_no_other_word_of_the_request(lib):
 @pytest.mark.parametrize("line", ["[1]: Quokka%20plan.md", "- [1]: Quokka%20plan.md", "> 2. [1]: <Quokka plan.md>"])
 def test_each_item_of_a_request_has_its_own_numbered_links(lib, line):
     s, P = lib
-    for title in ("Quokka plan", "Bohm diffusion"):
+    for title in ("Quokka plan", "Bohm diffusion", "Data"):
         s.create({"type": "note", "title": title, "body": "mine"})
     other = "as [Chen measured][1] in [12] (Bohm diffusion).\n\n[1]: https://doi.org/10.1/chen\n"
-    for text in (f"See [Quokka plan][1].\n\n{line}\n\n{other}", f"{other}\nSee [Quokka plan][1].\n\n{line}\n", f"{line}\n\nSee [Quokka plan][1].\n\n{other}"):
-        out = P.scrub(text)
-        assert other in out and "uokka" not in out and "See [[a private note]]." in out
+    text = f"{other}\nSee [the Quokka draft][1].\n\n{line}\n"
+    assert P.scrub(text) == f"{other}\nSee [[a private note]].\n\n{line.split('[')[0]}[1]: a private note\n"
+    for text in (f"See [the Quokka draft][1].\n\n{line}\n\n{other}", f"{line}\n\nSee [the Quokka draft][1].\n\n{other}"):
+        out = P.scrub(text)   # (what is said right after such a line goes with it: whose [1] it is can't be told)
+        assert out.endswith(" in [12] (Bohm diffusion).\n\n[1]: https://doi.org/10.1/chen\n") and "uokka" not in out and "See [[a private note]]." in out
+    assert P.scrub("- [1]: Data from Smith") == "- [1]: Data from Smith"
 
 
-@pytest.mark.parametrize("text", ["https://a.org/x.md " * 8000, "aa.md" * 24000, "a+" * 30000 + "://x.md", "](" + " " * 60000, "[a](" + " " * 60000 + "x", "](" + "\n" * 60000, "see notes.md " + "word " * 12000, "word " * 12000 + "notes.md",
+@pytest.mark.parametrize("text", ["[a]: x.md\n" + "[a]:b\n" * 16000 + "[a][] " * 16000, "[a]: Quokka%20plan.md\n" + "[a]:b\n" * 16000 + "[a][] " * 16000,
+                                  "https://a.org/x.md " * 8000, "aa.md" * 24000, "a+" * 30000 + "://x.md", "](" + " " * 60000, "[a](" + " " * 60000 + "x", "](" + "\n" * 60000, "see notes.md " + "word " * 12000, "word " * 12000 + "notes.md",
                                   "A" * 60000 + " x.md", "aa.md " * 10000, "[a\n" * 20000, "[" + "a\n" * 30000, "](" + "(a)" * 20000, "\\href{" * 9000,
                                   "\\href{a}{" + "{" * 60000, "obsidian://a " * 5000, "[a]:" + " " * 60000, "<a " * 20000 + "href=x.md", "%20" * 20000 + ".md",
                                   "[a] [" * 12000 + "\n[a]: x.md", "](a(" * 15000, "href=x " * 9000])
