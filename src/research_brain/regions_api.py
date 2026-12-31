@@ -1,8 +1,6 @@
 """Regions, topics, queues, and subsections API routes, mounted by server.py."""
 from __future__ import annotations
 
-import re
-
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel

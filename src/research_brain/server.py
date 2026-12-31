@@ -7520,7 +7520,7 @@ def api_memory_delete(entry_id: str):
 
 # ---------------------------------------------------------------- browser extension: web annotations + PDF-by-URL (fragments_api.py)
 from . import cloudfetch, fragments_api, urlfetch  # noqa: E402, F401
-from .fragments_api import (FRAG_COLORS, FRAGMENT_NOTE_MAX, FragmentRestoreIn, ImportUrlIn, _citation,  # noqa: E402, F401
+from .fragments_api import (FRAG_COLORS, FRAGMENT_NOTE_MAX, ImportUrlIn, _citation,  # noqa: E402, F401
                             _frag_color, _page_key, _paper_ref, urlsplit_path)
 
 

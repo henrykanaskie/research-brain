@@ -976,7 +976,6 @@ def _unknown_notes(layout, notes: list[dict]) -> str:
     """Why there may be notes of which nothing is known, for a person, or "": a folder that held notes and is not there, one
     that can't be opened with none of its notes in the index, or any note file when there is no index. (Of the others the
     index has the lock and the words.)"""
-    from . import paths
     if layout is None:
         return ""
     known = {layout.type_dir(n["type"]) for n in notes} if _store._meta_ok() else set()

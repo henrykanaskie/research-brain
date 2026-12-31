@@ -21,7 +21,6 @@ from __future__ import annotations
 
 import datetime as dt
 import errno
-import json
 import os
 import zipfile
 from pathlib import Path

@@ -532,7 +532,7 @@ def test_a_library_zip_keeps_every_file_whatever_it_is_called(tmp_path):
 def test_an_import_says_what_the_librarys_own_settings_allow(dirs, monkeypatch):
     """The settings in state/privacy.json come with a library, so your own can be moved. From someone else they had web
     search on, already confirmed, and nothing private by default, without a word about it."""
-    from research_brain import privacy, vaultzip
+    from research_brain import privacy
     c, server = load_server(monkeypatch, vault=dirs / "v")
     note = ("Notes/a.md", "---\nid: a\n---\nx")
     wide = {"private_by_default": ["paper"], "web_search": True, "web_with_attachments": True, "private_ok_for_local_ai": True}

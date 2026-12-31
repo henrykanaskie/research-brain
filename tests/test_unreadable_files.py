@@ -991,7 +991,7 @@ def test_a_folder_that_cannot_be_opened_and_of_which_nothing_is_known_holds_what
 def test_when_the_file_that_says_where_your_folders_are_is_gone_they_are_still_found(tmp_path, monkeypatch, name):
     """The default folder was opened, with none of your notes in it, and recorded as yours, and nothing was said."""
     monkeypatch.setenv("RB_DATA_DIR", str(tmp_path / "data"))
-    from research_brain import fsio, migrate, papers, paths
+    from research_brain import fsio, migrate, papers
     from research_brain.store import Store
     monkeypatch.setattr(fsio, "NOTICES", [])
     lib, docs, pdfs = tmp_path / "vault", tmp_path / "My notes", tmp_path / "My PDFs"
