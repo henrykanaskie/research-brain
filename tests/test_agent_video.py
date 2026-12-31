@@ -567,6 +567,20 @@ def test_no_agent_gets_the_shells_secrets(tmp_path, monkeypatch, bid):
     assert (env.get("CODEX_HOME") == "/where/codex/signs/in") == (bid == "codex")
 
 
+def test_claude_on_windows_is_off_until_you_agree_to_it(tmp_path, monkeypatch):
+    """Turned on with Antigravity, which has a sandbox there, it was on for Claude Code too, which has none."""
+    monkeypatch.setattr(paths, "user_data_dir", lambda: tmp_path)
+    monkeypatch.setattr(agent_video, "claude_sandboxed", lambda: False)
+    now = type("Backend", (), {"id": "antigravity", "name": "Antigravity"})()
+    monkeypatch.setattr(agent_video.agents_mod, "active", lambda: now)
+    client = _make_app(tmp_path)
+    assert studio_on(client).json()["enabled"]
+    now.id = "claude"
+    assert not client.get("/api/video/studio/status").json()["enabled"]
+    assert client.put("/api/video/studio/settings", json={"enabled": True}).status_code == 409
+    assert studio_on(client).json()["enabled"]
+
+
 def test_codex_is_off_until_you_agree_to_what_it_can_read(tmp_path, monkeypatch):
     """Turned on with Claude Code, whose sandbox hides your files, it was on for Codex too, and said the same of it."""
     monkeypatch.setattr(paths, "user_data_dir", lambda: tmp_path)

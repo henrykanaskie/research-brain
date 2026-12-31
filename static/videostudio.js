@@ -35,7 +35,7 @@
     border: 1px solid var(--rule); border-radius: 10px; background: var(--ground); }
   .vs-optin input[type="checkbox"] { margin-top: 2px; width: 15px; height: 15px; accent-color: var(--ochre, var(--red)); cursor: pointer; }
   .vs-optin-title { font-weight: 600; font-size: 13px; color: var(--ink); display: block; cursor: pointer; }
-  .vs-optin-sub { font-size: 12px; color: var(--ink-3); margin-top: 2px; }
+  .vs-optin-sub { font-size: 12.5px; color: var(--ink-2); margin-top: 2px; }
   .vs-label { font: 600 12px/1.2 var(--sans); color: var(--ink-2); margin-bottom: 5px; display: block; }
   .vs-ta { width: 100%; box-sizing: border-box; min-height: 92px; resize: vertical; padding: 10px 12px;
     border: 1px solid var(--rule); border-radius: 10px; background: var(--ground); color: var(--ink);

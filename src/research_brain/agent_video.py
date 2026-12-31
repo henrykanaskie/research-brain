@@ -47,6 +47,7 @@ from .agents import antigravity as agy_mod
 
 SETTING_KEY = "agent_video_studio"
 CODEX_KEY = "agent_video_studio_codex"  # turned on while Codex was chosen, so with what it can read said (reads_everything)
+OPEN_KEY = "agent_video_studio_open"    # the same for Claude Code on Windows, which has no sandbox
 SUPPORTED_BACKENDS = ("claude", "antigravity", "codex")
 # A render is never stopped for taking long, only for having stalled: the agent said nothing and no file in its
 # folder changed for STALL_TIMEOUT seconds. MAX_RUNTIME is the ceiling for one that keeps busy without ever finishing.
@@ -81,18 +82,23 @@ def reads_everything(backend_id: str) -> bool:
     return backend_id == "codex"
 
 
+def _told_key(backend_id: str) -> str:
+    """Where it is kept that you turned the studio on for an AI that nothing holds, having been told what it can do."""
+    return CODEX_KEY if reads_everything(backend_id) else OPEN_KEY if backend_id == "claude" and not claude_sandboxed() else ""
+
+
 def is_enabled(backend_id: str = "") -> bool:
-    """True only when the user explicitly opted in via app settings; for Codex, having been told what it can read."""
+    """True only when the user explicitly opted in via app settings; for one that nothing holds, having been told."""
     try:
         saved = paths.load_settings()
-        return saved.get(SETTING_KEY) is True and (not reads_everything(backend_id) or saved.get(CODEX_KEY) is True)
+        return saved.get(SETTING_KEY) is True and (not (key := _told_key(backend_id)) or saved.get(key) is True)
     except Exception:
         return False
 
 
 def set_enabled(enabled: bool, backend_id: str = "") -> bool:
-    paths.save_settings({SETTING_KEY: True if enabled else None,
-                         **({} if enabled and not reads_everything(backend_id) else {CODEX_KEY: True if enabled else None})})
+    key = _told_key(backend_id)
+    paths.save_settings({SETTING_KEY: True, **({key: True} if key else {})} if enabled else {SETTING_KEY: None, CODEX_KEY: None, OPEN_KEY: None})
     return is_enabled(backend_id)
 
 
@@ -907,7 +913,7 @@ def install(app, root_of, paper_of=None, protect_of=None) -> None:
     @router.put("/settings")
     def studio_settings(body: StudioSettingsBody):
         now = getattr(agents_mod.active(), "id", "")
-        if body.enabled and (reads_everything(now) or body.agent) and body.agent != now:
+        if body.enabled and (_told_key(now) or body.agent) and body.agent != now:
             raise HTTPException(409, "Another AI was chosen meanwhile. Read what this one may do, then turn it on.")
         set_enabled(body.enabled, now)
         return current_status()

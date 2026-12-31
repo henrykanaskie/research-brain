@@ -55,7 +55,7 @@
     + '2. Antigravity’s own Google search. With the globe on, Antigravity searches the web itself. The app cannot check its tools first, so it watches each step and stops the answer if the AI tries anything but a web search.\n\n'
     + '3. Agent Video Studio. Your AI’s command-line tools render a video inside a sandbox held to one temporary folder. Two exceptions: on Windows, Claude Code has no sandbox and is not held to it; and Codex can read all your files, private notes too, and what it reads goes to OpenAI.\n\n'
     + '4. Creations may use the internet. Figures, charts, diagrams and interactive pages your AI makes may load libraries and data from the internet; they stay in a sealed frame, but could send what is written in them to a server on the internet.\n\n'
-    + 'What stays the same: in a chat no AI can open, change or send your files, run programs or use add-ons. Private notes are never sent to an AI on the internet.\n\n'
+    + 'What stays the same: in a chat no AI can open, change or send your files, run programs or use add-ons, and private notes are never sent to an AI on the internet.\n\n'
     + 'You can switch any of them off at any time, here in Settings.';
   const WEB_TITLE = 'Let the AI search the web?';
   const WEB_TEXT = 'Web search is off. Turn it on and the globe by a question lets Claude Code search the web and open pages for that answer; for other AIs research brain searches published papers.\n\n'
