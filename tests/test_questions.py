@@ -706,3 +706,46 @@ def test_open_questions_are_matched_after_the_map_is_there(server, monkeypatch):
     go.set()
     settle(srv)
     assert order[:2] == ["map", "questions"]
+
+
+@pytest.mark.parametrize("search", ["library", "scout", "agent"])
+def test_a_search_that_ends_after_its_question_was_deleted_saves_nothing(server, monkeypatch, search):
+    """It found no evidence file, took that for no evidence yet and wrote a new one: the deleted question's evidence was
+    back in the library, and Undo then left your own verdicts and notes in the trash."""
+    srv, c = server
+    from research_brain import questions as Q
+    ids = library(srv, c)
+    q = add_question(c)
+    c.post(f"/api/questions/{q['id']}/rescan")
+    item = next(i for i in evidence(c, q["id"])["items"] if i["ref"]["note"] == ids["breathing"])
+    c.put(f"/api/questions/{q['id']}/evidence/{item['id']}", json={"verdict": "supports", "user_note": "the formula"})
+    c.put(f"/api/questions/{q['id']}/reach", json={"reach": "library" if search == "library" else "agent"})
+    matcher(srv).stop()
+    bin_ = []
+
+    def delete():
+        if not bin_:
+            r = c.delete(f"/api/notes/{q['id']}")
+            assert r.status_code == 200, r.text
+            bin_.append(r.json()["restore"]["token"])
+
+    ctx = matcher(srv).ctx
+    if search == "library":
+        real = Q.find_candidates
+        monkeypatch.setattr(Q, "find_candidates", lambda *a, **k: (real(*a, **k), delete())[0])
+        run = lambda: Q.scan(ctx, q["id"])  # noqa: E731
+    elif search == "scout":
+        run = lambda: Q.scout_scan(ctx, q["id"], sources={"x": lambda *a, **k: (delete(), [])[1]})  # noqa: E731
+    else:
+        from research_brain import agent_scout
+        done = {"proposals": [], "turns": 1, "lookups": 0, "chars_sent": 0, "note": "", "stopped": "done"}
+        monkeypatch.setattr(agent_scout, "run", lambda *a, **k: (delete(), done)[1])
+        run = lambda: Q.agent_scan(ctx, q["id"], backend=Recorder())  # noqa: E731
+    with pytest.raises(KeyError):
+        run()
+    assert bin_ and not (srv.store.root / "state" / "questions" / f"{q['id']}.json").exists()
+    monkeypatch.undo()
+    r = c.post("/api/notes/restore", json={"token": bin_[0]})
+    assert r.status_code == 201, r.text
+    back = next(i for i in evidence(c, q["id"])["items"] if i["id"] == item["id"])
+    assert (back["verdict"], back["user_note"]) == ("supports", "the formula")

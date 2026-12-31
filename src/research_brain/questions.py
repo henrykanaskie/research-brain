@@ -36,6 +36,7 @@ from __future__ import annotations
 
 from . import applog, fsio, versions
 
+import contextlib
 import datetime as dt
 import hashlib
 import json
@@ -194,6 +195,17 @@ def _save(store, qid: str, data: dict) -> None:
     tmp = p.with_name(f"{p.name}.{os.getpid()}-{threading.get_ident()}.tmp")
     fsio.write_atomic(p, json.dumps(data, ensure_ascii=False, indent=1), tmp)
     REV[0] += 1
+
+
+@contextlib.contextmanager
+def _adding(store, qid: str):
+    """While a search adds what it found. KeyError when the question was deleted while it looked: its evidence is in the
+    trash, and a new file here would keep Undo from bringing that back. The store's lock comes first, so that no delete
+    falls in between (and as in a delete, so that the two never wait for each other)."""
+    with store.lock, _lock:
+        if not store.exists(qid):
+            raise KeyError(qid)
+        yield
 
 
 def drop(store, qid: str) -> None:
@@ -584,7 +596,7 @@ def scan(ctx: Context, qid: str, notes: list[dict] | None = None, settings: dict
         cands = [c for c in cands if overlap(qs, c.get("text", "")) >= need]
     if not cands:
         return []
-    with _lock:
+    with _adding(ctx.store, qid):
         data = load(ctx.store, qid)
         items = data["items"]
         have = {i["key"] for i in items}
@@ -709,7 +721,7 @@ def scout_scan(ctx: Context, qid: str, notes: list[dict] | None = None, settings
                 have.add(key)
                 added.append(item)
                 room -= 1
-    with _lock:
+    with _adding(ctx.store, qid):
         data = load(ctx.store, qid)
         if added:
             have = {i["key"] for i in data["items"]}
@@ -767,7 +779,7 @@ def agent_scan(ctx: Context, qid: str, backend=None, sources=None, cites=None, s
         r, err = {"proposals": [], "turns": 0, "lookups": 0, "chars_sent": 0, "note": ""}, str(e)[:300] or e.__class__.__name__
     in_lib = scout.library_keys(ctx.store.all())
     added = []
-    with _lock:
+    with _adding(ctx.store, qid):
         data = load(ctx.store, qid)
         have = {i["key"] for i in data["items"]}
         for prop in r["proposals"]:
@@ -801,6 +813,8 @@ def start_agent_search(ctx: Context, qid: str, scheduled: bool = False) -> bool:
     def work():
         try:
             agent_scan(ctx, qid, scheduled=scheduled)
+        except KeyError:
+            pass  # the question was deleted meanwhile
         except Exception as e:
             print(f"[research_brain] agent search failed: {applog.why(e)}")
         finally:
@@ -1073,6 +1087,8 @@ class Matcher:
             if scout.due(data):
                 try:
                     scout_scan(self.ctx, q["id"], notes, settings)
+                except KeyError:
+                    continue  # deleted meanwhile
                 except Exception as e:
                     self.last_error = repr(e)
             if scout.reach(q) == "agent" and agent_due(data):
