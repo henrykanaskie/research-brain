@@ -642,7 +642,7 @@ def _title_key(s: str) -> str:
 
 # What can hold a link that is not a [[link]]: (target), (<target with spaces> "title") after a [text], a [label]: target line
 # further down, <file.md>, an address of Obsidian's, and href or src in HTML
-_MD_LINK_RE = re.compile(r"(?i)\]\((?P<in>[^()\n]*(?:\([^()\n]*\)[^()\n]*)*)\)|\[[^\[\]\n]+\]:[ \t]*(?P<ref><[^<>\n]+>|[^\s<>]+)(?:[ \t]+(?:\"[^\"\n]*\"|'[^'\n]*'|\([^()\n]*\)))?"
+_MD_LINK_RE = re.compile(r"(?i)\]\((?P<in>\s*[^()\n]*(?:\([^()\n]*\)[^()\n]*)*(?:\n[ \t]*(?:\"[^\"\n]*\"|'[^'\n]*'|\([^()\n]*\))\s*)?)\)|\[(?!\^)[^\[\]\n]+(?:\n[^\[\]\n]+)*\]:[ \t]*(?:\n[ \t]*)?(?P<ref><[^<>\n]+>|[^\s<>]+)(?:[ \t]+(?:\"[^\"\n]*\"|'[^'\n]*'|\([^()\n]*\)))?"
                          r"|<(?P<auto>[^<>\n\"'=]+\.md(?:#[^<>\n]*)?)>|\b(?:href|src)[ \t]*=[ \t]*(?P<attr>\"[^\"\n]*\"|'[^'\n]*'|[^\s\"'<>]+)"
                          r"|(?P<obs>obsidian://[^\s<>()\[\]\"']+)")
 _MD_HINTS = ("](", "]:", ".md", "obsidian:", "href", "src", "HREF", "SRC", ".MD")
@@ -674,6 +674,8 @@ def _text_starts(text: str, end: int) -> int:
     depth = 0
     for i in range(end, max(-1, end - 2000), -1):
         c = text[i]
+        if c in "[]" and i < end and text[max(0, i - 1)] == "\\":
+            continue
         if c == "]":
             depth += 1
         elif c == "[":
@@ -704,8 +706,9 @@ def _md_span(text: str, m: re.Match) -> tuple[int, int, str]:
         return (m.start(), m.end(), REDACTED) if len(label) > 3 else (m.start("ref"), m.end(), "a private note")
     if m.lastgroup == "attr":
         start = text.rfind("<", max(0, m.start() - 2000), m.start())
-        end = text.find(">", m.end(), m.end() + 2000)
-        if start < 0 or ">" in text[start:m.start()]:
+        end = _QUOTED_RE.sub(lambda q: "_" * len(q[0]), text[m.end():m.end() + 2000]).find(">")
+        end = -1 if end < 0 else m.end() + end
+        if start < 0 or ">" in _QUOTED_RE.sub("", text[start:m.start()]):
             return m.start("attr"), m.end("attr"), '"a private note"'
         end = m.end() if end < 0 else end + 1
         if re.match(r"(?i)<a\b", text[start:start + 3]):
@@ -716,12 +719,34 @@ def _md_span(text: str, m: re.Match) -> tuple[int, int, str]:
     return m.start(), m.end(), "a private note"
 
 
+_QUOTED_RE = re.compile(r"\"[^\"]*\"|'[^']*'")
+_FILE_RE = re.compile(r"(?i)([^/\\\n\"'()<>\[\]{}=&?#|]+)\.md\b")
+
+
+def _names_of(idx: dict, text: str, hits: set[str]) -> list[tuple[int, int, str]]:
+    """Where a text that links to a private item, in whatever form, says its name as well: beside the link, in a form of link
+    not known here, as the file's name. (One short word is left alone: "data" is not only the note called "data".)"""
+    plain = unquote(unquote(text)).replace("+", " ") if ".md" in text or ".MD" in text else ""
+    for m in _FILE_RE.finditer(plain):
+        words = m[1].split()[-12:]
+        hits = hits | {h for i in range(len(words)) if (h := _linked_private(idx, " ".join(words[i:])))}
+    out = []
+    for name in {k for k, v in idx["links"].items() if v in hits} if hits else ():
+        words = re.findall(r"\w+", name)
+        if len(words) > 1 or len(name) >= 8:
+            for m in re.finditer(r"(?i)(?<!\w)" + r"(?:[^\w%]|%(?:25)*[0-9a-f]{2}){1,8}".join(map(re.escape, words)) + r"(?!\w)", text):
+                out.append((*m.span(), "a private note"))
+    return out
+
+
 def _md_target(m: re.Match) -> str:
     """What a Markdown link (_MD_LINK_RE) goes to, as a [[target]]; a web address goes to nothing here."""
     t = (m[m.lastgroup] or "").strip()
     t = t.strip("\"'") if m.lastgroup == "attr" else _MD_TITLE_RE.sub("", t).strip("<>")
     if t.lower().startswith("obsidian:"):
-        t = (parse_qs(urlsplit(html.unescape(t)).query).get("file") or [""])[0]
+        at = urlsplit(html.unescape(t))
+        q = parse_qs(at.query)
+        t = (q.get("file") or q.get("filepath") or [at.path.rsplit("/", 1)[-1]])[0]
     elif re.match(r"(?i)(?!file:)[a-z][a-z0-9+.-]*://|mailto:", t):
         return ""
     return t
@@ -1259,13 +1284,16 @@ def scrub(text: str, agent=None) -> str:
         lost = idx["unknown"] and not _MARKER_RE.match(t) and not _linked(t, idx["all_ids"], idx["all_links"]) and t.strip().lower() not in idx["known"]
         return REDACTED if lost or _linked_private(idx, t) else m.group(0)
 
+    hits = {h for m in _LINK_RE.finditer(text) if (h := _linked_private(idx, m.group(1)))}
     text = _LINK_RE.sub(sub, text)
     spans, labels = [], set()
     for m in _MD_LINK_RE.finditer(text):
-        if _md_private(idx, text, m):
+        if hit := _md_private(idx, text, m):
+            hits.add(hit)
             spans.append(_md_span(text, m))
             if m.lastgroup == "ref":
                 labels.add(m[0][1:m[0].index("]")].strip().casefold())
+    spans += _names_of(idx, text, hits)
     if labels:  # [its title][1], [its title][] and [its title], whose line further down goes to it
         for m in re.finditer(r"!?\[([^\[\]\n]*)\](?:\[([^\[\]\n]*)\])?(?![:(])", text):
             label = (m[2] or m[1]).strip().casefold()

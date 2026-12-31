@@ -646,7 +646,10 @@ def test_local_ai_exception(server):
     "obsidian://open?vault=v&file=Notes%2FQuokka%20plan",
     '<a class="x" href="Quokka plan.md">Quokka plan</a>', "<a href=Quokka%20plan.md>Quokka <b>plan</b></a>",
     '<a href="obsidian://open?vault=v&amp;file=Quokka%20plan">Quokka plan</a>', "[Quokka plan][1] and\n[1]: Quokka%20plan.md 'Quokka plan'\n",
-    "[Quokka plan] and [Quokka plan][] and\n[Quokka plan]: Quokka%20plan.md", "[![Quokka](Quokka%20plan.md)](Quokka%20plan.md)", "[[Notes\\Quokka plan]]"])
+    "[Quokka plan] and [Quokka plan][] and\n[Quokka plan]: Quokka%20plan.md", "[![Quokka](Quokka%20plan.md)](Quokka%20plan.md)", "[[Notes\\Quokka plan]]",
+    "[Quokka plan](obsidian://vault/v/Notes/Quokka%20plan)", "[Quokka plan](\nQuokka%20plan.md)", "[Quokka\nplan][1]\n\n[1]: Quokka%20plan.md",
+    "[Quokka plan][1]\n\n[1]:\n Quokka%20plan.md", "[Quokka \\] plan](Quokka%20plan.md)", '<a title="a > b" href="Quokka%20plan.md">Quokka plan</a>',
+    '[Quokka plan](Quokka%20plan.md\n"Quokka plan")', "[Quokka plan] (see [it](Quokka%20plan.md))", "[x](Quokka%20plan.md), my Quokka plan"])
 def test_every_way_to_write_a_link_to_a_private_note_is_hidden(lib, link):
     s, P = lib
     s.create({"type": "note", "title": "Quokka plan", "body": "mine"})
@@ -655,6 +658,14 @@ def test_every_way_to_write_a_link_to_a_private_note_is_hidden(lib, link):
     out = P.scrub(text)
     assert "quokka" not in out.lower().replace("quokkas", "") and "a private note" in out and P.find_leaks(text) == ["quokka-plan"]
     assert out.startswith("Before ") and out.endswith("after [a paper](https://a.org/x_(1).md), [open](Open.md), a[0](1) and <b class='q'>.\nQuokkas.")
+
+
+@pytest.mark.parametrize("text", ["[Quokka plan](obsidian://advanced-uri?vault=v&filepath=Notes%2FQuokka%20plan.md)", "[Quokka plan](./Quokka+plan.md)",
+                                  "\\href{Quokka plan.md}{Quokka plan}", "[Quokka plan](/Quokka%20plan.md?x=1)", "read Quokka plan.md first"])
+def test_the_name_of_a_private_note_goes_with_its_file_in_any_form(lib, text):
+    s, P = lib
+    s.create({"type": "note", "title": "Quokka plan", "body": "mine"})
+    assert "quokka" not in P.scrub(text).lower()
 
 
 def test_maths_and_code_are_no_links_to_a_note_with_a_short_name(lib):
