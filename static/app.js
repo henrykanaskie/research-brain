@@ -6339,7 +6339,11 @@
   /** Text of this note that a closed window kept (keepText) and nobody saved: it is there again, and saved. When the note
    *  says something newer, that is what is shown, and you are asked which to keep. One window's after the other's. */
   async function bringBack(id) {
-    for (const [name, d] of await Drafts.left('note.' + id)) if (!(await bringOne(id, name, d))) return;
+    const own = Drafts.own('note.' + id), kept = Drafts.get(own);  // now: what you type while the rest is looked for goes there too
+    for (const [name, d] of await Drafts.left('note.' + id)) {
+      if (name === own && !kept) continue;
+      if (!(await bringOne(id, name, name === own ? kept : d))) return;
+    }
   }
   /** True when that is settled and the next one can be looked at. */
   async function bringOne(id, name, d) {
@@ -6427,8 +6431,10 @@
         continue;
       }
       named.add(id);
+      // (open already, and being typed in: its text is not from a closed window, or came back when it was opened)
+      if (S.opening === id || (S.cur && S.cur.id === id)) { opened = true; continue; }
       if (!opened) { opened = true; await openNote(id, { center: true }); }
-      else if (S.opening !== id && (!S.cur || S.cur.id !== id)) toast(`What you typed in “${truncate(tt(d.title) || id, 50)}” has not been saved. It is there again when you open the note.`, 'info', { ms: 30000, action: { label: 'Open the note', fn: () => openNote(id, { center: true }) } });
+      else toast(`What you typed in “${truncate(tt(d.title) || id, 50)}” has not been saved. It is there again when you open the note.`, 'info', { ms: 30000, action: { label: 'Open the note', fn: () => openNote(id, { center: true }) } });
     }
   }
 
@@ -6622,9 +6628,30 @@
     new ResizeObserver(() => { const w = pbody.clientWidth; if (w && w !== lastW) { lastW = w; $$('textarea.title-input', pbody).forEach(autosize); } }).observe(pbody);
   }
 
+  /** The box of the open note you are typing in, when the note is drawn again: call what it returns once that is done, and
+   *  the cursor is where it was. Without it the next letters went to the app, as shortcuts. */
+  function typingIn(n) {
+    const el = document.activeElement;
+    if (S.drawn !== n.id || !el || !pbody.contains(el) || !el.matches('textarea, input:not([type]), input[type=text], input[type=search], input[type=number]')) return null;
+    const same = () => $$(el.tagName, pbody).filter((x) => x.className === el.className && x.getAttribute('aria-label') === el.getAttribute('aria-label'));
+    const at = same().indexOf(el), top = pbody.scrollTop, own = el.scrollTop;
+    let sel = null;
+    try { sel = [el.selectionStart, el.selectionEnd]; } catch { /* a number has none */ }
+    if (el.classList.contains('body-field')) S.bodyMode[n.id] = 'edit';
+    return () => {
+      const x = same()[at];
+      if (!x) return;
+      if (!x.value) x.value = el.value;  // (half a tag)
+      x.focus({ preventScroll: true });
+      if (sel && sel[0] != null) try { x.setSelectionRange(...sel); } catch { /* as above */ }
+      x.scrollTop = own; pbody.scrollTop = top;
+    };
+  }
   function renderPanel() {
     const n = S.cur;
     if (!n) return;
+    const goOn = typingIn(n);
+    S.drawn = n.id;
     const typeEl = $('#panel-type');
     const custom = (S.renderers || {})[n.type]; // other types (static/questions.js: "question") render themselves
     typeEl.replaceChildren(h('span', { class: 'tdot ' + (n.type || 'note') }), custom ? custom.label : n.type === 'paper' ? 'Paper' : n.type === 'fragment' ? 'Fragment' : 'Note',
@@ -6639,6 +6666,7 @@
     if (document.fonts && document.fonts.status !== 'loaded') document.fonts.ready.then(() => $$('textarea.title-input', pbody).forEach(autosize));
     applyClaude(pbody);
     for (const fn of S.panelHooks || []) { try { fn(n, pbody); } catch (e) { console.error(e); } } // static/topics.js etc.
+    if (goOn) goOn();
   }
 
   /** The same for one whose file was wiped or cut short (app/store.py _torn): the text shown can be put back in it. */

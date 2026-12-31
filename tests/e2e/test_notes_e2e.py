@@ -180,3 +180,46 @@ def test_a_task_far_inside_quotes_is_ticked_at_once(ctx, server):
         const got = [NotesEditor.toggleTask(q + 'x\\n' + q + '- [ ] y\\n>- [x] z', 0), NotesEditor.toggleTask('>- [x] z\\n> - [ ] w', 1)];
         return { got, ms: performance.now() - t }; }""")
     assert out["got"] == ["> " * 40 + "x\n" + "> " * 40 + "- [x] y\n>- [x] z", ">- [x] z\n> - [x] w"] and out["ms"] < 1000
+
+
+def test_what_you_type_while_the_app_still_starts_stays_in_the_note(ctx, server):
+    """At its start the app looks for text that a closed window left. What was being typed in a note already open was taken
+    for that, the note was drawn again, and the next letters were shortcuts: "t" opened the topics, "a" the chat."""
+    n = _call(server["base"], "POST", "/api/notes", {"type": "note", "title": "Typed at the start", "body": ""})
+    page = ctx.new_page()
+    held, slow = [], [True]
+    page.route("**/api/graph*", lambda r: held.append(r) if slow else r.fallback())
+    page.goto(server["base"] + "/")
+    page.wait_for_function("window.__rb && window.__rb.openNote && window.NotesEditor && window.RBDrafts.lib")
+    page.evaluate("id => window.__rb.openNote(id)", n["id"])
+    ta = _body(page)
+    ta.click()
+    page.keyboard.type("- Main idea")
+    ta.evaluate("el => { window.__field = el; }")
+    slow.clear()
+    for r in held:
+        r.fallback()
+    page.wait_for_timeout(1500)  # (the start goes on)
+    page.keyboard.press("Enter")
+    page.keyboard.type("tea at eleven")
+    assert ta.input_value() == "- Main idea\n- tea at eleven"
+    assert page.evaluate("window.__field.isConnected"), "the note was drawn again"
+    assert _saved(page, server, n["id"], "- Main idea\n- tea at eleven") is True
+
+
+def test_the_cursor_stays_when_the_open_note_is_drawn_again(ctx, server):
+    """An answer about it that came in, or a click on it in a list: the cursor was gone and the letters went to the app."""
+    page, nid = _open(ctx, server)
+    ta = _body(page)
+    ta.click()
+    page.keyboard.type("one three")
+    for _ in range(5):
+        page.keyboard.press("ArrowLeft")
+    page.evaluate("id => window.__rb.openNote(id)", nid)
+    page.keyboard.type("two ")
+    assert ta.input_value() == "one two three"
+    assert _saved(page, server, nid, "one two three") is True
+    page.evaluate("id => window.__rb.openNote(id)", nid)
+    page.keyboard.type("and ")
+    assert ta.input_value() == "one two and three"
+
