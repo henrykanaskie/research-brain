@@ -203,11 +203,11 @@ def install(app: FastAPI, *, store, get_note, with_extras, match_url, engagement
                 raise HTTPException(404, "That highlight is no longer in the trash")
             if store.exists(fid) and not again:
                 raise HTTPException(409, "A note with that id exists again")
-            note = store._parse(fid, src.read_text(encoding="utf-8"))
+            note = store.read_file(fid, src)
             if note["type"] != "fragment" or not store.exists(note["parent"]):
                 raise HTTPException(409, "Its paper or note was deleted too")
             if not store.exists(fid):
-                store.save(note, touch=False)
+                store.untrash(fid, src)
             job.half = True
             for other in info.get("links") or []:
                 if store.exists(other):

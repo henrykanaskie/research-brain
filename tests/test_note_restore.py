@@ -103,13 +103,14 @@ def test_tokens_that_cannot_be_used_are_refused(client, home):  # noqa: F811
     r = client.post("/api/notes/restore", json={"token": token})
     assert r.status_code == 409 and "exists again" in r.json()["detail"]
     assert client.get(f"/api/notes/{a}").json()["body"] == "second"
-    # a file in the trash whose properties can't be read is left there (saving it would erase them)
+    # a file whose properties can't be read comes back as it is, byte for byte (saving it would erase them)
     c = client.post("/api/notes", json={"type": "note", "title": "Broken by hand"}).json()["id"]
     t2 = client.delete(f"/api/notes/{c}").json()["restore"]["token"]
     md = server.store.trash_dir / t2 / f"{c}.md"
     md.write_text(md.read_text(encoding="utf-8").replace("title:", "title: [unclosed\nx:", 1), encoding="utf-8")
-    assert client.post("/api/notes/restore", json={"token": t2}).status_code == 409
-    assert md.is_file() and client.get(f"/api/notes/{c}").status_code == 404
+    as_it_was = md.read_bytes()
+    assert client.post("/api/notes/restore", json={"token": t2}).status_code == 201
+    assert server.store.note_path(c).read_bytes() == as_it_was and not md.exists()
     # once that one is gone too, the first comes back
     client.delete(f"/api/notes/{a}")
     assert client.post("/api/notes/restore", json={"token": token}).status_code == 201
@@ -370,3 +371,24 @@ def test_a_figure_list_left_behind_by_an_older_delete_does_no_harm(client, home)
     # it is another PDF's list, so it is not used for this paper (the figures are read from the PDF again when asked)
     assert slides_paperfig._load(server.store, nid) is None
     assert client.get(f"/api/notes/{nid}").json()["has_pdf"] is True
+
+
+def test_a_paper_comes_back_whole_when_one_of_its_files_is_not_utf8(client, home):  # noqa: F811
+    """An old Windows editor saved a highlight: Undo stopped at it, with one of four back and no second try."""
+    from research_brain import server
+    p = client.post("/api/notes", json={"type": "paper", "title": "Sheath paper"}).json()["id"]
+    kids = [client.post("/api/notes", json={"type": "fragment", "parent": p, "title": f"hl {i}", "quote": f"q {i}",
+                                            "body": f"remark {i}"}).json()["id"] for i in range(4)]
+    f = server.store.note_path(kids[1])
+    f.write_bytes(f.read_text(encoding="utf-8").replace("remark 1", "caf\u00e9").encode("cp1252"))
+    note = client.post("/api/notes", json={"type": "note", "title": "Old note", "body": "words"}).json()["id"]
+    n = server.store.note_path(note)
+    n.write_bytes(n.read_text(encoding="utf-8").replace("words", "caf\u00e9").encode("cp1252"))
+    for nid, back in ((p, 4), (note, 0), (kids[1], 0)):
+        was = server.store.note_path(kids[1] if nid == p else nid).read_bytes()
+        token = client.delete(f"/api/notes/{nid}").json()["restore"]["token"]
+        r = client.post("/api/notes/restore", json={"token": token})
+        assert r.status_code == 201, r.text
+        assert r.json().get("fragments", 0) == back
+        assert server.store.note_path(kids[1] if nid == p else nid).read_bytes() == was
+    assert all(server.store.exists(k) for k in kids) and client.get(f"/api/notes/{kids[1]}").json()["parent"] == p

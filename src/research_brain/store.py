@@ -694,6 +694,30 @@ class Store:
         self._notify("saved", saved["id"])
         return saved
 
+    def untrash(self, nid: str, src: Path, parent: str = "") -> bool:
+        """A deleted note's file back from the trash, as it is when it can't be saved (not UTF-8, properties that can't be
+        read): you see it then as you did before. With `parent`, only a highlight of that note. False: nothing done."""
+        from .noteimport import _decode
+        note = self.read_file(nid, src)
+        if why := note.get("_yaml_error"):
+            said = dict(re.findall(r"(?m)^(type|parent|title):[ \t]*['\"]?(.*?)['\"]?[ \t]*$", _decode(src.read_bytes())[:8000].partition("\n---")[0]))
+            note = {**note, **{k: v for k, v in said.items() if v and (k != "type" or v in TYPES)}}
+        if parent and (note.get("type") != "fragment" or note.get("parent") != parent):
+            return False
+        if not why:
+            self.save(note, touch=False)
+            return True
+        with self.lock:
+            path = self.layout.target(note)
+            fsio.long(path.parent).mkdir(parents=True, exist_ok=True)
+            fsio.move(src, path)
+            self.layout.remember(nid, path)
+            self.rev += 1
+            if self.meta is not None:
+                self.meta.put(self.get(nid))
+        self._notify("saved", nid)
+        return True
+
     def listen(self, fn) -> None:
         """fn(kind, note_id) after every save ("saved"), delete ("deleted") or new PDF text ("text"), outside the store lock.
         Listeners must be quick (e.g. poke a background worker) and never raise into the caller."""

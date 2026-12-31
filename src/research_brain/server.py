@@ -2192,11 +2192,8 @@ def _restore_note(tok: str, job, again: bool = False) -> dict:
             raise gone
         if store.exists(nid) and not again:
             raise HTTPException(409, "A note with that id exists again")
-        note = store._parse(nid, src.read_text(encoding="utf-8"))
-        if note["type"] == "fragment":
+        if store.read_file(nid, src)["type"] == "fragment":
             return restore_fragment(tok, job, again)
-        if note.get("_yaml_error"):  # saving it would erase its properties: it stays in the trash, nothing moved
-            raise HTTPException(409, "That note's file has properties that can't be read. It is still in the library's .trash folder.")
         if (away := store.pdfs_away()) and ((d / f"{nid}.pdf").is_file() or info.get("pdf_kept")):
             raise away  # (its PDF has nowhere to go: all of it stays in the trash)
         job.half = True
@@ -2233,7 +2230,7 @@ def _restore_note(tok: str, job, again: bool = False) -> dict:
                 fsio.move(d / name, to)
                 text_back = text_back or ext == "txt"
         # the note itself, once its PDF is in place (a paper's file says whether it has one)
-        store.save(store._parse(nid, src.read_text(encoding="utf-8")), touch=False)
+        store.untrash(nid, src)
         # its highlights, each from its own trash folder, with their links to other notes
         back = 0
         for k in info.get("children") or []:
@@ -2241,10 +2238,8 @@ def _restore_note(tok: str, job, again: bool = False) -> dict:
             kd = _trash_folder(str(k.get("folder") or ""), kid) if re.fullmatch(_NOTE_ID, kid) else None
             if kd is None or not (kd / f"{kid}.md").is_file() or (kd / f"{kid}.md").is_symlink() or store.exists(kid):
                 continue
-            kn = store._parse(kid, (kd / f"{kid}.md").read_text(encoding="utf-8"))
-            if kn["type"] != "fragment" or kn.get("parent") != nid or kn.get("_yaml_error"):
+            if not store.untrash(kid, kd / f"{kid}.md", nid):
                 continue  # not one of its highlights: left in the trash
-            store.save(kn, touch=False)
             back += 1
             for other in k.get("links") or []:
                 _link_back(str(other), kid)
