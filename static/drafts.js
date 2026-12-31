@@ -60,6 +60,10 @@
       }
       return out.sort((a, b) => (a[1].at || 0) - (b[1].at || 0));
     },
+    /** With each request that changes something: the library this window opened. Another one may be open by now (server.py
+     *  _of_this_library). Not with what is the app's own: opening a library, stopping, updating, the voice, the PDF windows. */
+    says: (method, path) => (Drafts.lib && !/^(GET|HEAD)$/i.test(method || 'GET') && /^\/api\/(?!(profiles|quit|update|local|viewers|stream|voice)\b)/.test(path)
+      ? { 'X-RB-Library': encodeURIComponent(Drafts.lib) } : {}),
     open(lib) {
       Drafts.lib = lib;
       opened();
@@ -165,4 +169,13 @@
   // held for as long as this window is there, also when it goes without a word
   try { navigator.locks.request('rb.window.' + Drafts.win, () => new Promise(() => {})).catch(() => {}); } catch { /* not at this address */ }
   window.RBDrafts = Drafts;
+  // every request of the page goes through here, whichever script sends it. A save with the library in it says it itself
+  const real = window.fetch.bind(window);
+  window.fetch = (url, opt) => {
+    const says = opt && typeof url === 'string' && !(typeof opt.body === 'string' && opt.body.includes('"library":')) ? Object.entries(Drafts.says(opt.method, url)) : [];
+    if (!says.length) return real(url, opt);
+    const headers = new Headers(opt.headers || {});
+    for (const [k, v] of says) headers.set(k, v);
+    return real(url, { ...opt, headers });
+  };
 })();

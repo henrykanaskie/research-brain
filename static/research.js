@@ -112,7 +112,7 @@
   // ====================================================================== the stream
   /** POST + read the research SSE stream. on(event, data) for step / delta / reset; resolves with `done`. */
   async function stream(body, on, signal) {
-    const opt = { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream', ...(window.RBDrafts.lib ? { 'X-RB-Library': encodeURIComponent(window.RBDrafts.lib) } : {}) }, body: JSON.stringify(body) };
+    const opt = { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' }, body: JSON.stringify(body) };
     if (signal) { opt.signal = signal; if (rb.stoppable) rb.stoppable(opt, signal); }  // Stop ends the research on the server too
     const res = await fetch('/api/research/stream', opt);
     if (!res.ok) {

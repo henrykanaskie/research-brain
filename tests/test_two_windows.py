@@ -197,3 +197,27 @@ def test_a_save_that_names_another_library_is_refused_and_a_closing_one_is_known
     assert not client.get("/api/kept/a2").json()["saved"]
     assert client.put(url, json={"body": "v1", "leaving": {}, "kept_as": "a3", "library": lib}).status_code == 200
     assert client.get("/api/kept/a3").json()["saved"]
+
+
+def test_a_window_of_another_library_changes_nothing(client):
+    """The window says which library it opened with each request that writes (static/drafts.js)."""
+    from urllib.parse import quote
+    lib = client.get("/api/status").json()["vault"]
+    paper = client.post("/api/notes", json={"type": "paper", "title": "Sheath", "body": "x"}).json()["id"]
+    frag = client.post("/api/notes", json={"type": "fragment", "parent": paper, "quote": "q", "body": "mine"}).json()["id"]
+    client.post(f"/api/papers/{paper}/cards", json={"kind": "claim", "text": "mine"})
+    card = client.get(f"/api/papers/{paper}/cards").json()["cards"][0]["id"]
+
+    def write(headers):
+        return [client.request(m, url, json=body, headers=headers).status_code for m, url, body in (
+            ("POST", "/api/notes", {"type": "fragment", "parent": paper, "quote": "theirs"}),
+            ("PUT", f"/api/notes/{frag}", {"body": "theirs"}),
+            ("PATCH", f"/api/fragments/{frag}", {"body": "theirs"}),
+            ("POST", f"/api/papers/{paper}/cards", {"kind": "claim", "text": "theirs"}),
+            ("PATCH", f"/api/cards/{card}", {"text": "theirs"}),
+            ("DELETE", f"/api/cards/{card}", None),
+            ("DELETE", f"/api/notes/{frag}", None))]
+    assert write({"X-RB-Library": quote("/elsewhere/é", safe="")}) == [409] * 7
+    assert client.get(f"/api/notes/{frag}").json()["body"].strip() == "mine"
+    assert [c["text"] for c in client.get(f"/api/papers/{paper}/cards").json()["cards"]] == ["mine"]
+    assert all(s < 300 for s in write({"X-RB-Library": quote(lib, safe="")}))

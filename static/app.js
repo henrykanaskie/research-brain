@@ -153,10 +153,8 @@
     return `Request failed (HTTP ${status})`;
   }
   const NOT_THERE = 'research brain is not answering: it was closed, or it stopped. Open it again; anything you typed stays in this window';
-  /** With what goes to an AI: the library this window opened. Another one may be open by now (server.py _of_this_library). */
-  const ofLibrary = (path) => (Drafts.lib && /^\/api\/(chat|general|research)\b|\/compact/.test(path) ? { 'X-RB-Library': encodeURIComponent(Drafts.lib) } : {});
   async function api(method, path, body, more = {}) {
-    const opt = { ...more, method, headers: ofLibrary(path) };
+    const opt = { ...more, method, headers: {} };
     if (body !== undefined) { opt.headers['Content-Type'] = 'application/json'; opt.body = JSON.stringify(body); }
     let res;
     try { res = await fetch(path, opt); }
@@ -211,7 +209,7 @@
   }
   async function apiStream(path, body, onDelta, signal) {
     if (!window.ReadableStream || !window.TextDecoder) throw new Error('streaming not supported');
-    const opt = { method: 'POST', headers: { Accept: 'text/event-stream', ...ofLibrary(path) }, ...(signal ? { signal } : {}) };
+    const opt = { method: 'POST', headers: { Accept: 'text/event-stream' }, ...(signal ? { signal } : {}) };
     if (body !== undefined) { opt.headers['Content-Type'] = 'application/json'; opt.body = JSON.stringify(body); }
     if (signal) stoppable(opt, signal);  // Stop ends the answer on the server too (app/cancel.py)
     const res = await fetch(path, opt);
@@ -690,6 +688,7 @@
     return new Promise((resolve, reject) => {
       const xhr = new XMLHttpRequest();
       xhr.open('POST', path);
+      for (const [k, v] of Object.entries(Drafts.says('POST', path))) xhr.setRequestHeader(k, v);
       xhr.upload.onprogress = (e) => { if (e.lengthComputable && onProgress) onProgress(e.loaded / e.total); };
       xhr.upload.onload = () => onProgress && onProgress(1);
       xhr.onload = () => {
