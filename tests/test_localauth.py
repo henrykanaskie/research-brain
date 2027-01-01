@@ -852,8 +852,8 @@ def test_the_access_token_goes_to_an_older_version_of_yours(tmp_path, monkeypatc
     monkeypatch.setenv("RB_DATA_DIR", str(tmp_path / "data"))
     from research_brain import localauth
     sender(stand_in('{"running": true}'), tmp_path)
-    (sent,) = [ln for ln in (tmp_path / "seen").read_text().splitlines() if ln.startswith("POST")]
-    assert localauth.token() in sent
+    sent = [ln for ln in (tmp_path / "seen").read_text().splitlines() if ln.startswith("POST")]
+    assert sent and all(localauth.token() in ln for ln in sent)  # (this one never stops, so it can be asked twice)
 
 
 def _stops(proc):
