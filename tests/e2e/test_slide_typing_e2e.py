@@ -57,6 +57,7 @@ def _in_slide(page):
     page.bring_to_front()
     deck = page.locator("#chat-log .md-visual-slides").last
     page.wait_for_timeout(300)
+    expect(deck.locator(".sl-th").nth(1)).to_be_visible()   # (being drawn again it opens by itself, and a click would close it)
     if not deck.locator("textarea:visible").count():   # (else it is open still)
         deck.locator(".sl-th").nth(1).click()
     box = deck.locator("textarea:visible").first
