@@ -194,3 +194,51 @@ def test_a_note_on_evidence_another_window_wrote_is_shown_once_you_leave_and_not
     expect(box).to_have_value("theirs")
     _leave(page)
     expect(box).to_have_value("theirs again")
+
+
+# ---------------------------------------------------------------- regions
+def test_a_new_region_can_be_named_while_the_list_changes(ctx, server):
+    page = _page(ctx, server)
+    page.evaluate("window.__rb.topics.open()")
+    box = page.locator("#new-topic-input")
+
+    def again():
+        _call(server["base"], "POST", "/api/topics", {"name": "Made elsewhere", "written": True})
+        page.evaluate("window.dispatchEvent(new CustomEvent('rb:topics-changed'))")
+        page.wait_for_timeout(1200)
+    _goes_on(ctx, page, box, again)
+    _leave(page)
+    expect(page.locator(".td-topic", has_text="Made elsewhere").first).to_be_visible()
+    expect(box).to_have_value("one 你好")
+    box.press("Enter")
+    page.wait_for_function("fetch('/api/topics').then(r => r.text()).then(t => t.includes('one 你好'))")
+
+
+def test_taking_the_last_region_away_keeps_you_in_the_box(ctx, server):
+    pid = _paper(server)
+    _call(server["base"], "POST", "/api/topics", {"name": "Plasma", "members": [pid], "written": True})
+    page = _page(ctx, server)
+    page.evaluate("id => window.__rb.openNote(id)", pid)
+    box = page.locator("#topic-add")
+    box.click()
+    page.evaluate("window.__was = document.activeElement")
+    page.keyboard.press("Backspace")
+    expect(page.locator("#topic-row .tp-chip")).to_have_count(0)
+    page.keyboard.type("gn")  # (G then N is a shortcut of the app)
+    expect(box).to_be_focused()
+    assert box.input_value() == "gn" and page.evaluate("document.activeElement === window.__was")
+
+
+def test_nothing_is_drawn_under_a_dialog_opened_from_the_box(ctx, server):
+    """The cursor goes back to it."""
+    page = _page(ctx, server)
+    page.evaluate("window.__rb.topics.open()")
+    page.locator("#new-topic-input").click()
+    page.keyboard.type("one ")
+    page.evaluate("window.dispatchEvent(new CustomEvent('rb:topics-changed'))")
+    page.keyboard.press("ControlOrMeta+k")
+    expect(page.locator(".rbk-palette")).to_be_visible()
+    page.wait_for_timeout(1500)
+    page.keyboard.press("Escape")
+    page.keyboard.type("two")
+    expect(page.locator("#new-topic-input")).to_have_value("one two")
