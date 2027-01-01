@@ -727,10 +727,11 @@
     box.appendChild(el);
     for (const old of $$('.toast:not(.notice)', box).slice(0, -5)) old.remove();
     // long enough to read: a floor per kind, more for a longer message (about 15 characters a second), and the clock
-    // stops while the pointer rests on it or the window is in the background
+    // stops while the pointer rests on it or the window is in the background. That a conversation is not saved stays
+    // until it is
     const life = Math.min(30000, Math.max(opts.ms || (kind === 'error' ? 10000 : 6000), 3000 + 70 * String(msg || '').length));
     let timer = 0;
-    const arm = () => { clearTimeout(timer); timer = setTimeout(() => (document.hidden ? arm() : kill()), life); };
+    const arm = () => { clearTimeout(timer); timer = setTimeout(() => (document.hidden || (chatLeft && el.textContent.includes(CHAT_UNSAVED)) ? arm() : kill()), life); };
     el.addEventListener('mouseenter', () => clearTimeout(timer));
     el.addEventListener('mouseleave', arm);
     arm();

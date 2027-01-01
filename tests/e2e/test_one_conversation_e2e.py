@@ -456,6 +456,25 @@ def test_the_box_you_type_in_stays_in_sight_as_an_answer_comes_from_another_wind
     assert abs(top() - was) < 40, (was, top())
 
 
+@pytest.mark.parametrize("beside", [False, True])
+def test_a_save_that_failed_is_tried_again_by_itself(ctx, server, beside):
+    """It waited for the next letter, and the notice went while the words were not saved."""
+    pid = _paper(server)
+    page = _pdf(ctx, server, pid) if beside else _about(_window(ctx, server), pid)
+    down = [True]
+    page.route("**/api/chats/**", lambda r: r.fulfill(status=503, json={"detail": "The file can't be opened just now."}) if r.request.method == "PUT" and down else r.fallback())
+    (_in_slide_beside_the_pdf if beside else _in_slide)(page)
+    _type(page, " typed")
+    notice = page.locator("#toast.show, .toast", has_text="could not be saved")
+    expect(notice).to_be_visible()
+    page.wait_for_timeout(13000)
+    expect(notice).to_be_visible()
+    assert _decks(server, f"paper-{pid}") == [""]
+    down.clear()
+    _until(lambda: _decks(server, f"paper-{pid}") == [" typed"], page)
+    expect(notice).to_have_count(0, timeout=15000)
+
+
 WORDS = "last => [...new Set(window.__rb.S.chat.map((m) => m.content || '').filter((t) => t.includes(last)).map((t) => t.split(last)[1].split('\"')[0]))].sort()"
 
 

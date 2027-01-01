@@ -98,9 +98,10 @@
 
     // ---------------------------------------------------------------- saving, and what comes back
     const next = (fn) => { const p = chain.then(() => loading).then(fn); chain = p.catch(() => {}); return p; };
-    /** Saves a conversation: one after the other, each as it is by then. */
+    const again = new WeakMap();  // a conversation that could not be saved -> {n: how often it was tried again, t: the next time}
+    /** Saves a conversation: one after the other, each as it is by then. One that can't be saved just now is tried again. */
     const save = (key, title = page.title(key), thread = threads[key]) => {
-      return next(async () => {
+      const p = next(async () => {
         if (deleted.has(thread)) return null;
         open.add(thread);
         const messages = keepable(thread), revs = thread.filter(isKept).map((m) => [m, rev(m)]);
@@ -117,6 +118,14 @@
         if (threads[key] === thread && thread.some((m) => isKept(m) && saved.has(m) && !isSaved(m)) && !editing.has(thread)) page.save(key);  // (edited meanwhile)
         return d;
       });
+      p.then(() => { clearTimeout((again.get(thread) || {}).t); again.delete(thread); }, (e) => {
+        if (e.status && e.status < 500) return;
+        const x = again.get(thread) || { n: 0 };
+        clearTimeout(x.t);
+        x.t = setTimeout(() => { x.n++; if (unsaved(thread)) keep(key, thread); }, Math.min(60000, 3000 * 2 ** x.n));
+        again.set(thread, x);
+      });
+      return p;
     };
     /** Another window has this conversation as `d`: here it is the same now. What is newer here stays, and so does a message
      *  you are in a box of, until you leave it. */

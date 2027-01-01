@@ -1817,11 +1817,15 @@ const chats = window.RBChat({
   show: () => renderAsk(), part: () => { const box = RB.typingIn(askLog); return box && box.closest(".am"); }, of: (el) => el._of,
   save: () => saveThread(), drafts: () => keepAskDraft(), say: (text) => toast(text),
 });
+const UNSAVED = "This conversation could not be saved. It stays here until you close the window.";
 let saveSaid = false;
 function saveThread() {
-  return chats.save(KEY).then(() => { saveSaid = false; }, (e) => {
+  return chats.save(KEY).then(() => {
+    if (saveSaid && $("#toast").textContent.startsWith(UNSAVED)) $("#toast").className = "err";
+    saveSaid = false;
+  }, (e) => {
     console.warn("could not save the conversation", e);
-    if (!e.offline && !saveSaid) { saveSaid = true; toast(`This conversation could not be saved. It stays here until you close the window. ${e.message}`, true); }
+    if (!e.offline && !saveSaid) { saveSaid = true; toast(`${UNSAVED} ${e.message}`, true); clearTimeout(toast._t); }  // (it stays until it is saved)
   });
 }
 // Follow the answer while you're at the bottom; scroll up and the log stays where you put it, also when the answer
