@@ -840,8 +840,20 @@ def test_delete_is_of_the_one_that_was_listed_or_of_none(server, client):
     assert len(rows) == 3
     c.post("/api/chats/library/put-away")
     c.put("/api/chats/library", json={"messages": say("four")})
-    for _ in range(2):
+    for code in (200, 409):
         assert c.delete("/api/chats/library", params={"updated": rows[0]["updated"]}).status_code == 409
-        assert c.delete(f"/api/chats/{rows[1]['key']}", params={"updated": rows[1]["updated"]}).status_code == 200
+        assert c.delete(f"/api/chats/{rows[1]['key']}", params={"updated": rows[1]["updated"]}).status_code == code
     left = [chats.load(server.store, t["key"])["messages"][1]["content"] for t in chats.list_threads(server.store)]
     assert left == ["four", "three", "one"]
+
+
+def test_old_conversations_that_begin_alike_are_not_one():
+    from research_brain import chats
+    d = lambda *ids, **k: {"messages": [{"id": i} for i in ids], "gone": [], "folded": [], **k}  # noqa: E731
+    walls = d("t:q.1", "t:walls.1")
+    assert not chats._has(walls, ["t:q.1", "t:anodes.1"]) and not chats._has(walls, ["t:q.1", "t:anodes.1", "w.1", "w.2"])
+    for same in (["t:q.1"], ["t:q.1", "t:walls.1", "w.1"], ["t:q.1", "w.1"], ["t:walls.1"]):
+        assert chats._has(walls, same), same
+    assert not chats._has(walls, []) and not chats._has(walls, ["w.1"])
+    assert chats._has(d("t:q.1", "t:walls.1", "w.1"), ["t:q.1", "t:other.1", "w.1"])
+    assert not chats._has(d("t:q.1", "t:a.1", "t:r.1", "t:b.1"), ["t:q.1", "t:a.1", "t:r.1", "t:c.1"])

@@ -6,6 +6,7 @@ Run:  python -m pytest -q tests/e2e/test_one_conversation_e2e.py
 from __future__ import annotations
 
 import json
+import time
 
 import pytest
 
@@ -419,6 +420,45 @@ def test_delete_in_past_chats_is_of_the_one_in_the_list(ctx, server):
     _ask(a, "A third")
     _ended(a)
     _until(lambda: there() == ["A third", "Something new"], a)
+
+
+@pytest.mark.parametrize("more", [False, True])
+def test_two_old_conversations_that_begin_alike_stay_two(ctx, server, more):
+    """One was opened from Past chats as another window showed the other one: they were put together for good."""
+    begin = [{"role": "user", "content": "Summarize my library"}] + ([{"role": "assistant", "content": "It is about thrusters."}, {"role": "user", "content": "Go on"}] if more else [])
+    folder = server["vault"] / "state" / "chats"   # (as 3.1 left them)
+    for key, ends in (("library~aaaa", ["On anodes"]), ("library", ["On walls", *(["And then?", "More walls"] if more else [])])):
+        said = [*begin, *({"role": "user" if x == "And then?" else "assistant", "content": x} for x in ends)]
+        (folder / f"{key}.json").write_text(json.dumps({"key": key, "title": "", "summary": "", "messages": said, "updated": time.time() - 60}), encoding="utf-8")
+    a, b = _window(ctx, server), _window(ctx, server)
+    there = lambda: sorted("|".join(_kept(server, t["key"])) for t in _call(server["base"], "GET", "/api/chats"))  # noqa: E731
+    had = there()
+    a.bring_to_front()
+    a.locator("#btn-chat-history").click()
+    a.locator(".pc-row:not(.now)").click()
+    _until(lambda: a.evaluate("window.__rb.S.chat.at(-1).content") == "On anodes", a)
+    b.bring_to_front()
+    b.wait_for_timeout(1500)
+    assert there() == had and b.evaluate("window.__rb.S.chat.some((m) => m.content === 'On walls') && !window.__rb.S.chat.some((m) => m.content === 'On anodes')")
+    _ask(b, "More on walls")
+    _ended(b)
+    _until(lambda: [("More on walls" in t, "On walls" in t, "On anodes" in t) for t in there()] in ([(False, False, True), (True, True, False)], [(True, True, False), (False, False, True)]), b)
+
+
+def test_delete_of_one_that_was_put_away_meanwhile_says_so(ctx, server):
+    _put(server, DECK)
+    a, b = _window(ctx, server), _window(ctx, server)
+    a.locator("#btn-chat-history").click()
+    expect(a.locator(".pc-row.now")).to_have_count(1)
+    b.locator("#btn-chat-clear").click()
+    _until(lambda: b.evaluate("window.__rb.S.chat.length") == 0, b)
+    a.bring_to_front()
+    a.locator(".pc-row.now .pc-del").click()
+    expect(a.locator(".toast", has_text="Nothing was deleted")).to_be_visible()
+    expect(a.locator(".pc-row.now")).to_have_count(1)
+    assert a.evaluate("window.__rb.S.chat.length") == 2
+    a.locator(".pc-row.now .pc-del").click()
+    _until(lambda: _call(server["base"], "GET", "/api/chats") == [], a)
 
 
 @pytest.mark.parametrize("pause", [0, 250])

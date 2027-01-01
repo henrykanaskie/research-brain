@@ -43,6 +43,13 @@
     texts.set(m, [m.content, done(m)]);
     return m;
   }
+  /** Whether messages with these ids (Sets) are of one conversation, as app/chats.py _has says it: an id made of the words of an
+   *  old message ("t:...") is not of one alone, as two can begin with the same question. */
+  function sameOne(a, b) {
+    const old = (s) => [...s].filter((id) => String(id).startsWith('t:')).length, both = [...a].filter((id) => b.has(id));
+    const [t, x, y] = [old(both), old(a), old(b)];
+    return both.length > 0 && (t < both.length || t === x || t === y);
+  }
   /** It is as the library has it. */
   function asSaved(m) { texts.set(m, [m.content, done(m)]); saved.set(m, rev(m)); return m; }
   const keepable = (thread) => thread.filter(isKept).map((m) => strip(stamp(m)));
@@ -138,7 +145,7 @@
     function take(key, thread, d, join = false) {
       const ids = new Set([...d.messages.map((m) => m.id), ...d.gone, ...d.folded]);
       const had = known.get(thread); let more = false, twice = null, changed = false;
-      const shared = join || thread.some((m) => ids.has(m.id)), on = threads[key] === thread && key === page.key();
+      const shared = join || sameOne(new Set(thread.map((m) => m.id).filter(Boolean)), ids), on = threads[key] === thread && key === page.key();
       if (!shared && thread.length) {  // another one is there by now. This one stays here, and goes on when you do something in it
         if (had && had.size) other.add(thread);
         return;
@@ -313,7 +320,7 @@
        *  another by now, begun in another window. */
       shown(key, rows) {
         const here = new Set((threads[key] || []).map((m) => m.id)), has = (t) => (t.ids || []).filter((id) => here.has(id)).length;
-        return rows.filter((t) => t.key.split('~')[0] === key && has(t)).sort((a, b) => has(b) - has(a) || a.key.length - b.key.length)[0];
+        return rows.filter((t) => t.key.split('~')[0] === key && (has(t) && has(t) === t.ids.length || (t.ids || []).some((id) => here.has(id) && !id.startsWith('t:')))).sort((a, b) => has(b) - has(a) || a.key.length - b.key.length)[0];
       },
       /** One of Past chats, or the one that is current in the library, is the conversation here, and this one goes there. */
       async reopen(key, t) {

@@ -547,8 +547,11 @@ def merge(kept: list[dict], mine: list[dict]) -> tuple[list[dict], dict]:
 
 
 def _has(d: dict, ids) -> bool:
-    """Whether any of these is a message of this conversation."""
-    return not {*(m["id"] for m in d["messages"]), *d["gone"], *d["folded"]}.isdisjoint(ids)
+    """Whether these are messages of this conversation. An id made of the words (named) is not of one conversation alone: two can
+    begin with the same question. By such ids only, it is this one when they are all in it, or all of its own are among them."""
+    its, ids = {*(m["id"] for m in d["messages"]), *d["gone"], *d["folded"]}, set(ids)
+    both, mine, had = its & ids, {i for i in ids if i.startswith("t:")}, {i for i in its if i.startswith("t:")}
+    return bool(both) and (not both <= mine or mine <= both or had <= both)
 
 
 def _past(store, key: str, *words):
@@ -564,7 +567,7 @@ def _past(store, key: str, *words):
 def _put_away_with(store, key: str, ids) -> dict | None:
     """The conversation in Past chats that has one of these messages."""
     words = () if any(i.startswith("t:") for i in ids) else ids
-    return next((d for d in _past(store, key, *words) if _has(d, ids)), None)
+    return max((d for d in _past(store, key, *words) if _has(d, ids)), key=lambda d: len({m["id"] for m in d["messages"]} & set(ids)), default=None)
 
 
 def save(store, key: str, messages: list, title: str = "", gone: list | None = None, begun: bool = False) -> dict:
@@ -781,10 +784,10 @@ def mark_compaction_used(store, key: str | None) -> None:
 
 def delete(store, key: str, updated: float | None = None) -> bool:
     """`updated`: when the conversation that is meant was last used, as the list has it. Another one can be under `key` by now (New
-    chat in another window), or more be said in it: then nothing is deleted, and that is said (False)."""
+    chat in another window), or none, or more be said in it: then nothing is deleted, and that is said (False)."""
     with _lock:
         p = _path(store, key)
-        if updated is not None and p.exists() and load(store, key)["updated"] != updated:
+        if updated is not None and (not p.exists() or load(store, key)["updated"] != updated):
             return False
         p.unlink(missing_ok=True)
     return True
