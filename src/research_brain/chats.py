@@ -494,39 +494,72 @@ def save(store, key: str, messages: list, title: str = "", seen=None) -> dict:
 
 
 def add_answer(store, key: str, question: dict, answer: dict, title: str = "", instead: str | list[str] = "",
-               fresh: bool = False) -> bool:
+               fresh: bool = False, turn: list[int] | None = None) -> bool:
     """An answer that a closed window had shown and not saved goes under its question, if that is still there and has no
-    other answer by now. `instead`: the text of the answer it took the place of (it read on and wrote it again), or, of an
-    answer you edited, each text it can have here; if it has none of them it was edited elsewhere too, and both are kept.
-    `fresh`: the question had not been saved either, so it comes along. Whether it was added."""
+    other answer by now. `instead`: the text of the answer it takes the place of (it read on and wrote it again), or, of an
+    answer you edited, each text it can have here, the newest last. An edited answer is looked for in Past chats too; if it
+    has another text by now it was edited elsewhere as well, and both are kept. `turn`: [which, of how many] questions with
+    these words it was. `fresh`: the question had not been saved either, so it comes along. Whether it was added."""
     key = valid_key(key)
     q, a = _clean(question), _clean(answer)
     if not q or not a or (q["role"], a["role"]) != ("user", "assistant"):
         return False
     edited = isinstance(instead, list)
-    first = [(_clean({**answer, "content": t}) or {}).get("content") for t in (instead if edited else [instead]) if t]
+    first = [(_clean({**answer, "content": t}) or {}).get("content") for t in (instead if edited else [instead]) if t][::-1]
+    nth, of = turn if turn and len(turn) == 2 else (-1, 1)
     with _lock:
         cur = load(store, key)
         msgs = cur["messages"]
-        for i in [i for i, m in enumerate(msgs) if m["role"] == "user" and m["content"] == q["content"]][::-1]:
-            end = next((j for j in range(i + 1, len(msgs)) if msgs[j]["role"] == "user"), len(msgs))
-            there = [m["content"] for m in msgs[i + 1:end]]  # (two, when it was edited in two windows)
-            if a["content"] in there:
+
+        def under(msgs: list[dict]) -> list[range]:  # where the answers to each question with these words are, the likeliest first
+            asks = [i for i, m in enumerate(msgs) if m["role"] == "user" and m["content"] == q["content"]]
+            runs = [range(i + 1, next((j for j in range(i + 1, len(msgs)) if msgs[j]["role"] == "user"), len(msgs))) for i in asks]
+            own = [runs[nth]] if 0 <= nth < len(runs) >= of else []
+            return own + [r for r in runs[::-1] if r not in own]
+
+        def find(msgs: list[dict]) -> int | None:  # the answer it takes the place of; -1: it is there already
+            runs = under(msgs)
+            for some in ([runs[:1], runs] if nth >= 0 else [runs]):
+                if any(msgs[i]["content"] == a["content"] for r in some for i in r):
+                    return -1
+                at = next((i for t in first for r in some for i in r if msgs[i]["content"] == t), None)
+                if at is not None:
+                    return at
+            return None
+
+        def put(key: str, d: dict) -> bool:  # (the time stays that of the question: a conversation left long ago is still one)
+            _write(store, key, {**d, "title": d["title"] or title[:300], "updated": d["updated"] or time.time()})
+            return True
+
+        def swap(key: str, d: dict, at: int) -> bool:
+            old = d["messages"][at]
+            d["messages"][at] = {**a, **{k: old[k] for k in DONE_TO if k in old}}
+            return put(key, d)
+        at = find(msgs) if first else None
+        if at is not None:
+            return at >= 0 and swap(key, cur, at)
+        if edited and "~" not in key:  # New chat in another window put it away meanwhile
+            for p in sorted(_dir(store).glob(f"{key}~*.json"), reverse=True):
+                try:
+                    past = load(store, p.stem)
+                except OSError:  # (it can't be opened just now)
+                    continue
+                at = find(past["messages"])
+                if at is not None:
+                    return at >= 0 and swap(p.stem, past, at)
+        runs = under(msgs)
+        if edited and len(runs) < of:  # some of these questions are gone: nothing says that the others are its own
+            runs = []
+        for r in runs:
+            if any(msgs[i]["content"] == a["content"] for i in r):
                 return False
-            at = next((i + 1 + there.index(t) for t in first if t in there), None)
-            if at is not None:
-                msgs[at] = {**a, **{k: msgs[at][k] for k in DONE_TO if k in msgs[at]}}
-                break
-            if not there or edited:
-                msgs.insert(i + 1, a)
-                break
-        else:
-            if not fresh:
-                return False
-            msgs += [q, a]
-        # (the time stays that of the question: a conversation left long ago is still one)
-        _write(store, key, {**cur, "title": cur["title"] or title[:300], "updated": cur["updated"] or time.time()})
-        return True
+            if not r or edited:
+                msgs.insert(r.start, a)
+                return put(key, cur)
+        if not fresh:
+            return False
+        msgs += [q, a]
+        return put(key, cur)
 
 
 def _write(store, key: str, d: dict) -> None:

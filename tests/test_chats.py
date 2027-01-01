@@ -590,6 +590,34 @@ def test_an_answer_of_a_closed_window_goes_under_its_question(client):
     assert add(question=q("one"), answer=a("slides, mine"), instead=["slides"])
     assert kept() == ["one", "slides, mine", "slides, last letters", "two", "to two"]
     assert add(question=q("one"), answer=a("slides, typed on"), instead=["slides, last letters"]) and kept()[1:3] == ["slides, mine", "slides, typed on"]
+    # the same words asked twice: the answer it is an edit of is looked for under each of them before it stands beside another
+    twice = [q("Go on"), a("first"), q("Go on"), a("second")]
+    put(twice)
+    assert add(question=q("Go on"), answer=a("first, edited"), instead=["first"])
+    assert kept() == ["Go on", "first, edited", "Go on", "second"]
+    assert add(question=q("Go on"), answer=a("first, again"), instead=["first"], turn=[0, 2])   # a second window's edit of it
+    assert kept() == ["Go on", "first, again", "first, edited", "Go on", "second"]
+    put(twice[:2] + twice[2:3])
+    assert add(question=q("Go on"), answer=a("first, read on"), instead="first")   # (a round of it: not under the later question)
+    assert kept() == ["Go on", "first, read on", "Go on"]
+    put([q("Go on"), a("same"), q("Go on"), a("same")])   # two equal answers: the one that was edited
+    assert add(question=q("Go on"), answer=a("same, edited"), instead=["same"], turn=[0, 2])
+    assert not add(question=q("Go on"), answer=a("same, edited"), instead=["same"], turn=[0, 2])   # (it had been saved after all)
+    assert kept() == ["Go on", "same, edited", "Go on", "same"]
+    assert add(question=q("Go on"), answer=a("same, edited"), instead=["same"], turn=[1, 2]) and kept()[3] == "same, edited"
+    put(twice[2:])   # the first was deleted, or is in the summary by now: the edit is not put under the other question
+    assert not add(question=q("Go on"), answer=a("first, edited"), instead=["first"], turn=[0, 2]) and kept() == ["Go on", "second"]
+    put(twice[:2])   # the second question was not saved either
+    assert add(question=q("Go on"), answer=a("second, edited"), instead=["second"], turn=[1, 2], fresh=True)
+    assert kept() == ["Go on", "first", "Go on", "second, edited"]
+    # New chat in another window put it away, and the same was asked again there
+    put([q("Slides"), a("deck")])
+    away = client.post("/api/chats/library/put-away").json()["key"]
+    was = client.get(f"/api/chats/{away}").json()["updated"]
+    put([q("Slides"), a("another deck")])
+    assert add(question=q("Slides"), answer=a("deck, last letters"), instead=["deck"], turn=[0, 1])
+    assert kept(away) == ["Slides", "deck, last letters"] and kept() == ["Slides", "another deck"]
+    assert client.get(f"/api/chats/{away}").json()["updated"] == was
     client.delete("/api/chats/library")
     assert not add(question=q("one"), answer=a("to one")) and kept() == []
     assert client.post("/api/chats/..x/answer", json={"question": q("one"), "answer": a("b")}).status_code == 400

@@ -275,6 +275,29 @@ def test_a_slide_about_a_paper_typed_in_in_two_windows(ctx, server):
     _until(lambda: sorted(_decks(server, key)) == [" AAA", " BBB"], b)
 
 
+@pytest.mark.parametrize("types", [False, True])
+def test_a_conversation_begun_anew_beside_the_pdf_does_not_come_back(ctx, server, types):
+    """Unless you typed in it since: then it is yours."""
+    key, _, app = _paper_decks(ctx, server)
+    pdf = ctx.new_page()
+    pdf.goto(f"{server['base']}/viewer/{key[6:]}")
+    pdf.wait_for_function("window.RBDrafts && window.RBDrafts.lib")
+    pdf.wait_for_timeout(500)
+    _in_slide(app)
+    app.evaluate("window.__box = document.activeElement")
+    pdf.evaluate("document.querySelector('#askNew').click()")
+    app.wait_for_timeout(600)
+    assert app.evaluate("document.activeElement === window.__box")
+    if types:
+        _type(app, " AAA")
+        app.wait_for_timeout(600)
+    app.evaluate("document.activeElement.blur()")
+    app.wait_for_timeout(800)
+    expect(app.locator("#chat-log .md-visual-slides")).to_have_count(1 if types else 0)
+    there = app.evaluate("id => window.RBDrafts.thread(id).map((m) => m.content)", key[6:])
+    assert (len(there), " AAA" in "".join(there)) == ((2, True) if types else (0, False))
+
+
 def test_a_question_about_a_paper_does_not_bring_back_slides_changed_in_the_other_window(ctx, server):
     key, a, b = _paper_decks(ctx, server)
     b.evaluate(HOLD)
@@ -305,6 +328,34 @@ def test_the_last_letters_in_a_slide_are_there_when_the_window_is_closed_at_once
     assert page.evaluate("window.__rb.S.chat.some((m) => m.content.includes(' the last words'))")
     page.wait_for_timeout(700)
     assert page.evaluate("Object.keys(localStorage).filter((k) => k.includes('/answer.'))") == []
+
+
+def test_the_last_letters_go_to_the_answer_they_were_typed_in(ctx, server):
+    """The same question twice, with equal slides; and New chat in another window, before a window is opened again."""
+    had = [{"role": "user", "content": "Make slides"}, {"role": "assistant", "content": DECK_ANSWER}]
+    _call(server["base"], "PUT", "/api/chats/library", {"messages": had * 2})
+    page = _window(ctx, server)
+    decks = page.locator("#chat-log .md-visual-slides")
+    expect(decks).to_have_count(2)
+    decks.first.locator(".sl-th").nth(1).click()
+    decks.first.locator("textarea:visible").first.click()
+    page.keyboard.press("Control+End")
+    _type(page, " typed in the first")
+    page.close()
+    page = _window(ctx, server)
+    _until(lambda: _decks(server) == [" typed in the first", ""], page)
+    other = _window(ctx, server)
+    expect(other.locator("#chat-log .md-visual-slides")).to_have_count(2)
+    page.bring_to_front()
+    _in_slide(page)
+    _type(page, " and the last")
+    page.close()
+    other.locator("#btn-chat-clear").click()
+    _until(lambda: _kept(server) == [], other)
+    other.close()
+    page = _window(ctx, server)
+    past = lambda: [_decks(server, t["key"]) for t in _call(server["base"], "GET", "/api/chats") if t["key"].startswith("library~")]  # noqa: E731
+    _until(lambda: [" typed in the first", " and the last"] in past(), page)
 
 
 @pytest.mark.parametrize("about", ["library", "paper"])

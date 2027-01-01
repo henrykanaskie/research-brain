@@ -3786,12 +3786,13 @@ class ChatAnswerIn(BaseModel):
     title: str = ""
     instead: str | list[str] = ""
     fresh: bool = False
+    turn: list[int] | None = None
 
 
 @app.post("/api/chats/{key}/answer")
 def api_chat_answer(key: str, body: ChatAnswerIn):
     """An answer that a window showed, and was closed before it was saved (app/chats.py add_answer)."""
-    return {"added": _chat_call(chats_mod.add_answer, store, key, body.question, body.answer, body.title, body.instead, body.fresh)}
+    return {"added": _chat_call(chats_mod.add_answer, store, key, body.question, body.answer, body.title, body.instead, body.fresh, body.turn)}
 
 
 class ChatHandoffIn(BaseModel):
