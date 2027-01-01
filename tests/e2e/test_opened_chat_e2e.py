@@ -360,21 +360,21 @@ def test_a_message_that_hung_the_app_waits_for_a_click(page, srv, what):
 def test_a_long_conversation_writes_each_mark_once(page, srv):
     """Each answer wrote the marks of all the others again: 200 of them stopped the window for a second or two."""
     took = page.evaluate("""async (n) => {
-      let writes = 0;
+      let writes = 0, last = 0;
       for (const f of ['setItem', 'removeItem']) {
         const was = Storage.prototype[f];
-        Storage.prototype[f] = function (k, ...v) { if (/^rb(mark|now)\\./.test(k)) writes++; return was.call(this, k, ...v); };
+        Storage.prototype[f] = function (k, ...v) { if (/^rb(mark|now)\\./.test(k)) { writes++; last = performance.now(); } return was.call(this, k, ...v); };
       }
       window.__rb.S.chat = Array.from({ length: 2 * n }, (_, i) => (i % 2 ? { role: 'assistant', content: `Answer ${i}: ` + 'the wave **damps** in the sheath. '.repeat(20) } : { role: 'user', content: `Question ${i}` }));
       const t0 = performance.now();
       window.__rb.renderChat();
       const ms = Math.round(performance.now() - t0);
       await new Promise((r) => setTimeout(r, 2500));
-      return { writes, ms };
+      return { writes, ms, until: Math.round(last - t0) };
     }""", 200)
     print(took)
-    # (and what it is at is written again each half second, static/blocks.js put: one more when drawing them takes longer than that)
-    assert 200 <= took["writes"] <= 200 * 12 + took["ms"] // 500, took
+    # (and what it is at is written again each half second until the last is painted, static/blocks.js put)
+    assert 200 <= took["writes"] <= 200 * 12 + took["until"] // 500, took
     _no_marks(page)
     assert page.evaluate("Object.keys(localStorage).filter((k) => k.startsWith('rbnow.'))") == []
 
