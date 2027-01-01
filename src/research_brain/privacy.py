@@ -917,15 +917,17 @@ def _cards_sig() -> str:
 def _private_cards(private_notes: set, notes: dict | None = None) -> list[dict] | str:
     """Idea cards that are private; or, when the cards of a paper couldn't be read, or its file had private ones and is gone,
     why (then the check fails closed). notes: the library's, by id."""
-    from . import cards
+    from . import cards, fsio, paths
     if getattr(cards, "_cs", None) is None:  # no idea cards here (not set up): nothing to check
         return []
     try:
         cs = cards.card_store()
-        found = {pid: cs.load(pid) for pid in cs.papers()}
+        notes, had = notes or {}, cards_had(cs.root)
+        # (a paper whose own file has just gone is still in the list for a moment: its cards are where they were)
+        there = [pid for pid in had if pid in notes and (os.path.lexists(cs.path(pid)) or fsio.evicted(cs.path(pid)))]
+        found = {pid: cs.load(pid) for pid in dict.fromkeys([*cs.papers(), *there])}
         mine = {pid: [c for c in d["cards"] if c.get("private") or pid in private_notes] for pid, d in found.items()}
-        notes = notes or {}
-        had, folder, away = cards_had(cs.root), os.path.lexists(cs.dir), _had(_state_dir(), CARDS_AWAY)
+        folder, away = os.path.lexists(cs.dir), _had(_state_dir(), CARDS_AWAY)
         # (a new empty folder where there was none: you made it, as FolderGone says to, to go on without them)
         gone = [pid for pid in had if pid in notes and pid not in found] if found or not folder or not away else []
         # (a damaged file is not kept in the list: once it is deleted, as CardStore.why says to, its cards start anew)
