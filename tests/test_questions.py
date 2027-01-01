@@ -708,6 +708,52 @@ def test_open_questions_are_matched_after_the_map_is_there(server, monkeypatch):
     assert order[:2] == ["map", "questions"]
 
 
+@pytest.mark.parametrize("search", ["scout", "agent"])
+@pytest.mark.parametrize("change, said", [("deleted", "was deleted"), ("private", "is private now"), ("library", "reach was changed")])
+def test_a_search_that_was_stopped_says_why(server, monkeypatch, search, change, said):
+    """One deleted and brought back with Undo while it was searched for was said to be private."""
+    srv, c = server
+    from research_brain import agent_scout
+    from research_brain import questions as Q
+    library(srv, c)
+    q = add_question(c)
+    c.put(f"/api/questions/{q['id']}/reach", json={"reach": "agent"})
+    matcher(srv).stop()
+    ctx, asked = matcher(srv).ctx, []
+
+    def act():
+        """The change is made, one request is held back, and Undo brings a deleted question back before the search ends."""
+        if change == "deleted":
+            token = c.delete(f"/api/notes/{q['id']}").json()["restore"]["token"]
+        elif change == "private":
+            c.post(f"/api/notes/{q['id']}/privacy", json={"private": True})
+        else:
+            c.put(f"/api/questions/{q['id']}/reach", json={"reach": "library"})
+        yield
+        if change == "deleted":
+            assert c.post("/api/notes/restore", json={"token": token}).status_code == 201
+    if search == "scout":
+        steps = act()
+
+        def first(*a, **k):
+            next(steps)
+            real = Q._held_back
+            monkeypatch.setattr(Q, "_held_back", lambda *a, **k: (real(*a, **k), next(steps, None))[0])
+            return []
+        r = Q.scout_scan(ctx, q["id"], sources={"x": first, "y": lambda *a, **k: asked.append(1) or []})
+    else:
+        def run(*a, still, **k):
+            steps = act()
+            next(steps)
+            assert not still()
+            next(steps, None)
+            return {"proposals": [], "turns": 1, "lookups": 0, "chars_sent": 0, "note": "", "stopped": "private"}
+        monkeypatch.setattr(agent_scout, "run", run)
+        r = Q.agent_scan(ctx, q["id"], backend=Recorder())
+    assert said in r["error"] and not asked
+    assert said in Q.load(ctx.store, q["id"])[search]["error"]
+
+
 @pytest.mark.parametrize("search", ["library", "scout", "agent"])
 def test_a_search_that_ends_after_its_question_was_deleted_saves_nothing(server, monkeypatch, search):
     """It found no evidence file, took that for no evidence yet and wrote a new one: the deleted question's evidence was

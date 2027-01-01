@@ -197,6 +197,22 @@ def test_private_library_papers_are_compared_but_never_sent_to_the_ai(server):
     assert asked and "PUBLIC" in asked[0] and all("SECRET" not in x for x in asked)
 
 
+def test_a_check_that_stopped_asking_online_says_why(tmp_path, monkeypatch):
+    from research_brain import novelty as N
+    from research_brain import privacy
+    from research_brain.store import Store
+    s = Store(tmp_path / "v")
+    monkeypatch.setattr(privacy, "_store", None)   # (the other tests' store is back afterwards)
+    privacy.configure(s)
+    n = s.create({"type": "note", "title": "Idea", "private": False})["id"]
+    r = {"note_id": n}
+    assert "turned off" in N._went_offline(s, r)
+    s.update(n, {"private": True})
+    assert "private now" in N._went_offline(s, r)
+    s.delete(n)
+    assert "was deleted" in N._went_offline(s, r) and "private" not in N._went_offline(s, r)
+
+
 def test_a_check_that_ends_while_it_is_read_is_not_reported_as_stopped(tmp_path, monkeypatch):
     """The run is read from the file, and then whether it is running: a check that finished in between (saved
     as done after the read) looked "running" in the file but not running, so it read as stopped by a restart,

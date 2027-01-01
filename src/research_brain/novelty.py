@@ -300,8 +300,10 @@ def _shareable(store, r: dict) -> bool:
 
 def _went_offline(store, r: dict) -> str:
     """Why a run that started online finished with your library only, for its list of problems."""
-    return ("Online lookups are turned off, so the rest was checked against your library only." if _shareable(store, r)
-            else "This note is private now, so nothing more was sent and the rest was checked against your library only.")
+    why = ("Online lookups are turned off, so" if _shareable(store, r)
+           else "This note is private now, so nothing more was sent and" if store.exists(r["note_id"])
+           else "This note was deleted, so nothing more was sent and")
+    return f"{why} the rest was checked against your library only."
 
 
 def start(store, *, note_id: str, title: str, idea: str, parts, queries, online: bool, ask=None, sources=None,
