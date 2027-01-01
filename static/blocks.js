@@ -152,12 +152,13 @@
   /** `where`: what the change came from, an element of the answer or the message itself. An edit you made (Edit figure, Style,
    *  a slide) changes that answer only, also when it was drawn again or moved meanwhile (static/app.js knows which message an
    *  element was drawn for). Without it (the AI fixed a block that couldn't be drawn) every copy gets the fix. `to`: the kind
-   *  of block it is now, when that is another. */
+   *  of block it is now, when that is another. False when the answer could not take it (static/chatkeep.js says why). */
   function repaired(lang, before, after, where, to) {
     const detail = { lang: norm(lang), before, after };
     if (where) detail.of = where.closest ? where.closest('[data-mi]') : where;
     if (to) detail.to = norm(to);
     try { window.dispatchEvent(new CustomEvent('rb:block-repaired', { detail })); } catch { /* old browser */ }
+    return detail.kept !== false;
   }
 
   /** Save a file the page made (a figure, a chart's data, a page, slides) the same way in every window: the

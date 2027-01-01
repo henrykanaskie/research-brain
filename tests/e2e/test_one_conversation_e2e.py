@@ -349,6 +349,67 @@ def test_new_chat_in_the_app_leaves_the_paper_s_conversation_beside_its_pdf(ctx,
     _until(lambda: [_decks(server, t["key"]) for t in _call(server["base"], "GET", "/api/chats") if "paper-" + pid in t["key"]] == [[" goes on"]], pdf)
 
 
+CHART = [{"role": "user", "content": "Plot it"}, {"role": "assistant", "content": "Here:\n\n```chart\n" + json.dumps({
+    "kind": "line", "title": "Thrust vs power", "data": [{"P": 1, "T": 52}, {"P": 2, "T": 98}, {"P": 3, "T": 141}],
+    "x": {"field": "P", "title": "Power (kW)"}, "y": {"field": "T", "title": "Thrust (mN)"}}) + "\n```\n"}]
+
+
+def _chart(page):
+    """The figure, drawn, with the pointer on it."""
+    page.bring_to_front()
+    box = page.locator("#chat-log .md-visual-chart, #askLog .md-visual-chart").first
+    expect(box.locator(".md-visual-fig svg")).to_be_visible(timeout=30000)
+    page.wait_for_timeout(500)
+    box.scroll_into_view_if_needed()
+    box.hover()
+    return box
+
+
+def _sheet(page):
+    """Edit figure, with another title typed in it."""
+    _chart(page).locator(".fe-edit").click()
+    sheet = page.locator(".fe-sheet")
+    sheet.locator('.fe-words label:has(small:text-is("Thrust vs power")) input').fill("My own title")
+    return sheet
+
+
+@pytest.mark.parametrize("about", ["library", "paper"])
+def test_a_figure_edited_while_another_window_gave_it_a_caption(ctx, server, about):
+    """Save said "Figure saved" and closed, and the edit was nowhere: the answer no longer had the figure it was made from."""
+    if about == "library":
+        key = "library"
+        _put(server, CHART)
+        a, b = _window(ctx, server), _window(ctx, server)
+    else:
+        pid = _paper(server, CHART)
+        key = f"paper-{pid}"
+        a, b = _pdf(ctx, server, pid), _window(ctx, server)
+        b.evaluate("id => window.__rb.chatAboutPaper(id)", pid)
+    sheet = _sheet(b)
+    _chart(a).get_by_role("button", name="Caption").click()
+    a.keyboard.type("Said elsewhere")
+    a.keyboard.press("Enter")
+    _until(lambda: "Said elsewhere" in _kept(server, key)[1], a)
+    _until(lambda: b.evaluate("window.__rb.S.chat[1].content").count("Said elsewhere") == 1, b)
+    b.bring_to_front()
+    sheet.get_by_role("button", name="Save").click()
+    _until(lambda: [("My own title" in t, "Said elsewhere" in t) for t in _kept(server, key)[1:]] == [(False, True), (True, False)], b)
+    expect(sheet).to_have_count(0)
+    expect(b.locator(".toast", has_text=TWICE)).to_contain_text("Yours is the second")
+    expect(b.locator("#chat-log .md-visual-chart")).to_have_count(2)
+
+
+def test_a_figure_s_edit_stays_in_its_sheet_when_the_answer_cannot_take_it(ctx, server):
+    _put(server, CHART)
+    b = _window(ctx, server)
+    sheet = _sheet(b)
+    b.evaluate("window.__rb.S.chat.length = 0; window.__rb.renderChat()")   # (the answer is gone)
+    sheet.get_by_role("button", name="Save").click()
+    expect(b.locator(".toast", has_text="That edit wasn’t kept")).to_be_visible()
+    assert b.locator(".toast", has_text="Figure saved").count() == 0
+    expect(sheet.locator('.fe-words label:has(small:text-is("Thrust vs power")) input')).to_have_value("My own title")
+
+
 WORDS = "last => [...new Set(window.__rb.S.chat.map((m) => m.content || '').filter((t) => t.includes(last)).map((t) => t.split(last)[1].split('\"')[0]))].sort()"
 
 

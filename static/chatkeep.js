@@ -14,6 +14,7 @@
   const texts = new WeakMap();  // a message -> its text, and what was done to it, as last seen here
   const saved = new WeakMap();  // a message -> the revision of it that the library has
   const known = new WeakMap();  // a conversation -> the ids of its messages that the library can have
+  const earlier = new WeakMap();  // a message -> its texts here before another window's: {content, v}, the last first
   const open = new WeakSet();   // conversations that were read from the library
   const begun = new WeakSet();  // ... that New chat began
   const other = new WeakSet();  // ... that are not the current one in the library any more
@@ -121,7 +122,7 @@
      *  you are in a box of, until you leave it. */
     function take(key, thread, d, join = false) {
       const ids = new Set([...d.messages.map((m) => m.id), ...d.gone, ...d.folded]);
-      const had = known.get(thread); let more = false, twice = false, changed = false;
+      const had = known.get(thread); let more = false, twice = null, changed = false;
       const shared = join || thread.some((m) => ids.has(m.id)), on = threads[key] === thread && key === page.key();
       if (!shared && thread.length) {  // another one is there by now. This one stays here, and goes on when you do something in it
         if (had && had.size) other.add(thread);
@@ -134,7 +135,8 @@
         const m = mine.get(x.id);
         if (!m) {
           more = changed = true;
-          twice = twice || thread.some((y) => y.id && (y.id.startsWith(x.id + '.') || x.id.startsWith(y.id + '.')));
+          const y = thread.find((t) => t.id && (t.id.startsWith(x.id + '.') || x.id.startsWith(t.id + '.')));
+          if (y) twice = [y, x.id];
           return asSaved({ ...x, passages: [] });
         }
         if (m.pending) return m;
@@ -165,11 +167,14 @@
       if (waiting.size) window.RB.later(page.log, () => { waiting.clear(); refresh(key); });
       if (!changed || !on) return;
       page.show(d);
-      if (twice) page.say('This answer was changed in another window too. Both versions are here now, one under the other.');
+      if (twice) page.say('This answer was changed in another window too. Both versions are here now, one under the other.' + (!(twice[0].v || {})[win] ? '' : ` Yours is the ${thread.indexOf(twice[0]) < thread.findIndex((m) => m.id === twice[1]) ? 'first' : 'second'}.`));
       else if (more && shared && !join && !told.has(thread)) { told.add(thread); if (page.went) page.went(key); }
     }
     function did(m, x) { for (const k of ['pin', 'regionEdit', 'did']) if (x[k]) m[k] = x[k]; else delete m[k]; }
-    function put(m, x) { const keep = (m.did || 0) > (x.did || 0) ? { ...m } : x; Object.assign(m, x); did(m, keep); asSaved(m); }
+    function put(m, x) {
+      if (m.content !== x.content) earlier.set(m, [{ content: m.content, v: m.v }, ...(earlier.get(m) || [])].slice(0, 20));
+      const keep = (m.did || 0) > (x.did || 0) ? { ...m } : x; Object.assign(m, x); did(m, keep); asSaved(m);
+    }
     /** The library's copy is read again: another window changed it, or may have. */
     const refresh = (key) => next(async () => {
       const thread = threads[key];
@@ -234,23 +239,32 @@
       const opens = new RegExp('```[ \\t]*' + lang.replace(/[^a-z0-9_+-]/g, '') + '[^\\n]*\\n', 'g');
       // a polished block may come back as another kind (a mermaid flowchart redone as a ```diagram, static/harness.js)
       const head = to && to !== lang ? '```' + to.replace(/[^a-z0-9_+-]/g, '') + '\n' : null;
-      const change = (m) => {
-        if (!m || m.role !== 'assistant' || typeof m.content !== 'string' || !m.content.includes(before)) return false;
-        const src = m.content;
+      const changed = (src) => {
         opens.lastIndex = 0;
         for (let o; (o = opens.exec(src)); opens.lastIndex = o.index + 3) {  // (looked for as text: a large deck is too long for a pattern)
           const from = o.index + o[0].length, end = from + before.length;
           if (!src.startsWith(before, from) || !/^\n?```/.test(src.slice(end, end + 4))) continue;
-          stamp(m);
-          m.content = src.slice(0, o.index) + (head || o[0]) + after + src.slice(end);
-          return m.content !== src;
+          return src.slice(0, o.index) + (head || o[0]) + after + src.slice(end);
         }
-        return false;
+        return null;
+      };
+      const change = (m) => {
+        if (!m || m.role !== 'assistant' || typeof m.content !== 'string') return false;
+        // (made from a text that another window has changed since: it is a second version of the answer, see app/chats.py merge)
+        const from = [m, ...(of === undefined ? [] : earlier.get(m) || [])].find((x) => x.content.includes(before) && changed(x.content) !== null);
+        if (!from || (from !== m && !isSaved(m))) return false;
+        const text = changed(from.content);
+        stamp(m);
+        if (from === m && text === m.content) return false;
+        if (from !== m) m.v = { ...from.v };
+        m.content = text;
+        return true;
       };
       if (of === undefined) { if ((threads[page.key()] || []).filter(change).length) edited(page.key()); return; }
       // an edit you made changes the answer it was made in only, whichever conversation is open by now
       const m = page.of(of) || of, off = of instanceof Node && !of.isConnected, [key, thread] = [...Object.entries(threads), ...Object.entries(before)].find(([, t]) => t && t.includes(m)) || [];
-      if (key !== undefined && change(m)) {
+      e.detail.kept = key !== undefined && change(m);
+      if (e.detail.kept) {
         edited(key, thread);
         if (off) page.show();  // it was drawn again since: what is on the screen has it too
       } else if (off) page.say('That edit wasn’t kept: this answer was changed or taken away meanwhile. Make it again where it is now.');
