@@ -305,3 +305,47 @@ def test_the_last_letters_in_a_slide_are_there_when_the_window_is_closed_at_once
     assert page.evaluate("window.__rb.S.chat.some((m) => m.content.includes(' the last words'))")
     page.wait_for_timeout(700)
     assert page.evaluate("Object.keys(localStorage).filter((k) => k.includes('/answer.'))") == []
+
+
+@pytest.mark.parametrize("about", ["library", "paper"])
+def test_slides_typed_in_before_the_library_s_copy_has_come_are_there_once(ctx, server, about):
+    """What the library had of the conversation then counted as said in another window: two decks, and both put away."""
+    key = "library"
+    if about == "paper":
+        key = "paper-" + _call(server["base"], "POST", "/api/notes", {"type": "paper", "title": "Flow pulsing", "body": "x"})["id"]
+    had = [{"role": "user", "content": "Make slides"}, {"role": "assistant", "content": DECK_ANSWER}]
+    page = ctx.new_page()
+    page.goto(server["base"] + "/")
+    page.wait_for_function("window.__rb && window.__rb.S.loaded && window.RBDrafts.lib")
+    if about == "paper":   # shown from this browser's own copy
+        _call(server["base"], "PUT", f"/api/chats/{key}", {"messages": had})
+        page.evaluate("([id, had]) => window.RBDrafts.keepThread(id, had)", [key[6:], had])
+    page.evaluate("""() => { const real = window.fetch; window.fetch = async (u, o) => { const r = await real(u, o);
+      if ((!o || !o.method || o.method === 'GET') && String(u).includes('/api/chats/')) await new Promise((x) => setTimeout(x, 3000)); return r; }; }""")
+    if about == "paper":
+        page.evaluate("id => { document.querySelector('#btn-chat').click(); window.__rb.chatAboutPaper(id); }", key[6:])
+    else:
+        page.locator("#btn-chat").click()
+        page.evaluate("(had) => { const rb = window.__rb; rb.S.chat = had; rb.renderChat(); void rb.persistChat(); }", had)
+    _in_slide(page)
+    _type(page, " to be put away", 20)
+    page.wait_for_timeout(4000)
+    _until(lambda: _decks(server, key) == [" to be put away"], page)
+    page.locator("#btn-chat-clear").click()
+    expect(page.locator("#chat-log .md-visual-slides")).to_have_count(0)
+    _until(lambda: _kept(server, key) == [], page)
+    past = [t["key"] for t in _call(server["base"], "GET", "/api/chats") if t["key"].startswith(key + "~")]
+    assert [_decks(server, k) for k in past] == [[" to be put away"]]
+    expect(page.locator(".toast", has_text="another window")).to_have_count(0)
+
+
+def test_new_chat_right_after_typing_in_a_slide(ctx, server):
+    page = _deck(ctx, server)
+    _in_slide(page)
+    _type(page, " to be put away")
+    page.locator("#btn-chat-clear").click()
+    expect(page.locator("#chat-log .md-visual-slides")).to_have_count(0)
+    page.wait_for_timeout(1000)
+    assert _kept(server) == []
+    past = [t["key"] for t in _call(server["base"], "GET", "/api/chats") if t["key"].startswith("library~")]
+    assert [_decks(server, k) for k in past] == [[" to be put away"]]

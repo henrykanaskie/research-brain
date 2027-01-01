@@ -8995,7 +8995,9 @@
   function persistChat(key = chatKey(), thread = S.chat, title = chatTitle()) {
     S.chatThreads[key] = thread;
     let mine = [], sent;
-    return chatSaving = chatSaving.then(() => {  // as it is once the save before this one is done: that can bring what another window said
+    // as it is once the save before this one is done, which can bring what another window said, and once it is known what the
+    // library has of it (restoreChat): what it had already would count as said in another window
+    return chatSaving = chatSaving.then(() => restoring).then(() => {
         mine = keepable(thread); sent = new Map(kept(thread).map((m) => [m, m.content]));
         answersSent(key, sent);
         return api('PUT', `/api/chats/${encodeURIComponent(key)}`, { messages: mine, title, seen: chatSeen[key] || [], library: Drafts.lib });
@@ -9081,7 +9083,7 @@
         return;
       }
       S.chatSummarised = !!d.summary;
-      chatSeen[key] = d.seen.filter((_, i) => !S.chat.length || S.chat.some((m) => sameMsg(m, d.messages[i])));
+      chatSeen[key] = d.seen.filter((_, i) => !S.chat.length || S.chat.some((m) => [m.content, ...(savedAs.get(m) || [])].some((content) => sameMsg({ ...m, content }, d.messages[i]))));  // (edited here meanwhile)
       if (d.messages && d.messages.length && !S.chat.length) { S.chat = tidyRounds(d.messages).map((m) => ({ ...m, passages: [] })); S.chatThreads[key] = S.chat; renderChat(); }
       else if (late) persistChat();  // (a paper's conversation is shown from this browser's own copy)
     } catch (e) {
