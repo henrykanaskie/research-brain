@@ -688,8 +688,8 @@ Three smaller ways are not the library itself, but can carry words of it:
   gone, until it is back or you start anew: with a card added to that paper, or a new folder. A damaged file that you delete
   because there is no earlier copy holds nothing back.
 - While the text read from a private paper's PDF can't be opened, and its words were not read before, nothing goes to an AI.
-- Memory about you that you turned off stays off when `memory/about.md` is gone or was wiped. When it was wiped, the app says so
-  and chats add nothing to it until you put it back or add something yourself.
+- Memory about you that you turned off stays off when `memory/about.md` is gone or was wiped. When what was in it is lost that
+  way, the app says so, and chats add nothing to it until you put it back or add something yourself.
 - While the app's own `settings.json` can't be read, Offline counts as on, and nothing is sent to an AI: which one you chose
   is not known then. When it was damaged, or is gone although there was one, that stays so until you choose your AI again;
   Offline stays on until you turn it off.
