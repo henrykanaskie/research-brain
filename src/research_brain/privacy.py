@@ -64,6 +64,7 @@ Nothing here imports numpy or the web stack.
 """
 from __future__ import annotations
 
+import array
 import base64
 import bisect
 import datetime as dt
@@ -75,6 +76,7 @@ import itertools
 import json
 import os
 import re
+import sys
 import threading
 import time
 import unicodedata
@@ -141,6 +143,7 @@ _folders_were: list | None = None  # see _look_now()
 _item_cache: dict = {}      # id -> (key, frozenset of shingle hashes)
 _checked_at = 0.0
 _log_lock = threading.Lock()
+_lost_read: tuple = (None, {}, None)  # which private_lost.json was read last, what it holds, and its words (_lost_index)
 _lost_lock = threading.Lock()  # (not _lock: the index calls files_changed while it holds its own)
 
 
@@ -631,9 +634,9 @@ def _counted(text: str) -> list[str]:
     return [w for w in words(text) if not w.isdigit()]
 
 
-def _kept_hash(run: tuple) -> bytes:
+def _kept_hash(run: tuple) -> int:
     """A hash of 8 words that is the same after a restart (hash() is not), and that they can't be read back from."""
-    return hashlib.blake2b(" ".join(run).encode("utf-8", "surrogatepass"), digest_size=8).digest()
+    return int.from_bytes(hashlib.blake2b(" ".join(run).encode("utf-8", "surrogatepass"), digest_size=8).digest(), sys.byteorder)
 
 
 def _shingle_hashes(ws: list[str], index_side: bool, of=hash) -> list:
@@ -1043,27 +1046,59 @@ def _save_seen(seen: dict) -> None:
 # words of a private one are still looked for in what is sent, until it is back or you say that you deleted it (let_go). Kept of
 # them are hashes, not the text. One deleted in the app is in its trash, and there you said so: its words count no more.
 def _read_lost(root: Path) -> dict[str, dict]:
-    """{id: {title, at, type, parent, links: what it may quote, words: the hashes}}. Raises OSError when it can't be opened."""
+    """{id: {title, at, type, parent, links: what it may quote, words: the hashes}}, not to be changed: it is kept until the
+    file is another one. Raises OSError when that can't be opened."""
+    global _lost_read
     from . import fsio, paths
     p = Path(root) / "state" / LOST_FILE
+    try:
+        s = p.stat()
+        file = (str(p), s.st_ino, s.st_mtime_ns, s.st_size)
+    except OSError:
+        file = None
+    if file and file == _lost_read[0]:
+        return _lost_read[1]
     try:
         data = paths.read_known(p)
     except paths.Unreadable as e:
         if e.held:
             raise
         data = fsio.load_json(p)  # (damaged: set aside, and said)
-    return {i: r for i, r in data.items() if isinstance(r, dict)}
+    _lost_read = (file, {i: r for i, r in data.items() if isinstance(r, dict)}, None)
+    return _lost_read[1]
 
 
-def _lost_words(rec: dict) -> set[bytes]:
+def _lost_words(rec: dict) -> array.array:
     try:
         raw = base64.b64decode(rec.get("words") or "")
     except ValueError:
-        return set()
-    return {raw[i:i + 8] for i in range(0, len(raw), 8)}
+        raw = b""
+    return array.array("Q", raw[:len(raw) // 8 * 8])
 
 
-def _words_of(store, n: dict, parent_private: bool) -> set[bytes]:
+def _ids(had: str | set) -> set:
+    return had if isinstance(had, set) else {had}
+
+
+def _lost_index(lost: dict) -> dict[int, str | set]:
+    """Which lost item has each of the words: its id, or a set of ids. Kept with what was read, as there can be a million."""
+    global _lost_read
+    file, known, index = _lost_read
+    if known is lost and index is not None:
+        return index
+    index = {}
+    for i, r in lost.items():
+        words = _lost_words(r)
+        both = {h: index[h] for h in index.keys() & words}
+        index.update(dict.fromkeys(words, i))
+        for h, had in both.items():
+            index[h] = {*_ids(had), i}
+    if known is lost:
+        _lost_read = (file, lost, index)
+    return index
+
+
+def _words_of(store, n: dict, parent_private: bool) -> set[int]:
     """The hashes of an item's words, and of the text read from it. Raises OSError when that can't be opened."""
     text = [_item_text(n, parent_private)]
     try:
@@ -1105,7 +1140,7 @@ def files_changed(store, gone: list[dict], read: list[dict], notes: dict, stat: 
             def private(n: dict) -> bool:
                 return _compute(n, every, kinds_set)
 
-            def its_words(n: dict) -> set[bytes]:
+            def its_words(n: dict) -> set[int]:
                 return _words_of(store, n, n.get("parent") in every and private(every[n["parent"]]))
             now = dict(lost)
             for n in gone:
@@ -1114,11 +1149,11 @@ def files_changed(store, gone: list[dict], read: list[dict], notes: dict, stat: 
                     key = next(k for i in itertools.count(1) if (k := n["id"] + f" ({i})" * (i > 1)) not in now)  # (another one of that name may be lost)
                     now[key] = {"title": str(n.get("title") or n["id"]), "at": dt.datetime.now().astimezone().isoformat(timespec="seconds"),
                                 "type": str(n.get("type") or "note"), "parent": str(n.get("parent") or ""),
-                                "links": sorted(links & notes.keys()), "words": base64.b64encode(b"".join(sorted(words))).decode()}
+                                "links": sorted(links & notes.keys()), "words": base64.b64encode(array.array("Q", sorted(words)).tobytes()).decode()}
             for n in read:
                 if now and (n["id"] in now or n["id"] not in notes and private(n)):  # it is back when it has at least half of the words
                     words = its_words(n)
-                    now = {i: r for i, r in now.items() if len((w := _lost_words(r)) & words) * 2 < len(w)}
+                    now = {i: r for i, r in now.items() if len((w := set(_lost_words(r))) & words) * 2 < len(w)}
             if now != lost:
                 state.mkdir(parents=True, exist_ok=True)
                 paths.write_json_atomic(state / LOST_FILE, now)
@@ -1152,6 +1187,7 @@ def _recall(idx: dict, ws: list[str]) -> None:
     for i in range(len(ws) - SHINGLE + 1):
         run = tuple(ws[i:i + SHINGLE])
         if (owners := idx["lost_words"].get(_kept_hash(run))) and (h := hash(run)) not in idx["public"]:
+            owners = _ids(owners)
             had = idx["shingles"].get(h, ())
             had = set(had if isinstance(had, tuple) else (had,))
             if not owners <= had:
@@ -1205,12 +1241,10 @@ def _rebuild(key) -> None:
         lost, failed = {}, True
         if isinstance(e, paths.Odd):
             why = why or f"{e} It says which items were private: until then nothing goes to an AI."
-    saved, lost_words = dict(seen), {}  # lost_words: hash -> the ids
+    saved = dict(seen)
     for i, r in lost.items():
         if i not in by_id:
             seen.setdefault(i, [_title_key(r.get("title") or "")])
-        for h in _lost_words(r):
-            lost_words.setdefault(h, set()).add(i)
     gone = {i: {"id": i, "private": True} for i in seen if i not in by_id}  # what hangs on one of them stays private too
     hangs_on = {**gone, **by_id}
     private = {i for i, n in by_id.items() if held or _compute(n, hangs_on, kinds_set)}
@@ -1329,7 +1363,7 @@ def _rebuild(key) -> None:
     _index = {"key": key, "cheap": _cheap_key(), "private": frozenset(private), "shingles": shingles,
               "bare": frozenset(bare), "titles": titles, "links": links, "all_links": all_links, "all_ids": frozenset(by_id), "by_id": by_id,
               "cards": {str(c.get("id") or ""): c for c in cards_found}, "documents": {},
-              "types": {str(n.get("type") or "note") for n in by_id.values()}, "lost": lost, "lost_words": lost_words, "public": public,
+              "types": {str(n.get("type") or "note") for n in by_id.values()}, "lost": lost, "lost_words": _lost_index(lost), "public": public,
               "failed": failed, "why": why or unread, "unread": unread, "unknown": unknown, "known": known}
 
 

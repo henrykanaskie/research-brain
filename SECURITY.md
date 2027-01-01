@@ -847,7 +847,7 @@ Context builders filter first, but the guarantee is one check in the agents laye
 - **Stock phrases.** Shingles made of stop words and generic academic words ("in this paper we propose a novel method") are
   not indexed, so shared boilerplate doesn't trip it.
 - **Speed.** Checking a 50,000-character prompt against 2,000 private items took 5 milliseconds when measured, and up to about
-  30 on a busy computer. While the words of an item whose file is gone are kept, about 6 more.
+  30 on a busy computer. While the words of items whose files are gone are kept, about 6 more, for one such item or a thousand.
 
 ### Local models
 

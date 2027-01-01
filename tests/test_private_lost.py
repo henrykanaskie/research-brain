@@ -175,3 +175,24 @@ def test_a_loss_that_cannot_be_written_down_keeps_the_note_in_the_index(server, 
     assert list(json.loads((srv.store.root / "state" / "private_lost.json").read_text(encoding="utf-8"))) == [nid]
     _restart(srv, monkeypatch)
     assert not _sent(srv, c, IDEA)
+
+
+def test_many_lost_notes_do_not_slow_the_app(server, monkeypatch):  # noqa: F811
+    import random
+    import time
+    srv, c = server
+    P, rnd = srv.privacy, random.Random(3)
+    monkeypatch.setattr(P, "RECHECK_SECONDS", 0.0)
+    vocabulary = ["".join(rnd.choices("abcdefghijk", k=7)) for _ in range(20000)]
+    texts = [" ".join(rnd.choices(vocabulary, k=1000)) for _ in range(300)]
+    of = [{"id": f"n-{i}", "type": "note", "title": f"N {i}", "body": t} for i, t in enumerate(texts)]
+    assert P.files_changed(srv.store, of, [], {n["id"]: n for n in of}, {}) == set()
+    P.refresh()
+    assert P.find_leaks(" ".join(texts[7].split()[100:140])) == ["n-7"]
+    took = []
+    for i in range(5):
+        srv.store.create({"type": "note", "title": f"Another {i}", "body": "x"})
+        began = time.process_time()
+        assert P.find_leaks("hello") == []
+        took.append(time.process_time() - began)
+    assert min(took) < 0.1, "what was lost is read again at each change"   # (0.4 s before)
