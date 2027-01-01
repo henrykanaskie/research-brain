@@ -58,7 +58,12 @@ def _status(url: str, path: str = "/api/status", timeout: float = 1.0) -> dict |
 
 
 def _quit_server(url: str, window_closed: bool = False) -> None:
-    """Ask the server to stop (launcher.quit_server), and say in the log why when it was not."""
+    """Ask the server to stop (launcher.quit_server), and say in the log why when it was not. Not while an update starts the
+    new version: that one would be taken for one that doesn't start. Nor does it wait for one that is starting. The server
+    of a window stops by itself when none has been open for some minutes."""
+    from . import updates
+    if updates.in_progress():
+        return
     from .launcher import quit_server
     if why := quit_server(url, window_closed):
         print(f"[research_brain] {why}", file=sys.stderr)

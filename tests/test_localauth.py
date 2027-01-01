@@ -794,7 +794,7 @@ def _quit_from_the_window(port, tmp_path):
 
 def _quit_from_a_terminal(port, tmp_path):
     from research_brain import cli
-    return cli.main(["quit", "--port", str(port)])
+    return cli.main(["quit", "--port", str(port), "--wait", "8"])
 
 
 def _hand_over_a_pdf(port, tmp_path):
@@ -877,7 +877,8 @@ def test_quit_stops_your_own_at_once(tmp_path, monkeypatch, capsys, sender):
         assert _stops(srv.proc)
     assert "not stopped" not in capsys.readouterr().err
     t0 = time.monotonic()
-    assert not sender(srv.port, tmp_path) and time.monotonic() - t0 < 10  # none runs: nothing to say
+    # none runs: only the command in a terminal has something to say
+    assert (sender(srv.port, tmp_path) or 0) == (3 if sender is _quit_from_a_terminal else 0) and time.monotonic() - t0 < 10
 
 
 @pytest.mark.skipif(os.name == "nt", reason="stops a program for a while with a signal")
