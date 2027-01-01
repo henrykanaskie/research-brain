@@ -8856,6 +8856,9 @@
   });
   /** You left the box of an answer you were in: what another window did to the conversation meanwhile is shown. */
   function catchUp() {
+    if (S.chatPaper && !S.chatBusy && !(Drafts.thread(S.chatPaper.id) || []).length) {  // a new conversation was begun there, and nothing was typed here since
+      S.chat = loadPaperThread(S.chatPaper.id); renderChat(); return;
+    }
     if (S.chatPaper) savePaperThread(S.chatPaper.id, S.chat);
     persistChat(); renderChat();
   }

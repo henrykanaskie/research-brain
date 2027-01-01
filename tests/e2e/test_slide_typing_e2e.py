@@ -275,6 +275,29 @@ def test_a_slide_about_a_paper_typed_in_in_two_windows(ctx, server):
     _until(lambda: sorted(_decks(server, key)) == [" AAA", " BBB"], b)
 
 
+@pytest.mark.parametrize("types", [False, True])
+def test_a_conversation_begun_anew_beside_the_pdf_does_not_come_back(ctx, server, types):
+    """Unless you typed in it since: then it is yours."""
+    key, _, app = _paper_decks(ctx, server)
+    pdf = ctx.new_page()
+    pdf.goto(f"{server['base']}/viewer/{key[6:]}")
+    pdf.wait_for_function("window.RBDrafts && window.RBDrafts.lib")
+    pdf.wait_for_timeout(500)
+    _in_slide(app)
+    app.evaluate("window.__box = document.activeElement")
+    pdf.evaluate("document.querySelector('#askNew').click()")
+    app.wait_for_timeout(600)
+    assert app.evaluate("document.activeElement === window.__box")
+    if types:
+        _type(app, " AAA")
+        app.wait_for_timeout(600)
+    app.evaluate("document.activeElement.blur()")
+    app.wait_for_timeout(800)
+    expect(app.locator("#chat-log .md-visual-slides")).to_have_count(1 if types else 0)
+    there = app.evaluate("id => window.RBDrafts.thread(id).map((m) => m.content)", key[6:])
+    assert (len(there), " AAA" in "".join(there)) == ((2, True) if types else (0, False))
+
+
 def test_a_question_about_a_paper_does_not_bring_back_slides_changed_in_the_other_window(ctx, server):
     key, a, b = _paper_decks(ctx, server)
     b.evaluate(HOLD)
