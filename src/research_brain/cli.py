@@ -434,7 +434,11 @@ def cmd_link(a) -> int:
 def cmd_quit(a) -> int:
     """Stop the research brain of this account that runs on this port (the Dock applet's Quit too)."""
     from . import launcher
-    code, said = launcher.stop(a.port, a.wait)
+    try:
+        code, said = launcher.stop(a.port, a.wait)
+    except KeyboardInterrupt:  # Ctrl+C while it waits for one that is starting
+        print("\nNo longer waiting. research brain may still be running.", file=sys.stderr)
+        return 130
     if code == 1:
         said += "\nYours also stops by closing its windows (within a few minutes), or with Ctrl+C where research-brain serve runs."
     print(said, file=sys.stderr if code else None)
