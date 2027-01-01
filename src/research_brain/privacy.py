@@ -175,7 +175,6 @@ def _state_dir() -> Path | None:
 
 def _had(state: Path, name: str) -> bool:
     """Whether this library has had the state file `name` (_mark): when it is not there now, it was lost."""
-    from . import paths
     return name in _strings(paths.read_known(state / "meta.json").get("had")) or any(state.glob(f"{name}.corrupt-*"))
 
 
@@ -186,7 +185,6 @@ def _mark(state: Path, name: str) -> None:
 
 def note_had(state: Path, change) -> None:
     """Change the list in meta.json of what the library has (change: the list -> the new one)."""
-    from . import paths
     p = state / "meta.json"
     try:
         meta = paths.read_known(p)
@@ -212,7 +210,6 @@ def note_folder(root: Path, name: str, held: bool) -> None:
 
 def cards_had(root: Path) -> list[str]:
     """The papers whose files had private idea cards in them when last read (_private_cards)."""
-    from . import paths
     try:
         return [n[6:-5] for n in _strings(paths.read_known(Path(root) / "state" / "meta.json").get("had")) if n.startswith("cards/") and n != CARDS_AWAY]
     except OSError:
@@ -466,7 +463,6 @@ def _compute(item: dict, by_id: dict, kinds_set: set, depth: int = 0) -> bool:
 
 def alone(root: Path, item: dict) -> bool:
     """Private by what the item itself says and is in the library at `root`, whatever it hangs on. When that can't be told: yes."""
-    from . import paths
     try:
         return _own(item, set(_settings_from(paths.read_known(Path(root) / "state" / SETTINGS_FILE))["private_by_default"]))
     except OSError:
@@ -475,7 +471,6 @@ def alone(root: Path, item: dict) -> bool:
 
 def seen(root: Path, nid: str) -> bool:
     """Whether this id was private when the library was last looked at (see _rebuild). When that can't be told: yes."""
-    from . import paths
     try:
         known = paths.read_known(Path(root) / "state" / SEEN_FILE)
         return nid in known or UNKNOWN in known
@@ -1046,7 +1041,7 @@ def _cards_sig() -> str:
 def _private_cards(private_notes: set, notes: dict | None = None) -> list[dict] | str:
     """Idea cards that are private; or, when the cards of a paper couldn't be read, or its file had private ones and is gone,
     why (then the check fails closed). notes: the library's, by id."""
-    from . import cards, fsio, paths
+    from . import cards, fsio
     if getattr(cards, "_cs", None) is None:  # no idea cards here (not set up): nothing to check
         return []
     try:
@@ -1080,7 +1075,7 @@ def _private_cards(private_notes: set, notes: dict | None = None) -> list[dict] 
 
 def _load_seen() -> dict[str, list[str]]:
     """What the file holds. Of a damaged one, all that can still be read; then, and when it is lost, UNKNOWN is in it."""
-    from . import fsio, paths
+    from . import fsio
     d = _state_dir()
     if d is None:
         return {}
@@ -1121,48 +1116,54 @@ def _save_seen(seen: dict) -> None:
 # another private item may have the same words today and not tomorrow. It ends when all of it is back, when you mark the item that
 # has its words, or a text that says just the same, shareable, or when you say that you deleted it (let_go). One deleted in the app
 # is in its trash, and there you said so: its words count no more.
-# What ended stays in the file, without its words (over), and a copy of the file is in .index, which is this computer's own: so
-# what another computer's copy of the file lacks is not forgotten, and what you let go there doesn't come back (_merged).
+# state/private_lost.json is shared by all your computers: what is lost, and what you let go, which stays in it without its words
+# (over). That an item is back is true of one computer, as another may not have its file yet, or no more: it is noted (back) only in
+# this computer's copy of the list, in .index, which also knows what another computer's version of the list lacks (_merged).
 def _read_lost(root: Path) -> dict[str, dict]:
-    """{id: {title, at, t: when it last changed, type, parent, links: what it may quote, words: the hashes, edge: those of them that run
-    across its title or two of its parts, so that a note with its text need not have them, in: the items that have that text, over:
-    "let go" or "back" when it ended, was: what tells its words then}}, and UNKNOWN when there were more, which are not known. (Older
-    versions: renamed, for in; part: they kept only the words that were missing.) Not to be changed: it is kept until the file is
-    another one. Raises OSError when that can't be opened."""
+    """{id: {title, at, t: when it was lost or let go, type, parent, links: what it may quote, words: the hashes, edge: those of them that
+    run across its title or two of its parts, so that a note with its text need not have them, in: the items that have that text, over:
+    "let go", was: what tells its words then, back: when its own file was seen here with all of it since}}, and UNKNOWN when there were
+    more, which are not known. (Older versions: renamed, for in; part: they kept only the words that were missing.) Not to be changed: it
+    is kept until the file is another one. Raises OSError when that can't be opened."""
     global _lost_read
-    from . import fsio, paths
+    from . import fsio
     p = Path(root) / "state" / LOST_FILE
     with _lost_lock:
         file = _lost_file(root)
         if file == _lost_read[0] and len(file) > 1:
             return _lost_read[1]
-        mine = _lost_read[1] if _lost_read[0][:1] == file[:1] else None
-        if mine is None:
-            try:
-                mine = paths.read_known(_lost_copy(root)) if _lost_copy(root).exists() else None
-            except OSError:
-                pass
-        whole = True
+        disk = _list_in(p)
         try:
-            disk = paths.read_known(p)
-        except paths.Unreadable as e:
-            if e.held:
-                raise
-            disk, whole = _readable(fsio.read_bytes(p).decode("utf-8", "ignore")), False
-            fsio.load_json(p)  # (set aside, or said to be another thing than the app's and left as it is: paths.Odd)
-        if len(file) == 1 and mine is None and _had(p.parent, LOST_FILE):
-            return {UNKNOWN: {"words": ""}}  # (not written down: another computer's may be on its way)
-        now = _merged(mine or {}, disk)
-        if mine is not None and UNKNOWN not in mine:  # (another computer missed the list; this one has it)
-            now.pop(UNKNOWN, None)
-        if not whole and mine is None:
+            mine = _lost_read[1] if _lost_read[0][:1] == file[:1] else _list_in(_lost_copy(root))
+        except OSError:
+            mine = None
+        if disk is None and mine is None and len(file) == 1:
+            return {UNKNOWN: {"words": ""}} if _had(p.parent, LOST_FILE) else {}  # (not written down: another computer's may be on its way)
+        now = _merged(mine or {}, disk or {})
+        # (a list that another computer missed doesn't matter to one that has its own)
+        if (mine is None or UNKNOWN in mine) and (disk is None or UNKNOWN in disk):
             now[UNKNOWN] = {"words": ""}
-        if now != disk or not whole:
-            _write_lost(root, now)
-        elif now != mine and now:
+        try:
+            if disk is None:
+                fsio.load_json(p)  # (a damaged one is set aside)
+            if _to_share(now) != (disk or {}):
+                _write_lost(root, now)
+            elif now != mine and now:
+                _keep_copy(root, now)
+        except paths.Odd:  # (it holds something else: it is left as it is and named, and nothing new is written until you move it)
             _keep_copy(root, now)
         _lost_read = (file, now, None, None)
         return now
+
+
+def _list_in(p: Path) -> dict | None:
+    """What a file of the list holds; None when there is none, or it is damaged or something else."""
+    try:
+        return paths.read_known(p) if p.exists() else None
+    except paths.Unreadable as e:
+        if e.held:
+            raise
+        return None
 
 
 def _lost_file(root: Path) -> tuple:
@@ -1175,25 +1176,13 @@ def _lost_file(root: Path) -> tuple:
         return (str(p),)
 
 
-def _readable(raw: str) -> dict[str, dict]:
-    """The items that can still be read in a damaged file."""
-    found, i = {}, 0
-    while m := re.compile(r'''("(?:[^"\\]|\\.)*")\s*:\s*(?=\{)''').search(raw, i):
-        i = m.end()
-        try:
-            rec, i = json.JSONDecoder().raw_decode(raw, i)
-            if isinstance(rec.get("words"), str):
-                found[json.loads(m[1])] = rec
-        except (ValueError, RecursionError):
-            continue
-    return found
-
-
 def _lost_copy(root: Path) -> Path:
     return Path(root) / ".index" / LOST_FILE
 
 
 def _keep_copy(root: Path, now: dict) -> None:
+    global _lost_read
+    _lost_read = (_lost_read[0], now, None, None)
     try:
         _lost_copy(root).parent.mkdir(exist_ok=True)
         paths.write_json_atomic(_lost_copy(root), now)
@@ -1204,8 +1193,12 @@ def _keep_copy(root: Path, now: dict) -> None:
 
 def _write_lost(root: Path, now: dict) -> None:
     (Path(root) / "state").mkdir(parents=True, exist_ok=True)
-    paths.write_json_atomic(Path(root) / "state" / LOST_FILE, now)
+    paths.write_json_atomic(Path(root) / "state" / LOST_FILE, _to_share(now))
     _keep_copy(root, now)
+
+
+def _to_share(now: dict) -> dict:
+    return {i: {k: v for k, v in r.items() if k != "back"} for i, r in now.items()}
 
 
 def _base(i: str) -> str:
@@ -1228,35 +1221,39 @@ def _when(rec: dict) -> float:
         return 0.0
 
 
+def _after(rec: dict) -> float:
+    return max(time.time(), _when(rec) + 0.001)
+
+
 def _free(i: str, now: dict) -> str:
     return next(k for j in itertools.count(1) if (k := _base(i) + f" ({j})" * (j > 1)) not in now)
 
 
 def _merged(mine: dict, disk: dict) -> dict:
-    """The file as it is, with what this computer knows besides, and of each loss what was last said of it."""
-    now, at = dict(disk), {_which(i, r): i for i, r in disk.items()}
+    """The list as it is, with what this computer knows besides: what the list lacks, what was last said of each loss, and what is back here.
+    (over "back": an earlier version wrote that for every computer.)"""
+    now = {i: r for i, r in _to_share(disk).items() if i != UNKNOWN and r.get("over") != "back"}
+    at = {_which(i, r): i for i, r in now.items()}
     for i, r in mine.items():
-        if i == UNKNOWN:  # (the file is there again)
+        if i == UNKNOWN or r.get("over") == "back":
             continue
         j = at.get(_which(i, r))
         if j is None:
             now[_free(i, now)] = r
         elif _when(r) > _when(now[j]):
             now[j] = r
+        elif (r.get("back") or 0) > _when(now[j]):
+            now[j] = {**now[j], "back": r["back"]}
     return now
 
 
-def _ended(i: str, rec: dict, how: str) -> dict:
-    return {"title": rec.get("title") or i, "at": rec.get("at") or "", "t": max(time.time(), _when(rec) + 0.001), "over": how, "was": _which(i, rec)[1], "words": ""}
-
-
 def _still_lost(lost: dict) -> dict:
-    """Those that have not ended. Kept with what was read."""
+    """Those that you have not let go and that are not back here. Kept with what was read."""
     global _lost_read
     file, known, still, index = _lost_read
     if known is lost and still is not None:
         return still
-    still = {i: r for i, r in lost.items() if i != UNKNOWN and not r.get("over")}
+    still = {i: r for i, r in lost.items() if i != UNKNOWN and not r.get("over") and not r.get("back")}
     if known is lost:
         _lost_read = (file, lost, still, None)
     return still
@@ -1326,67 +1323,66 @@ def _words_here(store, n: dict, parent_private: bool) -> frozenset:
 
 
 def _against(store, i: str, rec: dict, n: dict, parent_private: bool) -> str:
-    """What the item n has of a lost one: "all" that it said (its title, and words that ran across two parts, aside), "some" or ""."""
+    """What the item n has of a lost one: "all" that it said (its title, and words that ran across two parts, aside), "some" or "".
+    Of one that you let go: "all" when its words are the same, else ""."""
     path, version = _fulltext_file(n["id"]) if n.get("has_text") or n.get("type") == "paper" else (None, 0)
-    key = (rec.get("words"), hash(_item_text(n, parent_private)), version)
+    key = (rec.get("words") or rec.get("was"), hash(_item_text(n, parent_private)), version)
     hit = _against_cache.get((i, n["id"]))
     if not hit or hit[0] != key:
         words, its = set(_lost_words(rec)), _words_of(store, {**n, "title": str(rec.get("title") or "")}, parent_private)
         needed = words.difference(_lost_words(rec, "edge")) or words
-        hit = _against_cache[i, n["id"]] = (key, "all" if needed <= its else "some" if needed & its else "")
+        same = _which(i, rec) == _which(i, {"words": _packed(its)}) if rec.get("over") else needed <= its
+        hit = _against_cache[i, n["id"]] = (key, "all" if same else "some" if needed & its else "")
     return hit[1]
 
 
-def _settle(lost: dict, by_id: dict, private: set) -> tuple[dict, set, set]:
+def _settle(by_id: dict, private: set) -> tuple[dict, set, set]:
     """What the library says of the lost items now: (those that are still lost, the ids of those not to speak of, as a private item
     that is there has all they said, and of those whose own file is there, but without a part of what it said)."""
-    over, quiet, part = {}, set(), set()
+    lost = _still_lost(came_back(_store, by_id, lambda n: n.get("parent") in private))
+    shared, quiet, part = set(), set(), set()
 
     def has(nid: str, i: str) -> str:
         n = by_id.get(nid)
         return _against(_store, i, lost[i], n, n.get("parent") in private) if n else ""
     for i, r in lost.items():
-        own = has(_base(i), i)
-        if own == "all":
-            over[i] = "back"
-        elif own or r.get("part") and _base(i) in by_id:
+        if has(_base(i), i) or r.get("part") and _base(i) in by_id:
             part.add(i)
         full = [nid for nid in _holders(r) if has(nid, i) == "all"]
         if any(nid not in private and explicit_flag(by_id[nid]) is False for nid in full):
-            over[i] = "let go"  # (you marked the item that has its words shareable)
+            shared.add(i)  # (you marked the item that has its words shareable)
         elif any(nid in private for nid in full):
             quiet.add(i)
-    if over:
-        _end_lost({i: lost[i] for i in over}, over)
-        lost = {i: r for i, r in lost.items() if i not in over}
-    return lost, quiet - over.keys(), part - over.keys()
+    if shared:
+        _end_lost(shared)
+        lost = {i: r for i, r in lost.items() if i not in shared}
+    return lost, quiet, part - shared
 
 
 def _holders(rec: dict) -> list[str]:
     return rec.get("in") or [x for x in [rec.get("renamed")] if x]
 
 
-def _end_lost(ended: dict, how: dict) -> None:
+def _end_lost(ids) -> None:
+    """You let these go: of each only what tells its words stays. UNKNOWN: you go on without the list that was lost."""
     with _lost_lock:
-        now = dict(_read_lost(_store.root))
-        for i, r in ended.items():
-            if i in now and now[i].get("words") == r.get("words"):
-                now[i] = _ended(i, r, how[i])
-        try:
+        lost = _read_lost(_store.root)
+        now = {i: {"title": r.get("title") or i, "at": r.get("at") or "", "t": _after(r), "over": "let go", "was": _which(i, r)[1], "words": ""}
+               if i in ids and not r.get("over") else r for i, r in lost.items() if i != UNKNOWN or i not in ids}
+        if now != lost:
             _write_lost(_store.root, now)
-        except OSError as e:  # (found again at the next look)
-            print(f"[research_brain] privacy: couldn't write {LOST_FILE}: {applog.why(e)}")
 
 
-def came_back(store, ids, lost: dict | None = None) -> dict:
-    """Items of these ids are in the library that were not: of one that you let go before, the next loss is a new one. (lost: what was
-    read, when the caller writes it.)"""
-    with _lost_lock:
-        was = _read_lost(store.root) if lost is None else lost
-        now = {i: _ended(i, r, "back") if r.get("over") == "let go" and _base(i) in ids else r for i, r in was.items()}
-        if lost is None and now != was:
-            _write_lost(store.root, now)
-    return now
+def came_back(store, items: dict, under=lambda n: True) -> dict:
+    """These items ({id: item}) are in the library: what was lost of one that has all of it again is lost no more, and one that you let go counts
+    anew when it goes the next time. (under: whether the item it is part of is private.) Returns the list as it is then."""
+    lost = _read_lost(store.root)
+    back = {i: r for i, r in lost.items() if not r.get("back") and (n := items.get(_base(i))) and _against(store, i, r, n, under(n)) == "all"}
+    if back:
+        with _lost_lock:
+            lost = {i: {**r, "back": _after(r)} if back.get(i) == r else r for i, r in _read_lost(store.root).items()}
+            _keep_copy(store.root, lost)
+    return lost
 
 
 def _in_trash(store, n: dict, stat: tuple | None) -> bool:
@@ -1431,7 +1427,6 @@ def files_changed(store, gone: list[dict], read: list[dict], notes: dict, stat: 
     stat: their files' time and size, came: ids that are new since it began to miss those in `gone`). Keeps the words of the private ones that
     are gone, unless they were renamed, and which items have them. (What ends that: _settle.)
     Returns the ids whose words could not be kept: the index keeps those."""
-    from . import paths
     state = Path(store.root) / "state"
     away = {n["id"] for n in gone}
     here = {i: n for i, n in {**notes, **{n["id"]: n for n in read}}.items() if i not in away}
@@ -1452,7 +1447,8 @@ def files_changed(store, gone: list[dict], read: list[dict], notes: dict, stat: 
             def under(n: dict) -> bool:
                 return n.get("parent") in every and private(every[n["parent"]])
             new = {n["id"] for n in read if n["id"] not in notes} | set(came)
-            now = came_back(store, new, lost)
+            lost = came_back(store, {n["id"]: n for n in read}, under)
+            now = dict(lost)
             # what went: the hash() of its words, to compare them with what the index has, and the hash to keep
             went = {n["id"]: (n, words) for n in gone if (n["id"] in known or private(n)) and (words := dict(_words_of(store, n, under(n), _both_hashes)))}
             held = [(i, _words_here(store, n, under(n))) for i, n in here.items() if private(n)] if went else []
@@ -1491,20 +1487,16 @@ def _shared_as_is(store, old: dict, needed: set, words: dict, here, private, und
 
 
 def _add_lost(now: dict, i: str, rec: dict) -> None:
-    """Put a loss in the list. The same one may be in it: then it is not told twice, and not at all when you let it go, here or on another
-    computer. Of a shorter and a longer version of one item, the longer counts."""
+    """Put a loss in the list, unless it is in it: then it is not told twice, and not at all when you let it go, here or on another computer,
+    and it was not back here since. An older, shorter version of one that is lost doesn't count either."""
     words, same = set(_lost_words(rec)), _which(i, rec)
     rec |= {"at": dt.datetime.now().astimezone().isoformat(timespec="seconds"), "t": time.time()}
     for j, r in [(j, r) for j, r in now.items() if j != UNKNOWN and _base(j) == i]:
-        if r.get("over"):
+        if r.get("back"):
             if _which(j, r) == same:
-                if r["over"] == "back":
-                    now[j] = {**rec, "t": max(time.time(), _when(r) + 0.001)}
-                return
-        elif words <= set(_lost_words(r)):
+                rec["t"] = _after(now.pop(j))
+        elif _which(j, r) == same or not r.get("over") and words <= set(_lost_words(r)):
             return
-        elif words >= set(_lost_words(r)):
-            now[j] = _ended(j, r, "back")
     now[_free(i, now)] = rec
 
 
@@ -1528,11 +1520,7 @@ def lost_unknown() -> bool:
 def let_go(ids) -> None:
     """You deleted these yourself: their words count no more, as with an item deleted in the app. (Their names still do: SEEN_FILE.)
     UNKNOWN: you go on without the list that was lost."""
-    with _lost_lock:
-        lost = _read_lost(_store.root)
-        now = {i: _ended(i, r, "let go") if i in ids and not r.get("over") else r for i, r in lost.items() if i != UNKNOWN or i not in ids}
-        if now != lost:
-            _write_lost(_store.root, now)
+    _end_lost(ids)
     refresh()
 
 
@@ -1590,13 +1578,11 @@ def _rebuild(key) -> None:
         if isinstance(e, paths.Odd):
             why = why or f"{e} It says which items were private: until then nothing goes to an AI."
     try:
-        lost = _read_lost(_store.root)
-        lost_unknown, lost = UNKNOWN in lost, _still_lost(lost)
+        listed = _read_lost(_store.root)
+        lost_unknown, lost = UNKNOWN in listed, _still_lost(listed)
     except OSError as e:
         print(f"[research_brain] privacy: couldn't read {LOST_FILE}: {type(e).__name__}")
-        lost, lost_unknown, failed = {}, False, True
-        if isinstance(e, paths.Odd):
-            why = why or f"{e} It says which items were private: until then nothing goes to an AI."
+        listed, lost, lost_unknown, failed = {}, {}, False, True
     saved = dict(seen)
     for i, r in lost.items():
         if _base(i) not in by_id:
@@ -1606,8 +1592,8 @@ def _rebuild(key) -> None:
     private = {i for i, n in by_id.items() if held or _compute(n, hangs_on, kinds_set)}
     quiet, part = set(), set()
     try:
-        if lost and not failed:
-            lost, quiet, part = _settle(lost, by_id, private)
+        if listed and not failed:
+            lost, quiet, part = _settle(by_id, private)
     except OSError as e:  # (something can't be opened just now: then all of them are still lost)
         print(f"[research_brain] privacy: couldn't look for what was gone: {applog.why(e)}")
     shingles: dict[int, str | tuple] = {}  # hash -> the item's id, or a tuple of ids when several hold the words

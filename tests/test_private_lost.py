@@ -384,7 +384,7 @@ def test_you_are_told_when_the_list_and_its_copy_are_gone(server, monkeypatch, h
     copy.unlink(missing_ok=True)
     _forget(srv, monkeypatch)
     assert len(_told_of_the_list(c)) == 1 and c.get("/api/privacy").json()["lost_unknown"] is True
-    assert _sent(srv, c, OTHER) is (how != "cut short"), "what can still be read of it counts"
+    assert _sent(srv, c, OTHER), "no part of a damaged list counts"
     nid = _add(c, title="Another", body=MORE)
     srv.store.note_path(nid).unlink()
     for _ in range(2):
@@ -566,3 +566,95 @@ def test_many_lost_notes_do_not_slow_the_app(server, monkeypatch):  # noqa: F811
         assert P.find_leaks("hello") == []
         took.append(time.process_time() - began)
     assert min(took) < 0.1, "what was lost is read again at each change"   # (0.4 s before)
+
+
+@pytest.mark.parametrize("how", ["by hand", "in the app"])
+@pytest.mark.parametrize("looked", [True, False])
+def test_what_you_let_go_counts_anew_once_the_whole_file_was_back(server, monkeypatch, how, looked):  # noqa: F811
+    srv, c = server
+    monkeypatch.setattr(srv.privacy, "RECHECK_SECONDS", 0.0)
+    nid = _add(c, body=f"{IDEA}\n\n{OTHER}")
+    f = srv.store.note_path(nid)
+    full = f.read_text(encoding="utf-8")
+    f.unlink()
+    assert not _sent(srv, c, OTHER)
+    f.write_text(full.replace(OTHER, ""), encoding="utf-8")
+    assert _lost(c) == [("Quokka drive", True)]
+    c.post("/api/privacy/let-go", json={"ids": [nid]})
+    assert _sent(srv, c, OTHER) and not _sent(srv, c, IDEA)
+    if how == "by hand":
+        f.write_text(full, encoding="utf-8")
+        srv.store.meta.sync(force=True)
+    else:
+        srv.store.update(nid, {"body": f"{IDEA}\n\n{OTHER}"})
+    if looked:
+        assert not _sent(srv, c, OTHER) and _lost(c) == []
+    f.unlink()
+    srv.store.meta.sync(force=True)
+    for _ in range(2):
+        assert not _sent(srv, c, OTHER) and not _sent(srv, c, IDEA) and _lost(c) == [("Quokka drive", False)]
+        _restart(srv, monkeypatch)
+
+
+@pytest.mark.parametrize("there_is", ["still there", "there again"])
+def test_a_file_on_one_computer_ends_no_loss_on_the_other(two, tmp_path, there_is):
+    srv, c, opened = two
+    nid = _add(c)
+    there, here = _second_computer(srv, tmp_path), srv.store.root
+    lists = [root / "state" / "private_lost.json" for root in (here, there)]
+    f = opened(there).note_path(nid)
+    raw = f.read_bytes()
+    opened(here).note_path(nid).unlink()
+    opened(here)
+    if there_is == "there again":
+        f.unlink()
+        opened(there)
+        f.write_bytes(raw)
+    shutil.copy2(*lists)
+    opened(there)
+    assert srv.privacy.lost_items() == [] and srv.privacy.find_leaks(IDEA), "here it has its own lock"
+    shutil.copy2(*reversed(lists))
+    for _ in range(2):
+        opened(here)
+        assert [x["id"] for x in srv.privacy.lost_items()] == [nid] and srv.privacy.find_leaks(IDEA)
+    f.unlink()
+    opened(there)
+    assert [x["id"] for x in srv.privacy.lost_items()] == [nid] and srv.privacy.find_leaks(IDEA)
+
+
+@pytest.mark.parametrize("where", ["state", ".index", "both"])
+@pytest.mark.parametrize("text", ["[1]", '{"a": 5}', '{"a": {"words": null}}', '{"a": {"title": 5, "words": "AAAAAAAAAAA="}}', '{"a": {"in": 5, "words": ""}}'])
+def test_a_list_that_holds_something_else_is_a_damaged_one(server, monkeypatch, where, text):  # noqa: F811
+    srv, c = server
+    monkeypatch.setattr(srv.privacy, "RECHECK_SECONDS", 0.0)
+    nid = _add(c)
+    srv.store.note_path(nid).unlink()
+    assert not _sent(srv, c, IDEA)
+    for folder in ("state", ".index") if where == "both" else (where,):
+        (srv.store.root / folder / "private_lost.json").write_text(text, encoding="utf-8")
+    for _ in range(2):
+        _forget(srv, monkeypatch)
+        assert _sent(srv, c, SECOND), "the rest goes on"
+        assert _sent(srv, c, IDEA) is (where == "both") and len(_told_of_the_list(c)) == (where == "both")
+        assert _lost(c) == ([] if where == "both" else [("Quokka drive", False)])
+    if where == ".index":
+        return
+    f = srv.store.root / "state" / "private_lost.json"
+    assert f.read_text(encoding="utf-8") == text, "it is left as it is, and you are told"
+    assert len([n for n in c.get("/api/status").json()["told"] if str(f) in n["text"]]) == 1
+    another = _add(c, title="Wall", body=OTHER)
+    srv.store.note_path(another).unlink()
+    assert not _sent(srv, c, OTHER)
+    r = c.post("/api/privacy/let-go", json={"ids": [nid, "?"]})
+    assert r.status_code == 409 and "move it somewhere else" in r.json()["detail"]
+    f.unlink()
+    assert not _sent(srv, c, OTHER) and ("Wall", False) in _lost(c)
+    assert c.post("/api/privacy/let-go", json={"ids": [nid, "?"]}).json()["lost_unknown"] is False and _sent(srv, c, IDEA)
+
+
+def test_a_long_damaged_list_does_not_hold_up_the_start(server, monkeypatch):  # noqa: F811
+    srv, c = server
+    (srv.store.root / "state" / "private_lost.json").write_text('{"a": {"words": "' + '\\"' * 60_000, encoding="utf-8")
+    began = time.process_time()
+    _forget(srv, monkeypatch)
+    assert srv.privacy.lost_unknown() and time.process_time() - began < 1

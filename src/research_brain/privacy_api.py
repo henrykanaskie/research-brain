@@ -81,7 +81,10 @@ def api_privacy_settings(body: PrivacySettingsIn):
 
 @router.post("/api/privacy/let-go")
 def api_privacy_let_go(body: LetGoIn):
-    privacy.let_go(body.ids)
+    try:
+        privacy.let_go(body.ids)
+    except privacy.paths.Odd as e:
+        raise HTTPException(409, str(e))
     return _summary()
 
 
