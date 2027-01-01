@@ -41,7 +41,7 @@ def _own_base(request: Request) -> str:
 
 @router.get("/enter")
 def enter(request: Request, t: str = "", next: str = "/"):
-    if localauth.redeem(t) or request.scope.get("rb_auth") in ("token", "cookie"):
+    if localauth.redeem(t, request.scope) or request.scope.get("rb_auth") in ("token", "cookie"):
         r = RedirectResponse(localauth.safe_next(next), status_code=303, headers={"Cache-Control": "no-store"})
         r.headers.append("Set-Cookie", localauth.set_cookie_header(request.scope.get("server", (None, None))[1]))
         return r
@@ -137,5 +137,5 @@ def extension_open(body: OpenIn, request: Request):
                 opened_in_app = True
         except Exception:
             pass
-    return JSONResponse({"url": localauth.entry_url(_own_base(request), nxt), "opened_in_app": opened_in_app},
+    return JSONResponse({"url": localauth.entry_url(_own_base(request), nxt, anyone=True), "opened_in_app": opened_in_app},
                         headers={"Cache-Control": "no-store"})

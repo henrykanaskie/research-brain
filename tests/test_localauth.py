@@ -10,6 +10,8 @@ from __future__ import annotations
 import errno
 import os
 import re
+import shutil
+import socket
 import stat
 import subprocess
 import sys
@@ -359,6 +361,50 @@ def test_a_browser_gets_in_through_the_launchers_ticket(env):
     assert localauth.browser_url("http://127.0.0.1:8765/viewer/n1?page=2", "http://127.0.0.1:8765").startswith("http://127.0.0.1:8765/enter?t=")
     assert localauth.browser_url("https://example.org/paper", "http://127.0.0.1:8765") == "https://example.org/paper"
     assert localauth.browser_url("http://127.0.0.1:87650/x", "http://127.0.0.1:8765") == "http://127.0.0.1:87650/x"
+
+
+def _as(uid, url):
+    """The status an account gets that opens this address."""
+    code = ("import sys, http.client, urllib.parse as u; p = u.urlsplit(sys.argv[1]); c = http.client.HTTPConnection(p.netloc, timeout=20); "
+            "c.request('GET', p.path + '?' + p.query); print(c.getresponse().status)")
+    r = subprocess.run([shutil.which("python3", path="/usr/bin:/bin"), "-I", "-S", "-c", code, url], cwd="/", capture_output=True, text=True,
+                       timeout=60, user=uid, extra_groups=[])
+    return int(r.stdout or 0)
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux") or os.geteuid() != 0 or not shutil.which("python3", path="/usr/bin:/bin"),
+                    reason="Linux, and only the administrator can act as another account")
+def test_an_address_read_from_the_process_list_lets_no_other_account_in(tmp_path, monkeypatch):
+    """Every account can read what a browser was started with. The browser it was made for still gets in afterwards."""
+    from rb_testserver import run_server
+    with run_server(tmp_path / "library") as srv:
+        monkeypatch.setattr(localauth_now(), "token", lambda: srv.token)
+        made = localauth_now().entry_url(srv.base, "/")
+        printed = localauth_now().entry_url(srv.base, "/", anyone=True)
+        assert _as(65534, made) == 401 and _as(0, made) == 303 and _as(0, made) == 401
+        assert _as(65534, printed) == 303  # an address that is printed is for any browser
+
+
+def localauth_now():
+    from research_brain import localauth
+    return localauth
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="Linux says whose a connection is")
+def test_a_ticket_made_for_a_browser_works_when_whose_it_is_cannot_be_told(tmp_path, monkeypatch):
+    """Opening the app comes first: only a connection that is known to be another account's is refused."""
+    monkeypatch.setenv("RB_DATA_DIR", str(tmp_path / "data"))
+    localauth = localauth_now()
+    with socket.create_server(("127.0.0.1", 0)) as listening, socket.create_connection(listening.getsockname()) as mine:
+        scope = {"client": mine.getsockname(), "server": listening.getsockname()}
+        assert not localauth.other_account(scope)  # its own
+        me = os.getuid()
+        full = Path("/proc/self/uid_map").read_text().split() == ["0", "0", "4294967295"]
+        monkeypatch.setattr(localauth.os, "getuid", lambda: me + 1)
+        assert localauth.other_account(scope) == (full and me != 0)  # the administrator's is never refused
+    for unknown in ({}, {"client": None, "server": None}, {"client": ("testclient", 50000), "server": ("testserver", 80)},
+                    {"client": ("127.0.0.1", 1), "server": ("127.0.0.1", 2)}):
+        assert not localauth.other_account(unknown) and localauth.redeem(localauth.make_ticket(), unknown)
 
 
 def test_the_locked_pages_button_opens_the_owners_browser_and_tells_the_caller_nothing(env, monkeypatch):

@@ -408,7 +408,7 @@ def cmd_link(a) -> int:
               "research-brain open, or with research-brain serve --no-open, which goes on until you press Ctrl+C. Then run this "
               "again. If you gave it another port, give the same one here: research-brain link --port 8991.", file=sys.stderr)
         return 1
-    print(localauth.entry_url(url, a.path))
+    print(localauth.entry_url(url, a.path, anyone=True))
     return 0
 
 

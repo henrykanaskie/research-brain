@@ -96,6 +96,11 @@ the token keeps out everything on the computer that isn't yours.
   the Chrome window `research-brain open` uses, `run.sh`, and links the window hands to your browser (the PDF
   viewer) all go this way. `research-brain link` prints such an address for any browser you choose, and
   `research-brain open` does where there is no screen or browser (a server, over SSH).
+  Every account can read the address a browser is started with. On Linux a ticket made for a browser that research
+  brain starts therefore works for your account alone: the system says whose each connection is. Windows shows such an
+  address to you and administrators only. On a Mac research brain has its own window; where that can't be used and a
+  Chrome window opens instead, another account that looks at that moment could use the ticket first.
+  A printed address works in any account's browser.
 - **Typing `http://127.0.0.1:8765` by hand** in a browser with no cookie shows the short page. Its button asks the
   server to open research brain in your default browser itself (`POST /api/local/unlock`). The server runs as
   you, so the window opens in your session; the answer to whoever pressed the button holds nothing. It opens at

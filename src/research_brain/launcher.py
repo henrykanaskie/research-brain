@@ -92,7 +92,7 @@ def no_window(base: str) -> str:
     from urllib.parse import urlsplit
     port = urlsplit(base).port
     return (f"research brain is running, but there is no screen or browser here to show it in. Open this address in a browser on this "
-            f"computer within 90 seconds (research-brain link prints a new one):\n{localauth.entry_url(base)}\n"
+            f"computer within 90 seconds (research-brain link prints a new one):\n{localauth.entry_url(base, anyone=True)}\n"
             f"Connected with SSH? Connect with  ssh -L {port}:127.0.0.1:{port} you@this-computer  and open the address in the browser "
             "you have in front of you.")
 
