@@ -67,15 +67,21 @@ def _open_browser(url: str) -> None:
         print(launcher.no_window(url), flush=True)
 
 
-def _open_when_ready(url: str) -> None:
+def _open_when_ready(url: str, port: int) -> None:
     def run():
         for _ in range(120):
             try:
                 with urllib.request.urlopen(url + "/api/status", timeout=1):
-                    _open_browser(url)
-                    return
+                    break
             except OSError:
                 time.sleep(0.5)
+        else:
+            return
+        from . import launcher
+        if why := launcher.not_ours(port):  # another program took the port first
+            print(why, file=sys.stderr)
+        else:
+            _open_browser(url)
     threading.Thread(target=run, daemon=True).start()
 
 
@@ -154,7 +160,7 @@ def cmd_serve(a) -> int:
             quiet = _quiet_child() if os.name == "nt" and getattr(a, "quit_when_closed", False) else {}
             child = subprocess.Popen(args, env=env, cwd=str(paths.app_root()), **quiet)  # no console window when opened as an app
             if first and not a.no_open:
-                _open_when_ready(url)
+                _open_when_ready(url, port)
             first = False
             code = child.wait()
             if not restart_file.exists():

@@ -740,3 +740,79 @@ def test_another_persons_research_brain_on_the_port_is_not_taken_for_ones_own(tm
         assert cli.main(["link", "--port", str(srv.port)]) == 0 and "/enter?t=" in capsys.readouterr().out
         assert launcher._start_server(types.SimpleNamespace(port=srv.port, profile=""), srv.base)
         monkeypatch.undo()
+
+
+STAND_IN = """import http.server, json, sys
+class H(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(200); self.end_headers(); self.wfile.write(sys.argv[1].encode())
+    def log_message(self, *a): pass
+s = http.server.HTTPServer(("127.0.0.1", 0), H); print(s.server_address[1], flush=True); s.serve_forever()
+"""
+
+
+@pytest.fixture
+def stand_in():
+    """start(answer, **who): a program that holds a port and gives this answer to everything; returns the port."""
+    started = []
+
+    def start(answer, **who):
+        python = shutil.which("python3", path="/usr/bin:/bin") if who else sys.executable
+        started.append(subprocess.Popen([python, "-I", "-S", "-c", STAND_IN, answer], cwd="/" if who else None, stdout=subprocess.PIPE,
+                                        text=True, **who))
+        return int(started[-1].stdout.readline())
+    yield start
+    for p in started:
+        p.kill()
+        p.wait()
+
+
+@pytest.mark.parametrize("answer", ['{"running": true}', '{"running": true, "proof": 0}', '{"running": true, "proof": ["x"]}', "[]", "no"])
+@pytest.mark.parametrize("whose", [None, False])
+def test_what_cannot_show_that_it_is_yours_gets_no_sign_in_address(tmp_path, monkeypatch, capsys, stand_in, answer, whose):
+    """A program of another account holding the port said "running" without a proof, was taken for an older version, and
+    got an address. `whose`: what the system says of it (None: it doesn't say)."""
+    monkeypatch.setenv("RB_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv("RB_NO_ALERT", "1")
+    from research_brain import cli, launcher
+    monkeypatch.setattr(launcher, "open_window", lambda url: pytest.fail("a window on it"))
+    monkeypatch.setattr(launcher, "open_browser", lambda url: pytest.fail("a browser on it"))
+    monkeypatch.setattr(launcher, "_listener_mine", lambda port: whose)
+    monkeypatch.setattr("research_brain.winwindow.available", lambda: False)
+    monkeypatch.setattr("research_brain.macwindow.available", lambda: False)
+    port = stand_in(answer)
+    for command in (["open"], ["link"], ["serve"]):
+        assert cli.main([*command, "--port", str(port)]) in (1, 3), command
+        said = capsys.readouterr()
+        assert "/enter" not in said.out + said.err and "research-brain open --port " in said.err, command
+
+
+def test_a_version_without_a_proof_that_still_runs_is_opened_with_a_word(tmp_path, monkeypatch, capsys, stand_in):
+    """After an update the one of before may still run. The system says that this account runs it: it opens, and the
+    command says that it is of an older version."""
+    monkeypatch.setenv("RB_DATA_DIR", str(tmp_path / "data"))
+    from research_brain import cli, launcher
+    port = stand_in('{"running": true}')
+    assert cli.main(["link", "--port", str(port)]) == 0
+    said = capsys.readouterr()
+    assert said.out.startswith(f"http://127.0.0.1:{port}/enter?t=") and "older version" in said.err
+    assert launcher._listener_mine(port) is True
+
+
+def test_nobody_listening_is_nobodys():
+    from research_brain import launcher
+    with socket.create_server(("127.0.0.1", 0)) as s:
+        port = s.getsockname()[1]
+    assert launcher._listener_mine(port) is None and launcher.not_ours(port) == ""
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux") or os.geteuid() != 0 or not shutil.which("python3", path="/usr/bin:/bin"),
+                    reason="Linux, and only the administrator can act as another account")
+def test_a_program_of_another_account_is_known_by_its_account(tmp_path, monkeypatch, capsys, stand_in):
+    monkeypatch.setenv("RB_DATA_DIR", str(tmp_path / "data"))
+    from research_brain import cli, launcher
+    port = stand_in('{"running": true}', user=65534, extra_groups=[])
+    assert cli.main(["link", "--port", str(port)]) == 1
+    said = capsys.readouterr()
+    assert "another person's" in said.err and "http://" not in said.out
+    assert launcher._listener_mine(port) is False

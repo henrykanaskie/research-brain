@@ -102,7 +102,10 @@ the token keeps out everything on the computer that isn't yours.
   address to you and administrators only. On a Mac research brain has its own window; where that can't be used and a
   Chrome window opens instead, another account that looks at that moment could use the ticket first.
   A printed address works in any account's browser.
-  Versions up to 3.1.0 don't look at the port in an address.
+  The launcher makes an address only for a research brain that shows it is yours (the made-up question to `/api/status`, below).
+  Versions up to 3.1.0, one of which may still run after an update, can't show that: such a one is opened, with a word about
+  it, when the system says that your account runs it, and otherwise the command says what to do and makes no address. Those
+  versions don't look at the port in an address either.
 - **Typing `http://127.0.0.1:8765` by hand** in a browser with no cookie shows the short page. Its button asks the
   server to open research brain in your default browser itself (`POST /api/local/unlock`). The server runs as
   you, so the window opens in your session; the answer to whoever pressed the button holds nothing. It opens at
