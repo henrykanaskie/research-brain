@@ -314,8 +314,15 @@ def test_right_click_a_regions_name_to_make_it_a_subsection_and_a_subsections_na
     subs = lambda: sorted(x["name"] for x in api(server, "GET", "/api/subsections") if x["name"] in mine)
 
     def right_click_region(name):
-        at = page.evaluate("""(name) => { const rb = window.__rb, r = rb.S.regionLabels.find((x) => x.label === name), b = r.box;
-            const p = rb.fg.graph2ScreenCoords((b[0] + b[2]) / 2, (b[1] + b[3]) / 2); return [p.x, p.y]; }""", name)
+        at = page.evaluate("""async (name) => { const rb = window.__rb;
+            const where = () => { const r = (rb.S.regionLabels || []).find((x) => x.label === name), b = r && r.box;
+              const p = b && rb.fg.graph2ScreenCoords((b[0] + b[2]) / 2, (b[1] + b[3]) / 2); return p ? [p.x, p.y] : null; };
+            // the map glides to where it shows everything: the name is clicked once it has stayed where it is for a second
+            let at = where(), since = performance.now(); const end = since + 20000;
+            while (performance.now() - since < 1000 && performance.now() < end) {
+              await new Promise((f) => setTimeout(f, 50)); const now = where();
+              if (!at || !now || Math.hypot(now[0] - at[0], now[1] - at[1]) > 0.5) { at = now; since = performance.now(); } }
+            return at; }""", name)
         g = page.locator("#graph").bounding_box()
         page.mouse.click(g["x"] + at[0], g["y"] + at[1], button="right")
 
