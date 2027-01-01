@@ -753,6 +753,8 @@ This holds until you unlock it. The few cases that can't be told are under *Limi
 - a `[[link]]` by id, title, alias (Obsidian's `aliases`) or file name, with a heading, a block or a label;
 - a Markdown link to its file (`[text](note.md)`, also with `%20` in it, as a reference, as `<note.md>`, in an HTML
   `href` or `src`, in LaTeX's `\href`, or as an `obsidian://` address), and the file's name written by itself (`note.md`).
+- What is written as an address (`note.md`, `%20`, `obsidian://`) is hidden wherever it stands. A plain word in brackets after a
+  space, `[12] (Bohm diffusion)`, or a date or a symbol there, `[Smith] (2026-10-12)`, is taken for a citation, and stays.
 - A web address is left alone. So is the title written as plain words in something that may be sent: the app can't tell a
   title such as "Data" from the word. Copied text of the note is still found (see below).
 

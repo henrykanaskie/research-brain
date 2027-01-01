@@ -77,7 +77,7 @@ import threading
 import time
 import unicodedata
 from pathlib import Path
-from urllib.parse import parse_qs, unquote, urlsplit
+from urllib.parse import parse_qsl, unquote
 
 from . import applog
 
@@ -646,8 +646,9 @@ def _title_key(s: str) -> str:
 _MD_LINK_RE = re.compile(r"(?im)\][ ]?\((?P<in>(?:[ \t]*\n[ \t]*)?[^()\n]*(?:\([^()\n]*\)[^()\n]*)*(?:\n[ \t]*(?:\"[^\"\n]*\"|'[^'\n]*'|\([^()\n]*\))\s*)?)\)|^(?:[ \t>]|[-*+][ \t]|\d{1,3}[.)][ \t]){0,9}\[(?!\^)[^\[\]\n]+(?:\n[^\[\]\n]+)*\]:[ \t]*(?:\n[ \t]*)?(?P<ref><[^<>\n]+>|[^\s<>]+)(?:[ \t]+(?:\"[^\"\n]*\"|'[^'\n]*'|\([^()\n]*\)))?"
                          r"|<(?P<auto>[^<>\n\"'=]+\.md(?:#[^<>\n]*)?)>|\b(?:href|src)[ \t]*=[ \t]*(?P<attr>\"[^\"\n]*\"|'[^'\n]*'|[^\s\"'<>]+)"
                          r"|\\href[ \t]*\{(?P<tex>[^{}\n]*)\}(?:[ \t]*\{(?:[^{}\n]|\{[^{}\n]*\})*\})?"
-                         r"|(?P<obs>obsidian://[^\s<>()\[\]\"']+)(?:[ \t]+\"[^\"\n]*\")?")
-_MD_HINTS = ("](", "] (", "]:", ".md", "obsidian:", "href", "src", "HREF", "SRC", ".MD")
+                         r"|(?P<obs>obsidian://(?:[^\s<>()\[\]\"']|'(?=\w{0,3}%20))+(?:(?<=%20)\([\w%.-]*\)(?:%20[\w%.-]+)*)*)(?:[ \t]+\"[^\"\n]*\")?")
+_MD_HINT_RE = re.compile(r"(?i)\][ ]?[(:]|\.md|obsidian:|href|src")
+_ADDRESS_RE = re.compile(r"(?i)\.md|%[0-9a-f]{2}|obsidian:")   # written like this it is an address, and no word in brackets
 _MD_TITLE_RE = re.compile(r"(?<=\S)\s+(?:\"[^\"\n]*\"|'[^'\n]*'|\([^()\n]*\))\s*$")
 
 
@@ -670,43 +671,71 @@ def _linked_private(idx: dict, target: str) -> str | None:
     return _linked(target, idx["private"], idx["links"])
 
 
-def _text_starts(text: str, end: int) -> int:
-    """Where the [text] of a Markdown link begins whose ] is at `end` (the ! of a picture too): it can hold brackets, a picture that
-    is a link itself, and a line break. `end` when it has no beginning."""
-    depth = 0
-    for i in range(end, max(-1, end - 2000), -1):
-        c = text[i]
-        if c in "[]" and i < end and (text[max(0, i - 1)] == "\\" or text[max(0, i - 1):i + 2] in ("`[`", "`]`")):
+def _text_starts(text: str) -> dict[int, int]:
+    """Where the [text] of a Markdown link begins (the ! of a picture too), for each ] in the text: it can hold brackets, a picture
+    that is a link itself, and a line break, in 2000 characters. A ] without one is not in it."""
+    out, opened = {}, []
+    for m in re.finditer(r"\n(?=\n)|[\[\]]", text):
+        i = m.start()
+        if m[0] == "\n":
+            opened.clear()
             continue
-        if c == "]":
-            depth += 1
-        elif c == "[":
-            depth -= 1
-            if not depth:
-                return i - (i > 0 and text[i - 1] == "!")
-        elif c == "\n" and text[max(0, i - 1):i] == "\n":
-            break
-    return end
+        shown = i > 0 and (text[i - 1] == "\\" or text[i - 1:i + 2] in ("`[`", "`]`"))   # a bracket that is only that
+        if m[0] == "[" and not shown:
+            opened.append(i)
+        elif m[0] == "]" and opened:
+            at = opened[-1] if shown else opened.pop()
+            if i - at < 2000:
+                out[i] = at - (at > 0 and text[at - 1] == "!")
+    return out
 
 
-def _md_private(idx: dict, text: str, m: re.Match) -> str | None:
-    """The private item a Markdown link goes to. K[x](t) and img[0](data) are maths and code, also when a note is called "data"."""
-    hit = _linked_private(idx, t := _md_target(m))
-    if hit and m[0].startswith("] ") and not re.search(r"(?i)\.md|[%/:]", m["in"] or "") and not ("-" in t and t.lower() in idx["private"]):
-        return None  # "In [12] (Bohm diffusion)"
-    if hit and m.lastgroup == "ref" and re.fullmatch(r"\w+", t) and re.match(r"[ \t]*[^\s]", text[m.end():m.end() + 50]):
-        return None  # "[1]: Data from Smith"
-    if hit and m.lastgroup == "in" and re.fullmatch(r"\w{1,8}", t):
-        at = _text_starts(text, m.start())
-        if at and re.match(r"[\w)\]}]", text[at - 1]) or m[0].startswith("] "):
-            return None
-    return hit
+def _md_targets(m: re.Match) -> list[str]:
+    """What a Markdown link (_MD_LINK_RE) goes to, as [[target]]s; a web address goes to nothing here. An address of Obsidian's
+    names it by file, path or another word, or after its last /."""
+    t = (m[m.lastgroup] or "").strip()
+    t = t.strip("\"'") if m.lastgroup == "attr" else _MD_TITLE_RE.sub("", t).strip("<>")
+    if not t.lower().startswith("obsidian:"):
+        return [] if not t or re.match(r"(?i)(?!file:)[a-z][a-z0-9+.-]*://|mailto:", t) else [t]
+    t = re.sub(r"[\t\r\n]", "", html.unescape(t))[len("obsidian:"):]
+    out, ways = [], {t: None}
+    if m.lastgroup == "obs":   # in the middle of a sentence what comes right after the address can be taken for the end of it
+        for x in re.split(r"(?i)obsidian:", t):
+            ways |= dict.fromkeys((x, x.rstrip(_AFTER), re.split(r"[`'\"|(,;]", x)[0]))
+    for t in ways:
+        path, _, query = t.split("#", 1)[0].partition("?")
+        path = path[2:].partition("/")[2] if path.startswith("//") else path
+        out += [v for k, v in parse_qsl(query) if k.lower() in ("file", "filepath", "filename", "path", "name", "query")]
+        out.append(path.rsplit("/", 1)[-1])
+    return [x for x in out if x]
 
 
-def _md_span(text: str, m: re.Match) -> tuple[int, int, str]:
+_AFTER = ".,:!?*_`~|}"   # what can stand right after an address
+
+
+def _md_private(idx: dict, text: str, m: re.Match, starts) -> str | None:
+    """The private item a Markdown link goes to. What is written as an address is one wherever it stands. A plain word in brackets
+    or after [x]: can be maths, code or a citation instead, also when a note is called that."""
+    targets = _md_targets(m)
+    hit = next(filter(None, (_linked_private(idx, t) for t in targets)), None)
+    if not hit or m.lastgroup not in ("in", "ref") or _ADDRESS_RE.search(written := m[m.lastgroup].strip()):
+        return hit
+    if m.lastgroup == "ref":   # "[1]: Data from Smith"
+        return None if re.fullmatch(r"\w+", targets[0]) and re.match(r"[ \t]*[^\s]", text[m.end():m.end() + 50]) else hit
+    at = starts().get(m.start(), m.start())
+    if m[0].startswith("] "):  # "In [12] (Bohm diffusion)", "[Smith] (2026-10-12)", "[12] (E/N)"
+        path = re.search(r"[%/:]", written) or "-" in targets[0] and targets[0].lower() in idx["private"]
+        no_word = (not re.search(r"[^\W\d_]{2}", written) and _title_key(written) in idx["links"]
+                   and not _linked_private(idx, text[at:m.start()].lstrip("![")))
+        return hit if path and not no_word else None
+    # K[x](t) and img[0](data)
+    return None if re.fullmatch(r"\w{1,8}", targets[0]) and at and re.match(r"[\w)\]}]", text[at - 1]) else hit
+
+
+def _md_span(text: str, m: re.Match, starts) -> tuple[int, int, str]:
     """(start, end, what goes there) of all that says what a link to a private item is called: its text, its title, the HTML element."""
     if m.lastgroup == "in":
-        return _text_starts(text, m.start()), m.end(), REDACTED
+        return starts().get(m.start(), m.start()), m.end(), REDACTED
     if m.lastgroup == "tex":
         return m.start(), m.end(), REDACTED
     if m.lastgroup == "ref":
@@ -725,12 +754,12 @@ def _md_span(text: str, m: re.Match) -> tuple[int, int, str]:
             line = text.find("\n", end)
             end = close.end() if close else len(text) if line < 0 else line
         return start, end, REDACTED
-    return m.start(), m.end(), "a private note"
+    return m.start(), m.end() if m[0][-1] == '"' else m.start() + len(m[0].rstrip(_AFTER)), "a private note"
 
 
 _QUOTED_RE = re.compile(r"\"[^\"]*\"|'[^']*'")
 _WEB_RE = re.compile(r"(?i)(?<![a-z0-9+.-])(?!file:)[a-z][a-z0-9+.-]{0,20}://[^\s\"'<>]*")
-_FILE_END_RE = re.compile(r"(?i)\.md\b")
+_FILE_END_RE = re.compile(r"(?i:\.md\b)|\.md(?!\d|[a-z](?![a-z0-9]))")   # ("plan.mdword" too: a space was lost. Not .mdb, .md5)
 _FILE_CUT_RE = re.compile(r"(?i).*(?:[/\\\"<>\[\]{}=?#|\n]|%(?:25)?2f)", re.S)   # what comes before the file's own name
 _FILE_WORD_RE = re.compile(r"(?i)(?:[^\s%+]|%(?!(?:25)?20)|\+(?=\+))+")
 
@@ -748,27 +777,14 @@ def _files_named(idx: dict, text: str) -> list[tuple[int, int, str]]:
         cut = _FILE_CUT_RE.match(text, start, m.start())
         start = cut.end() if cut else start
         before = text[start:m.start()]
-        for w in list(_FILE_WORD_RE.finditer(before))[-16:]:
-            name = before[w.start():]
+        said = [before[w.start():] for w in list(_FILE_WORD_RE.finditer(before))[-16:]]
+        for name in dict.fromkeys(n for s in said for n in (s, s.lstrip("([{'`*_~,;:+ "))):   # "(Quokka plan.md)", "`Quokka plan.md`"
             if name not in seen:
                 seen[name] = bool(re.search(r"\w", name) and not re.fullmatch(r"\w{1,3}", name) and _linked_private(idx, name))
             if seen[name]:
-                out.append((start + w.start(), m.end(), "a private note"))
+                out.append((m.start() - len(name), m.end(), "a private note"))
                 break
     return out
-
-
-def _md_target(m: re.Match) -> str:
-    """What a Markdown link (_MD_LINK_RE) goes to, as a [[target]]; a web address goes to nothing here."""
-    t = (m[m.lastgroup] or "").strip()
-    t = t.strip("\"'") if m.lastgroup == "attr" else _MD_TITLE_RE.sub("", t).strip("<>")
-    if t.lower().startswith("obsidian:"):
-        at = urlsplit(html.unescape(t))
-        q = parse_qs(at.query)
-        t = (q.get("file") or q.get("filepath") or [at.path.rsplit("/", 1)[-1]])[0]
-    elif re.match(r"(?i)(?!file:)[a-z][a-z0-9+.-]*://|mailto:", t):
-        return ""
-    return t
 
 
 def _link_names(n: dict, stem: str) -> list[str]:
@@ -1211,9 +1227,10 @@ def find_leaks(text: str, min_matches: int = MIN_MATCHES, *, sources=()) -> list
             hit = _linked_private(idx, m.group(1))
             if hit:
                 found[hit] = None
-    if any(h in text for h in _MD_HINTS):
+    if _MD_HINT_RE.search(text):
+        starts = functools.cache(lambda: _text_starts(text))
         for m in _MD_LINK_RE.finditer(text):
-            hit = _md_private(idx, text, m)
+            hit = _md_private(idx, text, m, starts)
             if hit:
                 found[hit] = None
     low = text.lower()
@@ -1290,7 +1307,7 @@ _MARKER_RE = re.compile(r"(?i)\s*(?:page|section)\b")  # [[page 3]] in a paper's
 def scrub(text: str, agent=None) -> str:
     """Links to private notes ([[id]], [[title]], [text](file.md), see _linked_private) become "[[a private note]]". When it
     is not known which deleted ones were private (UNKNOWN), so does every [[link]] to something that is not in the library."""
-    if not text or not ("[[" in text or any(h in text for h in _MD_HINTS)) or local_exception(agent):
+    if not text or not ("[[" in text or _MD_HINT_RE.search(text)) or local_exception(agent):
         return text
     idx = _fresh_index()
     private = idx.get("private")
@@ -1303,11 +1320,12 @@ def scrub(text: str, agent=None) -> str:
         return REDACTED if lost or _linked_private(idx, t) else m.group(0)
 
     text = _LINK_RE.sub(sub, text)
+    starts = functools.cache(lambda: _text_starts(text))
     spans, labels, lines = [], set(), {}   # lines: where the [label]: target lines are, and which of them go to a private item
     for m in _MD_LINK_RE.finditer(text):
-        hit = bool(_md_private(idx, text, m))
+        hit = bool(_md_private(idx, text, m, starts))
         if hit:
-            spans.append(_md_span(text, m))
+            spans.append(_md_span(text, m, starts))
         if m.lastgroup == "ref":
             label = " ".join(m[0][m[0].index("[") + 1:m[0].index("]")].split()).casefold()
             ats, hits = lines.setdefault(label, ([], []))
@@ -1368,7 +1386,7 @@ def named_ids(text: str) -> set[str]:
     idx = _fresh_index()
     if not text or not idx.get("all_ids"):
         return set()
-    targets = {m.group(1) for m in _LINK_RE.finditer(text)} | {_md_target(m) for m in _MD_LINK_RE.finditer(text)}
+    targets = {m.group(1) for m in _LINK_RE.finditer(text)} | {t for m in _MD_LINK_RE.finditer(text) for t in _md_targets(m)}
     return {i for t in targets if t and (i := _linked(t, idx["all_ids"], idx["all_links"]))}
 
 
