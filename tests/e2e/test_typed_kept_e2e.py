@@ -83,9 +83,14 @@ def test_a_fragment_that_was_cancelled_is_not_kept_and_one_that_was_put_aside_is
     page = _page(ctx, server)
     _open(page, pid)
     form = _type_fragment(page)
+    note = form.locator("textarea").nth(1)
+    note.evaluate("el => { window.__box = el; }")
     page.evaluate("window.__rb.reloadCur()")  # the panel is drawn again, as when the paper changes somewhere else
-    expect(form).to_be_hidden()
-    expect(_fragment(page)[3]).to_have_value(WORDS)
+    assert page.evaluate("document.activeElement === window.__box"), "the box being typed in went away"
+    page.locator("#search-input").click()
+    page.wait_for_function("!window.__box.isConnected")  # drawn once you are out of it: the form is there with its words
+    expect(note).to_be_visible()
+    expect(note).to_have_value(WORDS)
     form.get_by_role("button", name="Cancel").click()
     assert not page.evaluate(KEPT, WORDS)
     expect(_fragment(page)[3]).to_have_value("")
