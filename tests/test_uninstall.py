@@ -304,7 +304,10 @@ def test_with_sudo_the_command_and_the_entry_go_from_the_home_of_whoever_typed_i
     before = installed.yours()
     r = installed.uninstall(first=accounts)
     assert r.returncode == 0 and not installed.app.exists() and installed.yours() == before, r.stderr
-    assert installed.command.exists() == os.path.lexists(installed.entry) == (whose == "of another copy") and not list(admin.iterdir())
+    other = whose == "of another copy"
+    assert installed.command.exists() == other and not list(admin.iterdir())
+    # (on a Mac the entry says itself that it is this copy's, and its folder is named here)
+    assert os.path.lexists(installed.entry) == (other and not installed.mac)
 
 
 @pytest.mark.skipif(os.name == "nt", reason="sudo")
