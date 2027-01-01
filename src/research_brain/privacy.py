@@ -64,10 +64,12 @@ Nothing here imports numpy or the web stack.
 """
 from __future__ import annotations
 
+import base64
 import bisect
 import datetime as dt
 import errno
 import functools
+import hashlib
 import html
 import itertools
 import json
@@ -85,6 +87,7 @@ SETTINGS_FILE = "privacy.json"
 LOG_FILE = "ai_log.jsonl"
 REPLY_FILE = "ai_replies.jsonl"
 SEEN_FILE = "private_seen.json"  # what was private when last seen: {id: the names links use for it}, see _rebuild()
+LOST_FILE = "private_lost.json"  # hashes of the words of private items whose files went away, see files_changed()
 CARDS_AWAY = "cards/ is away"  # in the list of what the library has (note_had), while the folder of private idea cards is not there
 UNKNOWN = "?"  # in it, once it was damaged or lost: there were more, and which is not known
 LOG_MAX_BYTES = int(os.environ.get("RB_AI_LOG_MAX_BYTES", str(5 * 1024 * 1024)))
@@ -137,6 +140,7 @@ _folders_were: list | None = None  # see _look_now()
 _item_cache: dict = {}      # id -> (key, frozenset of shingle hashes)
 _checked_at = 0.0
 _log_lock = threading.Lock()
+_lost_lock = threading.Lock()  # (not _lock: the index calls files_changed while it holds its own)
 
 
 def configure(store) -> None:
@@ -623,7 +627,12 @@ def _counted(text: str) -> list[str]:
     return [w for w in words(text) if not w.isdigit()]
 
 
-def _shingle_hashes(ws: list[str], index_side: bool) -> list[int]:
+def _kept_hash(run: tuple) -> bytes:
+    """A hash of 8 words that is the same after a restart (hash() is not), and that they can't be read back from."""
+    return hashlib.blake2b(" ".join(run).encode("utf-8", "surrogatepass"), digest_size=8).digest()
+
+
+def _shingle_hashes(ws: list[str], index_side: bool, of=hash) -> list:
     n = SHINGLE
     if len(ws) < n:
         return []
@@ -635,9 +644,9 @@ def _shingle_hashes(ws: list[str], index_side: bool) -> list[int]:
             if i:
                 run += stop[i + n - 1] - stop[i - 1]
             if run <= n - MIN_CONTENT:  # enough specific words in the 8
-                out.append(hash(tuple(ws[i:i + n])))
+                out.append(of(tuple(ws[i:i + n])))
     else:
-        out = [hash(tuple(ws[i:i + n])) for i in range(len(ws) - n + 1)]
+        out = [of(tuple(ws[i:i + n])) for i in range(len(ws) - n + 1)]
     return out
 
 
@@ -984,6 +993,127 @@ def _save_seen(seen: dict) -> None:
         print(f"[research_brain] privacy: couldn't write {SEEN_FILE}: {type(e).__name__}")
 
 
+# ---------------------------------------------------------------- private items whose files went away
+# A file that is gone may have been deleted by you, or lost: a sync program, a folder moved. The app can't tell, so the
+# words of a private one are still looked for in what is sent, until it is back or you say that you deleted it (let_go). Kept of
+# them are hashes, not the text. One deleted in the app is in its trash, and there you said so: its words count no more.
+def _read_lost(root: Path) -> dict[str, dict]:
+    """{id: {title, at, type, parent, links: what it may quote, words: the hashes}}. Raises OSError when it can't be opened."""
+    from . import fsio, paths
+    p = Path(root) / "state" / LOST_FILE
+    try:
+        data = paths.read_known(p)
+    except paths.Unreadable as e:
+        if e.held:
+            raise
+        data = fsio.load_json(p)  # (damaged: set aside, and said)
+    return {i: r for i, r in data.items() if isinstance(r, dict)}
+
+
+def _lost_words(rec: dict) -> set[bytes]:
+    try:
+        raw = base64.b64decode(rec.get("words") or "")
+    except ValueError:
+        return set()
+    return {raw[i:i + 8] for i in range(0, len(raw), 8)}
+
+
+def _words_of(store, n: dict, parent_private: bool) -> set[bytes]:
+    """The hashes of an item's words, and of the text read from it. Raises OSError when that can't be opened."""
+    text = [_item_text(n, parent_private)]
+    try:
+        text.append(store.text_path(n["id"]).read_text(encoding="utf-8", errors="ignore"))
+    except (KeyError, FileNotFoundError):
+        pass
+    return {h for t in text for h in _shingle_hashes(_counted(t), True, _kept_hash)}
+
+
+def _in_trash(store, nid: str, stat: tuple | None) -> bool:
+    """Whether the file the index knew (its time and size) is in the library's trash: deleted in the app."""
+    for p in Path(store.trash_dir).glob(f"{nid}-*/{nid}.md"):
+        try:
+            s = p.stat()
+        except OSError:
+            continue
+        if stat and (s.st_mtime_ns, s.st_size) == tuple(stat):
+            return True
+    return False
+
+
+def files_changed(store, gone: list[dict], read: list[dict], notes: dict, stat: dict) -> set[str]:
+    """The index found the files of the items in `gone` away, and has read those in `read`, new or changed (notes: all it knew until now, stat: their
+    files' time and size). Keeps the words of the private ones that are gone, and ends that for one that is back, also under
+    another id. Returns the ids whose words could not be kept: the index keeps those."""
+    from . import paths
+    state = Path(store.root) / "state"
+    gone = [n for n in gone if not _in_trash(store, n["id"], stat.get(n["id"]))]
+    with _lost_lock:
+        if not gone and not (state / LOST_FILE).exists():
+            return set()
+        try:
+            lost = _read_lost(store.root)
+            s = paths.read_known(state / SETTINGS_FILE)
+            kinds_set = set((_settings_from(s) if s or not _had(state, SETTINGS_FILE) else CLOSED)["private_by_default"])
+            known = paths.read_known(state / SEEN_FILE)
+            every = {**{i: {"id": i, "private": True} for i in known}, **notes, **{n["id"]: n for n in read}}
+
+            def private(n: dict) -> bool:
+                return _compute(n, every, kinds_set)
+
+            def its_words(n: dict) -> set[bytes]:
+                return _words_of(store, n, n.get("parent") in every and private(every[n["parent"]]))
+            now = dict(lost)
+            for n in gone:
+                if (n["id"] in known or private(n)) and (words := its_words(n)):
+                    links = {*(n.get("links") or []), *(n.get("cites") or []), *(m[1].strip().lower() for m in _LINK_RE.finditer(str(n.get("body") or "")))}
+                    key = next(k for i in itertools.count(1) if (k := n["id"] + f" ({i})" * (i > 1)) not in now)  # (another one of that name may be lost)
+                    now[key] = {"title": str(n.get("title") or n["id"]), "at": dt.datetime.now().astimezone().isoformat(timespec="seconds"),
+                                "type": str(n.get("type") or "note"), "parent": str(n.get("parent") or ""),
+                                "links": sorted(links & notes.keys()), "words": base64.b64encode(b"".join(sorted(words))).decode()}
+            for n in read:
+                if now and (n["id"] in now or n["id"] not in notes and private(n)):  # it is back when it has at least half of the words
+                    words = its_words(n)
+                    now = {i: r for i, r in now.items() if len((w := _lost_words(r)) & words) * 2 < len(w)}
+            if now != lost:
+                state.mkdir(parents=True, exist_ok=True)
+                paths.write_json_atomic(state / LOST_FILE, now)
+        except OSError as e:
+            print(f"[research_brain] privacy: couldn't keep the words of what is gone: {applog.why(e)}")
+            return {n["id"] for n in gone}
+    return set()
+
+
+def lost_items() -> list[dict]:
+    """The private items whose files went away and whose words are still held back: [{id, title, at}], the newest first."""
+    lost = _fresh_index().get("lost") or {}
+    return sorted(({"id": i, "title": str(r.get("title") or i), "at": str(r.get("at") or "")} for i, r in lost.items()),
+                  key=lambda x: (x["at"], x["id"]), reverse=True)
+
+
+def let_go(ids) -> None:
+    """You deleted these yourself: their words count no more, as with an item deleted in the app. (Their names still do: SEEN_FILE.)"""
+    from . import paths
+    with _lost_lock:
+        lost = _read_lost(_store.root)
+        now = {i: r for i, r in lost.items() if i not in ids}
+        if now != lost:
+            paths.write_json_atomic(Path(_store.root) / "state" / LOST_FILE, now)
+    refresh()
+
+
+def _recall(idx: dict, ws: list[str]) -> None:
+    """Put the runs of an outgoing text that a lost item held among the indexed ones: hash() of a run is not known before the
+    run itself is there again."""
+    for i in range(len(ws) - SHINGLE + 1):
+        run = tuple(ws[i:i + SHINGLE])
+        if (owners := idx["lost_words"].get(_kept_hash(run))) and (h := hash(run)) not in idx["public"]:
+            had = idx["shingles"].get(h, ())
+            had = set(had if isinstance(had, tuple) else (had,))
+            if not owners <= had:
+                idx["shingles"][h] = tuple(had | owners)
+                idx["documents"].clear()
+
+
 def _unknown_notes(layout, notes: list[dict]) -> str:
     """Why there may be notes of which nothing is known, for a person, or "": a folder that held notes and is not there, one
     that can't be opened with none of its notes in the index, or any note file when there is no index. (Of the others the
@@ -1003,7 +1133,7 @@ def _unknown_notes(layout, notes: list[dict]) -> str:
 def _rebuild(key) -> None:
     """What is private now, and what was when it was last seen and is in the library no more (deleted here, or its file
     moved away, also while the app was closed): earlier answers, findings and links about it are still there. It stops
-    counting once an item with its id is there again and shareable. Its words are not kept, only its id and title."""
+    counting once an item with its id is there again and shareable. That is its id and title; for its words see files_changed()."""
     global _index
     failed = False
     try:
@@ -1021,6 +1151,17 @@ def _rebuild(key) -> None:
     except OSError as e:
         print(f"[research_brain] privacy: couldn't read {SEEN_FILE}: {type(e).__name__}")
         seen, failed = {}, True
+    try:
+        lost = _read_lost(_store.root)
+    except OSError as e:
+        print(f"[research_brain] privacy: couldn't read {LOST_FILE}: {type(e).__name__}")
+        lost, failed = {}, True
+    saved, lost_words = dict(seen), {}  # lost_words: hash -> the ids
+    for i, r in lost.items():
+        if i not in by_id:
+            seen.setdefault(i, [_title_key(r.get("title") or "")])
+        for h in _lost_words(r):
+            lost_words.setdefault(h, set()).add(i)
     gone = {i: {"id": i, "private": True} for i in seen if i not in by_id}  # what hangs on one of them stays private too
     hangs_on = {**gone, **by_id}
     private = {i for i, n in by_id.items() if held or _compute(n, hangs_on, kinds_set)}
@@ -1092,7 +1233,7 @@ def _rebuild(key) -> None:
     except OSError:  # (their folder can't be opened, so nothing is sent)
         known = by_id.keys()
     names.update({i: v for i, v in seen.items() if i not in known})
-    if names != seen and not failed:
+    if names != saved and not failed:
         _save_seen(names)
     unknown = UNKNOWN in names
     for i, own_names in names.items():
@@ -1117,8 +1258,8 @@ def _rebuild(key) -> None:
     # and the shareable one is named in every library chat's paper list. Its title's shingles matched the private
     # one's, so every library and region question was refused. Text that is also a shareable item's title or
     # author list is public, so it doesn't count as a copy of the private item.
-    if shingles:
-        public: set[int] = set()
+    public: set[int] = set()
+    if shingles or lost:
         for i, n in by_id.items():
             if i in private or n.get("type") == "fragment":
                 continue
@@ -1139,7 +1280,8 @@ def _rebuild(key) -> None:
     _index = {"key": key, "cheap": _cheap_key(), "private": frozenset(private), "shingles": shingles,
               "bare": frozenset(bare), "titles": titles, "links": links, "all_links": all_links, "all_ids": frozenset(by_id), "by_id": by_id,
               "cards": {str(c.get("id") or ""): c for c in cards_found}, "documents": {},
-              "types": {str(n.get("type") or "note") for n in by_id.values()}, "failed": failed, "why": why or unread, "unread": unread, "unknown": unknown, "known": known}
+              "types": {str(n.get("type") or "note") for n in by_id.values()}, "lost": lost, "lost_words": lost_words, "public": public,
+              "failed": failed, "why": why or unread, "unread": unread, "unknown": unknown, "known": known}
 
 
 # ---------------------------------------------------------------- the check
@@ -1176,7 +1318,7 @@ def _unpublished(idx: dict, owner: str, hits: list, named) -> list:
     Nothing excuses the text of a private paper, nor what hangs on one, also not a shareable copy of it: papers are
     shareable until you lock them, so such a copy is more likely one you forgot than one you chose to share."""
     by_id, private = idx["by_id"], idx["private"]
-    n = by_id.get(owner) or idx["cards"].get(owner) or {}
+    n = by_id.get(owner) or idx["cards"].get(owner) or idx["lost"].get(owner) or {}
     parent = str(n.get("parent") or n.get("paper") or "")
     if n.get("type") == "paper" or (parent in private and (by_id.get(parent) or {}).get("type", "paper") == "paper"):
         return hits
@@ -1226,8 +1368,10 @@ def find_leaks(text: str, min_matches: int = MIN_MATCHES, *, sources=()) -> list
             if tok in idx["bare"]:
                 found[tok] = None
     sh = idx["shingles"]
-    if sh:
+    if sh or idx["lost_words"]:
         ws = _counted(text)
+        if idx["lost_words"]:
+            _recall(idx, ws)
         hits: dict[str, list] = {}
         n = SHINGLE
         for i in range(len(ws) - n + 1):
@@ -1268,15 +1412,19 @@ def guard_prompt(text: str, agent, *, sources=None) -> None:
     if not leaks:
         return
     titles = []
-    by_id = _fresh_index().get("by_id") or {}
+    idx = _fresh_index()
+    by_id, lost = idx.get("by_id") or {}, idx.get("lost") or {}
     for i in leaks[:3]:
-        t = (by_id.get(i) or {}).get("title") or i
+        t = (by_id.get(i) or lost.get(i) or {}).get("title") or i
         titles.append(f"“{t[:60]}”")
     more = f" and {len(leaks) - 3} more" if len(leaks) > 3 else ""
+    away = next((i for i in leaks if i in lost), None)
+    gone = (f" The file of “{str(lost[away].get('title') or away)[:60]}” is gone from your library. If you deleted it yourself, say so in "
+            "Settings, Permissions: then its words no longer count as private." if away else "")
     raise PrivacyError(
         f"This includes private notes ({', '.join(titles)}{more}), so nothing was sent to {_agent_label(agent)}. "
         "Private notes stay on this computer. Leave them out, or mark them shareable (the lock in the note's "
-        "header) if you want the AI to read them.", ids=leaks)
+        f"header) if you want the AI to read them.{gone}", ids=leaks)
 
 
 def hide_ids(text: str) -> str:

@@ -992,7 +992,9 @@ AI agent and are left out of exports by default; search and similarity are unaff
 - `/api/graph` nodes carry `"private": bool`.
 - `GET /api/privacy` → `{"settings": {"private_by_default": [...], "private_ok_for_local_ai": bool},
   "kinds": ["note", "question", "paper", "fragment", ...], "counts": {"private", "total"},
-  "on_hold": why the settings can't be read just now (everything is private then and nothing is sent), or ""}`.
+  "on_hold": why the settings can't be read just now (everything is private then and nothing is sent), or "",
+  "lost": [{"id", "title", "at"}]: private items whose files are gone and were not deleted in the app; their words are still held back}`.
+- `POST /api/privacy/let-go` `{"ids": [...]}` → same shape. You deleted these (ids in `lost`) yourself: their words are held back no more.
 - `PUT /api/privacy/settings` `{"private_by_default"?: [types], "private_ok_for_local_ai"?: bool}` → same shape.
   Stored in `vault/state/privacy.json`. `private_ok_for_local_ai` lets an agent of kind `local-server` read
   private items; cloud CLIs never can.

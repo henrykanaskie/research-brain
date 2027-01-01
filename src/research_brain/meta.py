@@ -363,6 +363,10 @@ class MetaIndex:
                         removed.append(nid) if nid in self.stat else None
                         continue
                     puts.append((n, disk[nid]))
+                if removed or puts:  # the words of private ones stay known; when they can't be kept, the note stays
+                    from . import privacy
+                    stay = privacy.files_changed(self.store, [self.notes[i] for i in removed if i in self.notes], [n for n, _ in puts], self.notes, self.stat)
+                    removed = [i for i in removed if i not in stay]
                 if self.conn is not None:
                     if puts:
                         self._put_rows(puts)

@@ -59,7 +59,7 @@ STATE_FILES = frozenset((
     "review.json", "engagement.json",                       # your reading and reviews
     "ui.json",                                              # how the pages look
     "privacy.json",                                         # what is private by default (see confirm_again, more_open)
-    "private_seen.json",                                    # what was private (keeps more private, never less)
+    "private_seen.json", "private_lost.json",               # what was private (keeps more private, never less)
     "region_names.json", "region_ai_names.json", "region_made_names.json", "region-names-asked.json",
     "subsections.json", "placed.json",                      # your regions
     "not_duplicates.json", "details-checked.json", "block-repairs.json",  # decided or done once

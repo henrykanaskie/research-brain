@@ -776,6 +776,13 @@ questions and highlights you marked shareable, and what you type.
   (`state/private_seen.json`), also when a file is moved away while the app is closed. So earlier answers, findings and links
   about a deleted item stay out as well. When that list is damaged or lost, what can still be read of it counts, and from then
   on every link to something that is not in the library is taken out of what is sent.
+  - **Deleted in the app:** its words count as private no longer. Only its name and title stay out.
+  - **Its file is gone, and it was not deleted in the app** (a sync program, a folder moved, or you deleted it in Finder): the app can't
+    tell which, so its words stay out too, those read from a private paper's PDF included. The app says so. This ends when the
+    file is back, also under another name, or when you say in Settings, Permissions that you deleted it. For this the library keeps
+    the item's title and a hash of each run of 8 words (`state/private_lost.json`), not the text. Who has that file can't read
+    the text from it, but can check whether a sentence they already have was in it.
+  - The words can't be kept when the app's own index (`.index/`) is lost together with the file. Then only the name and title are.
 - A deleted item counts as shareable once an item with its id is in the library again and is shareable: the item restored, or
   added again, and unlocked.
 
@@ -821,7 +828,7 @@ Context builders filter first, but the guarantee is one check in the agents laye
 - **Stock phrases.** Shingles made of stop words and generic academic words ("in this paper we propose a novel method") are
   not indexed, so shared boilerplate doesn't trip it.
 - **Speed.** Checking a 50,000-character prompt against 2,000 private items took 5 milliseconds when measured, and up to about
-  30 on a busy computer.
+  30 on a busy computer. While the words of an item whose file is gone are kept, about 6 more.
 
 ### Local models
 
