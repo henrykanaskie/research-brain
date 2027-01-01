@@ -745,3 +745,28 @@ def test_the_unsaved_warning_survives_a_redraw_after_cancel(page_in, srv):
     expect(sheet.locator(".fe-unsaved")).to_be_visible()
     sheet.get_by_role("button", name="Cancel").click()
     expect(p.locator(".fe-sheet")).to_have_count(0)
+
+
+def test_a_colour_being_typed_stays_while_a_renamed_series_is_drawn(page_in, srv):
+    _req(srv.base, "/api/chats/library", {"messages": []}, "PUT")
+    p = page_in()
+    box = _ask(p, f"The results:\n\n{fence('chart', CHART)}\n\nDone.").locator(".md-visual-chart")
+    expect(box.locator(".md-visual-fig svg").first).to_be_visible()
+    sheet = _open(box)
+    sheet.locator("details").evaluate_all("(all) => all.forEach((d) => { d.open = true; })")
+    word = sheet.locator('.fe-words label:has(small:text-is("Xenon")) input')
+    expect(word).to_be_visible()
+    row = sheet.locator('.fe-swatches label.fe-row:has(> span:text-is("Xenon"))')
+    expect(row).to_be_visible()
+    word.fill("Xe")
+    p.evaluate("window.__box = [...document.querySelectorAll('.fe-swatches label.fe-row')].find((r) => r.textContent.includes('Xenon')).querySelector('input[type=text]')")
+    p.evaluate("window.__box.focus()")  # (the new name is drawn a moment after you leave its box)
+    p.keyboard.type("#12")
+    _settled(p, "html.includes('>Xe<')")
+    p.wait_for_timeout(600)
+    assert p.evaluate("document.activeElement === window.__box")
+    p.keyboard.type("3456")
+    assert p.evaluate("window.__box.value") == "#123456"
+    p.keyboard.press("Tab")
+    renamed = sheet.locator('.fe-swatches label.fe-row:has(> span:text-is("Xe"))')
+    expect(renamed.locator("input[type=text]")).to_have_value("#123456")

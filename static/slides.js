@@ -1264,7 +1264,7 @@
           if (d.powerpoint === false && !presents()) asPresent();
           expandOnce(d);
           paintStrip(); paintBig(); paintTalk();
-          if (sel >= 0 && edSig() !== edWas) paintEditor();  // its beat and its place (talk or backup) follow the plan
+          followPlan();  // its beat and its place (talk or backup) follow the plan
           fillTemplates(false);  // the button names the look (and why the app chose it)
           if (!gal.hidden) paintGallery(false);
         } catch (e) { if (mine === seq) say(e.message, true); }
@@ -1491,6 +1491,10 @@
     talkBox.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.stopPropagation(); toggleTalk(false, true); } });
     // what the editor shows of the plan for the slide being edited: painted again only when it changes
     let edWas = '';
+    /** Not under a box you are typing in: once you have left it. */
+    function followPlan() {
+      if (sel >= 0 && edSig() !== edWas && !window.RB.later(editor, followPlan)) paintEditor();
+    }
     function edSig() {
       const j = view.planned.findIndex((q) => comesFrom(q, sel));
       const p = view.planned[j];
@@ -1533,7 +1537,7 @@
     async function pfSearch() {
       try { pf.papers = (await api('GET', `/api/slides/paperfig/papers?q=${encodeURIComponent(pf.q)}`)).papers || []; pf.err = ''; }
       catch (e) { pf.papers = []; pf.err = e.message; }
-      paintEditor(true);
+      if (pf.list && pf.list.isConnected) pf.fill(); else paintEditor();
     }
     async function pfPaper(nid) {
       pf.paper = nid; pf.data = null; pf.page = 0; pf.box = null; pf.err = '';
@@ -1585,11 +1589,14 @@
         q.addEventListener('input', () => { pf.q = q.value; clearTimeout(t); t = setTimeout(pfSearch, 250); });
         q.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); clearTimeout(t); pfSearch(); } });
         box.append(el('h4', { text: 'Which paper?' }), el('div', { class: 'sl-pfsearch' }, q));
-        const list = el('div', { class: 'sl-pflist', role: 'list' });
-        for (const p of pf.papers || []) list.append(el('button', { type: 'button', role: 'listitem', 'data-id': p.id, onclick: () => pfPaper(p.id) }, p.title, el('small', { text: p.label || '' })));
-        box.append(list);
-        if (pf.papers && !pf.papers.length) box.append(el('p', { class: 'sl-pfnote', text: pf.err || (pf.q ? 'No paper with a PDF matches.' : 'No paper in the library has a PDF on this computer.') }));
-        if (pf.papers == null) box.append(el('p', { class: 'sl-pfnote', text: 'Looking through the library…' }));
+        const list = pf.list = el('div', { class: 'sl-pflist', role: 'list' }), note = el('p', { class: 'sl-pfnote' });
+        pf.fill = () => {  // (the box you search in stays while the papers under it change)
+          list.replaceChildren(...(pf.papers || []).map((p) => el('button', { type: 'button', role: 'listitem', 'data-id': p.id, onclick: () => pfPaper(p.id) }, p.title, el('small', { text: p.label || '' }))));
+          note.textContent = pf.papers == null ? 'Looking through the library…' : pf.papers.length ? '' : pf.err || (pf.q ? 'No paper with a PDF matches.' : 'No paper in the library has a PDF on this computer.');
+          note.hidden = !note.textContent;
+        };
+        pf.fill();
+        box.append(list, note);
         return box;
       }
       const d = pf.data;
@@ -1695,9 +1702,7 @@
       box.append(el('p', { class: 'sl-pfnote sl-pfperm', text: (d && d.permission) || 'Reusing a published figure may need the publisher’s permission. The credit stays on the slide.' }));
       return box;
     }
-    function paintEditor(keepFocus) {
-      const hadQ = keepFocus && document.activeElement && document.activeElement.classList.contains('sl-pfq') ? document.activeElement.selectionStart : -1;
-      if (hadQ >= 0) setTimeout(() => { const q = editor.querySelector('.sl-pfq'); if (q) { q.focus({ preventScroll: true }); try { q.setSelectionRange(hadQ, hadQ); } catch { /* not a text field */ } } }, 0);
+    function paintEditor() {
       if (sel < 0 || !outline.slides[sel]) { editor.replaceChildren(); return; }
       const s = outline.slides[sel];
       const kind = el('select', { id: id() });
