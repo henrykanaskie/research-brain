@@ -8818,7 +8818,9 @@
   }
   function savePaperThread(id, thread) {
     S.chatThreads[id] = thread;
-    if (Drafts.others(id, thread)) {  // asked beside its PDF meanwhile
+    const more = Drafts.others(id, thread, answerIn());
+    if (more === null) { RB.later(chatLog, catchUp); return; }
+    if (more) {  // asked beside its PDF meanwhile
       for (const m of thread) if (!m.passages) m.passages = [];
       if (thread === S.chat) queueMicrotask(renderChat);
     }
@@ -8832,8 +8834,13 @@
     else try { localStorage.removeItem(paperKey(id)); } catch { /* storage unavailable */ }
   }
   window.addEventListener('storage', (e) => {
-    if (S.chatPaper && !S.chatBusy && e.key === paperKey(S.chatPaper.id)) { S.chat = loadPaperThread(S.chatPaper.id); renderChat(); }
+    if (S.chatPaper && !S.chatBusy && e.key === paperKey(S.chatPaper.id) && !RB.later(chatLog, catchUp)) { S.chat = loadPaperThread(S.chatPaper.id); renderChat(); }
   });
+  /** You left the box of an answer you were in: what another window did to the conversation meanwhile is shown. */
+  function catchUp() {
+    if (S.chatPaper) savePaperThread(S.chatPaper.id, S.chat);
+    persistChat(); renderChat();
+  }
   /** What an earlier version kept of this paper's conversation, not known of which library: asked about (static/drafts.js). */
   async function askBefore(id) {
     await Drafts.ready;
@@ -8951,13 +8958,22 @@
   let chatLeft = null;  // saves the conversation that could not be saved, once research brain is there again (loadStatus)
   function persistChat(key = chatKey(), thread = S.chat, title = chatTitle()) {
     S.chatThreads[key] = thread;
-    const mine = keepable(thread), sent = new Map(kept(thread).map((m) => [m, m.content]));
-    return chatSaving = chatSaving.then(() => api('PUT', `/api/chats/${encodeURIComponent(key)}`, { messages: mine, title, seen: chatSeen[key] || [], library: Drafts.lib }))
+    let mine = [], sent;
+    return chatSaving = chatSaving.then(() => {  // as it is once the save before this one is done: that can bring what another window said
+        mine = keepable(thread); sent = new Map(kept(thread).map((m) => [m, m.content]));
+        return api('PUT', `/api/chats/${encodeURIComponent(key)}`, { messages: mine, title, seen: chatSeen[key] || [], library: Drafts.lib });
+      })
       .then((d) => {
         chatSaveErr = ''; chatLeft = null;
-        chatSeen[key] = d.seen;
         if (key === chatKey()) S.chatSummarised = !!d.summary;
-        if (d.merged && S.chatThreads[key] === thread) takeMerged(thread, d.merged, sent);
+        const here = S.chatThreads[key] === thread;
+        if (!d.merged) chatSeen[key] = d.seen;
+        else if (here && !staysHere(thread, d.merged, sent)) { chatSeen[key] = d.seen; takeMerged(thread, d.merged, sent); }
+        else {  // what the other window said comes with the next save: until then it is not something this one has seen
+          const has = (m) => [...sent].some(([x, was]) => sameMsg({ ...x, content: was }, m));
+          chatSeen[key] = [...(chatSeen[key] || []), ...d.seen.filter((_, i) => has(d.messages[i]))];
+          if (here && !RB.later(chatLog, catchUp)) persistChat(key, thread, title);
+        }
         if (mine.filter((m) => asked.delete(m.content)).length) keepBox();
         answersSaved(key, mine);
         return true;
@@ -8972,8 +8988,14 @@
         if (!told) toastErr(e, mine.length ? 'This conversation could not be saved. It stays here until you close the window' : 'The conversation kept here before was not put away');
       });
   }
-  /** Another window went on with this conversation: what was said there is shown here too, each message once. */
   const sameMsg = (a, b) => a.role === b.role && String(a.content || '').trim() === String(b.content || '').trim();
+  /** Another window has a newer version of an answer that was edited here since it was sent, or that you are in a box of:
+   *  this one stays as it is. */
+  function staysHere(thread, all, sent) {
+    const at = answerIn();
+    return thread.some((m) => sent.has(m) && (m === at || m.content !== sent.get(m)) && !all.some((x) => sameMsg({ ...m, content: sent.get(m) }, x)));
+  }
+  /** Another window went on with this conversation: what was said there is shown here too, each message once. */
   function takeMerged(thread, all, sent) {
     const mine = thread.slice(), had = mine.length;
     const now = mine.findIndex((m) => m.pending), q = now > 0 ? mine[now - 1] : null;  // being answered: the two stay together
@@ -8989,7 +9011,9 @@
     if (thread !== S.chat) return;
     if (S.chatPaper) savePaperThread(S.chatPaper.id, S.chat);
     renderChat();
-    if (thread.length > had) toast('This conversation went on in another window. What was said there is here now too.', 'info');
+    const twice = thread.some((m, i) => i && m.role === 'assistant' && thread[i - 1].role === 'assistant' && sent.has(m) !== sent.has(thread[i - 1]));
+    if (thread.length > had) toast(twice ? 'This answer was changed in another window too. Both versions are here now, one under the other.'
+      : 'This conversation went on in another window. What was said there is here now too.', 'info');
   }
   /** The remembered conversation for a key: this session's copy, else the one kept with the library when it was
    *  used in the last hour (you closed the app and came back: it goes on). One left longer ago is put away in Past
@@ -9254,6 +9278,8 @@
   // finished message is never rebuilt or typeset again. A message still being answered, a novelty check (its
   // report lives in static/novelty.js) and anything chatEpoch says changed (papers On deck) are drawn afresh.
   const chatCache = new WeakMap();
+  /** The answer you are in a text box of. */
+  const answerIn = () => { const box = RB.typingIn(chatLog); return (box && drawnFor.get(box.closest('#chat-log > [data-mi]'))) || null; };
   const drawnFor = new WeakMap();  // an answer on the screen, also one that was drawn again since -> its message in S.chat
   // an answer drawn before the library had loaded (a remembered conversation as the chat opens, a first question asked
   // quickly) showed its citations as notes not made yet, and kept them so: drawn again once the library is in
