@@ -617,7 +617,7 @@ class _Drawer:
             o = 1.0
         return max(0.0, min(1.0, base_alpha * o * opacity))
 
-    def paint(self, segs, st, alpha: float, closed_hint=True):
+    def paint(self, segs, st, alpha: float):
         if not segs:
             return
         c = self.c

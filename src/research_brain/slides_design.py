@@ -722,7 +722,7 @@ def _motif(prims, t, where):
         prims.append(_line(M, 0.9, 1 - M, 0.9, t["rule"], 0.75))
 
 
-def _header(prims, s, t, *, dark_bg=False):
+def _header(prims, s, t):
     """The title of a content slide in the theme's manner; returns the y (fraction) where content may start."""
     if t.get("_top") is not None:  # on an uploaded template: its own layout has the title
         return t["_top"]

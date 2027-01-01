@@ -40,7 +40,6 @@ from .embed import Embedder, note_text
 from .textvec import dot_blocks, dots
 from .meta import one_look
 from .pdftext import PdfLimit, extract, guess_title, why_unreadable
-from . import placing
 from . import programs_api
 from . import safety_api
 from . import unfinished

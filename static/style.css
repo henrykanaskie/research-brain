@@ -700,7 +700,6 @@ body.panel-open .chat { right: var(--panel-w); }
 }
 
 /* streaming Claude answers (critique + chat): a not-yet-closed $…$ shows as plain text until it closes */
-.machine.streaming .stream-tail { white-space: pre-wrap; color: var(--ink-2); margin: 0; }
 .machine.streaming .machine-head span { color: var(--machine); }
 
 /* =====================================================================

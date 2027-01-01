@@ -67,7 +67,6 @@ from __future__ import annotations
 import array
 import base64
 import bisect
-import collections
 import contextlib
 import datetime as dt
 import errno

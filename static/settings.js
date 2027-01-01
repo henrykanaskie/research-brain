@@ -91,7 +91,6 @@
   .rb-profile-tag { margin-left: 8px; font: 500 11.5px/1 var(--sans); color: var(--ink-2); border: 1px solid var(--rule);
     border-radius: 3px; padding: 3px 6px; cursor: pointer; background: transparent; }
   .rb-profile-tag:hover { color: var(--ink); }
-  .ls-code { font: 12.5px/1.4 ui-monospace, Menlo, Consolas, monospace; background: var(--sheet, rgba(0,0,0,.04)); padding: 4px 8px; border-radius: 3px; }
   .ls-notes pre { white-space: pre-wrap; font: 12.5px/1.5 var(--sans); color: var(--ink-2); margin: 6px 0 0; max-height: 160px; overflow: auto; }
   .ls-h2 { font: 600 12.5px var(--sans); color: var(--ink); margin: 14px 0 2px; }
   .ls-adv > summary { font: 12.5px var(--sans); color: var(--ink-2); cursor: pointer; }

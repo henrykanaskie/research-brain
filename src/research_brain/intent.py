@@ -484,11 +484,6 @@ def asked(question: str) -> str:
     return best[3] if best else ""
 
 
-def page_asked(question: str) -> bool:
-    """The question asks outright for an interactive page."""
-    return asked(question) == "page"
-
-
 SLIDES_NOT_PICKED = ("\n\n(Note from the app: the user did not pick Slides in the Make menu, so do not write a ```slides "
                      "block or a slide-by-slide outline. Answer the question normally, then end with one short line: "
                      "they can choose Make, then Slides (or start the question with /slides) to have a deck built.)")

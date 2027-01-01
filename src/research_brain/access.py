@@ -15,7 +15,6 @@ lookup sends only the DOI to OpenAlex. Tests replace `_openalex`.
 from __future__ import annotations
 
 import datetime as dt
-import json
 import threading
 from pathlib import Path
 

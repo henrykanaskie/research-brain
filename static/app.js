@@ -3692,7 +3692,6 @@
    *  a box, not a circle: its papers' disc, room either side for their titles, and a band on top for its name,
    *  so neither titles nor names run into the next section. Sections you dragged stay where you put them; the
    *  others pack around them. */
-  const REGION_GAP = 2 * 9 + 16;  // two cloud margins (CLOUD_PAD) and clear space between them: clouds never touch
   const SECTION_SIDE = 22;        // graph units each side of a section's disc for its papers' titles
   const SECTION_HEAD = 22;        // graph units above it for its name
   const GAP_X = 10, GAP_Y = 10;   // clear space between two sections' boxes
@@ -4598,7 +4597,6 @@
   // opening and, running the same curve backwards, leaves gently and then speeds away when closing
   const ease3 = (t) => (t <= 0 ? 0 : t >= 1 ? 1 : 1 - (1 - t) ** 3);
   const CARD_IN = 220, CARD_OUT = 180;  // ms
-  const cardsOpen = () => cards.some((c) => c.p > 0) || !!(S.shifted && S.shifted.length);
   function cardP(id) { const c = cards.find((x) => x.id === id); return c ? ease3(c.p) : 0; }
   function viewBounds(k) {
     // the visible map: not under the note panel or the chat on the right
@@ -6035,8 +6033,6 @@
     kick(600);
   }
 
-  /** The note panel or chat is open: the graph still pans, zooms and drags, but doesn't move on its own. */
-  function calmView() { return !$('#panel').hidden || !$('#chat').hidden; }
   // when you last panned, zoomed or dragged the graph: an automatic re-centre never undoes that
   let userMovedAt = 0;
   for (const ev of ['pointerdown', 'wheel']) graphEl.addEventListener(ev, () => { userMovedAt = performance.now(); }, { passive: true });
