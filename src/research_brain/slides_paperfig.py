@@ -381,19 +381,19 @@ def _pdf(store, nid: str) -> Path | None:
 
 
 def _load(store, nid: str) -> dict | None:
-    from . import pdfitems
+    from . import fsio, pdfitems
     try:
-        d = json.loads(sidecar_path(store, nid).read_text(encoding="utf-8"))
-    except (OSError, ValueError, KeyError):
+        d = fsio.load_made(sidecar_path(store, nid))
+    except KeyError:
         return None
-    if not isinstance(d, dict) or d.get("v") != VERSION or not isinstance(d.get("figures"), list):
+    if d.get("v") != VERSION or "figures" not in d:
         return None
     pdf = _pdf(store, nid)
     if pdf is not None:
         sig = pdfitems.pdf_sig(pdf)
         if sig is not None and d.get("pdf") != sig:
             return None
-    d["images"] = d.get("images") if isinstance(d.get("images"), dict) else {}
+    d["images"] = d.get("images") or {}
     return d
 
 
@@ -610,7 +610,7 @@ def lookup(store, pf: dict) -> dict:
     if found:
         cap = found.get("caption") or ""
         if not box and found.get("conf") == "ok":
-            page, box = found["page"], found["box"]
+            page, box = found["page"], found.get("box")
         elif not page:
             page = found["page"]
     if not (page and box) or not 1 <= int(page) <= out["pages"]:

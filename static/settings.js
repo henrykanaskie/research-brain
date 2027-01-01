@@ -1351,5 +1351,5 @@
     if (C.layer) C.layer({ id: 'library-settings', order: 100, isOpen: () => !!open, close });
   }
 
-  window.__rbSettings = { open: openSettings, exportZip, importZip, push, snapshot };
+  window.__rbSettings = { open: openSettings, exportZip, importZip, push, snapshot, waitForRestart };
 })();

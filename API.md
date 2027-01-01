@@ -786,7 +786,7 @@ snapshot a day while the app runs. Settings live in `vault/state/backup.json`.
   A report: `{"ok","id","at","destination","store","files","bytes","copied_files","copied_bytes","unchanged_files",
   "left_out": {"links","temporary","unreadable","online_only","changed_while_reading","kept"},"browsable","verified","removed": [ids],
   "freed","snapshots","store_bytes","seconds","checked_files","checked_bytes","mended": [files],"damaged": [files],
-  "damaged_version": [files],"damaged_lists": [ids]}`. `left_out.kept`: files that could not be read now and stay listed as last
+  "damaged_version": [files],"damaged_lists": [ids]}`. `links`: the links that were not followed (at most 50). `left_out.kept`: files that could not be read now and stay listed as last
   copied (`kept_from` in the manifest). `"away"`: folders of notes that are not there, whose files stay so listed; `"torn"`: notes whose
   file was wiped or cut short, listed as last copied before that (what is there now, when it is anything, as `<name>.cut-short`).
   `checked_*`: how much of what earlier backups stored was read again (at most 512 MB, the longest unread first);
@@ -808,6 +808,9 @@ snapshot a day while the app runs. Settings live in `vault/state/backup.json`.
   `GET /api/backup`: `{"running","files","of","report"|"error"}`, report `{"ok","id","at","into","library","files",
   "verified","bytes","failed": [{"file","why"}],"failed_count","renamed": [{"file","as"}],"renamed_count","adjusted": [files repointed],"left_out"}`. 400:
   unknown or damaged snapshot, too little room, a folder that is not empty, or one inside (or around) the library or the backup folder.
+- `POST /api/backup/open-restored` → opens the library of the last restore (`job`): the answer of `POST /api/profiles/switch`.
+  It gets a profile named `restored`, `restored-2`, … (the first free name), or the one it has. 409 when nothing was restored since
+  the app started, its folder is gone, or the server has a fixed library.
 - No backup is made, and none is thinned, while the documents or papers folder is missing, or holds almost nothing of
   what the last backup had of it (`error`).
 - Schedule: first check 45 s after the start, then every minute; a backup is due 24 h after the last one, 1 h after a

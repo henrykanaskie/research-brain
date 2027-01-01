@@ -15,6 +15,8 @@
     POST /api/backup/restore {snapshot, into, store?}   restore into a NEW folder, in the background; the report (every
                                       file checked by its hash) is "job" in GET /api/backup. store: one of "others"
 
+    POST /api/backup/open-restored    open the library that restore made: as a profile of its own, whose name is chosen here
+
 The schedule: one backup a day while the app runs, the first check 45 seconds after the start (so a missed one is
 caught up without slowing the start). RB_BACKUP_SCHEDULER=0 turns the schedule off.
 """
@@ -28,7 +30,7 @@ from types import SimpleNamespace
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
-from . import snapshots
+from . import profiles, snapshots
 
 router = APIRouter()
 ctx = SimpleNamespace(store=None, scheduler=None, job=None)
@@ -162,3 +164,21 @@ def api_restore(body: RestoreIn):
             job["running"] = False
     threading.Thread(target=work, daemon=True, name="rb-restore").start()
     return {"started": True}
+
+
+@router.post("/api/backup/open-restored")
+def api_open_restored():
+    """Only what this run of the app restored: no folder is named in the request."""
+    from . import storage_api
+    report = (ctx.job or {}).get("report")
+    if not report:
+        raise HTTPException(409, "Restore a backup first.")
+    storage_api.not_pinned()
+    lib = Path(report["library"])
+    if not lib.is_dir():
+        raise HTTPException(409, f"{lib} is not there any more.")
+    try:
+        name = profiles.for_folder(str(lib), "restored")
+    except profiles.ProfileError as e:
+        raise HTTPException(e.status, str(e))
+    return storage_api.switch_profile(storage_api.ProfileIn(name=name))

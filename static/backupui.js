@@ -5,7 +5,8 @@
  * 2. Settings > Library > Backup: window.__rbBackup.settingsSection(say): the folder, the last backup (when, how
  *    much, how much was new), the next one, "Back up now", "Restore" (into a new folder, every file checked) and
  *    turning backups off.
- * GET/PUT /api/backup, POST /api/backup/run, GET /api/backup/snapshots, POST /api/backup/restore.
+ * GET/PUT /api/backup, POST /api/backup/run, GET /api/backup/snapshots, POST /api/backup/restore,
+ * POST /api/backup/open-restored.
  * Loaded after notesafe.js (whose dialog styles it shares).
  */
 (() => {
@@ -243,7 +244,18 @@
       kids.push(el('div', { style: 'margin-top:6px', text: `${count(r.renamed_count, 'file')} had a name this computer doesn’t allow, or takes for the name of another file, and ${r.renamed_count === 1 ? 'has' : 'have'} a new one:` }),
         el('ul', { style: 'color:inherit' }, r.renamed.map((x) => el('li', { text: `${x.file} is now ${x.as}` }))));
     }
-    kids.push(el('div', { style: 'margin-top:6px', text: `The restored library is the folder ${r.library}. Your current library was not changed, and the restored one makes no backups until you choose a folder for it. To open the restored one, make it a profile with: research-brain profiles create restored --path "${r.library}" and then pick it under Settings, Library, Profiles.` }));
+    kids.push(el('div', { style: 'margin-top:6px', text: `The restored library is the folder ${r.library}. Your current library was not changed, and the restored one makes no backups until you choose a folder for it. You can go back to your current one under Settings, Library, Profiles.` }));
+    const said = el('p', { class: 'bk-msg', role: 'status' });
+    const go = el('button', { type: 'button', class: 'btn', id: 'bk-open-restored', text: 'Open the restored library', onclick: async () => {
+      go.disabled = true;
+      said.classList.remove('bad');
+      try {
+        const o = await call('POST', '/api/backup/open-restored');
+        said.textContent = o.restarting ? `Opening it as the profile “${o.name}”…` : o.restart_required ? `It is the profile “${o.name}” now, and opens the next time research brain starts.` : 'It is open already.';
+        if (o.restarting) window.__rbSettings.waitForRestart(said);
+      } catch (e) { said.textContent = e.message; said.classList.add('bad'); go.disabled = false; }
+    } });
+    kids.push(el('div', { style: 'margin-top:8px' }, go), said);
     return el('div', { class: `bk-report ${r.ok ? 'ok' : 'bad'}`, 'data-ok': String(!!r.ok) }, kids);
   }
 
@@ -305,7 +317,8 @@
       if (st.same_volume) kids.push(p('This folder is on the same drive as your library. If that drive fails, both are lost. A folder on another drive is safer.', 'bk-warn'));
       const out = (last && last.left_out) || {};
       if (out.links || out.temporary || out.online_only || out.unreadable) {
-        kids.push(p([out.links ? `${count(out.links, 'link')} in your folders ${out.links === 1 ? 'was' : 'were'} not followed: what a link points at is somewhere else and is not in the backup.` : '',
+        kids.push(p([out.links ? `${count(out.links, 'link')} in your folders ${out.links === 1 ? 'was' : 'were'} not followed${(last.links || []).length ? ` (${last.links.slice(0, 5).join(', ')}${out.links > 5 ? ` and ${out.links - 5} more` : ''})` : ''}: what a link points at is somewhere else and is not in the backup.` : '',
+          (last.links || []).includes('.trash') ? 'The trash of your library (.trash) is such a link, so what you deleted is not in the backup. To have it there, keep the folder itself in the library, not a link to it.' : '',
           out.temporary ? `${count(out.temporary, 'file')} with a name ending in .tmp, .lock or .partial ${out.temporary === 1 ? 'was' : 'were'} not copied.` : '',last.left_out.online_only ? `${count(last.left_out.online_only, 'file')} only in the cloud (not downloaded) ${last.left_out.online_only === 1 ? 'was' : 'were'} not copied.` : '',
           last.left_out.unreadable ? `${count(last.left_out.unreadable, 'file or folder', 'files or folders')} could not be read and ${last.left_out.unreadable === 1 ? 'was' : 'were'} not copied.` : '',
           out.kept ? `Of what was not copied, the backup still has ${count(out.kept, 'file')} as last copied.` : ''].filter(Boolean).join(' '), last.left_out.unreadable ? 'bk-warn' : ''));

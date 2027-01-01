@@ -145,13 +145,7 @@ class Cache:
 
     def _load(self) -> dict:
         if self._data is None:
-            self._data = {}
-            if self.path and self.path.exists():
-                try:
-                    d = json.loads(self.path.read_text(encoding="utf-8"))
-                    self._data = d if isinstance(d, dict) else {}
-                except (OSError, ValueError):
-                    self._data = {}
+            self._data = fsio.load_made(self.path) if self.path else {}
         return self._data
 
     def get(self, key: str):

@@ -403,7 +403,7 @@ def api_cards(kind: str = "", q: str = "", quantity: str = "", status: str = "",
     links_by, by_card = _link_maps()
     out = [card_out(c, by_id, links_by, by_card) for c in rows if c["paper"] in by_id]
     if not q.strip():  # a stable order for browsing: paper, then the card's place in it
-        out.sort(key=lambda c: (c["paper_title"].lower(), c["created"]))
+        out.sort(key=lambda c: (c["paper_title"].lower(), c.get("created") or ""))
     names: dict[str, int] = {}
     for c in cards.card_store().all_cards():
         if c["kind"] == "quantity" and c.get("quantity") and c["status"] != "rejected":

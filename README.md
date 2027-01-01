@@ -882,7 +882,7 @@ have the AI look too.
 - If the old computer is gone and you have its backup: install research brain, connect the drive, open **Settings ›
   Library › Backup** and choose the folder the backups are in (the one that holds `research brain backups`). **Restore**
   then lists the backups of the old library, with its name, their dates and what is in them. Restore one into a new
-  folder. Then make it a profile with the command the report shows, pick it under **Settings › Library › Profiles**, and
+  folder, press **Open the restored library**, and
   choose the backup folder once more in it: its backups go on where the old computer's ended.
 - Before an export the app says what the file holds: all your notes, PDFs, chats and AI memory, private notes
   too. Anyone who gets the file can read it, unless you set a passphrase: then the file is encrypted (`.rbvault`)
@@ -905,7 +905,8 @@ another drive is best (an external drive, or a folder a sync service keeps a cop
   in your documents folder), until it is back or you make a new folder of that name, and a note whose file was wiped or
   cut short, until it is whole again or deleted. Idea cards, chats and the other things the app keeps in its own folders
   stay too when they are gone with their folder, until they are back or you press *Go on without them*, also when you went on in a new file of the same name. Settings names them. Such a folder may be a link to one elsewhere; other
-  links are not followed.
+  links are not followed, also not one in place of the trash folder (`.trash`): Settings names them, and what they lead
+  to is not in the backup.
 - **When:** once a day while research brain is open, and soon after it starts when a day was missed. If the drive
   is not connected, the backup is skipped and made when it is back; after a week without one the window tells you. It
   tells you at once when a backup fails, for example because the drive is full. While your documents or papers folder

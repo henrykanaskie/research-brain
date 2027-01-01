@@ -189,19 +189,20 @@ def _pdf(store, nid: str) -> Path | None:
 def load(store, nid: str) -> dict | None:
     """What is kept for the paper, or None when nothing is, the file can't be read, or the paper has another
     PDF now. With no PDF on this computer (kept online only), what was kept stands."""
+    from . import fsio
     try:
-        d = json.loads(sidecar_path(store, nid).read_text(encoding="utf-8"))
-    except (OSError, ValueError, KeyError):
+        d = fsio.load_made(sidecar_path(store, nid))
+    except KeyError:
         return None
-    if not isinstance(d, dict) or d.get("v") != VERSION or not isinstance(d.get("items"), list):
+    if d.get("v") != VERSION or "items" not in d:
         return None
     pdf = _pdf(store, nid)
     if pdf is not None:
         sig = pdf_sig(pdf)
         if sig is not None and d.get("pdf") != sig:
             return None
-    d["images"] = d.get("images") if isinstance(d.get("images"), dict) else {}
-    d["items"] = [it for it in d["items"] if isinstance(it, dict) and ID_RE.match(str(it.get("id") or ""))]
+    d["images"] = d.get("images") or {}
+    d["items"] = [it for it in d["items"] if ID_RE.match(it["id"])]
     return d
 
 

@@ -80,6 +80,7 @@ def fsync_dir(path) -> None:
 
 
 _UNREAD: set[str] = set()  # files that are there and could not be opened when load_json last tried
+ODD: dict[str, tuple] = {}  # those that hold something else than the app's own do: {path: (the file as it was, what to tell)}
 
 
 def write_atomic(path, data, tmp=None) -> None:
@@ -90,6 +91,8 @@ def write_atomic(path, data, tmp=None) -> None:
     open just before (a cloud file that isn't on this computer yet, one another program holds): what was read from it
     was nothing, and that would take the place of all that is in it."""
     path = long(path)
+    if (odd := ODD.get(str(path))) and _as_it_is(path):  # (one you took away leaves room for a new one)
+        raise odd[1]
     if str(path) in _UNREAD:
         raise OSError(errno.EBUSY, "it could not be read", str(path))
     tmp = long(tmp) if tmp is not None else path.with_name(f".{path.name}.tmp")
@@ -207,11 +210,37 @@ def whole_characters(value):
     return value
 
 
+def _as_it_is(path) -> tuple | None:
+    try:
+        st = os.stat(long(path))
+    except OSError:
+        return None
+    return st.st_mtime_ns, st.st_size
+
+
+def odd() -> list[str]:
+    """What to tell you of the files that hold something else than the app's own do, for as long as they are as they were."""
+    return [str(e) for path, (was, e) in list(ODD.items()) if _as_it_is(path) == was]
+
+
+def _ours(path, key: str, data, kind) -> bool:
+    """Whether what was read is what the app keeps there. A file of the library that holds something else is left where it
+    is (paths.Odd)."""
+    from . import paths, stateshape
+    if isinstance(data, kind) and stateshape.as_ours(path, data):
+        ODD.pop(key, None)
+        return True
+    if stateshape.shape_at(path) is not None:
+        ODD[key] = _as_it_is(path), paths.Odd(path)
+        raise ODD[key][1]
+    return False
+
+
 def load_json(path, kind=dict):
     """What a JSON file of the library holds, for a reader whose caller may save it again: `kind()` when the file
     is missing. A damaged one, or one holding something other than a `kind`, is set aside first (set_aside), so that
-    save can't replace it. One that can't be opened just now raises OSError, and write_atomic leaves it as it is until it
-    could be read."""
+    save can't replace it. One that can't be opened just now raises OSError, and so does one of the library that is JSON but
+    not of the kind the app keeps there (stateshape.as_ours); write_atomic leaves both as they are until they could be read."""
     key = str(long(path))
     try:
         text = read_text(path)
@@ -223,22 +252,34 @@ def load_json(path, kind=dict):
     _UNREAD.discard(key)
     try:
         data = json.loads(text) if text is not None else None
-        if isinstance(data, kind):
+        if text is not None and _ours(path, key, data, kind):
             return data
     except (ValueError, RecursionError):  # (lists in lists without end)
         pass
     with _ASIDE:  # another thread may have set it aside and saved a good one since: look again
         try:
             data = json.loads(read_text(path))
-            if isinstance(data, kind):
+            if _ours(path, key, data, kind):
                 return data
         except FileNotFoundError:
+            ODD.pop(key, None)
             return kind()
         except (ValueError, RecursionError):
             pass
         if set_aside(path) is None and long(path).exists():
             raise OSError(f"{Path(path).name} is damaged and could not be moved aside")
     return kind()
+
+
+def load_made(path) -> dict:
+    """What a JSON file holds that the app makes again by itself (stateshape.MADE_AGAIN). {}, and it is made anew, when it is
+    missing, can't be read, or holds something else."""
+    from . import stateshape
+    try:
+        data = json.loads(read_text(path))
+    except (OSError, ValueError, RecursionError):
+        return {}
+    return data if isinstance(data, dict) and stateshape.as_ours(path, data) else {}
 
 
 def update_json(path, change, indent=None) -> None:

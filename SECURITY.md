@@ -258,8 +258,12 @@ AI answers are treated as untrusted, since text in a paper can steer them.
   archive's compression ratio is checked once it unpacks to more than 64 MB. (After importing your own library you choose the
   backup folder and add linked folders again.)
 - **A library folder from someone else, opened as it is** (a profile made with the path of an existing library, a synced or
-  shared folder) is not checked like a zip: its `state/` is used as it stands (a file that is no JSON is set aside, not overwritten), with the folders it names for documents,
-  papers, linked PDFs and backups. Open only a folder you trust that way, or ask for a library zip.
+  shared folder): its JSON files are checked, when they are read, by the same rules as those of a zip. One that holds something else
+  than the app keeps there is not used: it is left as it is, the window names it, nothing is saved over it, and while it is one that
+  says what is private (`state/privacy.json`, `state/private_seen.json`, `cards/`) nothing goes to an AI. What the app makes again by
+  itself (`.index/`, the text, tables and figures read from a PDF) is made anew. A file that is no JSON is set aside, not overwritten. The
+  rest is not checked like a zip: the folders it names for documents, papers, linked PDFs and backups are used. Open only a
+  folder you trust that way, or ask for a library zip.
 - **PowerPoint files** (a template, a deck given to a chat) are checked before unpacking: at most 150 MB per part, 400 MB in
   total, 60 MB of XML, 20,000 parts. What a template shows only by an address outside its file (a linked picture, video,
   sound, object or workbook) is left out of the decks made from it, so opening a deck fetches nothing

@@ -94,11 +94,8 @@ class Embedder:
                 self.kind = "tfidf"
         self._cache: dict[str, dict] = {}
         self._cache_file = self.index_dir / f"vectors-{self.kind.replace(':', '_').replace('/', '_')}.json"
-        if self.kind != "tfidf" and self._cache_file.exists():
-            try:
-                self._cache = json.loads(self._cache_file.read_text(encoding="utf-8"))
-            except (OSError, json.JSONDecodeError):
-                self._cache = {}
+        if self.kind != "tfidf":
+            self._cache = fsio.load_made(self._cache_file)
 
     # ---- sentence-transformers path ----
     def _load_model(self):

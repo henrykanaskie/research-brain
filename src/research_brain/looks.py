@@ -21,10 +21,9 @@ look in force (in_force()), the theme of new decks (app/slides_design.py theme_f
 """
 from __future__ import annotations
 
-import json
 import re
 
-from . import paths
+from . import fsio, paths
 
 LOOKS: dict[str, dict] = {
     "presentation": {"name": "Presentation", "about": "For a talk: large type, a bold key line, light gridlines"},
@@ -61,8 +60,8 @@ def project() -> dict | None:
     """The library's project style when one is locked: {"look", "target": {"venue", "col"} | None, "theme": a
     built-in slide theme | None}. None when there is none or it is unlocked."""
     try:
-        d = json.loads((paths.resolve().vault / "state" / "ui.json").read_text(encoding="utf-8")).get("projStyle")
-    except (OSError, ValueError, AttributeError):
+        d = fsio.load_json(paths.resolve().vault / "state" / "ui.json").get("projStyle")
+    except OSError:
         return None
     if not isinstance(d, dict) or d.get("locked") is not True or not valid(d.get("look")):
         return None

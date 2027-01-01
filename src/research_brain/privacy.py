@@ -81,7 +81,7 @@ import unicodedata
 from pathlib import Path
 from urllib.parse import parse_qsl, unquote
 
-from . import applog
+from . import applog, paths
 
 SETTINGS_FILE = "privacy.json"
 LOG_FILE = "ai_log.jsonl"
@@ -132,6 +132,7 @@ _settings_cache: dict | None = None
 _settings_rev = 0
 _held_at: float | None = None  # when the settings could last not be read (tried again after RECHECK_SECONDS)
 _missing = False            # they could not be read because their file is not there, though this library had one
+_odd = ""                   # what to tell when they could not because it holds something else than settings
 _settings_last: dict | None = None  # as they were last read or saved
 _settings_file: tuple | None = None  # the time and size of their file then
 _settings_at = 0.0          # when that was last looked at
@@ -237,7 +238,7 @@ def _look_at_settings() -> None:
 def settings() -> dict:
     """The library's privacy settings, defaults filled in. While their file can't be read (on_hold), the closed ones: not
     kept, so that yours hold again as soon as it can."""
-    global _settings_cache, _settings_last, _settings_file, _held_at, _missing, _checked_at
+    global _settings_cache, _settings_last, _settings_file, _held_at, _missing, _odd, _checked_at
     with _lock:
         if _settings_cache is not None and time.monotonic() - _settings_at >= RECHECK_SECONDS:
             _look_at_settings()
@@ -249,6 +250,7 @@ def settings() -> dict:
             except OSError as e:
                 print(f"[research_brain] privacy: {SETTINGS_FILE} can't be read: {applog.why(e)}")
                 _held_at, _missing = time.monotonic(), e.errno in (errno.ENOENT, errno.ENOSPC)  # (set aside, disk full)
+                _odd = str(e) if isinstance(e, paths.Odd) else ""
         out = CLOSED if _settings_cache is None else _settings_cache
         return dict(out, private_by_default=list(out["private_by_default"]))
 
@@ -264,6 +266,8 @@ def on_hold() -> str:
     settings()
     if _held_at is None:
         return ""
+    if _odd:
+        return f"{_odd} It holds your permissions: until then everything counts as private, nothing goes to an AI and nothing is searched on the web."
     if _missing:
         return (f"Your permissions are not there: {SETTINGS_FILE} is missing from {Path(_store.root) / 'state'}. Until it is back, "
                 "everything counts as private: nothing goes to an AI and nothing is searched on the web. Put it back from a backup "
@@ -942,15 +946,17 @@ def _cards_sig() -> str:
 def _private_cards(private_notes: set, notes: dict | None = None) -> list[dict] | str:
     """Idea cards that are private; or, when the cards of a paper couldn't be read, or its file had private ones and is gone,
     why (then the check fails closed). notes: the library's, by id."""
-    from . import cards, paths
+    from . import cards, fsio, paths
     if getattr(cards, "_cs", None) is None:  # no idea cards here (not set up): nothing to check
         return []
     try:
         cs = cards.card_store()
-        found = {pid: cs.load(pid) for pid in cs.papers()}
+        notes, had = notes or {}, cards_had(cs.root)
+        # (a paper whose own file has just gone is still in the list for a moment: its cards are where they were)
+        there = [pid for pid in had if pid in notes and (os.path.lexists(cs.path(pid)) or fsio.evicted(cs.path(pid)))]
+        found = {pid: cs.load(pid) for pid in dict.fromkeys([*cs.papers(), *there])}
         mine = {pid: [c for c in d["cards"] if c.get("private") or pid in private_notes] for pid, d in found.items()}
-        notes = notes or {}
-        had, folder, away = cards_had(cs.root), os.path.lexists(cs.dir), _had(_state_dir(), CARDS_AWAY)
+        folder, away = os.path.lexists(cs.dir), _had(_state_dir(), CARDS_AWAY)
         # (a new empty folder where there was none: you made it, as FolderGone says to, to go on without them)
         gone = [pid for pid in had if pid in notes and pid not in found] if found or not folder or not away else []
         # (a damaged file is not kept in the list: once it is deleted, as CardStore.why says to, its cards start anew)
@@ -992,7 +998,7 @@ def _load_seen() -> dict[str, list[str]]:
                 data[json.loads(m.group(1))] = json.loads(m.group(2) or "[]")
             except ValueError:
                 continue
-        fsio.load_json(p)  # (set aside)
+        fsio.load_json(p)  # (set aside, or said to be another thing than the app's and left as it is: paths.Odd)
         _save_seen(data)
     return {i: [str(t) for t in v] for i, v in data.items() if isinstance(v, list)}
 
@@ -1167,11 +1173,15 @@ def _rebuild(key) -> None:
     except OSError as e:
         print(f"[research_brain] privacy: couldn't read {SEEN_FILE}: {type(e).__name__}")
         seen, failed = {}, True
+        if isinstance(e, paths.Odd):
+            why = why or f"{e} It says which items were private: until then nothing goes to an AI."
     try:
         lost = _read_lost(_store.root)
     except OSError as e:
         print(f"[research_brain] privacy: couldn't read {LOST_FILE}: {type(e).__name__}")
         lost, failed = {}, True
+        if isinstance(e, paths.Odd):
+            why = why or f"{e} It says which items were private: until then nothing goes to an AI."
     saved, lost_words = dict(seen), {}  # lost_words: hash -> the ids
     for i, r in lost.items():
         if i not in by_id:
