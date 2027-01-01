@@ -1095,7 +1095,7 @@ def _rebuild(key) -> None:
         if i == UNKNOWN:
             continue
         private.add(i)
-        if i.count("-") >= 2:
+        if i.count("-") >= 2 and re.search("[a-z]", i):   # (not "2026-10-12", a date in any text)
             bare.add(i)
         for k, name in enumerate(own_names):
             if name:

@@ -684,6 +684,14 @@ def test_only_the_link_goes_and_no_other_word_of_the_request(lib):
     assert P.scrub(links + rest) == "[[a private note]] " * 5 + rest
 
 
+def test_a_date_in_a_question_is_not_refused_for_a_private_note_named_by_it(lib):
+    s, P = lib
+    s.create({"type": "note", "title": "2026-10-12", "body": "mine"})
+    s.create({"type": "note", "title": "2026-10-12 quokka", "body": "mine"})
+    assert P.find_leaks("measured on 2026-10-12") == [] and P.find_leaks("in [[2026-10-12]]") == ["2026-10-12"]
+    assert P.find_leaks("see 2026-10-12-quokka") == ["2026-10-12-quokka"]
+
+
 @pytest.mark.parametrize("line", ["[1]: Quokka%20plan.md", "- [1]: Quokka%20plan.md", "> 2. [1]: <Quokka plan.md>"])
 def test_each_item_of_a_request_has_its_own_numbered_links(lib, line):
     s, P = lib
