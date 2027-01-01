@@ -50,3 +50,23 @@ def test_you_are_told_of_a_lost_private_note_and_can_say_that_you_deleted_it(ctx
     expect(lost).to_contain_text("Okapi plan")
     lost.get_by_role("button", name="I deleted it").click()
     expect(lost).to_be_empty()
+
+
+@pytest.mark.parametrize("width", [1400, 390])
+def test_you_can_go_on_without_the_list_when_it_was_lost_itself(ctx, server, width):
+    page = ctx.new_page()
+    page.set_viewport_size({"width": width, "height": 860})
+
+    def without_the_list(route):
+        got = route.fetch()
+        route.fulfill(response=got, json={**got.json(), "lost_unknown": True})
+    page.route("**/api/privacy", without_the_list)  # (a running app puts it back by itself)
+    page.goto(server["base"] + "/")
+    page.evaluate("window.__rbSettings.open('privacy')")
+    lost = page.locator("#pv-lost")
+    expect(lost).to_contain_text("This list (private_lost.json")
+    lost.scroll_into_view_if_needed()
+    if SHOTS:
+        page.screenshot(path=os.path.join(SHOTS, f"list-{width}.png"))
+    lost.get_by_role("button", name="Go on without the list").click()
+    expect(lost).to_be_empty()
