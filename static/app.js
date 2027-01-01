@@ -6344,6 +6344,7 @@
   /** Text of this note that a closed window kept (keepText) and nobody saved: it is there again, and saved. When the note
    *  says something newer, that is what is shown, and you are asked which to keep. One window's after the other's. */
   async function bringBack(id) {
+    await Drafts.ready;  // (a note can be open before the library is known)
     const own = Drafts.own('note.' + id), kept = Drafts.get(own);  // now: what you type while the rest is looked for goes there too
     for (const [name, d] of await Drafts.left('note.' + id)) {
       if (name === own && !kept) continue;

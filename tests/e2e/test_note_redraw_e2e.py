@@ -304,3 +304,20 @@ def test_text_a_closed_window_left_comes_back_once_you_leave_the_box(ctx, server
     _wait(page, server, nid, "body", "base and more")
     assert _note(server, nid)["title"] == "Flux here"
     expect(page.locator(".toast", has_text="It is back")).to_be_visible()
+
+
+def test_text_a_closed_window_left_is_back_in_a_note_opened_before_the_library_is_known(ctx, server):
+    page, nid = _open(ctx, server, body="base")
+    page.evaluate(KEPT, [nid, {"body": "base and more"}, _note(server, nid)["revs"]])
+    held, slow = [], [True]
+    page.route("**/api/status*", lambda r: held.append(r) if slow else r.fallback())
+    page.reload()
+    page.wait_for_function("window.__rb && window.__rb.openNote && window.NotesEditor")
+    assert not page.evaluate("window.RBDrafts.lib")
+    page.evaluate("id => window.__rb.openNote(id)", nid)
+    expect(page.locator("#panel .title-wrap")).to_be_visible()
+    slow.clear()
+    for r in held:
+        r.fallback()
+    expect(page.locator(".toast", has_text="It is back")).to_be_visible(timeout=10_000)
+    _wait(page, server, nid, "body", "base and more")
