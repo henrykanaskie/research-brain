@@ -237,6 +237,16 @@ def test_another_conversation_from_a_window_of_an_earlier_version_goes_beside_th
     assert _kept(client) == {"paper-p": [f"say {asked}", "say a7", "say a8", "say a9"], "past 1": ["say u1", "say a1", "say u2", "say a2"]}
 
 
+@pytest.mark.parametrize("more", [0, 30])   # (30: it is in the condensed part)
+def test_the_same_answer_to_another_question_is_another_one(client, more):
+    there = ["u3", ("a3", "Yes."), *(x for i in range(4, 4 + more) for x in (f"u{i}", f"a{i}"))]
+    _earlier(client, *there)
+    for said in (["u1"], ["u1", ("a1", "Yes.")], ["u1", ("a1", "Yes."), "u2"]):
+        _earlier(client, *said)
+    kept = _kept(client)
+    assert kept["library"] == ["say u1", "Yes.", "say u2"] and len(kept) == 2 and kept["past 1"][-1] == (f"say a{3 + more}" if more else "Yes.")
+
+
 def test_two_windows_of_an_earlier_version_with_a_conversation_each(client):
     for i in range(1, 4):
         for w in (10, 20):

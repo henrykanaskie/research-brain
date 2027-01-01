@@ -434,10 +434,15 @@ def _answers(messages: list[dict], i: int) -> list[dict]:
 
 def _same_in(messages: list[dict], kept: list[dict]) -> dict[int, int]:
     """Which message is which kept one, by their words and their order: {place: place}. A question that has another answer
-    here is another one, asked in the same words."""
+    here is another one, asked in the same words, and so is an answer to another question."""
+    def asked(ms, i):
+        return next((_said(m) for m in reversed(ms[:i]) if m["role"] == "user"), None)
+
     def same(i, j):
+        if messages[i]["role"] == "assistant":
+            return not i or not j or asked(messages, i) == asked(kept, j)
         mine, theirs = _answers(messages, i)[:1], _answers(kept, j)
-        return messages[i]["role"] == "assistant" or not mine or not theirs or any(_alike(mine[0], x) for x in theirs)
+        return not mine or not theirs or any(_alike(mine[0], x) for x in theirs)
     a, b = [_said(m) for m in messages], [_said(m) for m in kept]
     out = {}
     for block in difflib.SequenceMatcher(None, a, b, autojunk=False).get_matching_blocks() if kept else ():
@@ -464,7 +469,8 @@ def named(messages: list[dict], kept: list[dict] = (), left: set = frozenset()) 
         say = _said(m)
         times[say] = times.get(say, 0) + 1
         made.append((f"t:{hashlib.sha1(' '.join(say).encode('utf-8', 'replace')).hexdigest()[:16]}", times[say]))
-    last = max(same or (i for i, (t, n) in enumerate(made) if f"{t}.{n}" in left), default=-1)
+    was_left = [f"{t}.{n}" in left for t, n in made]
+    last = max(same or (i for i in range(1, len(made)) if was_left[i - 1] and was_left[i]), default=-1)
     for i, m in enumerate(messages):
         was = m.get("id")
         if was and not lost:
@@ -626,7 +632,7 @@ def _is_of(d: dict, msgs: list[dict]) -> bool:
     named(mine := [dict(m) for m in msgs], d["messages"])
     there = [m["id"] for m in d["messages"]]
     return any(m["id"] in there and (m["role"] == "assistant" or _answers(mine, i) or not _answers(d["messages"], there.index(m["id"])))
-               or m["role"] == "assistant" and m["id"] in d["folded"] for i, m in enumerate(mine))
+               or i and m["role"] == "assistant" and {m["id"], mine[i - 1]["id"]} <= {*d["folded"]} for i, m in enumerate(mine))
 
 
 def _of_earlier(store, key: str, cur: dict, msgs: list[dict]) -> tuple[dict, dict]:
