@@ -403,11 +403,15 @@ def test_a_dismissed_region_change_stays_dismissed(client, server):
     assert "regionEdit" not in chats._clean({"role": "assistant", "content": "x", "regionEdit": "dismissed"})
 
 
-def test_a_web_answers_paper_cards_say_what_the_answer_said_about_each_paper(server):
+def test_a_web_answers_paper_cards_say_what_the_answer_said_about_each_paper(server, monkeypatch):
     """The reason on a paper's card is the answer's own sentence or list item about it (links, DOIs and Markdown
     taken out), found by its id, its link or its first author and year; a paper the answer only cites gets the
     gist of its abstract instead."""
-    from research_brain import finder
+    from research_brain import finder, scholar
+
+    def offline(*a, **k):
+        raise scholar.ScholarError("nothing is asked online here")
+    monkeypatch.setattr(scholar, "_get", offline)
     known = {("doi", "10.1063/5.0001234"): {**_row("Magnetic shielding of breathing modes", doi="10.1063/5.0001234"),
                                            "authors": ["A. Smith"], "year": 2021},
              ("doi", "10.1063/1.99999"): {**_row("Anomalous transport near the anode", doi="10.1063/1.99999"),
