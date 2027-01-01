@@ -100,7 +100,8 @@ research brain keeps that folder up to date. A university-managed Chrome may not
 
 Connect with `ssh -L 8765:127.0.0.1:8765 you@that-computer`, run `research-brain open` there, and open the address it
 prints in the browser in front of you, within 90 seconds. `research-brain link` prints a new one. It stops when no window
-has been open for 3 minutes; `research-brain serve --no-open` keeps it running until you press Ctrl+C.
+has been open for 3 minutes, or with `research-brain quit`; `research-brain serve --no-open` keeps it running until you
+press Ctrl+C.
 </details>
 
 <details>

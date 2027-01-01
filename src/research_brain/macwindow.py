@@ -58,18 +58,10 @@ def _status(url: str, path: str = "/api/status", timeout: float = 1.0) -> dict |
 
 
 def _quit_server(url: str, window_closed: bool = False) -> None:
-    """Ask the server to stop. Its answer comes in milliseconds (it stops afterwards, in the background), and
-    from then on it says it's stopping, so an app opened again right away starts a fresh one.
-
-    window_closed: only the window closed (not Quit): the server stays while PDF viewers in your browser still use
-    it, and stops by itself a while after the last one closes (app/server.py api_quit)."""
-    try:
-        body = json.dumps({"window_closed": True} if window_closed else {}).encode()
-        req = urllib.request.Request(url + "/api/quit", data=body, method="POST",
-                                     headers=localauth.headers({"Content-Type": "application/json"}))
-        urllib.request.urlopen(req, timeout=0.5).close()
-    except OSError:
-        pass
+    """Ask the server to stop (launcher.quit_server), and say in the log why when it was not."""
+    from .launcher import quit_server
+    if why := quit_server(url, window_closed):
+        print(f"[research_brain] {why}", file=sys.stderr)
 
 
 def _ask_page(win, script: str, timeout: float = 3.0) -> str | None:

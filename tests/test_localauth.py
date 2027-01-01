@@ -611,93 +611,10 @@ def test_the_command_line_prints_a_one_time_address(tmp_path, monkeypatch, capsy
     purge_app()
 
 
-def test_the_launcher_and_scripts_send_the_token(tmp_path, monkeypatch):
-    """What the app's own programs send: the Mac window's quit, a dropped cloud PDF's upload, the Dock applet's quit
-    and the Windows installer's all carry the token from the file."""
-    monkeypatch.setenv("RB_DATA_DIR", str(tmp_path / "data"))
-    purge_app()
-    from research_brain import cloudfetch, launcher, localauth, macwindow
-    sent = []
-
-    class Resp:
-        status = 200
-
-        def read(self):
-            return b"{}"
-
-        def close(self):
-            pass
-
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *a):
-            return False
-    monkeypatch.setattr(macwindow.urllib.request, "urlopen", lambda req, timeout=0: sent.append(req) or Resp())
-    macwindow._quit_server("http://127.0.0.1:8799")
-    cloudfetch.import_pdf("http://127.0.0.1:8799", "a.pdf", b"%PDF-1.4")
-    assert [r.full_url for r in sent] == ["http://127.0.0.1:8799/api/quit", "http://127.0.0.1:8799/api/import/pdf"]
-    assert all(r.get_header("X-rb-token") == localauth.token() for r in sent)
-    src = launcher._mac_applet_source("/usr/local/bin/research-brain", 8799)
-    assert "X-RB-Token: %s" in src and "$(cat " in src
-    # the path as an AppleScript string (on Windows, where this text is only built by this test, its backslashes are doubled)
-    assert "property tokenPath : " + launcher._as_str(tmp_path / "data" / "local-token") in src
+def test_run_sh_opens_the_app_signed_in():
     run_sh = (ROOT / "run.sh").read_text(encoding="utf-8")
     # both places run.sh opens the app go through open_app: the app's own window, else a browser signed in by `link`
     assert run_sh.count("-m research_brain.cli link") == 1 and run_sh.count("|| open_app\n") + run_sh.count("        open_app\n") == 2 and 'open "http://' not in run_sh
-    purge_app()
-
-
-@pytest.mark.skipif(sys.platform != "darwin", reason="the Dock applet is a Mac thing (osascript builds its shell line)")
-def test_the_dock_applets_quit_never_shows_the_token_to_other_accounts(tmp_path, monkeypatch):
-    """Every account on a Mac can read every process's arguments (ps). The Dock applet's Quit sends the token to the
-    server with curl: it must reach curl on its standard input, never as an argument."""
-    import http.server
-    import re
-    import subprocess
-    import threading
-    monkeypatch.setenv("RB_DATA_DIR", str(tmp_path / "data dir"))  # a space: the path is quoted on its way
-    purge_app()
-    from research_brain import launcher, localauth
-    token = localauth.token()
-    got = []
-
-    class H(http.server.BaseHTTPRequestHandler):
-        def do_POST(self):
-            got.append((self.path, self.headers.get("X-RB-Token"), self.headers.get("Content-Type"),
-                        self.rfile.read(int(self.headers.get("Content-Length") or 0))))
-            self.send_response(200)
-            self.send_header("Content-Length", "2")
-            self.end_headers()
-            self.wfile.write(b"{}")
-
-        def log_message(self, *a):
-            pass
-    srv = http.server.HTTPServer(("127.0.0.1", 0), H)
-    threading.Thread(target=srv.serve_forever, daemon=True).start()
-    try:
-        src = launcher._mac_applet_source("/usr/local/bin/research-brain", srv.server_port)
-        line = next(l for l in src.splitlines() if "/api/quit" in l)
-        expr = re.match(r"\s*do shell script (.*)$", line).group(1)
-        props = [l for l in src.splitlines() if l.startswith(("property tokenPath", "property base"))]
-        script = "\n".join(l.replace("property ", "set ").replace(" : ", " to ", 1) for l in props) + f"\nreturn {expr}"
-        shell = subprocess.run(["osascript", "-e", script], capture_output=True, text=True, timeout=30).stdout.strip()
-        assert "curl" in shell and token not in shell
-        # a stand-in curl that writes down its arguments, then runs the real one
-        bin_dir = tmp_path / "bin"
-        bin_dir.mkdir()
-        real = subprocess.run(["/usr/bin/which", "curl"], capture_output=True, text=True).stdout.strip()
-        (bin_dir / "curl").write_text(f'#!/bin/sh\nprintf "%s\\n" "$@" > "{tmp_path}/argv"\nexec {real} "$@"\n')
-        (bin_dir / "curl").chmod(0o755)
-        r = subprocess.run(["/bin/sh", "-c", shell], env={**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}"},
-                           capture_output=True, text=True, timeout=30)
-        assert r.returncode == 0, r.stderr
-        assert got == [("/api/quit", token, "application/json", b"{}")]
-        argv = (tmp_path / "argv").read_text()
-        assert token not in argv, "the token was an argument of curl, readable by every account with ps"
-    finally:
-        srv.shutdown()
-        purge_app()
 
 
 def test_the_token_is_made_on_a_drive_without_hard_links(tmp_path, monkeypatch):
@@ -744,22 +661,27 @@ def test_another_persons_research_brain_on_the_port_is_not_taken_for_ones_own(tm
 
 STAND_IN = """import http.server, json, sys
 class H(http.server.BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
     def do_GET(self):
-        self.send_response(200); self.end_headers(); self.wfile.write(sys.argv[1].encode())
+        self.rfile.read(int(self.headers.get("Content-Length") or 0))
+        with open(sys.argv[2], "a") as f: f.write(f"{self.command} {self.path} {dict(self.headers)}\\n")
+        self.send_response(200); self.send_header("Content-Length", str(len(sys.argv[1]))); self.end_headers(); self.wfile.write(sys.argv[1].encode())
+    do_POST = do_GET
     def log_message(self, *a): pass
-s = http.server.HTTPServer(("127.0.0.1", 0), H); print(s.server_address[1], flush=True); s.serve_forever()
+s = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H); print(s.server_address[1], flush=True); s.serve_forever()
 """
 
 
 @pytest.fixture
-def stand_in():
-    """start(answer, **who): a program that holds a port and gives this answer to everything; returns the port."""
+def stand_in(tmp_path):
+    """start(answer, **who): a program that holds a port and gives this answer to everything; returns the port. What it was
+    sent is in tmp_path / "seen"."""
     started = []
 
     def start(answer, **who):
         python = shutil.which("python3", path="/usr/bin:/bin") if who else sys.executable
-        started.append(subprocess.Popen([python, "-I", "-S", "-c", STAND_IN, answer], cwd="/" if who else None, stdout=subprocess.PIPE,
-                                        text=True, **who))
+        started.append(subprocess.Popen([python, "-I", "-S", "-c", STAND_IN, answer, os.devnull if who else str(tmp_path / "seen")],
+                                        cwd="/" if who else None, stdout=subprocess.PIPE, text=True, **who))
         return int(started[-1].stdout.readline())
     yield start
     for p in started:
@@ -777,7 +699,7 @@ def test_what_cannot_show_that_it_is_yours_gets_no_sign_in_address(tmp_path, mon
     from research_brain import cli, launcher
     monkeypatch.setattr(launcher, "open_window", lambda url: pytest.fail("a window on it"))
     monkeypatch.setattr(launcher, "open_browser", lambda url: pytest.fail("a browser on it"))
-    monkeypatch.setattr(launcher, "_listener_mine", lambda port: whose)
+    monkeypatch.setattr(launcher, "_listener_mine", lambda *a: whose)
     monkeypatch.setattr("research_brain.winwindow.available", lambda: False)
     monkeypatch.setattr("research_brain.macwindow.available", lambda: False)
     port = stand_in(answer)
@@ -829,3 +751,182 @@ def test_a_deleted_access_token_is_named_as_a_reason(tmp_path, monkeypatch, caps
         said = capsys.readouterr().err
         assert "access token was replaced" in said and "quit it and open it again" in said
         assert said.index("quit it and open it again") < said.index("open --port")
+
+
+def _applets_quit(port, command):
+    """The shell line the Dock applet's Quit runs, as AppleScript puts it together, for this command."""
+    import shlex
+    from research_brain import launcher
+    src = launcher._mac_applet_source(str(command), port)
+    handler = src[src.index("on quit"):]
+    expr = re.search(r"do shell script (.*)", handler).group(1)
+    props = dict(re.findall(r"^property (\w+) : (.*)$", src, re.M))
+    if sys.platform == "darwin":
+        script = "\n".join(f"set {k} to {v}" for k, v in props.items()) + f"\nreturn {expr}"
+        return subprocess.run(["osascript", "-e", script], capture_output=True, text=True, timeout=30).stdout.strip()
+
+    def text(v):
+        return re.sub(r"\\(.)", r"\1", v[1:-1])
+    return "".join(text(part) if part.startswith('"') else shlex.quote(text(props[part.removeprefix("quoted form of ")]))
+                   if part.startswith("quoted form of ") else text(props[part]) for part in re.findall(r'"(?:\\.|[^"\\])*"|(?:quoted form of )?\w+', expr))
+
+
+def _quit_from_the_dock(port, tmp_path):
+    """Runs it, with a stand-in for what is installed: this Python, and what the system is taken to say of the port's program."""
+    from research_brain import launcher
+    whose = launcher._listener_mine(port)
+    command = tmp_path / "research brain"
+    code = (f"import sys; from research_brain import cli, launcher; launcher._listener_mine = lambda *a: {whose!r}; "
+            "sys.exit(cli.main(sys.argv[1:]))")
+    command.write_text(f"#!/bin/sh\nexec '{sys.executable}' -c \"{code}\" \"$@\"\n")
+    command.chmod(0o755)
+    (tmp_path / "data").mkdir(exist_ok=True)
+    return subprocess.run(["/bin/sh", "-c", _applets_quit(port, command)], capture_output=True, text=True, timeout=60,
+                          env={**os.environ, "PYTHONPATH": str(ROOT / "src")}).returncode
+
+
+def _quit_from_the_window(port, tmp_path):
+    from research_brain import macwindow, winwindow
+    assert winwindow._quit_server is macwindow._quit_server  # Windows: the same
+    macwindow._quit_server(f"http://127.0.0.1:{port}")
+
+
+def _quit_from_a_terminal(port, tmp_path):
+    from research_brain import cli
+    return cli.main(["quit", "--port", str(port)])
+
+
+def _hand_over_a_pdf(port, tmp_path):
+    from research_brain import cloudfetch
+    try:
+        cloudfetch.import_pdf(f"http://127.0.0.1:{port}", "a.pdf", b"%PDF-1.4")
+    except cloudfetch.CloudError as e:
+        return str(e)
+
+
+def _hand_over_a_deck(port, tmp_path):
+    from research_brain import cloudfetch
+    try:
+        cloudfetch.import_deck(f"http://127.0.0.1:{port}", "a.pptx", b"PK")
+    except cloudfetch.CloudError as e:
+        return str(e)
+
+
+def _ask_for_an_evaluation(port, tmp_path):
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("eval_quality", ROOT / "scripts" / "eval_quality.py")
+    ev = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(ev)
+    try:
+        ev._sse(port, "/api/general/stream", {"question": "q"})
+    except (OSError, RuntimeError) as e:
+        return str(e)
+
+
+posix = pytest.mark.skipif(os.name == "nt", reason="the Dock applet runs a shell line")
+SENDERS = [_quit_from_the_window, _quit_from_a_terminal, _hand_over_a_pdf, _hand_over_a_deck, _ask_for_an_evaluation,
+           pytest.param(_quit_from_the_dock, marks=posix)]
+
+
+@pytest.mark.parametrize("answer", ['{"running": true}', '{"running": true, "proof": "x"}', "no"])
+@pytest.mark.parametrize("whose", [None, False])
+@pytest.mark.parametrize("sender", SENDERS)
+def test_the_access_token_goes_to_no_program_that_is_not_known_to_be_yours(tmp_path, monkeypatch, capsys, stand_in, sender, whose, answer):
+    """research brain stopped and another account's program took its port: quitting, or a PDF on its way, gave it the token."""
+    monkeypatch.setenv("RB_DATA_DIR", str(tmp_path / "data"))
+    from research_brain import launcher, localauth
+    monkeypatch.setattr(launcher, "_listener_mine", lambda *a: whose, raising=False)
+    port = stand_in(answer)
+    said = sender(port, tmp_path)
+    seen = (tmp_path / "seen").read_text()
+    assert localauth.token() not in seen and "POST" not in seen and "GET /api/status?asked=" in seen
+    log = tmp_path / "data" / "app.log"
+    told = f"{said} {capsys.readouterr().err} {log.read_text() if log.exists() else ''}"
+    assert f"on port {port}" in told  # and why is said
+
+
+@pytest.mark.parametrize("sender", SENDERS)
+def test_the_access_token_goes_to_an_older_version_of_yours(tmp_path, monkeypatch, stand_in, sender):
+    """One of 3.1.0 that still runs after an update shows no proof. It can be quit, and takes a PDF."""
+    monkeypatch.setenv("RB_DATA_DIR", str(tmp_path / "data"))
+    from research_brain import localauth
+    sender(stand_in('{"running": true}'), tmp_path)
+    (sent,) = [ln for ln in (tmp_path / "seen").read_text().splitlines() if ln.startswith("POST")]
+    assert localauth.token() in sent
+
+
+def _stops(proc):
+    try:
+        proc.wait(20)
+        return True
+    except subprocess.TimeoutExpired:
+        return False
+
+
+@pytest.mark.parametrize("sender", [_quit_from_the_window, _quit_from_a_terminal, pytest.param(_quit_from_the_dock, marks=posix)])
+def test_quit_stops_your_own_at_once(tmp_path, monkeypatch, capsys, sender):
+    from rb_testserver import run_server
+    with run_server(tmp_path / "library") as srv:
+        monkeypatch.setenv("RB_DATA_DIR", str(srv.data_dir))
+        from research_brain import launcher
+        monkeypatch.setattr(launcher, "_listener_mine", lambda *a: None)  # its proof is enough
+        t0 = time.monotonic()
+        assert not sender(srv.port, tmp_path)
+        assert time.monotonic() - t0 < (10 if sender is _quit_from_the_dock else 2)
+        assert _stops(srv.proc)
+    assert "not stopped" not in capsys.readouterr().err
+    t0 = time.monotonic()
+    assert not sender(srv.port, tmp_path) and time.monotonic() - t0 < 10  # none runs: nothing to say
+
+
+@pytest.mark.skipif(os.name == "nt", reason="stops a program for a while with a signal")
+def test_a_busy_one_of_yours_is_quit_when_it_gets_to_it(tmp_path, monkeypatch):
+    """It can't show that it is yours while it is busy. The system says so, and it must not go on running for that. The
+    request was given up after half a second, and a server drops one that nobody waits for."""
+    import signal
+    import threading
+    from rb_testserver import run_server
+    with run_server(tmp_path / "library") as srv:
+        monkeypatch.setenv("RB_DATA_DIR", str(srv.data_dir))
+        from research_brain import launcher, macwindow
+        try:
+            srv.proc.send_signal(signal.SIGSTOP)
+            t0 = time.monotonic()
+            assert "It is busy" in launcher.quit_server(srv.base) and time.monotonic() - t0 < 7  # not for ever, and not without a word
+            srv.proc.send_signal(signal.SIGCONT)
+            time.sleep(1)
+            srv.proc.send_signal(signal.SIGSTOP)
+            threading.Timer(2, srv.proc.send_signal, [signal.SIGCONT]).start()
+            macwindow._quit_server(srv.base)
+        finally:
+            srv.proc.send_signal(signal.SIGCONT)
+        assert _stops(srv.proc)
+
+
+def test_an_answer_that_never_ends_holds_up_no_quitting(tmp_path, monkeypatch):
+    import threading
+    monkeypatch.setenv("RB_DATA_DIR", str(tmp_path / "data"))
+    from research_brain import launcher
+    monkeypatch.setattr(launcher, "_listener_mine", lambda *a: None)
+    with socket.create_server(("127.0.0.1", 0)) as s:
+        def drip():
+            c, _ = s.accept()
+            try:
+                c.sendall(b"HTTP/1.1 200 OK\r\n")
+                for _ in range(200):
+                    c.sendall(b"X-More: 1\r\n")
+                    time.sleep(0.1)
+            except OSError:
+                pass
+        threading.Thread(target=drip, daemon=True).start()
+        t0 = time.monotonic()
+        assert "was not stopped" in launcher.quit_server(f"http://127.0.0.1:{s.getsockname()[1]}")
+        assert time.monotonic() - t0 < 5
+
+
+def test_one_place_sends_the_access_token():
+    """launcher.request, which lets the other end show that it is yours first."""
+    found = {f.name for d in ("src/research_brain", "scripts", "packaging") for f in (ROOT / d).rglob("*") if f.suffix in (".py", ".sh", ".ps1", ".iss")
+             and re.search(r"localauth\.(headers|HEADER|token_path)\b|X-RB-Token|[\"'/]local-token", f.read_text(encoding="utf-8", errors="replace"))}
+    assert found == {"launcher.py", "localauth.py", "vaultzip.py"}  # (vaultzip.py: the names of files no export takes)
+    assert (ROOT / "src" / "research_brain" / "launcher.py").read_text(encoding="utf-8").count("localauth.headers(") == 1

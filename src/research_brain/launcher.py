@@ -17,6 +17,8 @@ app/uninstall.py, the whole program).
 """
 from __future__ import annotations
 
+import contextlib
+import http.client
 import json
 import os
 import secrets
@@ -24,7 +26,9 @@ import shutil
 import socket
 import subprocess
 import sys
+import threading
 import time
+import urllib.parse
 import urllib.request
 import webbrowser
 from pathlib import Path
@@ -46,29 +50,63 @@ def not_ours(port: int) -> str:
     """What to say when what answers on this port is not known to be this copy's: another person's on a shared computer,
     or another copy of one's own. "" when it is, and when nothing answers. Versions up to 3.1.0 can't prove it (one may
     still run after an update): such a one counts when the system says that this account runs it, and that is said."""
-    asked = secrets.token_urlsafe(16)
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=2)
     try:
-        with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/status?asked={asked}", timeout=2) as r:
-            got = json.loads(r.read(1_000_000))
-        said = got.get("proof") if isinstance(got, dict) else None
-    except (OSError, ValueError) as e:
-        if isinstance(getattr(e, "reason", e), ConnectionRefusedError):  # nothing there
-            return ""
-        got = said = None
-    if said and localauth.same(str(said), localauth.proof(asked, port)):
+        conn.connect()
+        shown = _shows_it_is_ours(conn)
+    except ConnectionRefusedError:  # nothing there
         return ""
-    mine = _listener_mine(port)
-    if mine and not said:
-        if isinstance(got, dict):
-            print(f"The research brain running on port {port} is of an older version. Quit it and open it again to use version "
-                  f"{__version__}.", file=sys.stderr)
-        return ""  # (without an answer to read: it is busy, or stopping)
+    except OSError:
+        shown = "busy"
+    finally:
+        conn.close()
+    why = "" if shown == "ours" else _why_not_ours(port, shown)
+    if shown == "older" and not why:
+        print(f"The research brain running on port {port} is of an older version. Quit it and open it again to use version "
+              f"{__version__}.", file=sys.stderr)
+    return why
+
+
+def _shows_it_is_ours(conn: http.client.HTTPConnection) -> str:
+    """What the one at the other end of this connection answers to a question made up now: "ours" (the proof is right),
+    "wrong", "older" (an answer without a proof, as versions up to 3.1.0 give) or "busy" (no answer to read: also one that
+    is stopping). Sends nothing that is secret, and takes no longer than the connection's timeout in all."""
+    asked = secrets.token_urlsafe(16)
+    sock = conn.sock
+
+    def enough():  # (an answer that comes drop by drop would go on for ever)
+        with contextlib.suppress(OSError):
+            sock.shutdown(socket.SHUT_RDWR)
+    timer = threading.Timer(conn.timeout, enough)
+    timer.daemon = True
+    timer.start()
+    try:
+        conn.request("GET", f"/api/status?asked={asked}")
+        r = conn.getresponse()
+        got = json.loads(r.read(1_000_000))
+        if r.status != 200 or not isinstance(got, dict):
+            return "busy"
+    except (OSError, ValueError, http.client.HTTPException):
+        return "busy"
+    finally:
+        timer.cancel()
+    if not got.get("proof"):
+        return "older"
+    return "ours" if localauth.same(str(got["proof"]), localauth.proof(asked, conn.port)) else "wrong"
+
+
+def _why_not_ours(port: int, shown: str, limit: float = 20) -> str:
+    """What to say of one that did not show that it is ours. "" when the system says that this account runs it, and it
+    gave no wrong proof. limit: seconds for asking the system."""
+    mine = _listener_mine(port, limit)
+    if mine and shown != "wrong":
+        return ""
     free = next((p for p in range(port + 1, min(port + 50, 65536)) if not _port_busy(p)), port + 1)
     other = f"open this one on a port of its own:  research-brain open --port {free}"
     if mine is False:
         return (f"The research brain running on port {port} is not this one: it is another person's on this computer. To use yours, "
                 f"{other}")
-    if said:
+    if shown == "wrong":
         whose = "another copy of yours" if mine else "another person's or another copy of yours"
         return (f"The research brain running on port {port} is not this one, or its access token was replaced while it ran (the file "
                 f"{localauth.TOKEN_FILE} was deleted). If it is the one you use, quit it and open it again. If it is "
@@ -77,7 +115,67 @@ def not_ours(port: int) -> str:
             f"quit it and open it again. If it is another person's, {other}")
 
 
-def _listener_mine(port: int) -> bool | None:
+class NotOurs(OSError):
+    """What holds the port is not known to be this copy's research brain: nothing was sent to it."""
+
+
+@contextlib.contextmanager
+def request(base: str, path: str, body: bytes, ctype: str, timeout: float, patience: float = 5, accept: str = "*/*"):
+    """POST to the research brain at `base` with the access token; gives the answer (http.client.HTTPResponse). The one way this
+    program sends the token: first the other end shows that it is ours, and the token goes over that same connection, so no
+    other program can take the port in between. One that can't show it (busy, or up to 3.1.0) gets it when the system says
+    that this account runs it; else NotOurs. patience: seconds for showing it. A TimeoutError says that the request was sent, and
+    no answer came in `timeout` seconds."""
+    port = urllib.parse.urlsplit(base).port or 80
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=patience)
+    try:
+        _connect(conn)
+        if (shown := _shows_it_is_ours(conn)) != "ours":
+            conn.close()
+            _connect(conn)  # first, so that what the system says is of the one at the other end
+            if why := _why_not_ours(port, shown, 10):  # (Windows takes seconds to say it)
+                raise NotOurs(why)
+        conn.auto_open = 0  # never a new connection to who knows whom
+        if conn.sock is not None:
+            conn.sock.settimeout(timeout)
+        conn.request("POST", path, body, localauth.headers({"Content-Type": ctype, "Accept": accept}))
+        yield conn.getresponse()
+    except http.client.HTTPException as e:
+        raise ConnectionResetError(f"the connection broke off ({type(e).__name__})") from None
+    finally:
+        conn.close()
+
+
+def _connect(conn: http.client.HTTPConnection) -> None:
+    try:
+        conn.connect()
+    except TimeoutError:
+        raise ConnectionAbortedError("it takes no connection") from None
+
+
+def quit_server(base: str, window_closed: bool = False, wait: float = 3) -> str:
+    """Ask the server to stop: "" when it was asked, or none runs; else why it may still be running. Its answer comes in
+    milliseconds (it stops afterwards, in the background), and from then on it says it's stopping, so an app opened again
+    right away starts a fresh one. wait: seconds for the answer of a busy one, which drops the request when nobody waits for it.
+
+    window_closed: only the window closed (not Quit): the server stays while PDF viewers in your browser still use
+    it, and stops by itself a while after the last one closes (app/server.py api_quit)."""
+    try:
+        with request(base, "/api/quit", json.dumps({"window_closed": True} if window_closed else {}).encode(), "application/json",
+                     timeout=wait, patience=1) as r:
+            if r.status in (200, 503):  # 503: it is stopping already
+                return ""
+            why = f"It answered with HTTP {r.status}."
+    except ConnectionRefusedError:  # none runs
+        return ""
+    except TimeoutError:
+        why = "It is busy, and did not answer. Try again in a moment."
+    except OSError as e:
+        why = str(e)
+    return f"research brain was not stopped. {why}"
+
+
+def _listener_mine(port: int, limit: float = 20) -> bool | None:
     """Whether the program listening on this port runs as this account, as the system says it. None when that can't be told."""
     try:
         if sys.platform.startswith("linux"):
@@ -92,11 +190,11 @@ def _listener_mine(port: int) -> bool | None:
                   "Invoke-CimMethod -MethodName GetOwnerSid | ForEach-Object Sid }); "
                   "if ($p.Count -and $sid.Count -eq $p.Count -and -not ($sid -ne $me)) { 'mine' }")
             r = subprocess.run(["powershell", "-NoProfile", "-Command", ps], capture_output=True, text=True, errors="replace",
-                               timeout=20, creationflags=0x08000000)
+                               timeout=limit, creationflags=0x08000000)
             return r.stdout.strip() == "mine" or None
         # a Mac: lsof shows this account its own programs only
         r = subprocess.run(["/usr/sbin/lsof", "-nP", "-a", "-u", str(os.getuid()), f"-iTCP@127.0.0.1:{port}", "-sTCP:LISTEN", "-t"],
-                           capture_output=True, text=True, timeout=20)
+                           capture_output=True, text=True, timeout=limit)
         return bool(r.stdout.strip()) or None
     except (OSError, ValueError, IndexError, subprocess.SubprocessError):
         return None
@@ -152,8 +250,7 @@ def open_browser(url: str) -> bool:
 
 def no_window(base: str) -> str:
     """What to say when there is no screen or browser here for the window of the server at `base`."""
-    from urllib.parse import urlsplit
-    port = urlsplit(base).port
+    port = urllib.parse.urlsplit(base).port
     return (f"research brain is running, but there is no screen or browser here to show it in. Open this address in a browser on this "
             f"computer within 90 seconds (research-brain link prints a new one):\n{localauth.entry_url(base, anyone=True)}\n"
             f"Connected with SSH? Connect with  ssh -L {port}:127.0.0.1:{port} you@this-computer  and open the address in the browser "
@@ -445,7 +542,7 @@ property logDir : {_as_str(data)}
 property logPath : {_as_str(data / "app.log")}
 property failFlag : {_as_str(data / "launch-failed")}
 property base : {_as_str(f"http://127.0.0.1:{port}")}
-property tokenPath : {_as_str(data / localauth.TOKEN_FILE)}
+property portNumber : "{port}"
 property startedAt : missing value
 property wasUp : false
 property selfQuit : false
@@ -504,8 +601,10 @@ end idle
 on quit
 	if not selfQuit then
 		try
-			-- the token goes to curl on its standard input (-K -), never as an argument: every account can read arguments with ps
-			do shell script "printf 'header = \\"{localauth.HEADER}: %s\\"\\\\n' \\"$(cat " & quoted form of tokenPath & ")\\" | curl -sf -m 3 -X POST -H 'Content-Type: application/json' -K - -d '{{}}' " & base & "/api/quit >/dev/null"
+			-- the command makes sure that it is your research brain that it stops, and takes a few seconds at most
+			do shell script quoted form of rbCmd & " quit --port " & portNumber & " >> " & quoted form of logPath & " 2>&1 </dev/null"
+		on error
+			display notification "It may still be running. What it said is at the end of " & logPath with title "research brain"
 		end try
 	end if
 	continue quit
