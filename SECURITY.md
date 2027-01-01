@@ -663,6 +663,7 @@ Three smaller ways are not the library itself, but can carry words of it:
   Capitals don't matter, and any other value than a clear no (`false`, `no`, `off`, `public` …) counts as private.
 - Out of the box what you write as an item of its own is private: **notes** (also those attached to a paper, and those you
   wrote in Zotero), **open questions** and **highlights** (fragments). **Papers** are shareable.
+- A remark you add to a paper without a quote counts as a note and as a highlight: when one of the two is private by default, so is it.
 - **Your summary** and the **Notes** box in a paper's own panel are part of the paper. They go to the AI with it, and are
   private when the paper is. The page says so above the Notes box when an AI is connected, and the line under an answer says
   when they went along. To keep a thought here, lock the paper or write a separate note.

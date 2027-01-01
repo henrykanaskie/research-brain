@@ -433,8 +433,12 @@ def _own(item: dict, kinds_set: set) -> bool:
     flag = explicit_flag(item)
     if flag is not None:
         return flag
-    # a note of yours from Zotero hangs on its paper as a fragment, but it is a note, not a highlight
-    return ("note" if item.get("zotero_note") else str(item.get("type") or "note").lower()) in kinds_set
+    # a note of yours from Zotero hangs on its paper as a fragment, but it is a note, not a highlight; and what you typed on
+    # a paper here without a quote is a note too, shareable only when highlights are as well
+    typ = str(item.get("type") or "note").lower()
+    typed = typ == "fragment" and not str(item.get("quote") or "").strip() and not item.get("zotero_key")
+    kinds = {"note"} if item.get("zotero_note") else {typ, "note"} if typed else {typ}
+    return not kinds.isdisjoint(kinds_set)
 
 
 def _compute(item: dict, by_id: dict, kinds_set: set, depth: int = 0) -> bool:

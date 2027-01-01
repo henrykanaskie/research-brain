@@ -49,6 +49,18 @@ def lib(tmp_path):
     privacy.configure(None)
 
 
+@pytest.mark.parametrize("private,remark,quote", [(["note"], True, False), (["fragment"], True, True), ([], False, False)])
+def test_a_remark_without_a_quote_is_shareable_only_when_notes_and_highlights_are(lib, private, remark, quote):
+    s, P = lib
+    P.save_settings(private_by_default=private)
+    paper = s.create({"type": "paper", "title": "Hall thruster paper"})["id"]
+    typed = s.create({"type": "fragment", "parent": paper, "body": "my own idea", "quote": " "})
+    marked = s.create({"type": "fragment", "parent": paper, "body": "my own idea", "quote": "q"})
+    assert P.is_private(typed) is P.is_private_id(typed["id"]) is remark
+    assert P.is_private(marked) is P.is_private_id(marked["id"]) is quote
+    assert not P.is_private(s.update(typed["id"], {"private": False})), "marked one by one as before"
+
+
 def test_defaults_inheritance_settings_upgrade_and_failing_closed(lib, monkeypatch):
     """What is private by default (what you write, not papers), explicit flags, fragments inheriting from a
     private paper, the flag in the note file, and the settings file in the library. A library saved with the

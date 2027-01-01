@@ -117,7 +117,7 @@
     const counts = el('p', { class: 'ls-p' });
     const logBox = el('div', { class: 'pv-log-wrap' });
     sec.append(el('div', { class: 'ls-p', text: 'Private by default (an item can still be marked either way):' }), kindsBox,
-      el('p', { class: 'ls-p', id: 'pv-paper-notes', text: 'Your summary and notes in a paper’s own panel belong to the paper. They go to the AI with it, unless the paper is private.' }),
+      el('p', { class: 'ls-p', id: 'pv-paper-notes', text: 'Your summary and notes in a paper’s own panel belong to the paper. They go to the AI with it, unless the paper is private. A remark you add to a paper without a quote counts as a note and as a highlight: it is shareable by default only when both are.' }),
       el('label', { class: 'ls-check' }, local, el('span', { text: 'Let a local model server (Ollama, LM Studio, … on this computer) read private items. Cloud agents never do.' })),
       counts, el('div', { class: 'ls-h', text: 'What was sent to AI' }),
       el('p', { class: 'ls-p', text: 'Every request to an AI agent, newest first: when, which agent and model, what for, which items, and how big. The log holds ids only, never content (state/ai_log.jsonl in your library).' }),
