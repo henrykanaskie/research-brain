@@ -334,10 +334,10 @@ def _checked_path():
 
 
 def _checked() -> dict:
+    from . import fsio
     try:
-        d = json.loads(_checked_path().read_text(encoding="utf-8"))
-        return d if isinstance(d, dict) else {}
-    except (OSError, ValueError):
+        return fsio.load_json(_checked_path())
+    except OSError:
         return {}
 
 

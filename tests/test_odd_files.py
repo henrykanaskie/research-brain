@@ -1,0 +1,187 @@
+"""A library folder that is opened as it is, whose JSON files hold something else than the app's own do: each such file is left
+as it is and named, and no page fails. (What a library zip brings is checked by the same rules: tests/test_storage.py.)"""
+from __future__ import annotations
+
+import copy
+import json
+
+import pytest
+from fastapi.testclient import TestClient
+from rb_app import load_server
+from test_storage import FITS, MADE
+
+Q, P, F = "a", "b", "c"   # a question, a paper and a highlight on it
+AT = "2026-01-01T00:00:00+00:00"
+CARD = {"id": "c_0123abcd", "paper": P, "kind": "quantity", "text": "t", "latex": "", "quantity": {"name": "speed", "symbol": "v", "value": 2.0, "uncertainty": None, "unit": "m/s", "conditions": ""},
+        "locator": {"quote": "q", "verified": True, "page": 1}, "status": "confirmed", "origin": "ai", "private": False, "created": AT, "updated": AT}
+FILES = {**{f"state/{n}": x for n, x in FITS.items() if n.endswith(".json")}, **{f".index/{n}": x for n, x in MADE.items()},
+         "state/questions/a.json": {"items": [{"id": "0123456789ab", "key": "doi:10.1/a", "kind": "paper", "verdict": "new", "score": 0.5, "found_at": AT, "ref": {"doi": "10.1/a"}, "title": "T",
+                                               "why": "w", "paper": {"title": "T", "year": 2001, "authors": ["A"]}}], "scout": {}, "agent": {}},
+         "state/ai-summaries/b.json": {"text": "A summary", "at": AT, "agent": "x", "paper_chars": 5, "source": "text"},
+         "state/linked.json": {"folders": [{"id": "0123456789", "path": "/nowhere/papers", "added": AT, "names": {"": "R"}}],
+                               "files": {P: {"f": "0123456789", "rel": "b.pdf", "size": 3}}, "ignored": {"0123456789": ["x.pdf"]}},
+         "state/backup.json": {"id": "0123abcd", "choice": "set", "destination": "/nowhere/backups", "last": {"at": AT, "files": 3, "same_volume": False}, "skipped": None, "error": {"at": AT, "why": "x"},
+                               "last_try": AT, "ask_after": None, "by": "x"},
+         "state/unfinished.json": {},
+         "cards/b.json": {"paper": P, "cards": [CARD], "extractions": [{"at": AT, "agent": "x", "cards": 1}]},
+         "memory/pending.json": [{"id": "p-0123456789", "date": "2026-01-01", "sources": [{"id": P, "page": 1}], "text": "A finding"}],
+         ".index/topic-recs.json": {"r": {"items": [{"kind": "rec", "key": "k", "s2_id": "k", "title": "T", "year": 2001, "authors": ["A"], "reason": "w", "score": 0.1, "sources": ["cited"], "cited_by": 2}],
+                                          "at": 1.5, "sig": "0", "error": "", "offline": False, "tried": 1.5}},
+         ".index/refs-cache.json": {"DOI:10.1/a": {"at": 1.5, "refs": [{"title": "T"}]}},
+         ".index/explanations.json": {"a|b": {"sig": "0", "text": "t", "at": AT}},
+         ".index/copies-seen.json": {"/x/Plan 2.md": 1.5}, ".index/kept-saved.json": {"abc": 1}}
+NOTES = {"Questions/Why.md": f"---\nid: {Q}\ntype: question\ntitle: Why\nlinks: [b]\n---\nx", "Papers/T.md": f"---\nid: {P}\ntype: paper\ntitle: Tides\ndoi: 10.1/a\n---\nabout",
+         "Highlights/H.md": f"---\nid: {F}\ntype: fragment\ntitle: H\nparent: {P}\nquote: q\npage: 1\n---\nx", "Topics/r.md": "---\nname: R\n---\n\n- [[b]]\n"}
+
+
+def library(root, files):
+    for name, x in {**NOTES, **files}.items():
+        p = root / name
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(json.dumps(x) if name.endswith(".json") else x, encoding="utf-8")
+
+
+def routes(server):
+    """Every page's own request, for the notes above."""
+    fill = {"nid": P, "qid": Q, "slug": "r", "key": "library", "pid": P, "rid": "0f", "a": Q, "b": P, "page": "1", "doi": "10.1/a", "topic": "r"}
+    out = []
+    for path, ways in server.app.openapi()["paths"].items():
+        if "get" in ways and not any(x in path for x in ("/events", "/stream", "/shutdown", "/voice")):
+            ps = [p["name"] for p in ways["get"].get("parameters", []) if p.get("required") and p["in"] == "query"]
+            for nid in ((Q, P) if "{nid}" in path else (P,)):
+                url = path
+                for k, v in {**fill, "nid": nid}.items():
+                    url = url.replace("{%s}" % k, v)
+                if "{" not in url:
+                    out.append((url, {n: fill.get(n, "tides") for n in ps}))
+    return out
+
+
+def paths_in(x, at=()):
+    yield at
+    for k, v in (x.items() if isinstance(x, dict) else enumerate(x) if isinstance(x, list) else ()):
+        yield from paths_in(v, (*at, k))
+
+
+def put(x, at, v):
+    if not at:
+        return v
+    x = copy.deepcopy(x)
+    y = x
+    for k in at[:-1]:
+        y = y[k]
+    y[at[-1]] = v
+    return x
+
+
+def wrong(name):
+    """The file with a wrong thing in each of its places, one at a time, as far as the app depends on what is there."""
+    from research_brain import stateshape
+    for at in paths_in(FILES[name]):
+        for v in (5, "x", [5], {"q": 5}):
+            if not stateshape.as_ours(name, x := put(FILES[name], at, v)):
+                yield x
+
+
+SHAPED = [n for n in FILES if n != ".index/kept-saved.json"]
+
+
+def client(monkeypatch, tmp_path, files):
+    lib = tmp_path / "v"
+    library(lib, files)
+    s = load_server(monkeypatch, tmp_path, vault=lib, offline_scholar=True, RB_OFFLINE="1")
+    return s, TestClient(s.app, raise_server_exceptions=False), lib
+
+
+@pytest.mark.timeout(600)
+def test_no_page_fails_on_an_odd_file_and_none_is_changed(tmp_path, monkeypatch):
+    """One number where a list belongs was an error 500 in every page that reads the file."""
+    s, c, lib = client(monkeypatch, tmp_path, FILES)
+    slow = ("/api/slides/", "/api/plan", "/api/agents", "/api/video", "/api/manim", "/api/programs", "/api/py", "/api/update", "/api/cite", "/api/zotero", "/api/vault", "/viewer", "/pageframe")
+    gets = [(u, q) for u, q in routes(s) if not u.startswith(slow)] + [("/api/weeks/2026-W50", {}), ("/api/weeks/2026-W50/markdown", {})]
+    assert len(gets) > 60
+    bad = []
+    for name in SHAPED:
+        odd = list(wrong(name))
+        for x in (odd[0], odd[-1]):   # (the whole of it, and something deep in it)
+            (lib / name).write_text(text := json.dumps(x))
+            bad += [(name, text[:80], u) for u, q in gets if c.get(u, params=q).status_code == 500]
+            assert all(c.get(u).status_code == 200 for u in ("/api/graph", "/api/library", "/api/topics")), name
+            if name != ".index/copies-seen.json" and not name.startswith(".index/"):
+                assert (lib / name).read_text() == text, name
+        (lib / name).write_text(json.dumps(FILES[name]))
+    assert not bad
+    for name, at in {"memory/pending.json": (0, "id"), "cards/b.json": ("cards", 0, "created"), "state/novelty.json": ("runs", 0, "status"),
+                     "state/review.json": ("items", next(iter(FILES["state/review.json"]["items"])), "due")}.items():
+        x = copy.deepcopy(FILES[name])
+        y = x
+        for k in at[:-1]:
+            y = y[k]
+        del y[at[-1]]              # (something missing in it)
+        (lib / name).write_text(json.dumps(x))
+        bad += [(name, at, u) for u, q in gets if c.get(u, params=q).status_code == 500]
+        (lib / name).write_text(json.dumps(FILES[name]))
+    assert not bad
+
+
+@pytest.mark.parametrize("name", [n for n in SHAPED if not n.startswith(".index/")])
+def test_an_odd_file_is_never_saved_over_and_is_named(tmp_path, name):
+    from research_brain import fsio, paths
+    p = tmp_path / name
+    p.parent.mkdir(parents=True)
+    kind = type(FILES[name])
+    for x in wrong(name):
+        p.write_text(text := json.dumps(x))
+        with pytest.raises(paths.Odd):
+            fsio.load_json(p, kind)
+        with pytest.raises(paths.Odd):
+            fsio.write_atomic(p, "{}")
+        assert p.read_text() == text and [f.name for f in p.parent.iterdir()] == [p.name]
+        assert any(str(p) in said and "nothing is saved over it" in said for said in fsio.odd())
+    p.write_text(json.dumps(FILES[name]))          # put right
+    assert fsio.load_json(p, kind) == FILES[name] and not fsio.odd()
+    p.write_text(text)
+    with pytest.raises(paths.Odd):
+        fsio.load_json(p, kind)
+    p.unlink()                                     # or moved away: a new one is started
+    assert not fsio.odd() and fsio.load_json(p, kind) == kind()
+    fsio.write_atomic(p, "{}")
+    assert p.read_text() == "{}"
+
+
+@pytest.mark.parametrize("name", ["state/privacy.json", "state/private_seen.json", "cards/b.json"])
+def test_nothing_goes_to_an_ai_while_a_file_that_says_what_is_private_is_odd(tmp_path, monkeypatch, name):
+    s, c, lib = client(monkeypatch, tmp_path, FILES)
+    from research_brain import privacy
+    privacy.guard_prompt("about the tides", "claude")   # (as it is, this goes)
+    odd = list(wrong(name))
+    for x in (odd[0], odd[len(odd) // 2], odd[-1]):
+        (lib / name).write_text(text := json.dumps(x))
+        s, c, _ = client(monkeypatch, tmp_path, {name: x})
+        from research_brain import privacy
+        with pytest.raises(privacy.PrivacyError):
+            privacy.guard_prompt("about the tides", "claude")
+        assert c.get("/api/graph").status_code == 200 and (lib / name).read_text() == text
+    assert any((lib / name).name in n["text"] for n in s._notices())
+
+
+@pytest.mark.parametrize("name", ["state/linked.json", "state/library.json", "state/papers.json", "state/meta.json"])
+def test_a_library_whose_folders_are_not_known_says_which_file_it_is(tmp_path, monkeypatch, name):
+    """Where your papers and notes are is in these: taken for empty ones, the papers would be gone from the list."""
+    x = {"state/linked.json": {"folders": 5}, "state/library.json": {"documents": 5}, "state/papers.json": {"folder": [5]}, "state/meta.json": {"schema": 2, "had": 5}}[name]
+    with pytest.raises(OSError) as e:
+        client(monkeypatch, tmp_path, {**{n: v for n, v in FILES.items() if n != name}, name: x})
+    assert name.split("/")[-1] in str(e.value) and (tmp_path / "v" / name).read_text() == json.dumps(x)
+
+
+def test_a_deleted_paper_whose_list_of_what_to_restore_is_odd_stays_in_the_trash(tmp_path, monkeypatch):
+    _s, c, lib = client(monkeypatch, tmp_path, {})
+    token = c.delete(f"/api/notes/{P}").json()["restore"]["token"]
+    f = lib / ".trash" / token / "restore.json"
+    good = f.read_text()
+    for x in ([], 5, {**json.loads(good), "links": 5}, {**json.loads(good), "children": 5}):
+        f.write_text(json.dumps(x))
+        r = c.post("/api/notes/restore", json={"token": token})
+        assert r.status_code == 404 and "restore.json is damaged" in r.json()["detail"] and f.read_text() == json.dumps(x), x
+    f.write_text(good)
+    assert c.post("/api/notes/restore", json={"token": token}).status_code == 201

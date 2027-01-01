@@ -142,7 +142,7 @@ class Review:
                 st = data["items"].get(i)
                 it = dict(items[i])
                 it["is_new"] = st is None
-                it["due"] = st["due"] if st else today.isoformat()
+                it["due"] = (st or {}).get("due") or today.isoformat()
                 it["intervals"] = preview(st)
                 it["last"] = (st.get("history") or [None])[-1] if st else None
                 out.append(it)

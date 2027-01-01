@@ -632,9 +632,8 @@ def _save_ckpt(store, rid: str, snap: dict) -> None:
 def _load_ckpt(store, rid: str) -> dict | None:
     p = _ckpt_path(store, rid)
     try:
-        data = json.loads(p.read_text(encoding="utf-8"))
-        return data if isinstance(data, dict) else None
-    except (OSError, ValueError):
+        return fsio.load_json(p) or None
+    except OSError:
         return None
 
 
@@ -874,10 +873,10 @@ def _out(r: dict, alive: set | None = None, store=None) -> dict:
     "running" in the file looked stopped by a restart (seen as a check that errored the moment it finished)."""
     from . import budget
     out = {**r, "running": r["id"] in (RUNNING if alive is None else alive), "tokens": budget.tokens(r.get("chars_sent") or 0)}
-    if out["status"] == "running" and not out["running"]:  # left "running" by a restart
+    if out.get("status") == "running" and not out["running"]:  # left "running" by a restart
         out["status"], out["error"] = "error", out.get("error") or "Stopped when the app closed. Check again."
     if store is not None:
-        out["resumable"] = bool(out["status"] == "error" and not out["running"] and _ckpt_path(store, out["id"]).is_file())
+        out["resumable"] = bool(out.get("status") == "error" and not out["running"] and _ckpt_path(store, out["id"]).is_file())
     return out
 
 

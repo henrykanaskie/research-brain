@@ -1,7 +1,6 @@
 """Browser extension web annotations (/api/fragments*) and PDF-by-URL import (/api/import/url), mounted by server.py."""
 from __future__ import annotations
 
-import json
 import re
 import shutil
 from pathlib import Path
@@ -10,7 +9,7 @@ from urllib.parse import unquote, urlsplit
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel
 
-from . import cloudfetch, metadata, netgate, paperlink, pdfmerge, privacy, safety_api, scholar, unfinished, urlfetch, versions
+from . import cloudfetch, metadata, netgate, paperlink, paths, pdfmerge, privacy, safety_api, scholar, unfinished, urlfetch, versions
 from .acquire import sha256_file
 from .pdftext import extract, guess_title, why_unreadable
 from .review import Review
@@ -196,7 +195,7 @@ def install(app: FastAPI, *, store, get_note, with_extras, match_url, engagement
             meta_file = d / "restore.json"
             if not d.is_dir() or not meta_file.is_file():
                 raise HTTPException(404, "That highlight is no longer in the trash")
-            info = json.loads(meta_file.read_text(encoding="utf-8"))
+            info = paths.read_known(meta_file)
             fid = str(info.get("id") or "")
             src = d / f"{fid}.md"
             if not fid or not src.is_file():

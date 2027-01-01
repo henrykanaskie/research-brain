@@ -163,7 +163,7 @@ class Links:
                 if x.get("f") in roots and _inside(x.get("rel"))}
 
     def by_place(self) -> dict[tuple[str, str], str]:
-        return {(x["f"], x["rel"]): nid for nid, x in self.data()["files"].items()}
+        return {(x["f"], x["rel"]): nid for nid, x in self.data()["files"].items() if isinstance(x["rel"], str)}
 
     def link(self, nid: str, fid: str, rel: str, size: int = 0) -> None:
         with self.lock:
@@ -173,14 +173,14 @@ class Links:
 
     def files_in(self, fid: str) -> dict[str, dict]:
         """{paper id: {rel, size}} of a folder's linked PDFs."""
-        return {nid: x for nid, x in self.data()["files"].items() if x.get("f") == fid}
+        return {nid: x for nid, x in self.data()["files"].items() if x.get("f") == fid and isinstance(x["rel"], str)}
 
     def unlink(self, nid: str, ignore: bool = False) -> None:
         """Forget a paper's linked PDF (the file is left as it is). ignore: don't add that file back."""
         with self.lock:
             d = self.data()
             x = d["files"].pop(nid, None)
-            if x and ignore:
+            if x and ignore and isinstance(x["rel"], str):
                 lst = d["ignored"].setdefault(x["f"], [])
                 if x["rel"] not in lst:
                     lst.append(x["rel"])

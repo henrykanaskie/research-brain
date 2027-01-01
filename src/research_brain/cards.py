@@ -39,7 +39,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import applog, fsio, paths, versions
+from . import applog, fsio, paths, stateshape, versions
 from . import units
 from .textvec import dot_blocks
 
@@ -453,8 +453,8 @@ class CardStore:
             return {"paper": pid, "cards": [], "extractions": [], "_unreadable": "damaged" if isinstance(e, ValueError) else "held"}
         if isinstance(data, list):
             data = {"cards": data}
-        if not isinstance(data, dict) or not isinstance(data.get("cards"), list):  # (save always writes them)
-            print(f"[research_brain] can't read {p.name}: there are no cards in it")
+        if not isinstance(data, dict) or "cards" not in data or not stateshape.as_ours(p, data):  # (save always writes them)
+            print(f"[research_brain] can't read {p.name}: it does not hold what a file of cards does")
             return {"paper": pid, "cards": [], "extractions": [], "_unreadable": "damaged"}
         cards = [c for c in data["cards"] if isinstance(c, dict) and ID_RE.fullmatch(str(c.get("id") or ""))
                  and c.get("kind") in KINDS]
@@ -1086,10 +1086,7 @@ class CardIndex:
     def _dense(self, cards, texts):
         with self.lock:
             if self._vec_cache is None:
-                try:
-                    self._vec_cache = json.loads(self._cache_file().read_text(encoding="utf-8"))
-                except (OSError, ValueError):
-                    self._vec_cache = {}
+                self._vec_cache = fsio.load_made(self._cache_file())
             cache = self._vec_cache
             hs = [hashlib.sha1(t.encode()).hexdigest()[:16] for t in texts]
             todo = [i for i, (c, h) in enumerate(zip(cards, hs)) if (cache.get(c["id"]) or {}).get("h") != h]
@@ -1163,13 +1160,10 @@ class CardIndex:
         if self._links.get("sig") == sig:
             return self._links["links"]
         f = self.cs.index_dir / "card_links.json"
-        try:
-            disk = json.loads(f.read_text(encoding="utf-8"))
-            if disk.get("sig") == sig and isinstance(disk.get("links"), list):
-                self._links = {"sig": sig, "links": disk["links"]}
-                return disk["links"]
-        except (OSError, ValueError):
-            pass
+        disk = fsio.load_made(f)
+        if disk.get("sig") == sig:
+            self._links = disk
+            return disk["links"]
         out = compute_links([c for c in self.cs.all_cards() if c["status"] != "rejected"], self)
         self._links = {"sig": sig, "links": out}
         try:

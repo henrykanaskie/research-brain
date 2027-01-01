@@ -262,11 +262,9 @@ def _cache_path(store) -> Path:
 
 def _load_cache(store) -> dict:
     with _CACHE_LOCK:
-        p = _cache_path(store)
         try:
-            d = json.loads(p.read_text(encoding="utf-8"))
-            return d if isinstance(d, dict) else {}
-        except (OSError, ValueError):
+            return fsio.load_json(_cache_path(store))
+        except OSError:
             return {}
 
 
@@ -277,9 +275,7 @@ def _save_cache(store, data: dict) -> None:
         try:
             p = _cache_path(store)
             p.parent.mkdir(parents=True, exist_ok=True)
-            tmp = p.with_suffix(".json.tmp")
-            tmp.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
-            fsio.replace(tmp, p)
+            fsio.write_atomic(p, json.dumps(data, ensure_ascii=False))
         except OSError:
             pass
 

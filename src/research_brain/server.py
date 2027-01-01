@@ -1634,6 +1634,7 @@ def _notices() -> list[dict]:
                         f"It counts as private, and nothing is saved over it. Open it to {'look at its Versions' if n.get('_lost') else 'put this text back in its file'}, "
                         f"or put back an earlier copy of {store.note_path(n['id'])}, from a backup or your cloud service.", n["id"]) for n in store.torn()]
     now += topics_mod.unread(store)
+    now += [n for n in fsio.odd() if not any(n in said for said in now)]
     with contextlib.suppress(OSError):  # (can't be opened just now: Memory says so)
         now += [said] if (said := memory.about_wiped()) else []
     if held := [p for p in store.layout.unread if p.suffix == ".md"]:
@@ -2180,10 +2181,12 @@ def _restore_note(tok: str, job, again: bool = False) -> dict:
         if not d or meta_file.is_symlink() or not meta_file.is_file():
             raise gone
         try:
-            info = json.loads(fsio.read_text(meta_file))  # (one that can't be opened just now is not gone: 503)
-        except ValueError:
-            raise gone
-        nid = str(info.get("id") or "") if isinstance(info, dict) else ""
+            info = _paths.read_known(meta_file)
+        except _paths.Unreadable as e:
+            if e.held:  # (not gone: 503)
+                raise
+            raise HTTPException(404, str(e))
+        nid = str(info.get("id") or "")
         # the folder must be this very note's: <id>-<stamp>, so what restore.json says can't point anywhere else
         if not re.fullmatch(_NOTE_ID, nid) or _trash_folder(tok, nid) is None:
             raise gone

@@ -169,6 +169,9 @@ WITHOUT = {"settings.json": "delete it to start with new settings (your library 
            "meta.json": "delete it (your notes are not in it)"}
 
 
+NOT_OURS = "is not what research brain keeps there"
+
+
 class Unreadable(OSError):
     """A file that says how things are is there and can't be read: nothing may be taken for what it says, and nothing may
     be saved over it. held: it can't be opened just now; otherwise what is in it is damaged (wrong: how, when it is JSON
@@ -190,6 +193,17 @@ class Unreadable(OSError):
             "Close the other program, or let your cloud folder finish, then open research brain again." if self.held else
             "Put back an earlier copy of it, from a backup or from your cloud service, and open research brain again. If there is "
             f"none, {WITHOUT.get(self.path.name, 'delete it')}.")
+
+
+class Odd(Unreadable):
+    """A file of the library is JSON, but not what the app keeps in it (stateshape.as_ours): someone else's, or changed by hand."""
+
+    def __init__(self, path: Path):
+        super().__init__(path, held=False, wrong=NOT_OURS)
+
+    def __str__(self) -> str:
+        return (f"{super().__str__()} It is left as it is, and nothing is saved over it. Put back an earlier copy of it, from a backup or "
+                "your cloud service. If there is none, move it somewhere else: research brain then starts a new one.")
 
 
 class Away(Unreadable):
@@ -259,9 +273,11 @@ def read_known(path: Path) -> dict:
     """What a file that says how things are holds: {} only when there is none. Raises Unreadable when it is there and
     can't be opened, is damaged or says no such thing (_wrong), and changes nothing (fsio.load_json, before a save, sets a damaged one aside)."""
     try:
-        from . import fsio  # (paths.py is also loaded on its own, outside the package: then a plain read)
+        from . import fsio, stateshape  # (paths.py is also loaded on its own, outside the package: then a plain read)
         read = fsio.read_text
     except ImportError:
+        stateshape = None
+
         def read(p):
             return p.read_text(encoding="utf-8")
     try:
@@ -276,6 +292,8 @@ def read_known(path: Path) -> dict:
         raise Unreadable(path, held=False)
     if wrong := _wrong(Path(path).name, data):
         raise Unreadable(path, held=False, wrong=wrong)
+    if stateshape and not stateshape.as_ours(path, data):
+        raise Unreadable(path, held=False, wrong=NOT_OURS)
     return data
 
 
