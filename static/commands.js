@@ -57,6 +57,58 @@
   for (const ev of ['pointerup', 'pointercancel', 'contextmenu']) window.addEventListener(ev, released, true);
   window.addEventListener('blur', released);  // (not captured: a field losing the focus is not the window losing it)
 
+  // A text box you are in is never taken out of the page: the one put in its place is not the one you are in, whatever is
+  // copied over to it (letters being composed are broken off, undo is gone, and the next letters can go to the app).
+  const shown = (x) => x.getClientRects().length > 0;
+  const isBox = (x, part) => !!x && !!part && part.contains(x) && shown(x)
+    && x.matches('textarea, input:not([type=button], [type=submit], [type=checkbox], [type=radio], [type=file], [type=range], [type=color])');
+  /** The text box in `part` of the page that you are in, or null. */
+  RB.typingIn = (part) => (isBox(document.activeElement, part) ? document.activeElement : null);
+  // the box you were in as a dialog opened: the cursor goes back to it
+  const dialogOf = (x) => (x && x.closest ? x.closest('[aria-modal="true"]') : null);
+  let last = null, dialog = null, before = null;
+  document.addEventListener('focusin', (e) => {
+    const d = dialogOf(e.target);
+    if (d !== dialog) { dialog = d; before = last; }
+    last = e.target;
+  }, true);
+  const busyIn = (part) => {
+    const at = document.activeElement;
+    if (RB.typingIn(part)) return true;
+    return !!dialog && shown(dialog) && !dialog.contains(part) && (at === document.body || dialog.contains(at)) && isBox(before, part);
+  };
+  /** Make parent's children exactly `kids`, moving or adding only what differs (kept nodes stay put). */
+  RB.reconcileKids = (parent, kids) => {
+    // a node that is going away is taken out before the kept ones after it are looked at: putting a kept node in
+    // front of it would move it, and a moved frame (an interactive page) is loaded again by the browser, empty
+    const keep = new Set(kids);
+    let cur = parent.firstChild;
+    for (const k of kids) {
+      while (cur && !keep.has(cur)) { const nx = cur.nextSibling; cur.remove(); cur = nx; }
+      if (k === cur) { cur = cur.nextSibling; continue; }
+      parent.insertBefore(k, cur);
+    }
+    while (cur) { const nx = cur.nextSibling; cur.remove(); cur = nx; }
+  };
+  /** Asked before `part` is drawn again because the server answered: true when you are typing in it, and then draw() is
+   *  called once you have left it. What it is drawn from must stay as it is shown until then, so that a save still says
+   *  what it was based on. */
+  const waiting = new Map();
+  RB.later = (part, draw) => {
+    if (!busyIn(part)) return false;
+    const going = waiting.has(part);
+    waiting.set(part, draw);
+    const look = async () => {
+      if (!busyIn(part)) await RB.pressEnd();
+      if (busyIn(part)) { setTimeout(look, 150); return; }
+      const go = waiting.get(part);
+      waiting.delete(part);
+      if (part.isConnected) go();
+    };
+    if (!going) setTimeout(look, 150);
+    return true;
+  };
+
   const isMac = /Mac|iPhone|iPad|iPod/.test(navigator.platform || navigator.userAgent || '');
   const CHORD_MS = 800;
   const GROUPS = ['General', 'Navigate', 'Library', 'Note', 'Graph', 'Review', 'Research', 'Viewer', 'Extension'];

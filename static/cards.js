@@ -79,7 +79,7 @@
   document.head.appendChild(style);
 
   // ====================================================================== panel: the Ideas section
-  const P = { pid: null, data: null, active: -1, editing: null, adding: false, showRejected: false, job: null, poll: null, box: null };
+  const P = { pid: null, data: null, active: -1, editing: null, adding: false, form: null, showRejected: false, job: null, poll: null, box: null };
 
   const visible = () => (P.data ? P.data.cards.filter((c) => P.showRejected || c.status !== 'rejected') : []);
   const ordered = () => { const v = visible(); return KINDS.flatMap(([k]) => v.filter((c) => c.kind === k)); };
@@ -99,7 +99,12 @@
     const box = P.box;
     if (!box || !box.isConnected) return;
     const d = P.data;
-    const sec = h('div', { class: 'section ic-sec', dataset: { sec: 'Ideas' }, id: 'ideas-sec' });
+    const sec = box.firstElementChild || box.appendChild(h('div', { class: 'section ic-sec', dataset: { sec: 'Ideas' }, id: 'ideas-sec' }));
+    const card = d && P.editing ? d.cards.find((c) => c.id === P.editing) : null;
+    const form = P.form = !P.adding && !P.editing ? null : P.adding || card ? editorOf(card)
+      : P.form && P.form.dataset.editor === P.editing ? P.form : null;  // (its card was deleted somewhere else: your words are still here)
+    const kids = [];
+    const draw = () => { RB.reconcileKids(sec, kids); if (rb.applyClaude) rb.applyClaude(box); };  // (the editor stays where it is)
     const n = d ? d.cards.filter((c) => c.status !== 'rejected').length : 0;
     const sugN = d ? (d.counts.suggested || 0) : 0;
     const acts = h('div', { class: 'ic-acts' });
@@ -111,33 +116,40 @@
       if (!d.agent || !d.agent.available) sugBtn.disabled = true;
       acts.append(sugBtn);
       if (sugN) acts.append(h('button', { type: 'button', class: 'btn btn-sm btn-text', 'data-act': 'ideas-confirm-all', text: `Confirm all (${sugN})`, onclick: confirmAll }));
-      acts.append(h('button', { type: 'button', class: 'btn btn-sm btn-text', 'data-act': 'ideas-add', text: 'Add card', onclick: () => { P.adding = true; P.editing = null; paint(); } }));
+      acts.append(h('button', { type: 'button', class: 'btn btn-sm btn-text', 'data-act': 'ideas-add', text: 'Add card', onclick: () => openEditor() }));
     }
-    sec.append(h('div', { class: 'sec-head' }, h('span', { class: 'sec-title' }, 'Ideas', n ? h('span', { class: 'n', text: String(n) }) : null),
+    kids.push(h('div', { class: 'sec-head' }, h('span', { class: 'sec-title' }, 'Ideas', n ? h('span', { class: 'n', text: String(n) }) : null),
       h('div', { class: 'spacer' }), acts));
-    if (!d) { sec.append(h('div', { class: 'empty-list', text: 'Loading ideas…' })); box.replaceChildren(sec); return; }
-    if (d.unreadable) { sec.append(h('div', { class: 'dup-box unreadable', role: 'note', text: d.unreadable })); box.replaceChildren(sec); return; }
-    if (P.job) sec.append(h('p', { class: 'ic-note', 'aria-live': 'polite', text: P.job.message || 'Suggesting ideas…' }));
+    if (!d) { kids.push(h('div', { class: 'empty-list', text: 'Loading ideas…' })); draw(); return; }
+    if (d.unreadable) { kids.push(h('div', { class: 'dup-box unreadable', role: 'note', text: d.unreadable }), ...(form ? [form] : [])); draw(); return; }
+    if (P.job) kids.push(h('p', { class: 'ic-note', 'aria-live': 'polite', text: P.job.message || 'Suggesting ideas…' }));
     if (d.agent && !d.agent.available && !d.cards.length) {
-      sec.append(h('p', { class: 'ic-note', text: `No AI agent is available to suggest ideas (${d.agent.why || 'none found'}). You can still add cards by hand.` }));
+      kids.push(h('p', { class: 'ic-note', text: `No AI agent is available to suggest ideas (${d.agent.why || 'none found'}). You can still add cards by hand.` }));
     } else if (d.paper && d.paper.private) {
-      sec.append(h('p', { class: 'ic-note', text: 'This paper is private: its text isn’t sent to the AI, so add cards by hand.' }));
+      kids.push(h('p', { class: 'ic-note', text: 'This paper is private: its text isn’t sent to the AI, so add cards by hand.' }));
     } else if (!d.cards.length && !P.job) {
-      sec.append(h('p', { class: 'ic-note', text: 'The key claims, equations, measured values and methods of this paper, as small cards you confirm. Suggest them from the paper, or add your own.' }));
+      kids.push(h('p', { class: 'ic-note', text: 'The key claims, equations, measured values and methods of this paper, as small cards you confirm. Suggest them from the paper, or add your own.' }));
     }
-    if (P.adding) sec.append(editor(null));
     const vis = ordered();
+    if (form && !vis.includes(card)) kids.push(form);
     for (const [k, label] of KINDS) {
       const cs = vis.filter((c) => c.kind === k);
       if (!cs.length) continue;
-      sec.append(h('div', { class: 'ic-kind', text: `${label} (${cs.length})` }));
-      for (const c of cs) sec.append(P.editing === c.id ? editor(c) : cardEl(c, vis.indexOf(c)));
+      kids.push(h('div', { class: 'ic-kind', text: `${label} (${cs.length})` }));
+      for (const c of cs) kids.push(c === card ? form : cardEl(c, vis.indexOf(c)));
     }
     const rej = d.counts.rejected || 0;
-    if (rej) sec.append(h('button', { type: 'button', class: 'btn btn-text btn-sm', text: P.showRejected ? 'Hide rejected' : `Show ${rej} rejected`,
+    if (rej) kids.push(h('button', { type: 'button', class: 'btn btn-text btn-sm', text: P.showRejected ? 'Hide rejected' : `Show ${rej} rejected`,
       onclick: () => { P.showRejected = !P.showRejected; P.active = -1; paint(); } }));
-    box.replaceChildren(sec);
-    if (rb.applyClaude) rb.applyClaude(box);
+    draw();
+  }
+
+  /** The editor that is open: the same one each time the section is drawn (a suggestion comes in, its progress), so that you
+   *  can go on typing in it. Made again once another window changed its card, but not under you: then once you have left it. */
+  function editorOf(c) {
+    const was = P.form && P.form.dataset.editor === (c ? c.id : 'new') ? P.form : null, rev = c ? c.rev : null;
+    if (was && (was.rev === rev || RB.later(was, paint))) return was;
+    return Object.assign(editor(c), { rev });
   }
 
   function cardEl(c, i) {
@@ -169,7 +181,7 @@
     el.append(meta);
     const btns = h('div', { class: 'ic-btns' });
     if (c.status === 'suggested') btns.append(h('button', { type: 'button', class: 'btn btn-sm', 'data-act': 'confirm', text: 'Confirm', onclick: (e) => { e.stopPropagation(); setStatus(c, 'confirmed'); } }));
-    btns.append(h('button', { type: 'button', class: 'btn btn-sm btn-text', 'data-act': 'edit', text: 'Edit', onclick: (e) => { e.stopPropagation(); startEdit(c); } }));
+    btns.append(h('button', { type: 'button', class: 'btn btn-sm btn-text', 'data-act': 'edit', text: 'Edit', onclick: (e) => { e.stopPropagation(); openEditor(c); } }));
     if (c.status === 'rejected') btns.append(h('button', { type: 'button', class: 'btn btn-sm btn-text', text: 'Restore', onclick: (e) => { e.stopPropagation(); setStatus(c, 'suggested'); } }));
     else if (c.origin === 'user') btns.append(h('button', { type: 'button', class: 'btn btn-sm btn-text', text: 'Delete', onclick: (e) => { e.stopPropagation(); del(c); } }));
     else btns.append(h('button', { type: 'button', class: 'btn btn-sm btn-text', 'data-act': 'reject', text: 'Reject', onclick: (e) => { e.stopPropagation(); setStatus(c, 'rejected'); } }));
@@ -255,11 +267,15 @@
         save.disabled = false;
       }
     });
-    setTimeout(() => { (isNew ? kind : text).focus(); }, 0);
     return form;
   }
 
-  function startEdit(c) { P.editing = c.id; P.adding = false; paint(); }
+  /** A card to change, or a new one. */
+  function openEditor(c = null) {
+    P.editing = c && c.id; P.adding = !c; P.form = null;
+    paint();
+    setTimeout(() => { const box = P.form && P.form.querySelector('select, textarea'); if (box) box.focus(); }, 0);
+  }
   function stopEdit() { P.editing = null; P.adding = false; paint(); markActive(); }
 
   async function setStatus(c, status) {
@@ -363,9 +379,10 @@
     ivPaint();
   }
   function ivOpen(opts = {}) {
-    if (opts.quantity !== undefined) { IV.kind = 'quantity'; IV.quantity = opts.quantity; }
+    if (opts.quantity !== undefined) { IV.kind = 'quantity'; IV.quantity = opts.quantity; if (IV.view) IV.boxes.quantity.value = IV.quantity; }
     if (!IV.view) {
-      IV.view = h('section', { class: 'iv', 'aria-label': 'Ideas', tabindex: '-1' });
+      IV.boxes = ivBoxes();
+      IV.view = h('section', { class: 'iv', 'aria-label': 'Ideas', tabindex: '-1' }, IV.boxes.col);
       document.body.appendChild(IV.view);
       IV.view.focus();
     }
@@ -405,15 +422,12 @@
     const seg = h('div', { class: 'seg', role: 'group', 'aria-label': 'Kind' },
       [['quantity', 'Quantities'], ['claim', 'Claims'], ['equation', 'Equations'], ['method', 'Methods'], ['', 'All']].map(([k, label]) =>
         h('button', { type: 'button', class: IV.kind === k ? 'on' : '', 'aria-pressed': String(IV.kind === k), text: label, onclick: () => { IV.kind = k; IV.sort = null; ivPaint(); ivLoad(); } })));
-    const qIn = h('input', { type: 'search', placeholder: 'Filter: Hall thruster plume', 'aria-label': 'Filter ideas', value: IV.q });
-    qIn.addEventListener('input', () => { IV.q = qIn.value; clearTimeout(IV.t); IV.t = setTimeout(ivLoad, 250); });
     const dl = h('datalist', { id: 'iv-quantities' }, IV.quantities.map((x) => h('option', { value: x.name, text: `${x.count}` })));
-    const qtyIn = h('input', { type: 'text', list: 'iv-quantities', placeholder: 'Quantity: electron temperature', 'aria-label': 'Quantity', value: IV.quantity, hidden: IV.kind !== 'quantity' });
-    qtyIn.addEventListener('input', () => { IV.quantity = qtyIn.value; clearTimeout(IV.t); IV.t = setTimeout(ivLoad, 250); });
+    const { col, bar, q, quantity } = IV.boxes;
+    quantity.hidden = IV.kind !== 'quantity';
     const st = h('select', { 'aria-label': 'Status' }, [['', 'All but rejected'], ['known', 'Confirmed and edited'], ['suggested', 'Suggested'], ['rejected', 'Rejected']]
       .map(([v, l]) => h('option', { value: v, text: l, selected: IV.status === v })));
     st.addEventListener('change', () => { IV.status = st.value; ivLoad(); });
-    const bar = h('div', { class: 'iv-bar' }, seg, qIn, qtyIn, dl, st);
     const cols = IV.kind === 'quantity' ? COLS.quantity : COLS.other;
     let rows = IV.rows.slice();
     if (IV.sort) {
@@ -445,11 +459,21 @@
     const table = rows.length ? h('table', null, thead, tbody)
       : h('div', { class: 'iv-empty', text: IV.q || IV.quantity ? 'No ideas match. Try fewer words, or another quantity.' : 'No ideas yet. Open a paper and choose Suggest ideas, or add a card by hand.' });
     const top = IV.view.scrollTop;
-    const focused = document.activeElement === qIn ? 'q' : document.activeElement === qtyIn ? 'qty' : '';
-    IV.view.replaceChildren(h('div', { class: 'iv-col' }, head, lede, bar, table));
+    RB.reconcileKids(bar, [seg, q, quantity, dl, st]);
+    RB.reconcileKids(col, [head, lede, bar, table]);
     IV.view.scrollTop = top;
-    const keep = focused === 'q' ? IV.view.querySelector('input[type=search]') : focused === 'qty' ? IV.view.querySelector('input[list]') : null;
-    if (keep) { keep.focus(); const v = keep.value; keep.setSelectionRange(v.length, v.length); }
+  }
+  /** The two boxes you filter in: they stay where they are while what they find is drawn again under them. */
+  function ivBoxes() {
+    const box = (key, attrs) => {
+      const inp = h('input', { ...attrs, value: IV[key] });
+      inp.addEventListener('input', () => { IV[key] = inp.value; clearTimeout(IV.t); IV.t = setTimeout(ivLoad, 250); });
+      return inp;
+    };
+    const bar = h('div', { class: 'iv-bar' });
+    return { bar, col: h('div', { class: 'iv-col' }, bar),
+      q: box('q', { type: 'search', placeholder: 'Filter: Hall thruster plume', 'aria-label': 'Filter ideas' }),
+      quantity: box('quantity', { type: 'text', list: 'iv-quantities', placeholder: 'Quantity: electron temperature', 'aria-label': 'Quantity' }) };
   }
 
   // ====================================================================== commands
@@ -465,13 +489,13 @@
     reg({ id: 'ideas.confirm', title: 'Confirm the idea card', group: 'Note', keys: 'Y', when: withActive,
       run: () => { const c = activeCard(); if (c && c.status !== 'confirmed') setStatus(c, 'confirmed'); }, description: 'Marks the selected card as yours.' });
     reg({ id: 'ideas.edit', title: 'Edit the idea card', group: 'Note', keys: 'E', when: withActive,
-      run: () => { const c = activeCard(); if (c) startEdit(c); }, description: 'Edit its text, value or quote. An edited card counts as confirmed.' });
+      run: () => { const c = activeCard(); if (c) openEditor(c); }, description: 'Edit its text, value or quote. An edited card counts as confirmed.' });
     reg({ id: 'ideas.reject', title: 'Reject the idea card', group: 'Note', keys: 'X', when: withActive,
       run: () => { const c = activeCard(); if (c) setStatus(c, c.status === 'rejected' ? 'suggested' : 'rejected'); }, description: 'Hides a suggestion you don’t want (Show rejected brings it back).' });
     reg({ id: 'ideas.suggest', title: 'Suggest ideas from this paper', group: 'Note', when: panelOpen,
       run: () => suggest($('[data-act="ideas-suggest"]')), description: 'The AI reads the paper’s own text and suggests cards, each with a quote from the paper.', aliases: ['extract', 'claims', 'cards'] });
     reg({ id: 'ideas.add', title: 'Add an idea card', group: 'Note', when: panelOpen,
-      run: () => { P.adding = true; P.editing = null; paint(); }, description: 'Write a claim, equation, quantity or method of this paper yourself.' });
+      run: () => openEditor(), description: 'Write a claim, equation, quantity or method of this paper yourself.' });
     reg({ id: 'ideas.confirmAll', title: 'Confirm all suggested ideas', group: 'Note', when: () => panelOpen() && !!(P.data && P.data.counts.suggested),
       run: confirmAll, description: 'Confirms every suggested card of the open paper.' });
   }

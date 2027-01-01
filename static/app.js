@@ -9305,19 +9305,6 @@
     return [chatEpoch, i, around,
       m.role === 'user' && unanswered(m) ? noAnswer(m) || 1 : 0, window.__rbRegionEdit ? 1 : 0, window.RBCopy ? 1 : 0, S.chatGeneral ? 1 : 0, S.chatPaper ? S.chatPaper.id : '', body].join('\u0001');
   }
-  /** Make parent's children exactly `kids`, moving or adding only what differs (kept nodes stay put). */
-  function reconcileKids(parent, kids) {
-    // a node that is going away is taken out before the kept ones after it are looked at: putting a kept node in
-    // front of it would move it, and a moved frame (an interactive page) is loaded again by the browser, empty
-    const keep = new Set(kids);
-    let cur = parent.firstChild;
-    for (const k of kids) {
-      while (cur && !keep.has(cur)) { const nx = cur.nextSibling; cur.remove(); cur = nx; }
-      if (k === cur) { cur = cur.nextSibling; continue; }
-      parent.insertBefore(k, cur);
-    }
-    while (cur) { const nx = cur.nextSibling; cur.remove(); cur = nx; }
-  }
   /** The head of a finished answer: the AI's name, Read aloud and Copy. */
   function answerHead(m) {
     const ICO_COPY = '<svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true"><rect x="6.5" y="6.5" width="10" height="10" rx="2"/><path d="M13.5 6.5V5a1.5 1.5 0 0 0-1.5-1.5H5A1.5 1.5 0 0 0 3.5 5v7A1.5 1.5 0 0 0 5 13.5h1.5"/></svg>';
@@ -9474,7 +9461,7 @@
       h('div', { class: 'msg-body md', html: renderMD(q) }))));
     const keepTop = chatLog.scrollTop;
     const anchor = chatFollow ? null : chatAnchor();
-    reconcileKids(chatLog, kids);
+    RB.reconcileKids(chatLog, kids);
     applySpace();
     // (the live answer drawn here is rebuilt block by block from its Markdown on the next repaint: paintLiveMD)
     // typeset, diagrams, paper links and fitting: only for what was drawn now (each pass over the whole log cost
