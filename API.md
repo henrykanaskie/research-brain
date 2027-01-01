@@ -1284,7 +1284,9 @@ manifest and its service worker, which caches `/static/` only).
   out, `begun` the conversation began with New chat, `by` the window. → the conversation as it is kept now, with what other
   windows said, and `names` `{id: the id it has here}`. A later edit takes the place of the one it was made from; of two made from
   the same text both are kept. When the conversation was put away meanwhile, what is new goes there, and `key` says so.
-  Without `gone` (a window of an earlier version) the conversation is replaced by what is sent.
+  Without `gone` (a window of an earlier version, which sends the whole conversation as it has it, without ids) nothing is
+  taken out either. Messages of another conversation than the one that is here become the current one, and that one goes to
+  Past chats; so it does when `messages` is empty, unless a copy of it is there already.
 - `GET /api/events` sends `chat-changed` `{"key", "by"}` when a conversation changed: a window that has it open reads it again.
 - `POST /api/chats/{key}/reopen` → the conversation: one of Past chats is the current one again, and the current one goes there.
 
