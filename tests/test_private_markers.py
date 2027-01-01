@@ -687,7 +687,7 @@ WHY_NOT_CALLED = {
         POST /api/manim/install; POST /api/manim/install-latex; POST /api/pyrun/install; POST /api/voice/install; POST /api/update/install""",
     "stays open until the window closes": "GET /api/events",
     "changes or closes the running app, or the whole library": """
-        POST /api/quit; POST /api/profiles; POST /api/profiles/switch; POST /api/backup/restore; POST /api/backup/run; POST /api/backup/let-go; PUT /api/backup; POST /api/vault/import
+        POST /api/quit; POST /api/profiles; POST /api/profiles/switch; POST /api/backup/restore; POST /api/backup/run; POST /api/backup/let-go; POST /api/backup/open-restored; PUT /api/backup; POST /api/vault/import
         POST /api/vault/passphrase; POST /api/library/move-legacy; PUT /api/offline; POST /api/update/ack; POST /api/update/cancel; POST /api/local/unlock""",
     "makes a link that your browser opens when you click it": "POST /api/notes/{nid}/library-access",
     "stops, undoes or forgets something already done": """

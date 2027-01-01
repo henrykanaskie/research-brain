@@ -97,6 +97,16 @@ def create(name: str, path: str | None = None) -> dict:
     return {"name": name, "path": str(p)}
 
 
+def for_folder(path: str, like: str) -> str:
+    """The profile of the library in this folder; when it has none, one is made under the first free name of like, like-2, like-3."""
+    settings = paths.known_settings()
+    taken, at = names(settings), Path(path).expanduser().resolve()
+    for n in taken:
+        if paths.profile_path(n, settings).resolve() == at:
+            return n
+    return create(next(n for i in range(1, len(taken) + 2) if (n := like if i == 1 else f"{like}-{i}") not in taken), str(at))["name"]
+
+
 def select(name: str) -> dict:
     """Make `name` the profile used from the next (re)start on."""
     settings = paths.known_settings()

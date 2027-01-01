@@ -220,6 +220,10 @@ def test_settings_shows_the_state_and_back_up_now_makes_a_snapshot_and_restore_c
     expect(rep).to_contain_text("every one matches the backup’s checksum")
     expect(rep).to_contain_text("Your current library was not changed")
     _shot(page, "backup-4-restore-report")
+    assert "research-brain" not in rep.inner_text()                 # no command to type: a button opens it
+    rep.locator("#bk-open-restored").click()
+    expect(rep.locator(".bk-msg")).to_contain_text("started with a fixed library")   # as this server was: said, and nothing is made
+    expect(rep.locator("#bk-open-restored")).to_be_enabled()
     expect(dlg.locator("#bk-restore-go")).to_be_hidden()            # done: not offered a second time into that folder
     # the restored copy does not go on backing up by itself (it would land in the live library's backups)
     assert set(json.loads((into / "library" / "state" / "backup.json").read_text())) <= {"id"}

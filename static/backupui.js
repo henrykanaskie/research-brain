@@ -5,7 +5,8 @@
  * 2. Settings > Library > Backup: window.__rbBackup.settingsSection(say): the folder, the last backup (when, how
  *    much, how much was new), the next one, "Back up now", "Restore" (into a new folder, every file checked) and
  *    turning backups off.
- * GET/PUT /api/backup, POST /api/backup/run, GET /api/backup/snapshots, POST /api/backup/restore.
+ * GET/PUT /api/backup, POST /api/backup/run, GET /api/backup/snapshots, POST /api/backup/restore,
+ * POST /api/backup/open-restored.
  * Loaded after notesafe.js (whose dialog styles it shares).
  */
 (() => {
@@ -243,7 +244,18 @@
       kids.push(el('div', { style: 'margin-top:6px', text: `${count(r.renamed_count, 'file')} had a name this computer doesn’t allow, or takes for the name of another file, and ${r.renamed_count === 1 ? 'has' : 'have'} a new one:` }),
         el('ul', { style: 'color:inherit' }, r.renamed.map((x) => el('li', { text: `${x.file} is now ${x.as}` }))));
     }
-    kids.push(el('div', { style: 'margin-top:6px', text: `The restored library is the folder ${r.library}. Your current library was not changed, and the restored one makes no backups until you choose a folder for it. To open the restored one, make it a profile with: research-brain profiles create restored --path "${r.library}" and then pick it under Settings, Library, Profiles.` }));
+    kids.push(el('div', { style: 'margin-top:6px', text: `The restored library is the folder ${r.library}. Your current library was not changed, and the restored one makes no backups until you choose a folder for it. You can go back to your current one under Settings, Library, Profiles.` }));
+    const said = el('p', { class: 'bk-msg', role: 'status' });
+    const go = el('button', { type: 'button', class: 'btn', id: 'bk-open-restored', text: 'Open the restored library', onclick: async () => {
+      go.disabled = true;
+      said.classList.remove('bad');
+      try {
+        const o = await call('POST', '/api/backup/open-restored');
+        said.textContent = o.restarting ? `Opening it as the profile “${o.name}”…` : o.restart_required ? `It is the profile “${o.name}” now, and opens the next time research brain starts.` : 'It is open already.';
+        if (o.restarting) window.__rbSettings.waitForRestart(said);
+      } catch (e) { said.textContent = e.message; said.classList.add('bad'); go.disabled = false; }
+    } });
+    kids.push(el('div', { style: 'margin-top:8px' }, go), said);
     return el('div', { class: `bk-report ${r.ok ? 'ok' : 'bad'}`, 'data-ok': String(!!r.ok) }, kids);
   }
 

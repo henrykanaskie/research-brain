@@ -808,6 +808,9 @@ snapshot a day while the app runs. Settings live in `vault/state/backup.json`.
   `GET /api/backup`: `{"running","files","of","report"|"error"}`, report `{"ok","id","at","into","library","files",
   "verified","bytes","failed": [{"file","why"}],"failed_count","renamed": [{"file","as"}],"renamed_count","adjusted": [files repointed],"left_out"}`. 400:
   unknown or damaged snapshot, too little room, a folder that is not empty, or one inside (or around) the library or the backup folder.
+- `POST /api/backup/open-restored` → opens the library of the last restore (`job`): the answer of `POST /api/profiles/switch`.
+  It gets a profile named `restored`, `restored-2`, … (the first free name), or the one it has. 409 when nothing was restored since
+  the app started, its folder is gone, or the server has a fixed library.
 - No backup is made, and none is thinned, while the documents or papers folder is missing, or holds almost nothing of
   what the last backup had of it (`error`).
 - Schedule: first check 45 s after the start, then every minute; a backup is due 24 h after the last one, 1 h after a
