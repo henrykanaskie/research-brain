@@ -16,6 +16,7 @@ import stat
 import subprocess
 import sys
 import time
+import types
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
@@ -699,3 +700,23 @@ def test_link_says_where_it_looked_when_nothing_answers(monkeypatch, capsys):
     assert cli.main(["link", "--port", "8123"]) == 1
     said = capsys.readouterr().err
     assert "on port 8123" in said and "link --port" in said
+
+
+def test_another_persons_research_brain_on_the_port_is_not_taken_for_ones_own(tmp_path, monkeypatch, capsys):
+    """Open and link printed an address that did not let in, and serve said that it may already be running."""
+    from rb_testserver import run_server
+    monkeypatch.setenv("RB_NO_ALERT", "1")
+    monkeypatch.setenv("RB_APP_WINDOW", "browser")
+    with run_server(tmp_path / "library") as srv:
+        from research_brain import cli, launcher, localauth
+        monkeypatch.setattr(launcher, "open_window", lambda url: pytest.fail("a window on it"))
+        monkeypatch.setattr(localauth, "token", lambda: "B" * 43)
+        for command in (["open"], ["link"], ["serve"]):
+            assert cli.main([*command, "--port", str(srv.port)]) in (1, 3), command
+            said = capsys.readouterr()
+            assert "is not this one" in said.err and "research-brain open --port " in said.err and "http://" not in said.out, command
+        assert "is not this one" in launcher.not_started_page("<p>research brain is starting{more}</p>")
+        monkeypatch.setattr(localauth, "token", lambda: srv.token)  # its owner's
+        assert cli.main(["link", "--port", str(srv.port)]) == 0 and "/enter?t=" in capsys.readouterr().out
+        assert launcher._start_server(types.SimpleNamespace(port=srv.port, profile=""), srv.base)
+        monkeypatch.undo()

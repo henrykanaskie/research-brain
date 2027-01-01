@@ -535,7 +535,8 @@ def _say(text):
         ctypes.windll.user32.MessageBoxW(None, text, "research brain", 0x10)
 
 
-# ended by somebody (Ctrl+C, the computer shutting down), or 3: the library can't be opened, which no other version could
+# ended by somebody (Ctrl+C, the computer shutting down), or 3: the library can't be opened, or another person's research brain has the
+# port, which no other version could change
 NOT_ITS_FAULT = {0, 3, 0xC000013A} | {c for s in (1, 2, 9, 15) for c in (-s, 128 + s, 256 - s)}
 
 

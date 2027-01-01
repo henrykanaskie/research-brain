@@ -79,7 +79,7 @@ PUBLIC = (
      "the browser extension trades a one-time code shown in the app for its own key (rate limited, app/extkeys.py)"),
     (re.compile(r"^/api/status$"), _GET,
      "is it running: the launcher, the installer and the Dock app ask this before any window exists; without the "
-     "token it says only that"),
+     "token it says only that, and answers the launcher's question whether it is of the same account (proof)"),
     (re.compile(r"^/api/heartbeat$"), _GET,
      "is it answering: the update script of the version being replaced asks this of the new one, and puts the old "
      "version back when there is no answer"),
@@ -171,6 +171,12 @@ def token() -> str:
 def headers(extra: dict | None = None) -> dict:
     """The header a program on this computer sends with every request to the server."""
     return {HEADER: token(), **(extra or {})}
+
+
+def proof(asked: str, port) -> str:
+    """What a research brain of this account answers on `port` to a question made up for the purpose (GET /api/status?asked=):
+    the launcher sees whether the one that runs there is its own, and sends nothing that lets anybody in."""
+    return hmac.new(token().encode(), f"rb-status|{port}|{asked[:100]}".encode("utf-8", "replace"), hashlib.sha256).hexdigest()
 
 
 def same(a: str, b: str) -> bool:

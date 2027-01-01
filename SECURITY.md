@@ -109,7 +109,9 @@ the token keeps out everything on the computer that isn't yours.
   app's own code and artwork under `/static/` and the web manifest (the same in every install; the refused page
   and the sealed frames need them), `/enter`, the unlock button, the extension's code-for-key trade,
   `GET /api/status` and `GET /api/heartbeat` (the launcher, the installer and an older version's update script
-  ask whether it runs; without the token `/api/status` says only `{"running": true}`), the AI agent's tool bridge
+  ask whether it runs; without the token `/api/status` says only `{"running": true}`,
+  and, asked with a made-up question, an HMAC of it by which the launcher tells your research brain from another person's on the
+  same port), the AI agent's tool bridge
   (it carries the run's own token), the empty sealed frame for AI-written pages and Pyodide's public files. `tests/test_localauth.py`
   walks every route of the app and fails if any other answers without the token.
 - **It does nothing from elsewhere.** A request that isn't from this computer is refused whatever it carries.
