@@ -603,9 +603,13 @@ def save(store, key: str, messages: list, title: str = "", gone: list | None = N
 
 def _coming(msgs: list[dict], was: dict) -> list[dict]:
     """What a window sends that is in the conversation or comes into it: not what was taken out of it, nor what its summary has,
-    unless you pinned it."""
+    unless you pinned it. An answer never comes without its question, nor a pinned question without its answer."""
     there = {m["id"] for m in was["messages"]}
     stay = {i for i, m in enumerate(msgs) if m["id"] in there or m["id"] not in was["gone"] and (m["id"] not in was["folded"] or m.get("pin"))}
+    for i in list(stay):
+        mate = i - 1 if msgs[i]["role"] == "assistant" else i + 1
+        if msgs[i]["id"] not in there and 0 <= mate < len(msgs) and msgs[mate]["role"] != msgs[i]["role"] and msgs[mate]["id"] not in was["gone"]:
+            stay.add(mate)
     return [msgs[i] for i in sorted(stay)]
 
 

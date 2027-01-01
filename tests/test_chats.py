@@ -275,6 +275,17 @@ def test_an_edited_answer_and_a_window_of_an_earlier_version(client):
         assert [m["content"] for m in got] == ["say u1", new, deck.replace("- a", there), "say u2"]
 
 
+def test_what_is_pinned_in_a_condensed_part_comes_back_with_its_question(client):
+    from research_brain import chats
+    had = _msgs(*(x for i in range(chats.KEEP) for x in (f"u{i}", f"a{i}")))
+    client.put("/api/chats/library", json={"messages": had, "gone": []})
+    for i, both in ((5, ["u2", "a2"]), (8, ["u4", "a4"])):   # an answer, and a question
+        had[i].update(pin={"b": 0}, did=i)
+        got = _ids(client.put("/api/chats/library", json={"messages": had, "gone": []}).json())
+        assert [x for x in got if x in both] == both, got
+    assert got[:4] == ["u2", "a2", "u4", "a4"] and len(got) == chats.KEEP + 4
+
+
 def test_a_conversation_an_earlier_version_saved_meanwhile(client):
     """It takes the ids off the file. A window of this version that was open all the while has every message once."""
     import json
