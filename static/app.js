@@ -743,13 +743,29 @@
     what = what.trim().replace(/[\s.]+$/, '');
     const failed = [...(on ? on.__failed.filter((x) => x !== what) : []), ...(what ? [what] : [])].slice(-3);
     const text = [...failed, cause].join('. ');
-    const again = cause === NOT_THERE ? askAgainThere : S.saveErr === cause || (chatLeft && chatSaveErr === cause) ? saveAgain : null;
-    if (on && (!again || $('button', on))) { on.__failed = failed; $('.t-msg', on).textContent = text; on.__arm(); return on; }
+    // what the button saves again: the note and the conversation. When more failed it says so
+    const note = S.saveErr === cause && !S.gone, chat = chatLeft && chatSaveErr === cause;
+    const again = cause === NOT_THERE ? askAgainThere : note || chat ? saveAgain : null;
+    const all = cause === NOT_THERE || failed.every((x) => (note && x === NOTE_UNSAVED) || (chat && x === CHAT_UNSAVED));
+    const label = 'Try again' + (all ? '' : ` to save ${[note && 'the note', chat && 'the conversation'].filter(Boolean).join(' and ')}`);
+    const btn = on && $('button', on);
+    if (on && !again === !btn) { on.__failed = failed; $('.t-msg', on).textContent = text; if (btn && !btn.disabled) btn.textContent = label; on.__arm(); return on; }
     if (on) on.remove();
-    const el = toast(text, 'error', { ms, cause, action: again && { label: 'Try again', stays: true, fn: again } });
+    const el = toast(text, 'error', { ms, cause, action: again && { label, stays: true, fn: again } });
     el.__failed = failed;
     shownCauses.set(cause, el);
     return el;
+  }
+  const NOTE_UNSAVED = 'Save failed', CHAT_UNSAVED = 'This conversation could not be saved. It stays here until you close the window';
+  /** It is saved by now, or given up: it is named no longer, and a notice that named nothing else goes. */
+  function unsay(...what) {
+    for (const [cause, el] of [...shownCauses]) {
+      const left = (el.__failed || []).filter((x) => !what.includes(x));
+      if (!el.isConnected || left.length === (el.__failed || []).length) continue;
+      if (!left.length) { el.__gone(); continue; }
+      el.__failed = left;
+      causeToast(cause, '');
+    }
   }
   /** Try again when research brain was gone: once it is there, loadStatus loads and saves what it could not. */
   async function askAgainThere(btn) {
@@ -6378,6 +6394,7 @@
   /** What was typed in this note and is not on disk is given up, or has gone somewhere else. */
   function dropText() {
     clearTimeout(S.saveTimer); S.saveTimer = null; S.patch = {}; S.saveErr = null;
+    unsay(NOTE_UNSAVED);
     if (S.cur) Drafts.set('note.' + S.cur.id, null);
   }
   /** Text of this note that a closed window kept (keepText) and nobody saved: it is there again, and saved. When the note
@@ -6524,6 +6541,7 @@
         const updated = await api('PUT', `/api/notes/${encodeURIComponent(id)}`, send);
         S.saveErr = null; S.notThere = false;
         S.gone = S.torn = null;
+        unsay(NOTE_UNSAVED);
         S.inflight = null;
         if (S.cur && S.cur.id === id) {
           // what this save wrote is what the next one starts from. The rest isn't: another window's change to it isn't shown here yet
@@ -6562,7 +6580,7 @@
           S.tornToast = toast(S.saveErr, 'error', { ms: 20000, action: { label: 'Put this text back', fn: () => { if (torn()) putBack(); } } });
           throw e;
         }
-        toastErr(e, 'Save failed');
+        toastErr(e, NOTE_UNSAVED);
         throw e;
       }
     })();
@@ -8984,6 +9002,7 @@
       })
       .then((d) => {
         chatSaveErr = ''; chatLeft = null;
+        unsay(CHAT_UNSAVED);
         if (key === chatKey()) S.chatSummarised = !!d.summary;
         const here = S.chatThreads[key] === thread;
         if (!d.merged) chatSeen[key] = d.seen;
@@ -9004,7 +9023,7 @@
         if (!e.status && (S.chatBusy || (S.chat.length && S.chat[S.chat.length - 1].error))) return;
         const told = chatSaveErr === e.message;
         chatSaveErr = e.message;
-        if (!told) toastErr(e, mine.length ? 'This conversation could not be saved. It stays here until you close the window' : 'The conversation kept here before was not put away');
+        if (!told) toastErr(e, mine.length ? CHAT_UNSAVED : 'The conversation kept here before was not put away');
       });
   }
   const sameMsg = (a, b) => a.role === b.role && String(a.content || '').trim() === String(b.content || '').trim();
