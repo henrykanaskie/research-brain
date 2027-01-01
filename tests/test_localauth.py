@@ -42,6 +42,8 @@ EXPECTED_PUBLIC = {
     ("/api/pyodide/files/{name}", "GET"), ("/api/pyodide/files/{name}", "HEAD"),  # app/security.py's own rule
 }
 
+AT = {"server": ("127.0.0.1", 80)}  # a request that came in on port 80
+
 
 @pytest.fixture()
 def env(tmp_path, monkeypatch):
@@ -310,7 +312,7 @@ def test_secrets_are_compared_in_constant_time(env, monkeypatch):
     assert stranger.get("/api/library", headers={"Cookie": f"{name}=nope"}).status_code == 401
     assert (b"nope", localauth.cookie_value().encode()) in seen
     seen.clear()
-    assert not localauth.redeem(f"{int(time.time()) + 30}.abc.deadbeef")
+    assert not localauth.redeem(f"{int(time.time()) + 30}.80:abc.deadbeef", AT)
     assert seen and seen[0][0] == b"deadbeef"
     src = (ROOT / "src" / "research_brain" / "localauth.py").read_text(encoding="utf-8")
     assert "== token()" not in src and "== cookie_value()" not in src
@@ -347,12 +349,12 @@ def test_a_browser_gets_in_through_the_launchers_ticket(env):
     stranger.cookies.clear()
     # forged, expired, malformed
     exp = int(time.time()) + 60
-    for bad in (f"{exp}.abc.{'0' * 64}", f"{int(time.time()) - 5}.abc.{localauth._sign(localauth.token(), int(time.time()) - 5, 'abc')}",
-                f"{exp + 10_000}.abc.{localauth._sign(localauth.token(), exp + 10_000, 'abc')}", "", "x.y", "a.b.c"):
+    for bad in (f"{exp}.80:abc.{'0' * 64}", f"{exp - 65}.80:abc.{localauth._sign(localauth.token(), exp - 65, '80:abc')}",
+                f"{exp + 10_000}.80:abc.{localauth._sign(localauth.token(), exp + 10_000, '80:abc')}", "", "x.y", "a.b.c"):
         assert stranger.get("/enter", params={"t": bad}, follow_redirects=False).status_code == 401, bad
     # next stays inside the app
     for nxt, want in (("//evil.example/x", "/"), ("https://evil.example", "/"), ("/\\evil", "/"), ("/viewer/abc?x=1", "/viewer/abc?x=1")):
-        r = stranger.get("/enter", params={"t": localauth.make_ticket(), "next": nxt}, follow_redirects=False)
+        r = stranger.get("/enter", params={"t": localauth.make_ticket(80), "next": nxt}, follow_redirects=False)
         stranger.cookies.clear()
         assert r.status_code == 303 and r.headers["location"] == want, nxt
     # a cookie from another research brain (another token) is no use
@@ -362,6 +364,21 @@ def test_a_browser_gets_in_through_the_launchers_ticket(env):
     assert localauth.browser_url("http://127.0.0.1:8765/viewer/n1?page=2", "http://127.0.0.1:8765").startswith("http://127.0.0.1:8765/enter?t=")
     assert localauth.browser_url("https://example.org/paper", "http://127.0.0.1:8765") == "https://example.org/paper"
     assert localauth.browser_url("http://127.0.0.1:87650/x", "http://127.0.0.1:8765") == "http://127.0.0.1:87650/x"
+
+
+def test_a_sign_in_address_lets_in_on_the_port_it_was_made_for_alone(env):
+    """A program of another account that held a port and was given such an address could use it on the person's real
+    research brain on another port. Nobody can write another port in, and one that names no port is refused."""
+    owner, stranger, server, localauth = env  # (this client's server is on port 80)
+    made = localauth.make_ticket(8765)
+    exp, nonce, sig = made.split(".")
+    bare = localauth._sign(localauth.token(), int(exp), "abc")
+    for bad in (made, f"{exp}.{nonce.replace('8765', '80')}.{sig}", f"{exp}.abc.{bare}"):
+        assert stranger.get("/enter", params={"t": bad}, follow_redirects=False).status_code == 401, bad
+    assert localauth.redeem(made, {"server": ("127.0.0.1", 8765)})  # nobody has used it up
+    for base, port in (("http://localhost:8799", 8799), ("http://127.0.0.1:8799/", 8799), ("http://127.0.0.1", 80)):
+        t = parse_qs(urlsplit(localauth.entry_url(base)).query)["t"][0]
+        assert localauth.redeem(t, {"server": ("127.0.0.1", port)}), base
 
 
 def _as(uid, url):
@@ -403,9 +420,11 @@ def test_a_ticket_made_for_a_browser_works_when_whose_it_is_cannot_be_told(tmp_p
         full = Path("/proc/self/uid_map").read_text().split() == ["0", "0", "4294967295"]
         monkeypatch.setattr(localauth.os, "getuid", lambda: me + 1)
         assert localauth.other_account(scope) == (full and me != 0)  # the administrator's is never refused
-    for unknown in ({}, {"client": None, "server": None}, {"client": ("testclient", 50000), "server": ("testserver", 80)},
-                    {"client": ("127.0.0.1", 1), "server": ("127.0.0.1", 2)}):
-        assert not localauth.other_account(unknown) and localauth.redeem(localauth.make_ticket(), unknown)
+    for unknown in ({}, {"client": None, "server": None}):
+        assert not localauth.other_account(unknown)
+    for unknown in ({"server": ("127.0.0.1", 2)}, {"client": None, "server": ("127.0.0.1", 2)},
+                    {"client": ("testclient", 50000), "server": ("testserver", 80)}, {"client": ("127.0.0.1", 1), "server": ("127.0.0.1", 2)}):
+        assert not localauth.other_account(unknown) and localauth.redeem(localauth.make_ticket(unknown["server"][1]), unknown)
 
 
 def test_the_locked_pages_button_opens_the_owners_browser_and_tells_the_caller_nothing(env, monkeypatch):
@@ -440,13 +459,13 @@ def test_a_used_ticket_stays_used_when_research_brain_restarts(tmp_path, monkeyp
     monkeypatch.setenv("RB_DATA_DIR", str(tmp_path / "data"))
     purge_app()
     from research_brain import localauth
-    used, unused = localauth.make_ticket(), localauth.make_ticket()
-    assert localauth.redeem(used) and not localauth.redeem(used)
+    used, unused = localauth.make_ticket(80), localauth.make_ticket(80)
+    assert localauth.redeem(used, AT) and not localauth.redeem(used, AT)
     purge_app()  # the server starts again: nothing in memory
     from research_brain import localauth as again
     assert again is not localauth and not again._used
-    assert not again.redeem(used), "a used ticket worked again after a restart"
-    assert again.redeem(unused) and not again.redeem(unused)  # one made before the restart and never used still works, once
+    assert not again.redeem(used, AT), "a used ticket worked again after a restart"
+    assert again.redeem(unused, AT) and not again.redeem(unused, AT)  # one made before the restart and never used still works, once
     kept = again.used_path()
     assert stat.S_IMODE(kept.stat().st_mode) == 0o600 if os.name == "posix" else kept.exists()
     assert again.token() not in kept.read_text()
@@ -454,7 +473,7 @@ def test_a_used_ticket_stays_used_when_research_brain_restarts(tmp_path, monkeyp
     kept.write_text("".join(f"{int(time.time()) - 5} old{i}\n" for i in range(500)))
     purge_app()
     from research_brain import localauth as third
-    assert third.redeem(third.make_ticket())
+    assert third.redeem(third.make_ticket(80), AT)
     assert len(kept.read_text().splitlines()) == 1
     purge_app()
 
@@ -587,7 +606,7 @@ def test_the_command_line_prints_a_one_time_address(tmp_path, monkeypatch, capsy
     out = next((ln for ln in capsys.readouterr().out.splitlines() if ln.startswith("http")), "")
     u = urlsplit(out)
     assert (u.scheme, u.netloc, u.path) == ("http", "127.0.0.1:8799", "/enter")
-    assert parse_qs(u.query)["next"] == ["/viewer/n1"] and localauth.redeem(parse_qs(u.query)["t"][0])
+    assert parse_qs(u.query)["next"] == ["/viewer/n1"] and localauth.redeem(parse_qs(u.query)["t"][0], {"server": ("127.0.0.1", 8799)})
     assert localauth.token() not in out
     purge_app()
 

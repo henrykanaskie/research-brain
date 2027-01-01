@@ -69,19 +69,19 @@ def read_token(data_dir) -> str:
         return ""
 
 
-def _ticket(token: str) -> str:
+def _ticket(token: str, port: int) -> str:
     """A one-time ticket for /enter, made from the token as the launcher makes it (app/localauth.make_ticket)."""
     import hashlib
     import hmac
     import secrets
-    exp, nonce = int(time.time()) + 90, secrets.token_urlsafe(12)
+    exp, nonce = int(time.time()) + 90, f"{port}:{secrets.token_urlsafe(12)}"
     return f"{exp}.{nonce}.{hmac.new(token.encode(), f'rb-enter|{exp}|{nonce}'.encode(), hashlib.sha256).hexdigest()}"
 
 
 def entry_url(base: str, token: str, path: str = "/") -> str:
     """The address the launcher opens in a browser: it signs the browser in and lands on `path`."""
     import urllib.parse
-    return f"{base}/enter?" + urllib.parse.urlencode({"t": _ticket(token), "next": path})
+    return f"{base}/enter?" + urllib.parse.urlencode({"t": _ticket(token, urllib.parse.urlsplit(base).port), "next": path})
 
 
 def sign_in(context, base: str, token: str) -> None:

@@ -91,7 +91,8 @@ the token keeps out everything on the computer that isn't yours.
     page loads. Its value is an HMAC of the token, not the token.
   - `Authorization: Bearer <key>` from the browser extension, its own revocable key (see the extension, below).
 - **How a browser gets the cookie.** The launcher opens `/enter?t=<ticket>&next=<page>`. A ticket is
-  `<expiry>.<nonce>.<HMAC-SHA256 made with the token>`, good for 90 seconds and for one use; `/enter` sets the
+  `<expiry>.<port>:<nonce>.<HMAC-SHA256 made with the token>`, good for 90 seconds, for one use and on that port
+  alone, so a program on another port can't use it on your research brain; `/enter` sets the
   cookie and redirects to the page (only ever a path of this app). research brain's own window (Mac and Windows),
   the Chrome window `research-brain open` uses, `run.sh`, and links the window hands to your browser (the PDF
   viewer) all go this way. `research-brain link` prints such an address for any browser you choose, and
@@ -101,6 +102,7 @@ the token keeps out everything on the computer that isn't yours.
   address to you and administrators only. On a Mac research brain has its own window; where that can't be used and a
   Chrome window opens instead, another account that looks at that moment could use the ticket first.
   A printed address works in any account's browser.
+  Versions up to 3.1.0 don't look at the port in an address.
 - **Typing `http://127.0.0.1:8765` by hand** in a browser with no cookie shows the short page. Its button asks the
   server to open research brain in your default browser itself (`POST /api/local/unlock`). The server runs as
   you, so the window opens in your session; the answer to whoever pressed the button holds nothing. It opens at
@@ -122,7 +124,9 @@ the token keeps out everything on the computer that isn't yours.
   the cookie's reach across ports (see [limitations](#what-is-still-up-to-you-limitations)).
 - **After an update to the first version with the token**, a Mac window that stayed open during the update shows
   the short page once (it was started by the older version, which knows no token): quit and open research brain
-  again. The extension must be reloaded and connected once.
+  again. An address made by version 3.1.0 or older names no port and is refused by newer ones: a window of such a version
+  that stayed open during an update goes on, but a PDF it opens in a browser that research brain never opened before shows
+  the short page, whose button opens it. The extension must be reloaded and connected once.
 
 ## This computer only
 

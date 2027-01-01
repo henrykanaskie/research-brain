@@ -20,7 +20,8 @@ account on the computer, or a program that merely knows the port, is refused too
                                    may do no more than with it (_from_extension).
   Requests from other devices are refused before any of this is looked at (app/security.py).
 - How a browser gets the cookie. The launcher, which can read the file, opens
-  /enter?t=<ticket>&next=<path>: the ticket is "<expiry>.<nonce>.<HMAC-SHA256(token, ...)>", good for 90 seconds
+  /enter?t=<ticket>&next=<path>: the ticket is "<expiry>.<port>:<nonce>.<HMAC-SHA256(token, ...)>", good for 90 seconds,
+  on that port alone (what is listening on another port can't use it on your research brain)
   and once (also across a restart: used tickets are noted in `used-tickets` until they expire). Linux shows every account the address a
   browser was started with, so there a ticket made for a browser that research brain starts works for your account alone (other_account);
   one that is printed works for any. /enter checks it, sets the cookie and redirects to the path. research brain's own window, the browser
@@ -201,10 +202,12 @@ def _sign(tok: str, exp: int, nonce: str) -> str:
     return hmac.new(tok.encode(), f"rb-enter|{exp}|{nonce}".encode(), hashlib.sha256).hexdigest()
 
 
-def make_ticket(anyone: bool = False) -> str:
-    """anyone: also for another account's browser (an address that is printed), else only for this account's."""
+def make_ticket(port, anyone: bool = False) -> str:
+    """For the research brain on this port alone. The port is in the nonce, which versions up to 3.1.0 take as it is, so a
+    command of this version also opens one of those that is still running.
+    anyone: also for another account's browser (an address that is printed), else only for this account's."""
     exp = int(time.time()) + TICKET_TTL
-    nonce = ("" if anyone else OWN) + secrets.token_urlsafe(12)
+    nonce = f"{'' if anyone else OWN}{int(port)}:{secrets.token_urlsafe(12)}"
     return f"{exp}.{nonce}.{_sign(token(), exp, nonce)}"
 
 
@@ -229,17 +232,21 @@ def other_account(scope) -> bool:
     return False
 
 
-def redeem(ticket: str, scope=None) -> bool:
-    """True once for a ticket made with this computer's token that hasn't expired. One that another account shows
-    (scope: its request), though it was made for this account's browser, is refused and still works for that browser."""
+def redeem(ticket: str, scope) -> bool:
+    """True once for a ticket made with this computer's token, for the port this request (scope) came in on, that hasn't
+    expired. One that another account shows, though it was made for this account's browser, is refused and still works
+    for that browser."""
     parts = (ticket or "").split(".")
     if len(parts) != 3 or len(ticket) > 200 or not re.fullmatch(r"[0-9]+", parts[0]):
         return False
     exp, nonce, sig = int(parts[0]), parts[1], parts[2]
     if not same(sig, _sign(token(), exp, nonce)):
         return False
+    port = (scope.get("server") or (None, None))[1]
+    if nonce.removeprefix(OWN).partition(":")[:2] != (str(port), ":"):
+        return False
     now = time.time()
-    if exp < now or exp > now + TICKET_TTL + 5 or (nonce.startswith(OWN) and other_account(scope or {})):
+    if exp < now or exp > now + TICKET_TTL + 5 or (nonce.startswith(OWN) and other_account(scope)):
         return False
     with _lock:
         _load_used(now)
@@ -298,7 +305,7 @@ def safe_next(path: str) -> str:
 
 def entry_url(base: str, path: str = "/", anyone: bool = False) -> str:
     """The address the launcher opens: one use, it leaves the browser signed in at `path`. anyone: see make_ticket."""
-    q = urllib.parse.urlencode({"t": make_ticket(anyone), "next": safe_next(path)})
+    q = urllib.parse.urlencode({"t": make_ticket(urllib.parse.urlsplit(base).port or 80, anyone), "next": safe_next(path)})
     return f"{base.rstrip('/')}/enter?{q}"
 
 
