@@ -237,7 +237,7 @@ def test_deleting_a_region_asks_in_the_apps_dialog(ctx, server):
     assert any(t["slug"] == slug for t in _call(server, "GET", "/api/topics"))
     # confirm deletes it
     _press(page, del_btn)
-    expect(modal).to_be_visible()
+    expect(page.locator("#modal-cancel")).to_be_focused()  # (it gets the focus a moment after the box shows)
     _press(page, page.locator("#modal-ok"))
     expect(modal).to_be_hidden()
     page.wait_for_function("(s) => fetch('/api/topics').then(r => r.json()).then(ts => !ts.some(t => t.slug === s))", arg=slug)
