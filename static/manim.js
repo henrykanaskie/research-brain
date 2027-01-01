@@ -86,8 +86,11 @@
     return d;
   }
 
+  const scripts = new Map();  // a script of an answer -> what you made of it, when the answer is drawn again
+  const TYPED_ON = 'You changed the script meanwhile, so the AI’s version was not put in its place. Try again with yours.';
   function drawManim(initialSrc) {
-    let code = String(initialSrc || '').trim();
+    const src = String(initialSrc || '').trim();
+    let code = scripts.get(src) || src;
     let quality = 'low';
     let rendering = false;
     let elevating = false;
@@ -99,7 +102,12 @@
     let result = null;
     let errObj = null;
 
-    const card = el('div', { class: 'mn-card' });
+    const body = el('div', { class: 'mn-body' });
+    const card = el('div', { class: 'mn-card' }, body);
+    const editor = el('textarea', {
+      class: 'mn-editor', spellcheck: 'false', 'aria-label': 'Manim Python script',
+      oninput: (e) => { code = e.target.value; scripts.set(src, code); },
+    });
 
     const stopPoll = () => { if (pollTimer) { clearTimeout(pollTimer); pollTimer = null; } };
 
@@ -204,6 +212,7 @@
           vid: (result && result.id) || '',
         });
         if (res && res.ok && res.code && res.code !== before) {
+          if (code !== before) { errObj = { error: TYPED_ON, latex_hint: '' }; return; }
           code = res.code;
           if (window.RBBlocks && window.RBBlocks.repaired) {
             window.RBBlocks.repaired('manim', before, code, card);
@@ -230,6 +239,7 @@
       try {
         const fixed = await window.RBBlocks.repair('manim', before, msg, card, true);
         if (fixed && fixed !== before) {
+          if (code !== before) { errObj = { error: TYPED_ON, latex_hint: '' }; return; }
           code = fixed;
           window.RBBlocks.repaired('manim', before, fixed, card);
           rendering = false;
@@ -409,15 +419,13 @@
       }
 
       if (showEditor) {
-        const ta = el('textarea', {
-          class: 'mn-editor', spellcheck: 'false', 'aria-label': 'Manim Python script',
-          oninput: (e) => { code = e.target.value; },
-        });
-        ta.value = code;
-        bodyKids.push(ta);
+        if (editor.value !== code) editor.value = code;
+        bodyKids.push(editor);
       }
 
-      card.replaceChildren(head, el('div', { class: 'mn-body' }, ...bodyKids));
+      // (the script stays where it is while what is above it changes: you may be typing in it)
+      window.RB.reconcileKids(body, bodyKids);
+      window.RB.reconcileKids(card, [head, body]);
     }
 
     render();

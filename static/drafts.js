@@ -127,17 +127,19 @@
 
     /** A paper's conversation, which the app and its PDF window each keep a copy of while they are open. thread() reads what
      *  is kept (null: nothing). Before keepThread() writes this window's copy, others() puts into it what another window has
-     *  added since this one last read or wrote: two questions asked at once are both kept, each with its answer. */
+     *  added since this one last read or wrote: two questions asked at once are both kept, each with its answer. An answer
+     *  that was changed there takes the place of the one here, unless that was changed too. null: it is `inUse` here, so this copy is not
+     *  to be written yet. */
     thread(paper) {
       const t = read(Drafts.at(`paperChat.${paper}`)), msgs = Array.isArray(t) ? t : null;
       if (msgs) known.set(Drafts.at(`paperChat.${paper}`), msgs);
       return msgs;
     },
-    others(paper, live) {
+    others(paper, live, inUse) {
       const key = Drafts.at(`paperChat.${paper}`), was = known.get(key), there = read(key);
       if (!was || !live.length || !Array.isArray(there)) return false;
       const times = (list, m) => list.filter((x) => same(x, m)).length;
-      let added = false;
+      let added = false, wait = false;
       there.forEach((m, i) => {
         const nth = times(there.slice(0, i + 1), m);  // (the same words can be asked twice)
         if (nth <= times(was, m) || nth <= times(live, m)) return;
@@ -149,10 +151,12 @@
           if (found >= 0) at = found + 1;
         } else at = 0;
         while (m.role === 'user' && live[at] && live[at].role !== 'user') at++;  // not between a question and its answer
-        live.splice(at, 0, { ...m });
+        const old = live[at], older = m.role === 'assistant' && at && old && old.role === 'assistant' && times(was, old) && !times(there, old);
+        if (older && old === inUse) { wait = true; return; }
+        live.splice(at, older ? 1 : 0, { ...m });
         added = true;
       });
-      return added;
+      return wait ? null : added;
     },
     keepThread(paper, msgs) {
       const key = Drafts.at(`paperChat.${paper}`);

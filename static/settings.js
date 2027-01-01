@@ -822,7 +822,7 @@
     // ---- your plan (app/planlimits.py): when to ask before the last of it, which plan, your own limits
     const WIN = [['five_hour', '5-hour session'], ['day', 'Day'], ['seven_day', 'Week'], ['month', 'Month']];
     async function planSave(patch, msg) {
-      try { paintPlan(await api('/api/plan-usage/settings', json('PUT', patch))); if (msg) say(msg); if (window.__rbUsage) window.__rbUsage.refresh(); }
+      try { await api('/api/plan-usage/settings', json('PUT', patch)); if (msg) say(msg); if (window.__rbUsage) window.__rbUsage.refresh(); }
       catch (e) { say(e.message, true); }
     }
     function paintPlan(d) {
@@ -831,14 +831,14 @@
       const a = (d.agents || []).find((x) => x.provider === d.active) || null;
       planBox.append(el('div', { class: 'ls-h', text: 'Your plan', style: 'margin-top:14px' }));
       // the buffer: 0 (off) to 50% of a window, the same setting as in the AI usage popover (static/usage.js)
-      const pct = Math.round((s.buffer ?? 0.1) * 100);
+      let pct = Math.round((s.buffer ?? 0.1) * 100);
       const inp = el('input', { type: 'number', id: 'ls-plan-buffer', class: 'ls-plan-buffer-in', min: '0', max: '50', step: '1', inputmode: 'numeric',
         title: '0 turns it off; up to 50' });
       inp.value = String(pct);
       inp.addEventListener('change', () => {
         const t = inp.value.trim(), n = Number(t);
         if (t === '' || !Number.isFinite(n) || n < 0 || n > 50) { say('Ask before the last 0% (off) to 50% of a window.', true); inp.value = String(pct); return; }
-        const v = Math.round(n);
+        const v = pct = Math.round(n);
         planSave({ buffer: v / 100 }, v ? `Research brain asks before using the last ${v}% of a window.` : 'It won’t ask before the last of your plan.');
       });
       planBox.append(el('label', { class: 'ls-row', for: 'ls-plan-buffer' }, el('span', { class: 'ls-p', text: 'Ask before using the last ' }), inp,

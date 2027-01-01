@@ -83,6 +83,49 @@ def test_a_full_disk_is_said_once_and_try_again_saves(ctx, server):
     expect(told).to_have_count(0)
 
 
+def _full(page):
+    page.route(re.compile(r"/api/(notes|ui-state|chats)"), lambda r: r.fallback() if r.request.method == "GET" else r.fulfill(
+        status=507, content_type="application/json", body=json.dumps({"detail": FULL, "disk_full": True})))
+
+
+def test_the_notice_goes_once_what_it_named_is_saved(ctx, server):
+    """It stayed for as long as it took to read, though the note had been saved by the next letter."""
+    nid = _note(server)
+    page, ta = _opened(ctx, server, nid)
+    _full(page)
+    ta.fill("a new thought")
+    told = page.locator("#toasts .toast", has_text="disk is full")
+    expect(told).to_contain_text("Save failed")
+    page.evaluate("""() => { const rb = window.__rb; rb.S.chat = [{ role: 'user', content: 'q' }, { role: 'assistant', content: 'a', passages: [] }]; return rb.persistChat(); }""")
+    expect(told).to_contain_text("This conversation could not be saved")
+    page.unroute_all()
+    ta.press("End")
+    page.keyboard.type(" and more")
+    _wait_body(page, server, nid, "a new thought and more")
+    expect(told).not_to_contain_text("Save failed", timeout=3000)   # what is not saved yet is still said
+    expect(told).to_contain_text("This conversation could not be saved")
+    page.evaluate("window.__rb.persistChat()")
+    expect(told).to_have_count(0, timeout=3000)
+
+
+def test_try_again_says_what_it_does_again(ctx, server):
+    page, ta = _opened(ctx, server, _note(server))
+    _full(page)
+    ta.fill("a new thought")
+    told = page.locator("#toasts .toast", has_text="disk is full")
+    expect(told.get_by_role("button")).to_have_text("Try again")   # all that is named
+    _fail_all(page, "")
+    expect(told).to_contain_text("Could not add it")
+    expect(told.get_by_role("button")).to_have_text("Try again to save the note")   # not what was to be added
+    page.evaluate("""() => { const rb = window.__rb; rb.S.chat = [{ role: 'user', content: 'q' }, { role: 'assistant', content: 'a', passages: [] }]; return rb.persistChat(); }""")
+    expect(told.get_by_role("button")).to_have_text("Try again to save the note and the conversation")
+    page.unroute_all()
+    told.get_by_role("button").click()
+    expect(page.locator("#save-indicator")).to_have_text("Saved")
+    expect(told).to_have_count(0)
+    page.wait_for_function("async () => (await (await fetch('/api/chats/library')).json()).messages.length === 2")
+
+
 def test_two_causes_have_a_notice_each(ctx, server):
     page, _ta = _opened(ctx, server, _note(server))
     page.evaluate("""() => { const rb = window.__rb;

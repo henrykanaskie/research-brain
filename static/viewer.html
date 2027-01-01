@@ -1283,20 +1283,36 @@ function richBody(b) {
 }
 function sortFrags() { S.frags.sort((a, b) => (a.page ?? 1e9) - (b.page ?? 1e9)); }
 function renderFrags() {
-  const list = $("#fragItems");
+  const list = $("#fragItems"), next = document.createElement("div");
   // the notes being typed stay open, with their text, whatever changes in the list (a highlight made in another window)
   const open = [...list.querySelectorAll(".edit")].filter((x) => !x.done), typing = open.find((x) => x.contains(document.activeElement));
-  drawFrags(list);
-  open.forEach((box) => putBox(list, box));
-  if (typing) typing.querySelector("textarea").focus();
-}
-function putBox(list, box) {
-  const el = list.querySelector(`.frag[data-id="${CSS.escape(box.dataset.id)}"]`);
-  if (el) { const b = el.querySelector(".b"); b.style.display = "none"; b.after(box); }
-  else {  // its highlight was deleted somewhere else: the text is still here to copy
-    if (!box.querySelector(".gone")) box.insertAdjacentHTML("afterbegin", `<div class="gone">This highlight was deleted${box.quote ? `: “${esc(box.quote)}”` : ""}. The note you typed on it is here to copy.</div>`);
-    list.prepend(box);
+  drawFrags(next);
+  open.forEach((box) => box !== typing && putBox(next, box));
+  const kids = [...next.childNodes];
+  // the one you are in is not moved: what is around it in its row is drawn again, and the rows around that
+  const row = typing && [...list.children].find((x) => x.contains(typing)), el = typing && fragRow(next, typing);
+  if (row && el) {
+    const b = el.querySelector(".b");
+    b.style.display = "none";
+    const parts = [...el.childNodes];
+    parts.splice(parts.indexOf(b) + 1, 0, typing);
+    if (row !== typing) { row.className = el.className; RB.reconcileKids(row, parts); kids[kids.indexOf(el)] = row; } else kids.splice(kids.indexOf(el), 0, row);
+  } else if (row) {
+    sayGone(typing);
+    if (row !== typing) { row.className = ""; row.removeAttribute("data-id"); RB.reconcileKids(row, [typing]); }
+    kids.unshift(row);
   }
+  RB.reconcileKids(list, kids);
+}
+const fragRow = (list, box) => list.querySelector(`.frag[data-id="${CSS.escape(box.dataset.id)}"]`);
+function putBox(list, box) {
+  const el = fragRow(list, box);
+  if (el) { const b = el.querySelector(".b"); b.style.display = "none"; b.after(box); }
+  else { sayGone(box); list.prepend(box); }
+}
+/** Its highlight was deleted somewhere else: the text is still here to copy. */
+function sayGone(box) {
+  if (!box.querySelector(".gone")) box.insertAdjacentHTML("afterbegin", `<div class="gone">This highlight was deleted${box.quote ? `: “${esc(box.quote)}”` : ""}. The note you typed on it is here to copy.</div>`);
 }
 function drawFrags(list) {
   $("#fragCount").textContent = S.frags.length ? String(S.frags.length) : "";

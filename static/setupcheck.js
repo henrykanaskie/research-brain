@@ -145,8 +145,12 @@
     }
     async function load(refresh) {
       again.disabled = true;
-      try { paint(await call(refresh ? 'POST' : 'GET', refresh ? '/api/programs/refresh' : '/api/programs')); if (refresh) tell('Looked again.'); }
-      catch (e) { list.replaceChildren(el('li', null, el('div', { class: 'su-sub', text: `Couldn’t check. ${e.message}` }))); }
+      try {
+        const data = await call(refresh ? 'POST' : 'GET', refresh ? '/api/programs/refresh' : '/api/programs');
+        if (!window.RB.later(list, () => load(false))) paint(data);  // (not under a path you are typing)
+        if (refresh) tell('Looked again.');
+      }
+      catch (e) { if (window.RB.typingIn(list)) tell(`Couldn’t check. ${e.message}`, true); else list.replaceChildren(el('li', null, el('div', { class: 'su-sub', text: `Couldn’t check. ${e.message}` }))); }
       again.disabled = false;
     }
     again.addEventListener('click', async () => { await load(true); changed(null); });

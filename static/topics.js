@@ -170,13 +170,14 @@
       'aria-label': 'Add to a region', 'aria-autocomplete': 'list', id: 'topic-add' });
     let sugg = null, hi = 0, opts = [];
     const close = () => { if (sugg) { sugg.remove(); sugg = null; } };
-    const draw = () => {
-      row.replaceChildren(h('span', { class: 'tp-lbl', text: 'Regions' }),
+    const draw = () => {  // (the box itself stays where it is: you may be typing in it)
+      RB.reconcileKids(row, [h('span', { class: 'tp-lbl', text: 'Regions' }),
         ...mine.map((t) => h('span', { class: 'tp-chip', 'data-hue': String([...t.slug].reduce((a, c) => (a * 31 + c.charCodeAt(0)) >>> 0, 7) % 4) },
           h('button', { class: 'tp-go', title: 'Open this region', text: t.name, onclick: () => openDrawer(t.slug) }),
           h('button', { class: 'tp-x', title: `Remove from ${t.name}`, 'aria-label': `Remove from ${t.name}`, text: '×', onclick: () => remove(t) }))),
-        input);
+        input]);
       input.placeholder = mine.length ? '+ Region' : '+ Add to a region';
+      if (document.activeElement === input) suggest();  // what there still is to add
     };
     const suggest = async () => {
       if (!T.list) await loadTopics();
@@ -206,7 +207,7 @@
         if (S.cur && S.cur.id === n.id) S.cur.topics = mine;
         (T.sets.get(slug) || T.sets.set(slug, new Set()).get(slug)).add(n.id);
         await loadTopics();
-        draw(); input.focus();
+        draw();
         if (T.open) scheduleDrawerRefresh();
       } catch (e) { toastErr(e, 'Could not add to the region'); }
     };
@@ -293,15 +294,17 @@
 
   let renderSeq = 0;
   async function render({ keepScroll = false } = {}) {
+    const wait = () => keepScroll && RB.later(dBody, () => { if (T.open) render({ keepScroll }); });  // you are typing in it: once you have left the box
+    if (wait()) return;
     const seq = ++renderSeq;
     const top = dBody.scrollTop;
     try {
       const kids = T.view ? await renderTopic(T.view) : await renderHome();
-      if (seq !== renderSeq) return;
+      if (seq !== renderSeq || wait()) return;
       dBody.replaceChildren(...kids);
       dBody.scrollTop = keepScroll ? top : 0;
     } catch (e) {
-      if (seq !== renderSeq) return;
+      if (seq !== renderSeq || wait()) return;
       if (T.view && /No topic/.test(e.message)) { T.view = null; render(); return; }
       dBody.replaceChildren(h('div', { class: 'td-empty', text: e.message }));
     }
@@ -409,11 +412,14 @@
         h('span', { class: 't-name', text: t.name, title: t.description || t.name }), h('span', { class: 't-sub', text: bits.join(', ') }));
     });
     const nameIn = h('input', { type: 'text', placeholder: 'New region', 'aria-label': 'New region name', id: 'new-topic-input', spellcheck: true });
+    nameIn.value = T.newName || '';
+    nameIn.addEventListener('input', () => { T.newName = nameIn.value; });
     const create = async () => {
       const name = nameIn.value.trim();
       if (!name) { nameIn.focus(); return; }
       try {
         const t = await api('POST', '/api/topics', { name, written: true });
+        T.newName = '';
         T.sets.set(t.slug, new Set());
         T.view = t.slug; render();
       } catch (e) { toastErr(e, 'Could not create the region'); }

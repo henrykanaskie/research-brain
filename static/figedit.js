@@ -1609,7 +1609,10 @@
       const ctl = aiBusy;
       say2('Asking your AI which columns to draw…');
       build();
+      const own = window.RB.typingIn(panel), had = own && own.value;
       const got = await P.askMapping(table, ask, ctl.signal || undefined, aiTries);
+      const at = window.RB.typingIn(panel);
+      if (at && (at !== own || at.value !== had)) await new Promise((r) => { window.RB.later(panel, r); });  // you went on typing in the panel, which is drawn again below
       if (aiBusy !== ctl || !sheet.isConnected) return false;
       aiBusy = null;
       if (!dat || dat.t !== forT || dat.header !== forH) { say2(''); build(); return false; }  // another table by now
@@ -1798,7 +1801,7 @@
     };
     const colour = (val, fallback, on) => {
       const c = h('input', { type: 'color' }); c.value = val || fallback || '#000000';
-      const t = h('input', { type: 'text', placeholder: fallback || '#RRGGBB', spellcheck: 'false' }); t.value = val || '';
+      const t = h('input', { type: 'text', placeholder: fallback || '#RRGGBB', spellcheck: 'false' }); t.defaultValue = val || '';
       c.addEventListener('input', () => { t.value = c.value; on(c.value, false); });
       c.addEventListener('change', () => { on(c.value, true); settle(); });
       t.addEventListener('change', () => { if (!live(t)) return; const v = hex(t.value); if (v) { c.value = v.length === 4 ? '#' + v.slice(1).split('').map((x) => x + x).join('') : v; } on(v, true); });
@@ -1821,6 +1824,8 @@
     }
     let seriesKey = null, seriesBox = h('div', { class: 'fe-swatches' }), wordsBox = h('div', { class: 'fe-words' });
     function buildSeries() {
+      const at = window.RB.typingIn(seriesBox);
+      if (at && at.value !== at.defaultValue && window.RB.later(seriesBox, buildSeries)) return;  // (half a colour is typed in it)
       const names = (last && last.series) || [];
       const pal = paletteOf(st, { cat: (last && last.colors && last.colors.length ? last.colors : (F() ? F().paper().cat : [])) });
       const rows = [];

@@ -56,23 +56,23 @@
 
   // ---------- your plan (app/planlimits.py, GET /api/plan-usage): what's left of the session and the week
   let plan = null, planLoading = null, planRefreshing = false;
-  const typingBuffer = () => document.activeElement && document.activeElement.id === 'up-buffer';
+  const show = () => { if (!pop.hidden && !window.RB.later(pop, show)) paint(); };  // (not under the number you are typing)
   function loadPlan() {
     if (planLoading) return planLoading;
     planLoading = fetch('/api/plan-usage', { headers: { Accept: 'application/json' }, cache: 'no-store', ...fresh() })
       .then((r) => (r.ok ? r.json() : null)).then((d) => { if (d) plan = d; }).catch(() => {})
-      .finally(() => { planLoading = null; ring(); if (!pop.hidden && !typingBuffer()) paint(); });
+      .finally(() => { planLoading = null; ring(); show(); });
     return planLoading;
   }
   async function refreshLivePlan() {
     if (planRefreshing) return;
     planRefreshing = true;
-    if (!pop.hidden && !typingBuffer()) paint();
+    show();
     try {
       const r = await fetch('/api/plan-usage/refresh', { method: 'POST', headers: { Accept: 'application/json' }, cache: 'no-store', ...fresh() });
       if (r.ok) plan = await r.json();
     } catch { /* keep last known reading */ }
-    finally { planRefreshing = false; ring(); if (!pop.hidden && !typingBuffer()) paint(); }
+    finally { planRefreshing = false; ring(); show(); }
   }
   const activePlan = () => (plan && (plan.agents || []).find((a) => a.provider === plan.active)) || null;
   const pctOf = (u) => Math.min(100, Math.round((u || 0) * 100));
@@ -257,7 +257,7 @@
     loading = fetch('/api/ai-usage?days=7', { headers: { Accept: 'application/json' }, cache: 'no-store', ...fresh() })
       .then(async (r) => { if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || `HTTP ${r.status}`); return r.json(); })
       .then((d) => { data = d; err = ''; dataDay = day; }).catch((e) => { err = e.message || 'Couldn’t load'; if (dataDay !== dayNow()) data = null; })
-      .finally(() => { loading = null; if (!pop.hidden && !typingBuffer()) paint(); });
+      .finally(() => { loading = null; show(); });
     return loading;
   }
 

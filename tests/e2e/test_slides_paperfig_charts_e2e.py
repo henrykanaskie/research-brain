@@ -290,3 +290,42 @@ def test_charts_are_editable_in_powerpoint_unless_the_deck_or_the_slide_says_pic
     sl, _t = _figure_slide(_download(page, box))
     assert not _charts(sl) and len(_pictures(sl)) == 1
     assert not page.errors, page.errors
+
+
+def test_the_box_you_type_in_stays_while_what_is_around_it_is_drawn_again(page):
+    """The search for a paper while papers are found, and the words of a slide while the plan puts it in the backup."""
+    same = "document.activeElement === window.__box"
+    box = _show(page, f"```slides\n{json.dumps(_deck(0))}\n```\n")
+    box.locator(".sl-th").nth(1).click()
+    ed = box.locator(".sl-editor")
+    title = ed.get_by_role("textbox").first
+    title.click()
+    page.evaluate("window.__box = document.activeElement")
+
+    def moved(route):
+        d = route.fetch().json()
+        for p in d["planned"]:
+            p["backup"] = p["moved"] = True
+        route.fulfill(json=d)
+    page.route("**/api/slides/preview", moved)
+    with page.expect_response("**/api/slides/preview"):
+        page.keyboard.press("End")
+        page.keyboard.type(" ab")
+    page.wait_for_timeout(500)
+    assert page.evaluate(same)
+    page.keyboard.type("cd")
+    assert title.input_value().endswith(" abcd")
+    page.evaluate("document.activeElement.blur()")
+    expect(ed).to_contain_text("moved there by the app")  # shown once you have left it
+    page.unroute("**/api/slides/preview")
+    ed.locator(".sl-pfbtn").click()
+    expect(ed.locator(".sl-pflist button")).to_have_count(1, timeout=LONG)
+    q = ed.locator(".sl-pfq")
+    q.click()
+    page.evaluate("window.__box = document.activeElement")
+    page.keyboard.type("toka")
+    expect(ed.locator(".sl-pflist button")).to_have_count(0)
+    assert page.evaluate(same)
+    page.keyboard.type("mak")
+    expect(q).to_have_value("tokamak")
+    assert not page.errors

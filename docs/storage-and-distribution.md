@@ -254,7 +254,8 @@ works because the request is then same-origin.
   So is what you type in a note on a highlight, a fragment, an idea card, a line of Memory or of a week, a search for papers,
   a request for writing help and an answer in a review: it is in its box again when you come back to it, until it is
   saved, sent, graded or cancelled. Closing a review gives up the answer you had begun.
-  A finished answer in the chat is kept there too until it is saved with its conversation.
+  A finished answer in the chat, or an edit of one (its slides, a figure's caption), is kept there too until it is saved
+  with its conversation.
   Each window keeps its own. If research brain stops meanwhile, the text of a note is saved when it is back, or is there again when
   a window is opened the next time; when the note was changed since, you are asked which to keep, and when it is gone you
   can save the text as a new note, which is private, or discard it. It belongs to one library: with another one open in the same browser it
