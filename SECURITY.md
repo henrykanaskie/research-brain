@@ -813,13 +813,19 @@ questions and highlights you marked shareable, and what you type.
   on every link to something that is not in the library is taken out of what is sent.
   - **Deleted in the app:** its words count as private no longer. Only its name and title stay out.
   - **Its file is gone, and it was not deleted in the app** (a sync program, a folder moved, or you deleted it in Finder): the app can't
-    tell which, so its words stay out too, those read from a private paper's PDF included. The app says so. This ends when the
-    file is back, also under another name, or when you say in Settings, Permissions that you deleted it. When an older or shorter
-    copy comes back, with at least half of the words, those that are missing stay out, until the whole file is back or you say so.
-  - **A file renamed in two steps** (the new name is there before the old one goes) is no loss: the words that another private item
-    has are held back by that item's lock, and only the rest of them is kept as above. A shareable note counts for this only when it
-    says just the same and you marked it shareable yourself, not when it quotes the lost one or is shareable by default. A file renamed
-    and edited between two looks of the app counts as an edit: what the edit took out is private no longer.
+    tell which, so all its words stay out too, those read from a private paper's PDF included, whatever becomes of other items with
+    the same words. The app says so. This ends only when:
+    - all of it is back in its file; or
+    - a note that you marked shareable yourself says just the same. One that quotes it, or is shareable by default, doesn't count; or
+    - you say in Settings, Permissions that you deleted it.
+  - **An older or shorter copy comes back in its place:** the words that are missing stay out in the same way, and the app says that
+    a part is missing.
+  - **A file renamed outside the app** is no loss. One that the app has saved has its `id:` in it and is the same note under any name. One
+    without it (written in Obsidian, say) counts as renamed when a new private file without an `id:`, with at least half of its words, is
+    first seen as the old one goes. If you edited it too, what the edit took out is private no longer; a new note that you began from
+    the old one and that has no `id:` looks just the same to the app.
+    When the new name was there before the old one went, or comes later, it may be a copy as well. Then nothing is said while it has all
+    the words, and they are still kept: once it doesn't have them, the app says that the old one is gone.
   - To hold back the words of what is gone, the library keeps the item's title and a hash of each run of 8 words
     (`state/private_lost.json`), not the text. Who has that file can't read the text from it, but can check whether a sentence they
     already have was in it.
