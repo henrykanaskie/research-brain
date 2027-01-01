@@ -1385,7 +1385,7 @@ def _end_lost(ids) -> None:
     with _lost_lock:
         lost = _read_lost(_store.root)
         now = {i: {"title": r.get("title") or i, "at": r.get("at") or "", "t": _after(r), "over": "let go", "was": _which(i, r)[1], "words": ""}
-               if i in ids and not r.get("over") else r for i, r in lost.items() if i != UNKNOWN or i not in ids}
+               if i in ids and not r.get("over") and not r.get("back") else r for i, r in lost.items() if i != UNKNOWN or i not in ids}
         if now != lost:
             _write_lost(_store.root, now)
 

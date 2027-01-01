@@ -539,6 +539,21 @@ def test_a_file_that_goes_while_the_library_is_read_is_not_back(server, monkeypa
         assert not _sent(srv, c, OTHER) and _lost(c) == [("wall", False)]
 
 
+def test_what_came_back_before_you_let_it_go_counts_anew(server, monkeypatch):  # noqa: F811
+    srv, c = server
+    monkeypatch.setattr(srv.privacy, "RECHECK_SECONDS", 0.0)
+    f = _by_hand(srv, "Wall", OTHER)
+    for _ in range(2):
+        f.unlink()
+        srv.store.meta.sync(force=True)
+        assert _lost(c) == [("wall", False)]
+        _by_hand(srv, "Wall", OTHER)
+        srv.privacy.refresh()
+        srv.privacy._end_lost({"wall"})
+    f.unlink()
+    assert not _sent(srv, c, OTHER) and _lost(c) == [("wall", False)]
+
+
 @pytest.mark.parametrize("own_id", [True, False])
 def test_a_new_note_begun_from_the_old_one_is_no_rename_when_it_has_an_id(server, monkeypatch, own_id):  # noqa: F811
     srv, c = server
