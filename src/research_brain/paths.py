@@ -281,7 +281,7 @@ def read_known(path: Path) -> dict:
         def read(p):
             return p.read_text(encoding="utf-8")
     try:
-        data = json.loads(read(path))
+        data = json.loads(read(path).removeprefix("\ufeff"))
     except FileNotFoundError:
         return {}
     except (ValueError, RecursionError):

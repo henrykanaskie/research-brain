@@ -199,6 +199,11 @@ def strict_json(text: str | bytes):
     return json.loads(text, parse_constant=no, parse_float=number)
 
 
+def read_json(path):
+    """What the JSON file at `path` holds. Windows' Notepad may have put a mark of its own before the first character."""
+    return json.loads(read_text(path).removeprefix("\ufeff"))
+
+
 def whole_characters(value):
     """The same JSON with every half of a character in its texts made a \ufffd."""
     if isinstance(value, str):
@@ -243,7 +248,7 @@ def load_json(path, kind=dict):
     not of the kind the app keeps there (stateshape.as_ours); write_atomic leaves both as they are until they could be read."""
     key = str(long(path))
     try:
-        text = read_text(path)
+        text = read_text(path).removeprefix("\ufeff")
     except (FileNotFoundError, ValueError):
         text = None
     except OSError:
@@ -258,7 +263,7 @@ def load_json(path, kind=dict):
         pass
     with _ASIDE:  # another thread may have set it aside and saved a good one since: look again
         try:
-            data = json.loads(read_text(path))
+            data = read_json(path)
             if _ours(path, key, data, kind):
                 return data
         except FileNotFoundError:
@@ -276,7 +281,7 @@ def load_made(path) -> dict:
     missing, can't be read, or holds something else."""
     from . import stateshape
     try:
-        data = json.loads(read_text(path))
+        data = read_json(path)
     except (OSError, ValueError, RecursionError):
         return {}
     return data if isinstance(data, dict) and stateshape.as_ours(path, data) else {}

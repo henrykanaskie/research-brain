@@ -185,3 +185,17 @@ def test_a_deleted_paper_whose_list_of_what_to_restore_is_odd_stays_in_the_trash
         assert r.status_code == 404 and "restore.json is damaged" in r.json()["detail"] and f.read_text() == json.dumps(x), x
     f.write_text(good)
     assert c.post("/api/notes/restore", json={"token": token}).status_code == 201
+
+
+def test_a_file_saved_by_hand_in_notepad_is_the_same_file(tmp_path, monkeypatch):
+    """Notepad puts a mark before the first character (UTF-8 with BOM): every such file was called damaged and moved aside, and the
+    one with your privacy settings stopped the AI."""
+    _s, c, lib = client(monkeypatch, tmp_path, FILES)
+    for name, x in FILES.items():
+        (lib / name).write_bytes(b"\xef\xbb\xbf" + json.dumps(x, indent=2).replace("\n", "\r\n").encode())
+    s, c, lib = client(monkeypatch, tmp_path, {})
+    from research_brain import fsio, privacy
+    for name, x in FILES.items():
+        assert fsio.load_json(lib / name, type(x)) == x, name
+    privacy.guard_prompt("about the tides", "claude")
+    assert c.get("/api/privacy").status_code == 200 and c.get(f"/api/papers/{P}/cards").json()["cards"] and not fsio.odd() and not list(lib.rglob("*corrupt*"))
