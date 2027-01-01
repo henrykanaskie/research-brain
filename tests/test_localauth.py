@@ -42,6 +42,8 @@ EXPECTED_PUBLIC = {
     ("/api/pyodide/files/{name}", "GET"), ("/api/pyodide/files/{name}", "HEAD"),  # app/security.py's own rule
 }
 
+AT = {"server": ("127.0.0.1", 80)}  # a request that came in on port 80
+
 
 @pytest.fixture()
 def env(tmp_path, monkeypatch):
@@ -310,7 +312,7 @@ def test_secrets_are_compared_in_constant_time(env, monkeypatch):
     assert stranger.get("/api/library", headers={"Cookie": f"{name}=nope"}).status_code == 401
     assert (b"nope", localauth.cookie_value().encode()) in seen
     seen.clear()
-    assert not localauth.redeem(f"{int(time.time()) + 30}.abc.deadbeef")
+    assert not localauth.redeem(f"{int(time.time()) + 30}.80:abc.deadbeef", AT)
     assert seen and seen[0][0] == b"deadbeef"
     src = (ROOT / "src" / "research_brain" / "localauth.py").read_text(encoding="utf-8")
     assert "== token()" not in src and "== cookie_value()" not in src
@@ -347,12 +349,12 @@ def test_a_browser_gets_in_through_the_launchers_ticket(env):
     stranger.cookies.clear()
     # forged, expired, malformed
     exp = int(time.time()) + 60
-    for bad in (f"{exp}.abc.{'0' * 64}", f"{int(time.time()) - 5}.abc.{localauth._sign(localauth.token(), int(time.time()) - 5, 'abc')}",
-                f"{exp + 10_000}.abc.{localauth._sign(localauth.token(), exp + 10_000, 'abc')}", "", "x.y", "a.b.c"):
+    for bad in (f"{exp}.80:abc.{'0' * 64}", f"{exp - 65}.80:abc.{localauth._sign(localauth.token(), exp - 65, '80:abc')}",
+                f"{exp + 10_000}.80:abc.{localauth._sign(localauth.token(), exp + 10_000, '80:abc')}", "", "x.y", "a.b.c"):
         assert stranger.get("/enter", params={"t": bad}, follow_redirects=False).status_code == 401, bad
     # next stays inside the app
     for nxt, want in (("//evil.example/x", "/"), ("https://evil.example", "/"), ("/\\evil", "/"), ("/viewer/abc?x=1", "/viewer/abc?x=1")):
-        r = stranger.get("/enter", params={"t": localauth.make_ticket(), "next": nxt}, follow_redirects=False)
+        r = stranger.get("/enter", params={"t": localauth.make_ticket(80), "next": nxt}, follow_redirects=False)
         stranger.cookies.clear()
         assert r.status_code == 303 and r.headers["location"] == want, nxt
     # a cookie from another research brain (another token) is no use
@@ -362,6 +364,21 @@ def test_a_browser_gets_in_through_the_launchers_ticket(env):
     assert localauth.browser_url("http://127.0.0.1:8765/viewer/n1?page=2", "http://127.0.0.1:8765").startswith("http://127.0.0.1:8765/enter?t=")
     assert localauth.browser_url("https://example.org/paper", "http://127.0.0.1:8765") == "https://example.org/paper"
     assert localauth.browser_url("http://127.0.0.1:87650/x", "http://127.0.0.1:8765") == "http://127.0.0.1:87650/x"
+
+
+def test_a_sign_in_address_lets_in_on_the_port_it_was_made_for_alone(env):
+    """A program of another account that held a port and was given such an address could use it on the person's real
+    research brain on another port. Nobody can write another port in, and one that names no port is refused."""
+    owner, stranger, server, localauth = env  # (this client's server is on port 80)
+    made = localauth.make_ticket(8765)
+    exp, nonce, sig = made.split(".")
+    bare = localauth._sign(localauth.token(), int(exp), "abc")
+    for bad in (made, f"{exp}.{nonce.replace('8765', '80')}.{sig}", f"{exp}.abc.{bare}"):
+        assert stranger.get("/enter", params={"t": bad}, follow_redirects=False).status_code == 401, bad
+    assert localauth.redeem(made, {"server": ("127.0.0.1", 8765)})  # nobody has used it up
+    for base, port in (("http://localhost:8799", 8799), ("http://127.0.0.1:8799/", 8799), ("http://127.0.0.1", 80)):
+        t = parse_qs(urlsplit(localauth.entry_url(base)).query)["t"][0]
+        assert localauth.redeem(t, {"server": ("127.0.0.1", port)}), base
 
 
 def _as(uid, url):
@@ -403,9 +420,11 @@ def test_a_ticket_made_for_a_browser_works_when_whose_it_is_cannot_be_told(tmp_p
         full = Path("/proc/self/uid_map").read_text().split() == ["0", "0", "4294967295"]
         monkeypatch.setattr(localauth.os, "getuid", lambda: me + 1)
         assert localauth.other_account(scope) == (full and me != 0)  # the administrator's is never refused
-    for unknown in ({}, {"client": None, "server": None}, {"client": ("testclient", 50000), "server": ("testserver", 80)},
-                    {"client": ("127.0.0.1", 1), "server": ("127.0.0.1", 2)}):
-        assert not localauth.other_account(unknown) and localauth.redeem(localauth.make_ticket(), unknown)
+    for unknown in ({}, {"client": None, "server": None}):
+        assert not localauth.other_account(unknown)
+    for unknown in ({"server": ("127.0.0.1", 2)}, {"client": None, "server": ("127.0.0.1", 2)},
+                    {"client": ("testclient", 50000), "server": ("testserver", 80)}, {"client": ("127.0.0.1", 1), "server": ("127.0.0.1", 2)}):
+        assert not localauth.other_account(unknown) and localauth.redeem(localauth.make_ticket(unknown["server"][1]), unknown)
 
 
 def test_the_locked_pages_button_opens_the_owners_browser_and_tells_the_caller_nothing(env, monkeypatch):
@@ -440,13 +459,13 @@ def test_a_used_ticket_stays_used_when_research_brain_restarts(tmp_path, monkeyp
     monkeypatch.setenv("RB_DATA_DIR", str(tmp_path / "data"))
     purge_app()
     from research_brain import localauth
-    used, unused = localauth.make_ticket(), localauth.make_ticket()
-    assert localauth.redeem(used) and not localauth.redeem(used)
+    used, unused = localauth.make_ticket(80), localauth.make_ticket(80)
+    assert localauth.redeem(used, AT) and not localauth.redeem(used, AT)
     purge_app()  # the server starts again: nothing in memory
     from research_brain import localauth as again
     assert again is not localauth and not again._used
-    assert not again.redeem(used), "a used ticket worked again after a restart"
-    assert again.redeem(unused) and not again.redeem(unused)  # one made before the restart and never used still works, once
+    assert not again.redeem(used, AT), "a used ticket worked again after a restart"
+    assert again.redeem(unused, AT) and not again.redeem(unused, AT)  # one made before the restart and never used still works, once
     kept = again.used_path()
     assert stat.S_IMODE(kept.stat().st_mode) == 0o600 if os.name == "posix" else kept.exists()
     assert again.token() not in kept.read_text()
@@ -454,7 +473,7 @@ def test_a_used_ticket_stays_used_when_research_brain_restarts(tmp_path, monkeyp
     kept.write_text("".join(f"{int(time.time()) - 5} old{i}\n" for i in range(500)))
     purge_app()
     from research_brain import localauth as third
-    assert third.redeem(third.make_ticket())
+    assert third.redeem(third.make_ticket(80), AT)
     assert len(kept.read_text().splitlines()) == 1
     purge_app()
 
@@ -587,7 +606,7 @@ def test_the_command_line_prints_a_one_time_address(tmp_path, monkeypatch, capsy
     out = next((ln for ln in capsys.readouterr().out.splitlines() if ln.startswith("http")), "")
     u = urlsplit(out)
     assert (u.scheme, u.netloc, u.path) == ("http", "127.0.0.1:8799", "/enter")
-    assert parse_qs(u.query)["next"] == ["/viewer/n1"] and localauth.redeem(parse_qs(u.query)["t"][0])
+    assert parse_qs(u.query)["next"] == ["/viewer/n1"] and localauth.redeem(parse_qs(u.query)["t"][0], {"server": ("127.0.0.1", 8799)})
     assert localauth.token() not in out
     purge_app()
 
@@ -721,3 +740,92 @@ def test_another_persons_research_brain_on_the_port_is_not_taken_for_ones_own(tm
         assert cli.main(["link", "--port", str(srv.port)]) == 0 and "/enter?t=" in capsys.readouterr().out
         assert launcher._start_server(types.SimpleNamespace(port=srv.port, profile=""), srv.base)
         monkeypatch.undo()
+
+
+STAND_IN = """import http.server, json, sys
+class H(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(200); self.end_headers(); self.wfile.write(sys.argv[1].encode())
+    def log_message(self, *a): pass
+s = http.server.HTTPServer(("127.0.0.1", 0), H); print(s.server_address[1], flush=True); s.serve_forever()
+"""
+
+
+@pytest.fixture
+def stand_in():
+    """start(answer, **who): a program that holds a port and gives this answer to everything; returns the port."""
+    started = []
+
+    def start(answer, **who):
+        python = shutil.which("python3", path="/usr/bin:/bin") if who else sys.executable
+        started.append(subprocess.Popen([python, "-I", "-S", "-c", STAND_IN, answer], cwd="/" if who else None, stdout=subprocess.PIPE,
+                                        text=True, **who))
+        return int(started[-1].stdout.readline())
+    yield start
+    for p in started:
+        p.kill()
+        p.wait()
+
+
+@pytest.mark.parametrize("answer", ['{"running": true}', '{"running": true, "proof": 0}', '{"running": true, "proof": ["x"]}', "[]", "no"])
+@pytest.mark.parametrize("whose", [None, False])
+def test_what_cannot_show_that_it_is_yours_gets_no_sign_in_address(tmp_path, monkeypatch, capsys, stand_in, answer, whose):
+    """A program of another account holding the port said "running" without a proof, was taken for an older version, and
+    got an address. `whose`: what the system says of it (None: it doesn't say)."""
+    monkeypatch.setenv("RB_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv("RB_NO_ALERT", "1")
+    from research_brain import cli, launcher
+    monkeypatch.setattr(launcher, "open_window", lambda url: pytest.fail("a window on it"))
+    monkeypatch.setattr(launcher, "open_browser", lambda url: pytest.fail("a browser on it"))
+    monkeypatch.setattr(launcher, "_listener_mine", lambda port: whose)
+    monkeypatch.setattr("research_brain.winwindow.available", lambda: False)
+    monkeypatch.setattr("research_brain.macwindow.available", lambda: False)
+    port = stand_in(answer)
+    for command in (["open"], ["link"], ["serve"]):
+        assert cli.main([*command, "--port", str(port)]) in (1, 3), command
+        said = capsys.readouterr()
+        assert "/enter" not in said.out + said.err and "research-brain open --port " in said.err, command
+
+
+def test_a_version_without_a_proof_that_still_runs_is_opened_with_a_word(tmp_path, monkeypatch, capsys, stand_in):
+    """After an update the one of before may still run. The system says that this account runs it: it opens, and the
+    command says that it is of an older version."""
+    monkeypatch.setenv("RB_DATA_DIR", str(tmp_path / "data"))
+    from research_brain import cli, launcher
+    port = stand_in('{"running": true}')
+    assert cli.main(["link", "--port", str(port)]) == 0
+    said = capsys.readouterr()
+    assert said.out.startswith(f"http://127.0.0.1:{port}/enter?t=") and "older version" in said.err
+    assert launcher._listener_mine(port) is True
+
+
+def test_nobody_listening_is_nobodys():
+    from research_brain import launcher
+    with socket.create_server(("127.0.0.1", 0)) as s:
+        port = s.getsockname()[1]
+    assert launcher._listener_mine(port) is None and launcher.not_ours(port) == ""
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux") or os.geteuid() != 0 or not shutil.which("python3", path="/usr/bin:/bin"),
+                    reason="Linux, and only the administrator can act as another account")
+def test_a_program_of_another_account_is_known_by_its_account(tmp_path, monkeypatch, capsys, stand_in):
+    monkeypatch.setenv("RB_DATA_DIR", str(tmp_path / "data"))
+    from research_brain import cli, launcher
+    port = stand_in('{"running": true}', user=65534, extra_groups=[])
+    assert cli.main(["link", "--port", str(port)]) == 1
+    said = capsys.readouterr()
+    assert "another person's" in said.err and "http://" not in said.out
+    assert launcher._listener_mine(port) is False
+
+
+def test_a_deleted_access_token_is_named_as_a_reason(tmp_path, monkeypatch, capsys):
+    """SECURITY.md says to delete the file to sign every browser out. While the app still ran, `link` spoke only of another
+    person and another copy, and advised another port: a second research brain on the same library."""
+    from rb_testserver import run_server
+    with run_server(tmp_path / "library") as srv:
+        from research_brain import cli, localauth
+        monkeypatch.setattr(localauth, "token", lambda: "B" * 43)  # what the command finds made anew
+        assert cli.main(["link", "--port", str(srv.port)]) == 1
+        said = capsys.readouterr().err
+        assert "access token was replaced" in said and "quit it and open it again" in said
+        assert said.index("quit it and open it again") < said.index("open --port")

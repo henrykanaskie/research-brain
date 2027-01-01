@@ -21,6 +21,7 @@ import json
 import os
 import secrets
 import shutil
+import socket
 import subprocess
 import sys
 import time
@@ -42,19 +43,63 @@ def _status_ok(url: str, timeout: float = 1.0) -> bool:
 
 
 def not_ours(port: int) -> str:
-    """What to say when the research brain that answers on this port is not this copy's: another person's on a shared
-    computer, or another copy of one's own. "" when it is, when it is too old to say, and when none answers."""
+    """What to say when what answers on this port is not known to be this copy's: another person's on a shared computer,
+    or another copy of one's own. "" when it is, and when nothing answers. Versions up to 3.1.0 can't prove it (one may
+    still run after an update): such a one counts when the system says that this account runs it, and that is said."""
     asked = secrets.token_urlsafe(16)
     try:
         with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/status?asked={asked}", timeout=2) as r:
-            said = json.loads(r.read(10_000)).get("proof")
-    except (OSError, ValueError, AttributeError):
+            got = json.loads(r.read(1_000_000))
+        said = got.get("proof") if isinstance(got, dict) else None
+    except (OSError, ValueError) as e:
+        if isinstance(getattr(e, "reason", e), ConnectionRefusedError):  # nothing there
+            return ""
+        got = said = None
+    if said and localauth.same(str(said), localauth.proof(asked, port)):
         return ""
-    if not said or localauth.same(str(said), localauth.proof(asked, port)):
-        return ""
+    mine = _listener_mine(port)
+    if mine and not said:
+        if isinstance(got, dict):
+            print(f"The research brain running on port {port} is of an older version. Quit it and open it again to use version "
+                  f"{__version__}.", file=sys.stderr)
+        return ""  # (without an answer to read: it is busy, or stopping)
     free = next((p for p in range(port + 1, min(port + 50, 65536)) if not _port_busy(p)), port + 1)
-    return (f"The research brain running on port {port} is not this one: it is another person's on this computer, or another copy of "
-            f"yours. Open this one on a port of its own:  research-brain open --port {free}")
+    other = f"open this one on a port of its own:  research-brain open --port {free}"
+    if mine is False:
+        return (f"The research brain running on port {port} is not this one: it is another person's on this computer. To use yours, "
+                f"{other}")
+    if said:
+        whose = "another copy of yours" if mine else "another person's or another copy of yours"
+        return (f"The research brain running on port {port} is not this one, or its access token was replaced while it ran (the file "
+                f"{localauth.TOKEN_FILE} was deleted). If it is the one you use, quit it and open it again. If it is "
+                f"{whose}, {other}")
+    return (f"What answers on port {port} can't show that it is yours. If an older version of research brain is still running there, "
+            f"quit it and open it again. If it is another person's, {other}")
+
+
+def _listener_mine(port: int) -> bool | None:
+    """Whether the program listening on this port runs as this account, as the system says it. None when that can't be told."""
+    try:
+        if sys.platform.startswith("linux"):
+            at = f"{int.from_bytes(socket.inet_aton('127.0.0.1'), sys.byteorder):08X}:{port:04X}"
+            rows = [r.split() for r in Path("/proc/net/tcp").read_text().splitlines()[1:]]
+            uids = {int(r[7]) for r in rows if r[1] == at and r[3] == "0A"}  # 0A: listening
+            return uids == {os.getuid()} if uids else None
+        if os.name == "nt":  # whose another account's program is, Windows tells administrators only
+            ps = ("$me = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value; $ErrorActionPreference = 'Stop'; "
+                  f"$p = @(Get-NetTCPConnection -State Listen -LocalAddress 127.0.0.1 -LocalPort {port} | ForEach-Object OwningProcess); "
+                  "$sid = @($p | ForEach-Object { Get-CimInstance Win32_Process -Filter \"ProcessId=$_\" | "
+                  "Invoke-CimMethod -MethodName GetOwnerSid | ForEach-Object Sid }); "
+                  "if ($p.Count -and $sid.Count -eq $p.Count -and -not ($sid -ne $me)) { 'mine' }")
+            r = subprocess.run(["powershell", "-NoProfile", "-Command", ps], capture_output=True, text=True, errors="replace",
+                               timeout=20, creationflags=0x08000000)
+            return r.stdout.strip() == "mine" or None
+        # a Mac: lsof shows this account its own programs only
+        r = subprocess.run(["/usr/sbin/lsof", "-nP", "-a", "-u", str(os.getuid()), f"-iTCP@127.0.0.1:{port}", "-sTCP:LISTEN", "-t"],
+                           capture_output=True, text=True, timeout=20)
+        return bool(r.stdout.strip()) or None
+    except (OSError, ValueError, IndexError, subprocess.SubprocessError):
+        return None
 
 
 # ---------------------------------------------------------------- the window
@@ -139,7 +184,6 @@ def _detached() -> dict:
 
 # ---------------------------------------------------------------- open
 def _port_busy(port: int) -> bool:
-    import socket
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
         sock.settimeout(0.3)
         return sock.connect_ex(("127.0.0.1", port)) == 0
