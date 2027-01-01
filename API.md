@@ -1268,8 +1268,13 @@ manifest and its service worker, which caches `/static/` only).
   said instead, and the answer is shown once it is saved.
 - An answer that is shown is kept in the browser until the conversation is saved with it (`static/app.js` keepAnswer). What a
   closed window left is saved by the next one: `POST /api/chats/{key}/answer` body `{"question", "answer", "title", "instead",
-  "fresh"}` → `{"added"}`. It goes under that question, if the question is still there and has no other answer; `instead`: the
-  text of the answer it takes the place of; `fresh`: the question had not been saved either and is added too.
+  "fresh", "turn"}` → `{"added"}`. It goes under that question, if the question is still there and has no other answer; `instead`:
+  the text of the answer it takes the place of; `fresh`: the question had not been saved either and is added too. An edit of an
+  answer (its slides, a figure's caption) is kept and sent the same way. `instead` is a list then: each text the answer can have
+  in the library, the newest last. The answer with one of them is replaced, under whichever question with these words it is, or in
+  Past chats when the conversation was put away meanwhile. When it has none of them it was edited in another window too, and the
+  edit is added beside the answer that is there. `turn`: `[which, of how many]` questions with these words it answers, counted
+  from 0; it says which of two equal answers is meant, and an edit is not put beside an answer when one of those questions is gone.
 
 ## ADDED: The chat opens on the conversation just left, or on a new one (src/research_brain/chats.py put_away)
 - `POST /api/chats/{key}/put-away` → `{"key": "<key>~<stamp>"}` (`""` when there was nothing to keep): the

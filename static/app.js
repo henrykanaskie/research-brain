@@ -8958,7 +8958,8 @@
     const [question, answer] = q ? keepable([q, m]) : [];
     if (!answer) return;
     if (!savedAs.has(m)) savedAs.set(m, [was, ...(had && had.instead ? [had.instead] : [])]);
-    setAnswers(key, [...list.filter((x) => x !== had), { msg: m, question, answer, instead: savedAs.get(m), fresh: !!(had && had.fresh), title: had ? had.title : thread === S.chat ? chatTitle() : '' }]);
+    const alike = kept(thread).filter((x) => sameMsg(x, q)), turn = [alike.indexOf(q), alike.length];  // (the same words can be asked twice)
+    setAnswers(key, [...list.filter((x) => x !== had), { msg: m, question, answer, instead: savedAs.get(m), turn, fresh: !!(had && had.fresh), title: had ? had.title : thread === S.chat ? chatTitle() : '' }]);
   }
   /** The conversation is being sent. */
   function answersSent(key, sent) {

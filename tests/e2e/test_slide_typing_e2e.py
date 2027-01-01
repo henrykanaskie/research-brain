@@ -307,6 +307,34 @@ def test_the_last_letters_in_a_slide_are_there_when_the_window_is_closed_at_once
     assert page.evaluate("Object.keys(localStorage).filter((k) => k.includes('/answer.'))") == []
 
 
+def test_the_last_letters_go_to_the_answer_they_were_typed_in(ctx, server):
+    """The same question twice, with equal slides; and New chat in another window, before a window is opened again."""
+    had = [{"role": "user", "content": "Make slides"}, {"role": "assistant", "content": DECK_ANSWER}]
+    _call(server["base"], "PUT", "/api/chats/library", {"messages": had * 2})
+    page = _window(ctx, server)
+    decks = page.locator("#chat-log .md-visual-slides")
+    expect(decks).to_have_count(2)
+    decks.first.locator(".sl-th").nth(1).click()
+    decks.first.locator("textarea:visible").first.click()
+    page.keyboard.press("Control+End")
+    _type(page, " typed in the first")
+    page.close()
+    page = _window(ctx, server)
+    _until(lambda: _decks(server) == [" typed in the first", ""], page)
+    other = _window(ctx, server)
+    expect(other.locator("#chat-log .md-visual-slides")).to_have_count(2)
+    page.bring_to_front()
+    _in_slide(page)
+    _type(page, " and the last")
+    page.close()
+    other.locator("#btn-chat-clear").click()
+    _until(lambda: _kept(server) == [], other)
+    other.close()
+    page = _window(ctx, server)
+    past = lambda: [_decks(server, t["key"]) for t in _call(server["base"], "GET", "/api/chats") if t["key"].startswith("library~")]  # noqa: E731
+    _until(lambda: [" typed in the first", " and the last"] in past(), page)
+
+
 @pytest.mark.parametrize("about", ["library", "paper"])
 def test_slides_typed_in_before_the_library_s_copy_has_come_are_there_once(ctx, server, about):
     """What the library had of the conversation then counted as said in another window: two decks, and both put away."""
