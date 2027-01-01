@@ -239,7 +239,7 @@ def test_what_did_not_come_back_with_an_older_copy_stays_out(server, monkeypatch
     for _ in range(2):
         assert not _sent(srv, c, SECOND) and not _sent(srv, c, OTHER) and _lost(c) == [("Quokka drive", True)]
         _restart(srv, monkeypatch)
-    with pytest.raises(srv.privacy.PrivacyError, match="Part of what “Quokka drive” said is in your library no more"):
+    with pytest.raises(srv.privacy.PrivacyError, match="Part of what “Quokka drive” said is missing from its file"):
         srv.privacy.guard_prompt(SECOND, None)
     assert any("Part of what this private item said" in n["text"] for n in c.get("/api/status").json()["told"])
     f.write_bytes(full)
@@ -253,16 +253,97 @@ def test_what_did_not_come_back_with_an_older_copy_stays_out(server, monkeypatch
     assert _sent(srv, c, SECOND) and not _sent(srv, c, OTHER), "you took it out; the rest has its lock"
 
 
-def test_a_note_that_has_half_of_a_lost_one_holds_only_that_half(server, monkeypatch):  # noqa: F811
+def test_a_note_that_has_a_part_of_a_lost_one_does_not_stand_in_for_it(server, monkeypatch):  # noqa: F811
     srv, c = server
     monkeypatch.setattr(srv.privacy, "RECHECK_SECONDS", 0.0)
     old = _by_hand(srv, "Wall", f"{OTHER}\n\n{IDEA}\n\n{SECOND}")
     _by_hand(srv, "Coating", f"{OTHER}\n\n{IDEA}")
     assert not _sent(srv, c, SECOND)
     old.unlink()
-    assert not _sent(srv, c, SECOND) and _lost(c) == [("wall", True)]
+    assert not _sent(srv, c, SECOND) and _lost(c) == [("wall", False)]
+    [told] = [n["text"] for n in c.get("/api/status").json()["told"] if "“wall”" in n["text"]]
+    assert "is gone from your library" in told and "copy" not in told, "nothing took its place"
     c.post("/api/notes/coating/privacy", json={"private": False})
-    assert _sent(srv, c, OTHER) and not _sent(srv, c, SECOND)
+    with pytest.raises(srv.privacy.PrivacyError, match="The file of “wall” is gone .* say so in Settings"):
+        srv.privacy.guard_prompt(OTHER, None)
+    assert not _sent(srv, c, SECOND)
+    c.post("/api/privacy/let-go", json={"ids": ["wall"]})
+    assert _sent(srv, c, OTHER) and _sent(srv, c, SECOND)
+
+
+def _rewrite(srv, c, nid: str, how: str) -> None:
+    if how == "deleted in the app":
+        c.delete(f"/api/notes/{nid}")
+    elif how == "rewritten in the app":
+        c.put(f"/api/notes/{nid}", json={"body": MORE})
+    else:
+        f = srv.store.note_path(nid)
+        f.write_text(f.read_text(encoding="utf-8").replace(OTHER, MORE), encoding="utf-8")
+        srv.store.meta.sync(force=True)
+
+
+@pytest.mark.parametrize("restart", [False, True])
+@pytest.mark.parametrize("more", ["", SECOND])
+@pytest.mark.parametrize("how", ["deleted in the app", "rewritten in the app", "rewritten in an editor"])
+def test_a_lost_note_stays_held_when_its_double_goes_too(server, monkeypatch, how, more, restart):  # noqa: F811
+    srv, c = server
+    monkeypatch.setattr(srv.privacy, "RECHECK_SECONDS", 0.0)
+    first, double = _add(c, title="Drive", body=f"{OTHER}\n\n{more}"), _add(c, title="Drive (copy)", body=OTHER)
+    srv.store.note_path(first).unlink()
+    assert not _sent(srv, c, OTHER) and _lost(c) == [("Drive", False)], "you are told, as you may think it is still there"
+    assert len([n for n in c.get("/api/status").json()["told"] if "“Drive”" in n["text"]]) == 1
+    if restart:
+        _restart(srv, monkeypatch)
+    _rewrite(srv, c, double, how)
+    for _ in range(2):
+        assert not _sent(srv, c, OTHER) and _lost(c) == [("Drive", False)]
+        _restart(srv, monkeypatch)
+    c.post("/api/privacy/let-go", json={"ids": [first]})
+    assert _sent(srv, c, OTHER)
+
+
+def test_what_may_be_a_rename_is_told_once_the_words_are_gone(server, monkeypatch):  # noqa: F811
+    """Two files without an id that say the same: one renamed in two steps, or a copy, and nobody can tell."""
+    srv, c = server
+    monkeypatch.setattr(srv.privacy, "RECHECK_SECONDS", 0.0)
+    old, _new = _by_hand(srv, "Wall", OTHER), _by_hand(srv, "Coating", OTHER)
+    old.unlink()
+    srv.store.meta.sync(force=True)
+    f = srv.store.notes_dir / "Coating.md"
+    os.rename(f, f.with_name("Plume.md"))
+    srv.store.meta.sync(force=True)
+    assert not _sent(srv, c, OTHER) and _lost(c) == []
+    c.delete("/api/notes/plume")
+    assert not _sent(srv, c, OTHER) and _lost(c) == [("wall", False)]
+
+
+@pytest.mark.parametrize("own_id", [True, False])
+def test_a_new_note_begun_from_the_old_one_is_no_rename_when_it_has_an_id(server, monkeypatch, own_id):  # noqa: F811
+    srv, c = server
+    monkeypatch.setattr(srv.privacy, "RECHECK_SECONDS", 0.0)
+    old = _by_hand(srv, "Week 1", ("---\nid: week-1\n---\n" if own_id else "") + f"{OTHER}\n\n{IDEA}\n\n{SECOND}")
+    old.unlink()
+    _by_hand(srv, "Week 2", ("---\nid: week-2\n---\n" if own_id else "") + f"{OTHER}\n\n{IDEA}\n\n{MORE}")
+    assert _lost(c) == ([("week-1", False)] if own_id else []), "without one it may be renamed and edited"
+    assert _sent(srv, c, SECOND) is not own_id
+
+
+def test_many_notes_renamed_at_once_and_then_edited_are_not_lost(server, monkeypatch):  # noqa: F811
+    srv, c = server
+    monkeypatch.setattr(srv.privacy, "RECHECK_SECONDS", 0.0)
+    monkeypatch.setattr(srv.store.meta, "MISSING_CONFIRM_S", 1000.0)
+    for i in range(6):
+        (srv.store.notes_dir / f"Old {i}.md").write_text(" ".join(f"{w}{i}" for w in OTHER.split()), encoding="utf-8")
+    srv.store.meta.sync(force=True)
+    for i in range(6):
+        os.rename(srv.store.notes_dir / f"Old {i}.md", srv.store.notes_dir / f"New {i}.md")
+    srv.store.meta.sync(force=True)
+    assert {"old-1", "new-1"} <= srv.store.meta.notes.keys(), "looked at again before they count as gone"
+    monkeypatch.setattr(srv.store.meta, "MISSING_CONFIRM_S", 0.0)
+    srv.store.meta.sync(force=True)
+    assert "old-1" not in srv.store.meta.notes and _lost(c) == []
+    _by_hand(srv, "New 1", SECOND)
+    assert _lost(c) == []
 
 
 def test_many_lost_notes_do_not_slow_the_app(server, monkeypatch):  # noqa: F811
