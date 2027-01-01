@@ -845,12 +845,14 @@ questions and highlights you marked shareable, and what you type.
     - What you let go on one counts on the others that have the list and not the file. One that still has the file when the list arrives, or
       misses the file first, asks again, and then the first one may ask again too.
     - That a file is back counts only on the computer that has it. The others hold the words until the file is there as well.
-    - Until the sync program has brought both the list and the files, a computer knows only what it saw itself. Then it may say for a moment that
-      the list is lost, or that a note deleted in the app on the other one is gone (its `.trash` has not arrived).
+    - Until the sync program has brought both the list and the files, a computer knows only what it saw itself. Then it may say until
+      then that the list is lost, or that a note deleted in the app on the other one is gone (its `.trash` has not arrived).
     - An older version of the app on one of them (3.1.2 or before) shows what you let go as gone, though it holds none of its words back. What
       you let go in that one, the others ask again.
-    - When `.index/` is synced too, or deleted, what only it knew is lost: also what is back, so that a note that was back, and that you changed
-      or deleted since, may be told as gone again.
+    - The later of two things counts, by the computers' clocks: with one that runs fast, a file that goes soon after you let an earlier loss of
+      it go there may not be told.
+  - **Without this `.index/`** (a library opened from a zip, a restored backup or on a new computer, or `.index/` synced too or deleted) what only
+    it knew is lost: also what is back, so that a note that was back, and that you changed or deleted since, may be told as gone again.
   - The words can't be kept when the app's own index (`.index/`) is lost together with the file. Then only the name and title are.
 - A deleted item counts as shareable once an item with its id is in the library again and is shareable: the item restored, or
   added again, and unlocked.

@@ -672,3 +672,57 @@ def test_a_short_part_counts_when_another_note_has_the_rest(server, monkeypatch,
     assert not _sent(srv, c, both) and _lost(c) == [("Quokka drive", False)]
     c.post(f"/api/notes/{rest}/privacy", json={"private": False})
     assert not _sent(srv, c, both) and _lost(c) == [("Quokka drive", False)]
+
+
+@pytest.mark.parametrize("restart", [False, True])
+def test_the_words_stay_out_when_the_lost_note_was_the_only_private_one(server, monkeypatch, restart):  # noqa: F811
+    srv, c = server
+    monkeypatch.setattr(srv.privacy, "RECHECK_SECONDS", 0.0)
+    srv.privacy.save_settings(private_by_default=[])
+    nid = _add(c, body=IDEA + "\n\n" + OTHER, private=True)
+    f = srv.store.note_path(nid)
+    f.unlink()
+    assert not _sent(srv, c, OTHER)
+    _by_hand(srv, f.stem, f"---\nid: {nid}\ntype: note\ntitle: Quokka drive\nprivate: false\n---\n{IDEA}\n")
+    if restart:
+        _restart(srv, monkeypatch)
+    assert not _sent(srv, c, OTHER) and _sent(srv, c, SECOND)
+    assert _lost(c) == [("Quokka drive", True)]
+
+
+def test_a_part_is_said_to_be_missing_also_beside_a_shareable_item(server, monkeypatch):  # noqa: F811
+    srv, c = server
+    monkeypatch.setattr(srv.privacy, "RECHECK_SECONDS", 0.0)
+    _add(c, title="Shared", body=SECOND, private=False)
+    nid = _add(c, body=IDEA + "\n\n" + OTHER)
+    f = srv.store.note_path(nid)
+    f.unlink()
+    assert _lost(c) == [("Quokka drive", False)]
+    _by_hand(srv, f.stem, f"---\nid: {nid}\ntype: note\ntitle: Quokka drive\n---\n{IDEA}\n")
+    assert _lost(c) == [("Quokka drive", True)]
+    with pytest.raises(srv.privacy.PrivacyError, match="[Pp]art of what"):
+        srv.privacy.guard_prompt(OTHER, None)
+
+
+@pytest.mark.parametrize("edited", [False, True])
+@pytest.mark.parametrize("first", ["removal", "trash"])
+def test_a_note_deleted_in_the_app_is_not_lost_once_its_trash_has_come(two, tmp_path, first, edited):
+    """On the other computer the file may go before the trash comes, and the edit made just before it was deleted may not come at all."""
+    srv, c, opened = two
+    nid = _add(c)
+    _add(c, title="Another", body=SECOND)
+    there = _second_computer(srv, tmp_path)
+    f = opened(there).note_path(nid)
+    store = opened(srv.store.root)
+    if edited:
+        store.update(nid, {"body": IDEA + "\n\n" + OTHER})
+    store.delete(nid)
+    if first == "removal":
+        f.unlink()
+        opened(there)
+        assert [x["id"] for x in srv.privacy.lost_items()] == [nid]
+    _sync(srv.store.root, there)
+    for root in (there, srv.store.root):
+        opened(root)
+        assert srv.privacy.lost_items() == [] and srv.privacy.find_leaks(IDEA) == []
+        _sync(there, srv.store.root)

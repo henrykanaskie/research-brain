@@ -1122,7 +1122,7 @@ def _save_seen(seen: dict) -> None:
 def _read_lost(root: Path) -> dict[str, dict]:
     """{id: {title, at, t: when it was lost or let go, type, parent, links: what it may quote, words: the hashes, edge: those of them that
     run across its title or two of its parts, so that a note with its text need not have them, in: the items that have that text, over:
-    "let go", was: what tells its words then, back: when its own file was seen here with all of it since}}, and UNKNOWN when there were
+    "let go", was: what tells its words then, file, own: the time of its file, and one hash of what it said, back: when its own file was seen here with all of it since}}, and UNKNOWN when there were
     more, which are not known. (Older versions: renamed, for in; part: they kept only the words that were missing.) Not to be changed: it
     is kept until the file is another one. Raises OSError when that can't be opened."""
     global _lost_read
@@ -1250,13 +1250,14 @@ def _merged(mine: dict, disk: dict) -> dict:
 def _still_lost(lost: dict) -> dict:
     """Those that you have not let go and that are not back here. Kept with what was read."""
     global _lost_read
-    file, known, still, index = _lost_read
-    if known is lost and still is not None:
+    with _lost_lock:
+        file, known, still, index = _lost_read
+        if known is lost and still is not None:
+            return still
+        still = {i: r for i, r in lost.items() if i != UNKNOWN and not r.get("over") and not r.get("back")}
+        if known is lost:
+            _lost_read = (file, lost, still, None)
         return still
-    still = {i: r for i, r in lost.items() if i != UNKNOWN and not r.get("over") and not r.get("back")}
-    if known is lost:
-        _lost_read = (file, lost, still, None)
-    return still
 
 
 def _lost_words(rec: dict, of: str = "words") -> array.array:
@@ -1284,8 +1285,9 @@ def _lost_index(lost: dict) -> dict[int, str | set]:
         index.update(dict.fromkeys(words, i))
         for h, had in both.items():
             index[h] = {*_ids(had), i}
-    if still is lost:
-        _lost_read = (file, known, lost, index)
+    with _lost_lock:
+        if _lost_read[2] is lost:
+            _lost_read = (*_lost_read[:3], index)
     return index
 
 
@@ -1343,11 +1345,18 @@ def _against(store, i: str, rec: dict, n: dict, parent_private: bool) -> str:
     return hit[1]
 
 
+_TRASHED_RE = re.compile(r"(.+)-\d{8}-\d{6}(?:-\d+)?")
+
+
 def _settle(by_id: dict, private: set) -> tuple[dict, set, set]:
     """What the library says of the lost items now: (those that are still lost, the ids of those not to speak of, as a private item
     that is there has all they said, and of those whose own file is there, but without a part of what it said)."""
     lost = _still_lost(came_back(_store, by_id, lambda n: n.get("parent") in private))
-    shared, quiet, part = set(), set(), set()
+    # (deleted in the app on another computer, and its trash has come only now)
+    trash = {m[1] for p in Path(_store.trash_dir).glob("*") if (m := _TRASHED_RE.fullmatch(p.name))} if lost else ()
+    shared = {i for i, r in lost.items() if _base(i) in trash and r.get("file") and _in_trash(
+        _store, _base(i), r["file"], r.get("own") or "", lambda n: _against(_store, i, r, n, n.get("parent") in private) == "all")}
+    quiet, part = set(), set()
 
     def has(nid: str, i: str) -> str:
         n = by_id.get(nid)
@@ -1392,14 +1401,18 @@ def came_back(store, items: dict, under=lambda n: True) -> dict:
     return lost
 
 
-def _in_trash(store, n: dict, stat: tuple | None) -> bool:
-    """Whether the file the index knew (its time and size) is in the library's trash: deleted in the app, here or on another
-    computer. (A sync program may keep times to the second, or two.)"""
-    for p in Path(store.trash_dir).glob(f"{n['id']}-*/{n['id']}.md"):
+def _own_hash(n: dict) -> str:
+    return hashlib.blake2b(_item_text(n, True).encode("utf-8", "surrogatepass"), digest_size=8).hexdigest()
+
+
+def _in_trash(store, i: str, was: float, own: str, has=None) -> bool:
+    """Whether an item is in the library's trash, as the file the index knew (its time, and one hash of what it said) or as a later one that has all
+    of its words: deleted in the app, here or on another computer. (A sync program may keep times to the second, or two.)"""
+    for p in Path(store.trash_dir).glob(f"{i}-*/{i}.md"):
         try:
-            there, was = p.stat().st_mtime_ns, stat[0] if stat else 0
+            there = p.stat().st_mtime_ns
             same = there == was or (there % 10**9 == 0 or was % 10**9 == 0) and abs(there - was) < 2 * 10**9
-            if same and _item_text(store.read_file(n["id"], p), True) == _item_text(n, True):
+            if (same or there > was) and (_own_hash(n := store.read_file(i, p)) == own or has is not None and has(n)):
                 return True
         except (OSError, ValueError):
             continue
@@ -1440,7 +1453,8 @@ def files_changed(store, gone: list[dict], read: list[dict], notes: dict, stat: 
     with _lost_lock:
         try:
             lost = _read_lost(store.root)
-            gone = [n for n in gone if not _in_trash(store, n, stat.get(n["id"]))]
+            times = {n["id"]: stat[n["id"]][0] if stat.get(n["id"]) else 0 for n in gone}
+            gone = [n for n in gone if not _in_trash(store, n["id"], times[n["id"]], _own_hash(n))]
             if not gone and not lost:
                 return set()
             s = paths.read_known(state / SETTINGS_FILE)
@@ -1476,7 +1490,7 @@ def files_changed(store, gone: list[dict], read: list[dict], notes: dict, stat: 
                                    "links": sorted({*(n.get("links") or []), *(n.get("cites") or []),
                                                     *(m[1].strip().lower() for m in _LINK_RE.finditer(str(n.get("body") or "")))} & notes.keys()),
                                    "in": [x for x, its in held if needed <= its], "words": _packed(words.values()),
-                                   "edge": _packed(k for h, k in words.items() if h not in needed)})
+                                   "edge": _packed(k for h, k in words.items() if h not in needed), "file": times[i], "own": _own_hash(n)})
             if now != lost:
                 _write_lost(store.root, now)
         except OSError as e:
@@ -1703,8 +1717,8 @@ def _rebuild(key) -> None:
                 continue
             au = n.get("authors")
             au = " ".join(str(a) for a in au) if isinstance(au, list) else str(au or "")
-            for part in (n.get("title") or "", au):
-                ws = _counted(part)
+            for said in (n.get("title") or "", au):
+                ws = _counted(said)
                 if len(ws) >= SHINGLE:
                     public.update(_shingle_hashes(ws, False))
         if public:
@@ -1786,8 +1800,7 @@ def find_leaks(text: str, min_matches: int = MIN_MATCHES, *, sources=()) -> list
     non-overlapping 8-word shingles of one item count as a copy (memory's short findings use 1). `sources`: ids of
     items the caller knows are in the text; what a private item quotes of a paper is looked for there too."""
     idx = _fresh_index()
-    private = idx.get("private")
-    if not text or not private:
+    if not text or not (idx.get("private") or idx.get("lost_words")):
         return []
     found: dict[str, None] = {}
     if "[[" in text:
