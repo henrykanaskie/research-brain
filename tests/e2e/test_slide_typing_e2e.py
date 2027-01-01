@@ -5,6 +5,8 @@ Run:  python -m pytest -q tests/e2e/test_slide_typing_e2e.py
 """
 from __future__ import annotations
 
+import json
+
 import pytest
 
 pytest.importorskip("playwright.sync_api")
@@ -400,3 +402,20 @@ def test_new_chat_right_after_typing_in_a_slide(ctx, server):
     assert _kept(server) == []
     past = [t["key"] for t in _call(server["base"], "GET", "/api/chats") if t["key"].startswith("library~")]
     assert [_decks(server, k) for k in past] == [[" to be put away"]]
+
+
+def test_typing_in_a_slide_of_a_long_deck_is_kept(ctx, server):
+    """One of some thirty slides was too long for the pattern that looked for it in its answer: nothing typed in it was kept."""
+    head, _, rest = DECK_ANSWER.partition("```slides\n")
+    plan, _, tail = rest.partition("\n```")
+    deck = json.loads(plan)
+    deck["slides"] += [{"title": f"Slide {k}", "bullets": [f"Point {k}.{j} " + "words that fill the line (and more) " * 6 for j in range(6)]} for k in range(45)]
+    answer = head + "```slides\n" + json.dumps(deck, indent=2) + "\n```" + tail
+    assert len(answer) > 60_000
+    _call(server["base"], "PUT", "/api/chats/library", {"messages": [{"role": "user", "content": "Make slides"}, {"role": "assistant", "content": answer}]})
+    page = _window(ctx, server)
+    expect(page.locator("#chat-log .md-visual-slides .sl-th").nth(1)).to_be_visible(timeout=20_000)
+    _in_slide(page)
+    _type(page, " and my own words")
+    _until(lambda: any(LAST + " and my own words" in t for t in _kept(server)), page)
+    page.close()

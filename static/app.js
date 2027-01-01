@@ -9722,13 +9722,20 @@
   window.addEventListener('rb:block-repaired', (e) => {
     const { lang, before, after, to, of } = (e && e.detail) || {};
     if (!lang || !before || !after) return;
-    const fence = new RegExp('(```[ \\t]*' + lang.replace(/[^a-z0-9_+-]/g, '') + '[^\\n]*\\n)' + before.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(\\n?```)');
+    const opens = new RegExp('```[ \\t]*' + lang.replace(/[^a-z0-9_+-]/g, '') + '[^\\n]*\\n', 'g');
     // a polished block may come back as another kind (a mermaid flowchart redone as a ```diagram, static/harness.js)
     const head = to && to !== lang ? '```' + to.replace(/[^a-z0-9_+-]/g, '') + '\n' : null;
     const put = (m) => {
       if (!m || m.role !== 'assistant' || typeof m.content !== 'string' || !m.content.includes(before)) return false;
-      const next = m.content.replace(fence, (_, a, b) => (head || a) + after + b);
-      return next !== m.content && !!(m.content = next);
+      const src = m.content;
+      opens.lastIndex = 0;
+      for (let o; (o = opens.exec(src)); opens.lastIndex = o.index + 3) {  // (looked for as text: a large deck is too long for a pattern)
+        const from = o.index + o[0].length, end = from + before.length;
+        if (!src.startsWith(before, from) || !/^\n?```/.test(src.slice(end, end + 4))) continue;
+        m.content = src.slice(0, o.index) + (head || o[0]) + after + src.slice(end);
+        return m.content !== src;
+      }
+      return false;
     };
     if (of === undefined) { if (S.chat.filter(put).length) saveEdited(chatKey(), S.chat); return; }
     const was = (drawnFor.get(of) || of).content;
