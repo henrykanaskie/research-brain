@@ -257,20 +257,20 @@ def test_the_later_of_two_quick_edits_is_kept(engine, server):
 
 
 def test_an_edit_outlives_a_paper_s_conversation_being_read_again(engine, server):
-    """Something was asked beside the paper's PDF: the conversation is read again here, from what the browser keeps of it."""
+    """Something was asked beside the paper's PDF: the conversation is read again here, as the library has it."""
     import urllib.request
     req = urllib.request.Request(server["base"] + "/api/notes", method="POST", headers={"Content-Type": "application/json"},
                                  data=json.dumps({"type": "paper", "title": "Sheaths"}).encode())
     pid = json.load(urllib.request.urlopen(req, timeout=30))["id"]
     ctx, page, _ = _open(engine, server, DECK_ANSWER, "Make slides for my group meeting")
     page.evaluate("([id, a]) => { const rb = window.__rb; rb.chatAboutPaper(id); rb.S.chat.push({ role: 'user', content: 'Slides' }, { role: 'assistant', content: a, sources: [], passages: [] }, { role: 'user', content: 'Again' }, { role: 'assistant', content: a, sources: [], passages: [] }); rb.renderChat(); return rb.persistChat(); }", [pid, DECK_ANSWER])
-    page.evaluate("id => window.__rb.Drafts.keepThread(id, window.__rb.S.chat.map(({ role, content }) => ({ role, content })))", pid)
     decks = page.locator("#chat-log .msg.assistant .md-visual-slides")
     expect(decks).to_have_count(2)
     _heading(decks.first, "Cambria")
-    page.evaluate("""id => { const k = window.__rb.Drafts.at('paperChat.' + id), t = JSON.parse(localStorage.getItem(k));
-      localStorage.setItem(k, JSON.stringify([{ role: 'user', content: 'Beside the PDF' }, { role: 'assistant', content: 'There.' }, ...t]));
-      window.dispatchEvent(new StorageEvent('storage', { key: k })); }""", pid)
+    kept = json.load(urllib.request.urlopen(f"{server['base']}/api/chats/paper-{pid}", timeout=30))["messages"]
+    asked = [{"role": "user", "content": "Beside the PDF", "id": "pdf.1"}, {"role": "assistant", "content": "There.", "id": "pdf.2"}]
+    urllib.request.urlopen(urllib.request.Request(f"{server['base']}/api/chats/paper-{pid}", method="PUT", headers={"Content-Type": "application/json"},
+                                                  data=json.dumps({"messages": asked + kept, "gone": [], "by": "pdf"}).encode()), timeout=30)
     expect(page.locator("#chat-log")).to_contain_text("Beside the PDF")
     page.wait_for_timeout(1500)
     assert page.evaluate(HEADINGS) == ["", "Cambria", ""]

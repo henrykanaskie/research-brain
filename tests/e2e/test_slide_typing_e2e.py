@@ -170,10 +170,11 @@ def test_one_slide_typed_in_in_two_windows(ctx, server):
     b = _window(ctx, server)
     expect(b.locator("#chat-log .md-visual-slides .sl-th").nth(1)).to_be_visible()
     notes = _notes(server)
+    _in_slide(b)
     _in_slide(a)
     _type(a, " AAA")
     _until(lambda: _decks(server) == [" AAA"], a)
-    _in_slide(b)
+    b.bring_to_front()
     _type(b, " BBB from the other one", 70)
     _both(b, server, " BBB from the other one", " AAA", notes)
 
@@ -235,12 +236,13 @@ def test_a_slow_save_of_a_slide_does_not_take_out_the_other_window_s(ctx, server
     b = _window(ctx, server)
     expect(b.locator("#chat-log .md-visual-slides .sl-th").nth(1)).to_be_visible()
     notes = _notes(server)
+    _in_slide(b)
     _in_slide(a)
     _type(a, " AAA")
     _until(lambda: _decks(server) == [" AAA"], a)
     held = []
     b.route("**/api/chats/library", lambda r: held.append(r) if r.request.method == "PUT" and not held else r.fallback())
-    _in_slide(b)
+    b.bring_to_front()
     _type(b, " BBB")
     b.wait_for_timeout(900)
     held[0].fallback()
@@ -251,12 +253,12 @@ def test_a_slow_save_of_a_slide_does_not_take_out_the_other_window_s(ctx, server
 def _paper_decks(ctx, server):
     """Two windows on the conversation about a paper, with a deck in it."""
     pid = _call(server["base"], "POST", "/api/notes", {"type": "paper", "title": "Flow pulsing", "body": "x"})["id"]
+    _call(server["base"], "PUT", f"/api/chats/paper-{pid}", {"messages": [
+        {"role": "user", "content": "Make slides"}, {"role": "assistant", "content": DECK_ANSWER}]})
     pages = []
     for _ in range(2):
         p = _window(ctx, server)
-        p.evaluate("""([id, a]) => { const rb = window.__rb, D = window.RBDrafts;
-          if (!D.thread(id)) D.keepThread(id, [{ role: 'user', content: 'Make slides' }, { role: 'assistant', content: a }]);
-          rb.chatAboutPaper(id); return rb.persistChat(); }""", [pid, DECK_ANSWER])
+        p.evaluate("id => window.__rb.chatAboutPaper(id)", pid)
         expect(p.locator("#chat-log .md-visual-slides .sl-th").nth(1)).to_be_visible()
         p.wait_for_timeout(500)
         pages.append(p)
@@ -296,8 +298,10 @@ def test_a_conversation_begun_anew_beside_the_pdf_does_not_come_back(ctx, server
     app.evaluate("document.activeElement.blur()")
     app.wait_for_timeout(800)
     expect(app.locator("#chat-log .md-visual-slides")).to_have_count(1 if types else 0)
-    there = app.evaluate("id => window.RBDrafts.thread(id).map((m) => m.content)", key[6:])
-    assert (len(there), " AAA" in "".join(there)) == ((2, True) if types else (0, False))
+    if types:  # (the one begun there stays a new one only until something is said in it)
+        assert [_decks(server, t["key"]) for t in _call(server["base"], "GET", "/api/chats")] == [[" AAA"]]
+    else:
+        assert _kept(server, key) == []
 
 
 def test_a_question_about_a_paper_does_not_bring_back_slides_changed_in_the_other_window(ctx, server):
@@ -314,7 +318,7 @@ def test_a_question_about_a_paper_does_not_bring_back_slides_changed_in_the_othe
     expect(b.locator("#chat-log .md-visual-slides")).to_have_count(1)
     b.reload()
     b.wait_for_function("window.__rb && window.__rb.S.loaded && window.RBDrafts.lib")
-    assert b.evaluate("id => window.RBDrafts.thread(id).map((m) => m.role)", key[6:]) == ["user", "assistant"] * 2
+    assert [m["role"] for m in _call(server["base"], "GET", f"/api/chats/{key}")["messages"]] == ["user", "assistant"] * 2
 
 
 @pytest.mark.parametrize("pause", [0, 150, 300])
@@ -370,9 +374,8 @@ def test_slides_typed_in_before_the_library_s_copy_has_come_are_there_once(ctx, 
     page = ctx.new_page()
     page.goto(server["base"] + "/")
     page.wait_for_function("window.__rb && window.__rb.S.loaded && window.RBDrafts.lib")
-    if about == "paper":   # shown from this browser's own copy
+    if about == "paper":
         _call(server["base"], "PUT", f"/api/chats/{key}", {"messages": had})
-        page.evaluate("([id, had]) => window.RBDrafts.keepThread(id, had)", [key[6:], had])
     page.evaluate("""() => { const real = window.fetch; window.fetch = async (u, o) => { const r = await real(u, o);
       if ((!o || !o.method || o.method === 'GET') && String(u).includes('/api/chats/')) await new Promise((x) => setTimeout(x, 3000)); return r; }; }""")
     if about == "paper":

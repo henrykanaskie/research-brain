@@ -61,10 +61,9 @@ def test_new_chat_leaves_a_conversation_that_cannot_be_opened(page, srv):
     page.locator("#btn-chat-history").click()
     expect(page.locator(".pc-empty")).to_contain_text("can’t open its file just now")
     page.keyboard.press("Escape")
-    # its answer first: Windows tries a file that is held again for a while, and given back meanwhile the chat goes to Past chats
-    with page.expect_response(lambda r: r.url.endswith("/api/chats/library") and r.request.method == "PUT") as got:
-        page.locator("#btn-chat-clear").click()
-    assert got.value.status == 503 and os.path.islink(f)
+    page.locator("#btn-chat-clear").click()
+    page.wait_for_timeout(800)
+    assert os.path.islink(f)
     back()
     assert f.read_bytes() == before
     page.goto("about:blank")
@@ -84,9 +83,13 @@ def test_a_past_chat_goes_from_the_list_only_once_it_is_open(page, srv):
     expect(page.locator("#toasts")).to_contain_text("can't be opened just now")
     assert os.path.islink(f)
     back()
-    page.route("**/api/chats/library", lambda r: r.fulfill(status=503, body='{"detail": "held"}') if r.request.method == "PUT" else r.continue_())
+    held = []
+    page.route("**/api/chats/library~abc123/reopen", lambda r: r.continue_() if held else (held.append(1), r.fulfill(status=503, body='{"detail": "held"}')))
     page.locator("#btn-chat-history").click()
-    page.locator(".pc-row").click()  # opened, and it can't be saved as the one you are in: it stays in Past chats
-    expect(page.locator("#chat")).to_contain_text("OLDQ about grids")
-    page.wait_for_timeout(800)
+    page.locator(".pc-row").click()  # it can't be the one you are in: it stays in Past chats
+    expect(page.locator("#toasts")).to_contain_text("Could not open that conversation")
     assert json.loads(f.read_text(encoding="utf-8"))["messages"]
+    page.locator("#btn-chat-history").click()
+    page.locator(".pc-row").click()
+    expect(page.locator("#chat")).to_contain_text("OLDQ about grids")
+    assert not f.exists() and json.loads((srv.chats / "library.json").read_text(encoding="utf-8"))["messages"]

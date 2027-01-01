@@ -47,6 +47,7 @@
 <script src="/static/commands.js"></script>
 <script src="/static/rbevents.js"></script>
 <script src="/static/viewerlink.js"></script>
+<script src="/static/chatkeep.js"></script>
 <script defer src="/static/mathcopy.js"></script>
 <script defer src="/static/copytext.js"></script>
 <script defer src="/static/citecheck.js"></script>
@@ -1804,11 +1805,25 @@ function showPopErr(m) { const el = $("#pErr"); el.textContent = m; el.style.dis
 
 
 /* ── Ask: talk to your AI agent about this paper, beside the PDF ─────────────
-   Same endpoint and same thread as "Ask about this paper" in the graph (the thread lives in localStorage,
-   under this library and paper, so the two pages continue one conversation). The viewer also sends the page
+   Same endpoint and same conversation as "Ask about this paper" in the graph. The viewer also sends the page
    you are on and, when you pick "Ask" on a selection, that passage. */
-const ASK = { busy: false, sel: null, related: false, ai: "AI", ok: null, why: "", thread: [] };
+const KEY = `paper-${ID}`, threads = { [KEY]: [] };
+const ASK = { busy: false, sel: null, related: false, ai: "AI", ok: null, why: "", get thread() { return threads[KEY]; } };
 const askLog = $("#askLog"), askInput = $("#askInput");
+// the conversation is the one the app has about this paper, kept with the library (static/chatkeep.js)
+const chats = window.RBChat({
+  threads, log: askLog, key: () => KEY, busy: () => ASK.busy, title: () => (S.note && S.note.title) || "",
+  api: (method, path, body) => api(path, { method, ...(body ? { body: JSON.stringify(body) } : {}) }),
+  show: () => renderAsk(), part: () => { const box = RB.typingIn(askLog); return box && box.closest(".am"); }, of: (el) => el._of,
+  save: () => saveThread(), drafts: () => keepAskDraft(), say: (text) => toast(text),
+});
+let saveSaid = false;
+function saveThread() {
+  return chats.save(KEY).then(() => { saveSaid = false; }, (e) => {
+    console.warn("could not save the conversation", e);
+    if (!e.offline && !saveSaid) { saveSaid = true; toast(`This conversation could not be saved. It stays here until you close the window. ${e.message}`, true); }
+  });
+}
 // Follow the answer while you're at the bottom; scroll up and the log stays where you put it, also when the answer
 // finishes and is redrawn (it used to jump to the bottom). Only your own scrolling turns following off or on.
 let askFollow = true, askTop = 0, askUserAt = -1e9;
@@ -1842,38 +1857,16 @@ function askToAnchor(a) {
   const d = el.getBoundingClientRect().top - askLog.getBoundingClientRect().top - a.off;
   if (Math.abs(d) >= 1) { askLog.scrollTop += d; askTop = askLog.scrollTop; }
 }
-const THREAD_KEY = () => Drafts.at(`paperChat.${ID}`);
-const THREAD_MAX = 40;
-function loadThread() {
-  const t = Drafts.thread(ID);
-  if (t) return t;
-  return ASK.thread.filter((m) => !m.pending);
-}
-function saveThread() {
-  Drafts.others(ID, ASK.thread);  // asked in the app meanwhile
-  // a question is kept from the moment it is asked, with or without an answer (unanswered)
-  const keep = ASK.thread.filter((m) => !m.pending && !m.error).slice(-THREAD_MAX)
-    .map((m) => ({ role: m.role, content: m.content, ...(m.sel ? { sel: m.sel } : {}), ...(m.sources ? { sources: m.sources } : {}), ...(m.views ? { views: m.views } : {}), ...(m.sent ? { sent: m.sent } : {}), ...(m.citecheck ? { citecheck: m.citecheck } : {}) }));
-  // (an empty one is kept too: New here is not followed by the library's own copy, see loadThreadFirst)
-  Drafts.keepThread(ID, keep);
-}
-/** As the window opens: what this browser has of the conversation, else what the library has. */
+/** As the window opens: what the library has of the conversation, and a question that a closed window left in the box. */
 async function loadThreadFirst() {
-  await Drafts.ready;
-  let here = true;
-  try { here = localStorage.getItem(THREAD_KEY()) !== null; } catch { }
-  if (!here) {
-    const d = await api(`/api/chats/${encodeURIComponent(`paper-${ID}`)}`).catch(() => null);
-    if (ASK.busy || ASK.thread.length) return;
-    ASK.thread = (d && d.messages) || [];
-  } else if (!ASK.busy) ASK.thread = loadThread();
+  await chats.load(KEY, (d) => chats.take(KEY, ASK.thread, d, true)).catch((e) => console.warn("could not load the conversation", e));
   renderAsk();
   askBefore();
-  // a question that a closed window left in the box is there again
   if (!askInput.value) {
     const left = await Drafts.left(`ask.${ID}`);
     if (!left.length || askInput.value) return;
-    askInput.value = left.map(([, d]) => d.text).join("\n\n"); askInput.dispatchEvent(new Event("input"));
+    // (one that was asked there is in the box only if its save did not arrive)
+    askInput.value = left.flatMap(([, d]) => [...(d.asked || []).filter(([id]) => !ASK.thread.some((m) => m.id === id)).map((q) => q[1]), d.text]).filter((x) => x.trim()).join("\n\n"); askInput.dispatchEvent(new Event("input"));
     for (const [name] of left) if (name !== Drafts.own(`ask.${ID}`)) Drafts.drop(name);
   }
 }
@@ -1886,16 +1879,14 @@ async function askBefore() {
   const [yes, no] = box.querySelectorAll("button");
   yes.onclick = () => {
     if (ASK.busy) { toast(`Wait for ${ASK.ai} to finish first`); return; }
-    ASK.thread = Drafts.take(ID, b, ASK.thread); saveThread(); box.hidden = true; renderAsk();
+    ASK.thread.splice(0, ASK.thread.length, ...Drafts.take(ID, b, ASK.thread)); saveThread(); box.hidden = true; renderAsk();
     if (b.ask) { askInput.value = [b.ask, askInput.value].filter((x) => x.trim()).join("\n\n"); Drafts.drop(`ask.${ID}@before`); askInput.dispatchEvent(new Event("input")); }
   };
   no.onclick = () => { Drafts.settle(ID); box.hidden = true; };
 }
 /** A question that nothing follows: the window was closed or the app stopped while its answer was written, or it failed. */
 const unanswered = (m, i) => m.role === "user" && (!ASK.thread[i + 1] || ASK.thread[i + 1].role === "user" || !!ASK.thread[i + 1].error);
-/** null while that is not known, else what is said of it (static/app.js noAnswer) */
-const noAnswer = (m) => ({ true: "It is being answered in another window.", false: "No answer was saved." })[Drafts.elsewhere(`paper-${ID}`, m.content, () => { if (!ASK.busy) { ASK.thread = loadThread(); renderAsk(); } })] || null;
-window.addEventListener("storage", (e) => { if (e.key === THREAD_KEY() && !ASK.busy) { ASK.thread = loadThread(); renderAsk(); } });
+const noAnswer = (m) => chats.noAnswer(KEY, m);
 
 const TABS = ["notes", "focus", "ask"];
 let curTab = "notes";
@@ -2089,17 +2080,21 @@ function renderAsk() {
     });
     // A message that is as it was stays as it is. Drawn again with every question and every answer, its diagrams went
     // back to their one-line placeholders for a moment, and what you were reading under one jumped up and down.
-    const old = [...askLog.children], tpl = document.createElement("template");
-    html.forEach((x, i) => {
-      const key = x + JSON.stringify(ASK.thread[i].citecheck || null);
-      if (old[i] && old[i]._drawn === key) return;
-      tpl.innerHTML = x;
-      const el = tpl.content.firstElementChild;
-      el._drawn = key;
-      if (!window.LatexEditor) el.querySelectorAll(".txt").forEach(math);
-      if (old[i]) old[i].replaceWith(el); else askLog.append(el);
-    });
-    old.slice(html.length).forEach((el) => el.remove());
+    // So does one with the text box you are in, until you leave it.
+    const old = new Map([...askLog.children].map((el) => [el._of, el])), box = RB.typingIn(askLog), tpl = document.createElement("template");
+    RB.reconcileKids(askLog, ASK.thread.map((m, i) => {
+      const key = html[i] + JSON.stringify(m.citecheck || null);
+      let el = old.get(m);
+      if (el && el._drawn !== key && el.contains(box)) RB.later(el, renderAsk);
+      else if (!el || el._drawn !== key) {
+        tpl.innerHTML = html[i];
+        el = tpl.content.firstElementChild;
+        Object.assign(el, { _drawn: key, _of: m });
+        if (!window.LatexEditor) el.querySelectorAll(".txt").forEach(math);
+      }
+      el.dataset.mi = i;
+      return el;
+    }));
     drawVisuals();
     // citations the app could not confirm against what was read (static/citecheck.js): "page unverified"
     if (window.RBCiteCheck) askLog.querySelectorAll(".am").forEach((el, i) => { const m = ASK.thread[i]; if (m && m.citecheck && !m.pending && !m.error) window.RBCiteCheck.mark(el.querySelector(".txt"), m.citecheck, { self: ID }); });
@@ -2130,16 +2125,16 @@ askLog.addEventListener("click", (e) => {
   const q = e.target.closest("[data-q]");
   if (q) { send(q.dataset.q); return; }
   const r = e.target.closest("[data-retry]");
-  if (r) { const i = +r.dataset.retry, m = ASK.thread[i]; ASK.thread.splice(i - 1, 2); saveThread(); send(m.question, m.sel); return; }
+  if (r) { const i = +r.dataset.retry, m = ASK.thread[i]; ASK.thread.splice(i - 1, 2); send(m.question, m.sel); return; }
   const again = e.target.closest("[data-again]");
   if (again) {
     if (ASK.busy) { toast(`${ASK.ai} is still answering`); return; }
     if (ASK.ok === false) { toast(ASK.why, true); return; }
     const m = ASK.thread[+again.dataset.again];
-    Drafts.isElsewhere(`paper-${ID}`, m.content).then((there) => {
+    chats.isElsewhere(KEY, m).then((there) => {
       const i = ASK.thread.indexOf(m);
       if (there || ASK.busy || i < 0) { renderAsk(); return; }
-      ASK.thread.splice(i, 1); saveThread(); send(m.content, m.sel || null);
+      ASK.thread.splice(i, 1); send(m.content, m.sel || null);
     });
     return;
   }
@@ -2215,12 +2210,10 @@ async function send(question, sel = ASK.sel) {
   question = String(question || "").trim();
   if (!question || ASK.busy) return;
   if (ASK.ok === false) { toast(ASK.why, true); return; }
-  ASK.thread = loadThread();   // pick up anything said about this paper in the graph meanwhile
-  const history = ASK.thread.filter((m, i) => !m.error && !unanswered(m, i)).map((m) => ({ role: m.role, content: m.sel ? `[about the passage on p. ${m.sel.page}: "${m.sel.text.slice(0, 300)}"]\n${m.content}` : m.content }));
   const userMsg = { role: "user", content: question, ...(sel ? { sel: { text: sel.text, page: sel.page } } : {}) };
   const pending = { role: "assistant", pending: true, live: "" };
   ASK.thread.push(userMsg, pending);
-  const answered = Drafts.answering(`paper-${ID}`, question);
+  const answered = chats.answering(KEY, userMsg);
   saveThread();  // as it is asked
   ASK.sel = null; ASK.busy = true;
   askFollow = true;  // a new question: follow its answer (scroll up at any time to stay where you are)
@@ -2235,6 +2228,8 @@ async function send(question, sel = ASK.sel) {
     if (askFollow) askLog.scrollTop = askLog.scrollHeight;
   };
   try {
+    await first;  // (what the library has of the conversation goes along)
+    const history = ASK.thread.slice(0, ASK.thread.indexOf(userMsg)).filter((m, i) => !m.error && !unanswered(m, i)).map((m) => ({ role: m.role, content: m.sel ? `[about the passage on p. ${m.sel.page}: "${m.sel.text.slice(0, 300)}"]\n${m.content}` : m.content }));
     const page = sel ? sel.page : (S.pages.length ? S.current : null);
     const r = await streamChat({ question, history, paper: ID, include_related: ASK.related, page, selection: sel ? sel.text : null },
       (t) => { pending.live = t; if (!raf) raf = requestAnimationFrame(paint); });
@@ -2247,8 +2242,7 @@ async function send(question, sel = ASK.sel) {
   } finally {
     if (raf) cancelAnimationFrame(raf);
     ASK.busy = false;
-    saveThread(); renderAsk();
-    answered().then(renderAsk);
+    chats.journal(KEY); saveThread().then(answered).then(renderAsk); renderAsk();
   }
 }
 $("#askForm").addEventListener("submit", (e) => {
@@ -2264,13 +2258,14 @@ askInput.addEventListener("keydown", (e) => {
 });
 /* a question being typed about this paper is kept at every keystroke (closing the window, a crash or an update never
    loses it) and is back in the box when the paper is opened again, until it is sent or deleted (static/drafts.js) */
-function keepAskDraft() { Drafts.set(`ask.${ID}`, askInput.value.trim() ? { text: askInput.value } : null); }
+function keepAskDraft() { const asked = chats.asked().map((m) => [m.id, m.content]), text = askInput.value; Drafts.set(`ask.${ID}`, text.trim() || asked.length ? { text, asked } : null); }
 askInput.addEventListener("input", () => { askInput.style.height = "auto"; askInput.style.height = Math.min(160, askInput.scrollHeight + 2) + "px"; });
 askInput.addEventListener("input", () => Drafts.ready.then(keepAskDraft));
 $("#askRelated").addEventListener("change", (e) => { ASK.related = e.target.checked; });
 $("#askNew").onclick = () => {
   if (ASK.busy) { toast(`Wait for ${ASK.ai} to finish first`); return; }
-  ASK.thread = []; ASK.sel = null; saveThread(); renderAsk(); askInput.focus();
+  chats.begin(KEY).then(() => { ASK.sel = null; renderAsk(); askInput.focus(); },
+    (e) => toast(`The conversation could not be kept in Past chats, so it stays open. ${e.message}`, true));
 };
 function askAboutSelection() {
   const s = S.sel || currentSelection();
@@ -2292,7 +2287,7 @@ if (RBC) {
   RBC.layer({ id: "viewer.ask-input", order: 55, isOpen: (c) => c && c.target === askInput, close: () => { askInput.blur(); viewer.focus(); } });
   RBC.tooltip && RBC.tooltip($("#askSelBtn"), "viewer.ask", "Ask about this passage");
 }
-loadThreadFirst();
+const first = loadThreadFirst();
 try { const t = localStorage.getItem("rb.viewer.tab"); if (t === "ask" || t === "focus") setTab(t); } catch { }
 loadAgent();
 /** Another library was opened meanwhile: the Ask tab says so, and takes no question. */

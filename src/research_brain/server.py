@@ -3747,12 +3747,15 @@ def api_explain(body: ExplainIn):
 class ChatThreadIn(BaseModel):
     messages: list[dict] = []
     title: str = ""
-    seen: list[str] | None = None  # the marks of the messages this window was last given (app/chats.py merge)
+    gone: list[str] | None = None  # the ids of what the window took out (app/chats.py save)
+    begun: bool = False  # New chat was pressed before it
     library: str | None = None  # the one the window opened (app/safety_api.py own_library)
+    by: str = ""  # the window
 
 
-def _chat_marked(d: dict) -> dict:
-    return {**d, "seen": chats_mod.marks(d["messages"])}
+def _chat_changed(key: str, by: str = "") -> None:
+    """Every window that has this conversation open shows it as it is now (static/chatkeep.js)."""
+    event_bus.publish({"type": "chat-changed", "key": key, "by": by})
 
 
 def _chat_call(fn, *a):
@@ -3769,7 +3772,7 @@ def api_chats():
 
 @app.get("/api/chats/{key}")
 def api_chat_thread(key: str):
-    return _chat_marked(_chat_call(chats_mod.load, store, key))
+    return _chat_call(chats_mod.load, store, key)
 
 
 @app.put("/api/chats/{key}")
@@ -3779,25 +3782,29 @@ def api_chat_thread_save(key: str, body: ChatThreadIn):
         from . import chat_session
         chat_session.drop(key)
     comp = chats_mod.compaction(store, key.split("~", 1)[0]) if "~" in key and body.messages else None
-    out = _chat_call(chats_mod.save, store, key, body.messages, body.title, body.seen)
+    was = _chat_call(chats_mod.load, store, key)["updated"]
+    out = _chat_call(chats_mod.save, store, key, body.messages, body.title, body.gone, body.begun)
+    if out["key"] == key and out["updated"] != was:
+        _chat_changed(key, body.by)
     if comp and not out.get("compaction"):  # kept in Past chats: its compaction goes too
         chats_mod.set_compaction(store, key, {k: v for k, v in comp.items() if k != "prev"} | {"used": True}, keep_prev=False)
-    return _chat_marked(out)
+    return out
 
 
 class ChatAnswerIn(BaseModel):
     question: dict
     answer: dict
     title: str = ""
-    instead: str | list[str] = ""
     fresh: bool = False
-    turn: list[int] | None = None
 
 
 @app.post("/api/chats/{key}/answer")
 def api_chat_answer(key: str, body: ChatAnswerIn):
     """An answer that a window showed, and was closed before it was saved (app/chats.py add_answer)."""
-    return {"added": _chat_call(chats_mod.add_answer, store, key, body.question, body.answer, body.title, body.instead, body.fresh, body.turn)}
+    added = _chat_call(chats_mod.add_answer, store, key, body.question, body.answer, body.title, body.fresh)
+    if added:
+        _chat_changed(key)
+    return {"added": added}
 
 
 class ChatHandoffIn(BaseModel):
@@ -3810,13 +3817,31 @@ def api_chat_handoff(key: str, body: ChatHandoffIn):
     return _chat_call(chats_mod.handoff, store, key, body.messages)
 
 
+class ChatPutAwayIn(BaseModel):
+    ids: list[str]
+    by: str = ""
+
+
 @app.post("/api/chats/{key}/put-away")
-def api_chat_put_away(key: str):
-    """A conversation left a while ago goes to Past chats, and the chat opens on a new one (app/chats.py put_away)."""
-    out = _chat_call(chats_mod.put_away, store, key)
+def api_chat_put_away(key: str, body: ChatPutAwayIn | None = None):
+    """New chat, with the messages the window has; or a conversation left a while ago, as the chat opens on a new one: it
+    goes to Past chats (app/chats.py put_away)."""
+    out = _chat_call(chats_mod.put_away, store, key, body and body.ids)
     if out["key"]:  # the next question starts a new live session (app/chat_session.py)
         from . import chat_session
         chat_session.drop(key)
+        if body:  # (one left a while ago stays on the screen of a window that has it)
+            _chat_changed(key, body.by)
+    return out
+
+
+@app.post("/api/chats/{key}/reopen")
+def api_chat_reopen(key: str):
+    """A conversation of Past chats is the current one again (app/chats.py reopen)."""
+    from . import chat_session
+    out = _chat_call(chats_mod.reopen, store, key)
+    chat_session.drop(out["key"])
+    _chat_changed(out["key"])
     return out
 
 
@@ -3825,6 +3850,7 @@ def api_chat_thread_delete(key: str):
     from . import chat_session
     chat_session.drop(key)
     _chat_call(lambda k: chats_mod.delete(store, chats_mod.valid_key(k)), key)
+    _chat_changed(key)
     return {"ok": True}
 
 

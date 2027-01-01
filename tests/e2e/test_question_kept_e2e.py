@@ -308,10 +308,7 @@ def test_a_question_in_the_app_and_one_beside_the_pdf_at_once(ctx, server, paper
         if name == first:
             done[name]()
     whole = [["user", "asked in the app"], ["assistant", ""], ["user", "asked beside the PDF"], ["assistant", ""]]
-    v.wait_for_function("""([id, n]) => { const t = JSON.parse(localStorage.getItem(RBDrafts.at('paperChat.' + id)) || '[]'); return t.length === n; }""",
-                        arg=[pid, 4], timeout=15000)
-    kept = v.evaluate("id => JSON.parse(localStorage.getItem(RBDrafts.at('paperChat.' + id))).map((m) => [m.role, m.role === 'user' ? m.content : ''])", pid)
-    assert kept == whole
+    _until(lambda: [[r, c if r == "user" else ""] for r, c in _kept(server, f"paper-{pid}")] == whole, v)
     expect(v.locator("#askLog .am.you")).to_have_count(2)  # and both windows show all of it, each answer under its question
     expect(v.locator("#askLog .am.ai")).to_have_count(2)
     a.wait_for_function("window.__rb.S.chat.length === 4 && !window.__rb.S.chat.some((m) => m.pending)")

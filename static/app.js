@@ -77,10 +77,11 @@
     discover: new Map(),    // note id -> {data, tab}
     explain: null,          // {a, b}
     explainCache: new Map(),
-    chat: [],               // [{role, content, sources?, error?}] — the conversation for the current scope
+    get chat() { return this.chatThreads[chatKey()]; },  // [{role, content, sources?, error?}] — the conversation for the current scope
+    set chat(list) { chats.replace(chatKey(), list); },
     chatPaper: null,        // {id, title} when talking about one paper; null = the whole library
     chatRelated: false,     // with chatPaper: also draw on the most similar papers
-    chatThreads: {},        // scope key ('' = library, else paper id) -> conversation, so each paper keeps its own
+    chatThreads: { library: [] },  // scope key (chatKey) -> conversation, so each paper keeps its own
     chatBusy: false,
     chatQueue: [],  // what you typed while the AI was answering: sent in turn, once it finishes (chatDone)
     quoteIdx: new Map(),    // fragment id -> quote (for search)
@@ -8788,91 +8789,18 @@
   /** the question box is as tall as what is in it, up to 160 px */
   function fitChatInput() { const t = $('#chat-input'); if (!t.value) return; t.style.height = 'auto'; t.style.height = Math.min(160, t.scrollHeight + 2) + 'px'; }
   function closeChat() { $('#chat').hidden = true; document.body.classList.remove('chat-open'); }
-  /** Switch the chat to talk about one paper (id) or back to the whole library (null). Each scope keeps its
-   *  own conversation. */
-  // a paper's conversation is kept in localStorage, with its library, shared with the PDF viewer's Ask tab
-  const paperKey = (id) => Drafts.at(`paperChat.${id}`);
-  const PAPER_THREAD_MAX = 40;
-  /** A conversation kept by an older version, which sent the app's own follow-up ("Here is what you asked to
-   *  read: ...") as a message of yours: that message goes, and the answer after it takes the place of the one
-   *  before, with a note of what was read (the same as app/chats.py tidy). */
-  const ROUND_RE = /^Here is what you asked to (?:read: ([^\n]{1,500})|see from the paper)\.$/;
-  function tidyRounds(msgs) {
-    const out = [];
-    let note = null;
-    for (const m of msgs || []) {
-      const prev = out[out.length - 1];
-      const r = m && m.role === 'user' && prev && prev.role === 'assistant' ? ROUND_RE.exec(String(m.content || '').trim()) : null;
-      if (r) {
-        note = r[1] ? `Read ${r[1].replace(/\s+/g, ' ')}` : 'Looked at pages of the paper';
-        continue;
-      }
-      if (note && m && m.role === 'assistant' && prev && prev.role === 'assistant') {
-        out[out.length - 1] = { ...m, notes: [...(prev.notes || []), note, ...(m.notes || [])].slice(0, 6),
-          content: String(m.content || '').trim() ? m.content : prev.content };
-        note = null;
-        continue;
-      }
-      note = null;
-      if (m) out.push(m);
-    }
-    return out;
-  }
-  function loadPaperThread(id) {
-    try {
-      const t = Drafts.thread(id);
-      if (t) {
-        // a message that was here already stays the one it was: what is drawn of it, and an edit of it, goes on
-        const had = (S.chatThreads[id] || []).filter((m) => !m.pending && !m.error);
-        return S.chatThreads[id] = tidyRounds(t).map((m) => {
-          const i = had.findIndex((x) => sameMsg(x, m)), was = i < 0 ? null : had.splice(i, 1)[0];
-          if (!was) return { ...m, passages: [] };
-          delete was.failed;
-          return Object.assign(was, m);
-        });
-      }
-    } catch { /* storage unavailable */ }
-    return S.chatThreads[id] || [];
-  }
-  function savePaperThread(id, thread) {
-    S.chatThreads[id] = thread;
-    const more = Drafts.others(id, thread, answerIn());
-    if (more === null) { RB.later(chatLog, catchUp); return; }
-    if (more) {  // asked beside its PDF meanwhile
-      for (const m of thread) if (!m.passages) m.passages = [];
-      if (thread === S.chat) queueMicrotask(renderChat);
-    }
-    const keep = thread.filter((m) => !m.pending && !m.error).slice(-PAPER_THREAD_MAX)
-      .map((m) => ({ role: m.role, content: m.content, ...(m.sel ? { sel: m.sel } : {}), ...(m.sources ? { sources: m.sources } : {}), ...(m.views ? { views: m.views } : {}), ...(m.given ? { given: m.given } : {}),
-        ...(m.regionEdit ? { regionEdit: m.regionEdit } : {}), ...(m.citecheck ? { citecheck: m.citecheck } : {}),
-        ...(m.cut ? { cut: true } : {}), ...(m.stopped ? { stopped: true } : {}), ...((m.notes || []).length ? { notes: m.notes } : {}), ...(m.withheld ? { withheld: m.withheld } : {}), ...(m.sent ? { sent: m.sent } : {}), ...(m.left_out ? { left_out: m.left_out } : {}), ...(m.week ? { week: m.week } : {}), ...(m.weeks ? { weeks: m.weeks } : {}),
-        ...((m.images || []).length || m.imagesDropped ? { imagesDropped: (m.images || []).length || m.imagesDropped } : {}) }));  // images: only how many
-    if (!Drafts.lib) return;
-    if (keep.length) Drafts.keepThread(id, keep);
-    else try { localStorage.removeItem(paperKey(id)); } catch { /* storage unavailable */ }
-  }
-  window.addEventListener('storage', (e) => {
-    if (S.chatPaper && !S.chatBusy && e.key === paperKey(S.chatPaper.id) && !RB.later(chatLog, catchUp)) { S.chat = loadPaperThread(S.chatPaper.id); renderChat(); }
-  });
-  /** You left the box of an answer you were in: what another window did to the conversation meanwhile is shown. */
-  function catchUp() {
-    if (S.chatPaper && !S.chatBusy && !(Drafts.thread(S.chatPaper.id) || []).length) {  // a new conversation was begun there, and nothing was typed here since
-      S.chat = loadPaperThread(S.chatPaper.id); renderChat(); return;
-    }
-    if (S.chatPaper) savePaperThread(S.chatPaper.id, S.chat);
-    persistChat(); renderChat();
-  }
   /** What an earlier version kept of this paper's conversation, not known of which library: asked about (static/drafts.js). */
   async function askBefore(id) {
     await Drafts.ready;
     const b = await Drafts.before(id);
-    await restoring;
+    await restored;
     if (!b || !b.more.length || !S.chatPaper || S.chatPaper.id !== id || askBefore.on === id) return;
     askBefore.on = id;
     const el = toast(Drafts.whose(b), 'info', { ms: 30000, action: { label: 'Add to this library', fn: () => {
       if (S.chatBusy || !S.chatPaper || S.chatPaper.id !== id) { toast('Open the chat about this paper when no answer is being written: it asks again there.', 'info'); return; }
-      S.chat = Drafts.take(id, b, S.chat).map((m) => ({ ...m, passages: m.passages || [] }));
-      savePaperThread(id, S.chat); persistChat(); renderChat();
+      S.chat.splice(0, S.chat.length, ...Drafts.take(id, b, S.chat));
+      for (const m of S.chat) if (!m.passages) m.passages = [];
+      persistChat(); renderChat();
     } }, also: { label: 'Of another library', fn: () => Drafts.settle(id) } });
     if (el) new MutationObserver((_, o) => { if (!el.isConnected) { askBefore.on = ''; o.disconnect(); } }).observe(el.parentNode, { childList: true });
   }
@@ -8890,215 +8818,89 @@
     if (S.chatTopics && S.chatTopics.length) return S.chatTopics.map((t) => t.name).join(', ');
     return 'Whole library';
   }
-  // a novelty check (static/novelty.js) is kept once it has started: its run id brings the report back. A question is kept
-  // from the moment it is asked, with or without an answer (unanswered)
-  const kept = (thread) => thread.filter((m) => !m.pending && !m.error && m.mode !== 'research' && !(m.mode === 'novelty' && !m.novelty));
   /** A question that nothing follows: the app stopped or the window was closed while its answer was written, or it failed. */
   const unanswered = (m) => { const next = S.chat[S.chat.indexOf(m) + 1]; return m.role === 'user' && (m.failed || !next || next.role === 'user'); };
-  // questions asked here that are not yet saved with their conversation: until they are, they stay with what is being typed
-  const asked = new Set();
+  // the conversations with the library, and what other windows do to them (static/chatkeep.js)
+  const chats = window.RBChat({
+    threads: S.chatThreads, log: chatLog, api, key: () => chatKey(), busy: () => S.chatBusy,
+    title: (key) => (key === chatKey() ? chatTitle() : ''),
+    show: (d) => { if (d) S.chatSummarised = !!d.summary; renderChat(); },
+    part: () => { const box = RB.typingIn(chatLog); return box && box.closest('#chat-log > [data-mi]'); },
+    of: (el) => drawnFor.get(el),
+    save: (key) => persistChat(key), drafts: () => keepBox(), say: (text) => toast(text, 'info'),
+    // (a paper's conversation goes on in its PDF window as a matter of course)
+    went: (key) => { if (!key.startsWith('paper-')) toast('This conversation went on in another window. What was said there is here now too.', 'info'); },
+  });
+  const { keepable } = chats;
   /** What is in the box, the questions waiting for their turn and those not saved yet, kept in this browser (Drafts). */
-  function keepBox() { const text = [...asked, ...S.chatQueue, $('#chat-input').value].filter((x) => x.trim()).join('\n\n'); Drafts.set('chat', text ? { text } : null); }
+  function keepBox() { const text = [...chats.asked().map((m) => m.content), ...S.chatQueue, $('#chat-input').value].filter((x) => x.trim()).join('\n\n'); Drafts.set('chat', text ? { text } : null); }
   /** A question and what was drawn under it go out of the conversation: back into the box, or to be asked again. */
-  function takeOut(i, n = 2) {
-    if (i < 0) return;  // (another conversation is open by now)
-    for (const m of S.chat.splice(i, n)) asked.delete(m.content);
-    if (S.chatPaper) savePaperThread(S.chatPaper.id, S.chat);
-  }
+  function takeOut(i, n = 2) { if (i >= 0) { S.chat.splice(i, n); keepBox(); } }  // (-1: another conversation is open by now)
   /** Tells the other windows that the question asked here has its answer, or gets none: its conversation is saved. */
   let answered = null;
   function answerSaved() {
     const over = answered;
     answered = null;
-    if (over) chatSaving.then(over).then(() => { if (S.chat.some(unanswered)) renderChat(); });
+    if (over) chats.saved().then(over).then(() => { if (S.chat.some(unanswered)) renderChat(); });
   }
-  /** A question that nothing follows here: null while that is not known, else what is said of it. One that is being answered
-   *  in another window is not asked again here; its answer is shown once it is saved. */
-  const noAnswer = (m) => ({ true: 'It is being answered in another window.', false: 'No answer was saved.' })[Drafts.elsewhere(chatKey(), m.content, async (over) => {
-    if (over) await takeAnswers(chatKey());  // (its window was closed with it)
-    if (over && !S.chatBusy && S.chat.includes(m)) persistChat().then(renderChat); else renderChat();
-  })] || null;
-  /** The question just put in the conversation is saved with it, not only once it is answered. A conversation that is still
-   *  being fetched, to be shown or put away, goes first (restoreChat). */
-  function saveAsked(question) {
-    asked.add(question); keepBox();
-    const thread = S.chat, key = chatKey(), title = chatTitle();
+  /** What is said of a question that nothing follows here. One that is being answered in another window is not asked again
+   *  here; its answer is shown once it is saved. */
+  const noAnswer = (m) => chats.noAnswer(chatKey(), m);
+  /** The question just put in the conversation is saved with it, not only once it is answered. */
+  function saveAsked() {
     if (answered) answered();
-    answered = Drafts.answering(key, question);
-    if (S.chatPaper) savePaperThread(S.chatPaper.id, thread);
-    restoring.then(() => { if (S.chat === thread) persistChat(key, thread, title); });
-  }
-  const keepable = (thread) => kept(thread)
-    .map((m) => ({ role: m.role, content: m.content, ...(m.sel ? { sel: m.sel } : {}), ...(m.sources ? { sources: m.sources } : {}), ...(m.views ? { views: m.views } : {}), ...(m.given ? { given: m.given } : {}), ...(m.novelty ? { novelty: m.novelty } : {}), ...(m.intent ? { intent: m.intent } : {}), ...(m.make ? { make: m.make } : {}),
-      ...(m.regionEdit ? { regionEdit: m.regionEdit } : {}),  // Apply or Dismiss on its region changes (static/regionedit.js)
-      ...(m.deep ? { deep: m.deep } : {}),  // a deep research run it suggests (deepOffer)
-      ...(m.citecheck ? { citecheck: m.citecheck } : {}),  // citations that could not be confirmed (static/citecheck.js)
-      ...(m.pin ? { pin: { b: m.pin.b | 0 } } : {}),  // a part of it you pinned (paintChatMarks)
-      ...(m.cut ? { cut: true } : {}), ...(m.stopped ? { stopped: true } : {}), ...((m.notes || []).length ? { notes: m.notes } : {}), ...(m.withheld ? { withheld: m.withheld } : {}), ...(m.sent ? { sent: m.sent } : {}), ...(m.left_out ? { left_out: m.left_out } : {}), ...(m.week ? { week: m.week } : {}), ...(m.weeks ? { weeks: m.weeks } : {}),
-      ...((m.images || []).length || m.imagesDropped ? { imagesDropped: (m.images || []).length || m.imagesDropped } : {}) }));
-  // answers shown here that are not yet saved with their conversation, kept in this browser until they are (Drafts): the
-  // window can be closed the moment an answer is there, or a letter is typed in its slides. conversation -> [{msg, question,
-  // answer, instead, fresh, title}]
-  const answers = new Map();
-  function setAnswers(key, list) {
-    if (list.length) answers.set(key, list); else if (!answers.delete(key)) return;
-    Drafts.set('answer.' + key, list.length ? { list: list.map(({ msg, ...x }) => x) } : null);
-  }
-  /** `fields`: the answer to q, which `msg` shows; instead: the answer it takes the place of (a round of it, sendChat). */
-  function keepAnswer(q, msg, fields, instead = '') {
-    const key = chatKey(), list = answers.get(key) || [], had = list.find((x) => x.msg === msg);
-    const [question, answer] = keepable([q, { ...fields, role: 'assistant' }]);
-    if (!answer || !answer.content.trim()) return;
-    const fresh = asked.has(q.content) || !!(had && had.fresh);  // the question is not saved either
-    setAnswers(key, [...list.filter((x) => x !== had), { msg, question, answer, instead, fresh, title: chatTitle() }]);
-    if (Drafts.get(Drafts.own('answer.' + key)) && asked.delete(q.content)) keepBox();  // it is kept with its answer now, not in the box
-  }
-  // an answer edited here -> what the library can have of it: the text saved last, and those sent since
-  const savedAs = new WeakMap();
-  /** An answer was edited, which said `was` before. */
-  function keepEdit(key, thread, m, was) {
-    const q = thread.slice(0, thread.indexOf(m)).reverse().find((x) => x.role === 'user'), list = answers.get(key) || [], had = list.find((x) => x.msg === m);
-    const [question, answer] = q ? keepable([q, m]) : [];
-    if (!answer) return;
-    if (!savedAs.has(m)) savedAs.set(m, [was, ...(had && had.instead ? [had.instead] : [])]);
-    const alike = kept(thread).filter((x) => sameMsg(x, q)), turn = [alike.indexOf(q), alike.length];  // (the same words can be asked twice)
-    setAnswers(key, [...list.filter((x) => x !== had), { msg: m, question, answer, instead: savedAs.get(m), turn, fresh: !!(had && had.fresh), title: had ? had.title : thread === S.chat ? chatTitle() : '' }]);
-  }
-  /** The conversation is being sent. */
-  function answersSent(key, sent) {
-    for (const [m, text] of sent) { const t = savedAs.get(m); if (t && !t.includes(text)) savedAs.set(m, [t[0], ...t.slice(1).slice(-2), text]); }
-    const list = answers.get(key) || [];
-    if (list.some((x) => savedAs.has(x.msg))) setAnswers(key, list.map((x) => ({ ...x, instead: savedAs.get(x.msg) || x.instead })));
-  }
-  /** What was just saved of a conversation is kept here no longer. */
-  function answersSaved(key, mine, sent) {
-    for (const [m, text] of sent) if (savedAs.has(m)) savedAs.set(m, [text]);
-    const has = (m) => mine.some((x) => x.role === m.role && x.content === m.content);
-    setAnswers(key, (answers.get(key) || []).filter((x) => !has(x.answer)).map((x) => ({ ...x, instead: savedAs.get(x.msg) || x.instead, fresh: x.fresh && !has(x.question) })));
-  }
-  /** Answers that closed windows left of a conversation go into it, each under its question (app/chats.py add_answer).
-   *  Whether there were any. */
-  async function takeAnswers(key) {
-    await Drafts.ready;
-    let any = false;
-    for (const [name, d] of await Drafts.left('answer.' + key)) {
-      if (name === Drafts.own('answer.' + key)) continue;  // (shown here, and being saved)
-      try {
-        for (const x of d.list) any = (await api('POST', `/api/chats/${encodeURIComponent(key)}/answer`, x)).added || any;
-        Drafts.drop(name);
-      } catch (e) { console.warn('could not save an answer of a closed window', e); }  // (the next time)
-    }
-    return any;
+    answered = chats.answering(chatKey(), S.chat.filter((m) => m.role === 'user').pop());
+    keepBox();
+    persistChat();
   }
   // images aren't kept with a saved conversation (only how many there were): "[2 images attached]"
   function imagesNote(n) { return `${n} image${n === 1 ? '' : 's'} attached`; }
   /** Save the conversation with the library (older turns are condensed there, see app/chats.py). */
-  const chatSeen = {};  // key -> the marks of the messages the server last gave this window (app/chats.py merge)
-  let chatSaveErr = '', chatSaving = Promise.resolve();
+  let chatSaveErr = '';
   let chatLeft = null;  // saves the conversation that could not be saved, once research brain is there again (loadStatus)
-  function persistChat(key = chatKey(), thread = S.chat, title = chatTitle()) {
-    S.chatThreads[key] = thread;
-    let mine = [], sent;
-    // as it is once the save before this one is done, which can bring what another window said, and once it is known what the
-    // library has of it (restoreChat): what it had already would count as said in another window
-    return chatSaving = chatSaving.then(() => restoring).then(() => {
-        mine = keepable(thread); sent = new Map(kept(thread).map((m) => [m, m.content]));
-        answersSent(key, sent);
-        return api('PUT', `/api/chats/${encodeURIComponent(key)}`, { messages: mine, title, seen: chatSeen[key] || [], library: Drafts.lib });
-      })
-      .then((d) => {
-        chatSaveErr = ''; chatLeft = null;
-        unsay(CHAT_UNSAVED);
-        if (key === chatKey()) S.chatSummarised = !!d.summary;
-        const here = S.chatThreads[key] === thread;
-        if (!d.merged) chatSeen[key] = d.seen;
-        else if (here && !staysHere(thread, d.merged, sent)) { chatSeen[key] = d.seen; takeMerged(thread, d.merged, sent); }
-        else {  // what the other window said comes with the next save: until then it is not something this one has seen
-          const has = (m) => [...sent].some(([x, was]) => sameMsg({ ...x, content: was }, m));
-          chatSeen[key] = [...(chatSeen[key] || []), ...d.seen.filter((_, i) => has(d.messages[i]))];
-          if (here && !RB.later(chatLog, catchUp)) persistChat(key, thread, title);
-        }
-        if (mine.filter((m) => asked.delete(m.content)).length) keepBox();
-        answersSaved(key, mine, sent);
-        return true;
-      })
-      .catch((e) => {
-        console.warn('could not save the conversation', e);
-        chatLeft = mine.length ? () => { if (thread === S.chat && !S.chatBusy) persistChat(key, thread, title); else if (thread !== S.chat) chatLeft = null; } : null;
-        // (research brain is not there: a question that goes unanswered says so in the conversation)
-        if (!e.status && (S.chatBusy || (S.chat.length && S.chat[S.chat.length - 1].error))) return;
-        const told = chatSaveErr === e.message;
-        chatSaveErr = e.message;
-        if (!told) toastErr(e, mine.length ? CHAT_UNSAVED : 'The conversation kept here before was not put away');
-      });
-  }
-  const sameMsg = (a, b) => a.role === b.role && String(a.content || '').trim() === String(b.content || '').trim();
-  /** Another window has a newer version of an answer that was edited here since it was sent, or that you are in a box of:
-   *  this one stays as it is. */
-  function staysHere(thread, all, sent) {
-    const at = answerIn();
-    return thread.some((m) => sent.has(m) && (m === at || m.content !== sent.get(m)) && !all.some((x) => sameMsg({ ...m, content: sent.get(m) }, x)));
-  }
-  /** Another window went on with this conversation: what was said there is shown here too, each message once. */
-  function takeMerged(thread, all, sent) {
-    const mine = thread.slice(), had = mine.length;
-    const now = mine.findIndex((m) => m.pending), q = now > 0 ? mine[now - 1] : null;  // being answered: the two stay together
-    const next = all.map((m) => {
-      const i = mine.findIndex((x) => sameMsg(sent.has(x) ? { ...x, content: sent.get(x) } : x, m));  // (edited here since it was sent)
-      if (i < 0) return { ...m, passages: [] };
-      for (const k of ['pin', 'regionEdit']) if (m[k]) mine[i][k] = m[k]; else delete mine[i][k];  // done to it there (app/chats.py DONE_TO)
-      return mine.splice(i, 1)[0];
+  function persistChat(key = chatKey()) {
+    return chats.save(key).then(() => { chatSaveErr = ''; chatLeft = null; unsay(CHAT_UNSAVED); return true; }, (e) => {
+      console.warn('could not save the conversation', e);
+      chatLeft = () => { if (!chats.unsaved(S.chatThreads[key])) chatLeft = null; else if (!S.chatBusy) persistChat(key); };
+      // (research brain is not there: a question that goes unanswered says so in the conversation)
+      if (!e.status && (S.chatBusy || (S.chat.length && S.chat[S.chat.length - 1].error))) return;
+      const was = chatSaveErr === e.message;
+      chatSaveErr = e.message;
+      if (!was) toastErr(e, CHAT_UNSAVED);
     });
-    thread.splice(0, thread.length, ...next, ...mine.filter((m) => !sent.has(m)));  // (one just asked, or never kept)
-    const at = q ? thread.indexOf(q) : -1;
-    if (at >= 0) { thread.splice(at, 1); thread.splice(thread.findIndex((m) => m.pending), 0, q); }
-    if (thread !== S.chat) return;
-    if (S.chatPaper) savePaperThread(S.chatPaper.id, S.chat);
-    renderChat();
-    const twice = thread.some((m, i) => i && m.role === 'assistant' && thread[i - 1].role === 'assistant' && sent.has(m) !== sent.has(thread[i - 1]));
-    if (thread.length > had) toast(twice ? 'This answer was changed in another window too. Both versions are here now, one under the other.'
-      : 'This conversation went on in another window. What was said there is here now too.', 'info');
   }
   /** The remembered conversation for a key: this session's copy, else the one kept with the library when it was
    *  used in the last hour (you closed the app and came back: it goes on). One left longer ago is put away in Past
    *  chats and the chat opens on a new conversation (it opened on whatever was last asked, however long ago: "a
-   *  random chat"). One picked in Past chats opens however old it is (chatPicked). A paper keeps its conversation. */
+   *  random chat"). One picked in Past chats opens however old it is (chatPicked). A paper keeps its conversation, also
+   *  when you asked something before it was there. */
   const CHAT_RECENT_S = 3600;
-  let chatPicked = '', restoring = Promise.resolve();
-  const restoreChat = (key) => { const p = restoreNow(key); restoring = Promise.all([restoring, p]); return p; };
+  let chatPicked = '', restored = Promise.resolve();
+  const restoreChat = (key) => (restored = restoreNow(key));
   async function restoreNow(key) {
-    if (S.chatThreads[key] && S.chatThreads[key].length) return;
-    const gen = S.chatGen || 0;
+    const thread = S.chatThreads[key], gen = S.chatGen || 0, paper = key.startsWith('paper-');
+    if (thread.length) return;
     try {
-      const late = await takeAnswers(key);
-      const d = await api('GET', `/api/chats/${encodeURIComponent(key)}`);
-      const stale = key !== chatPicked && !key.startsWith('paper-') && d.updated && Date.now() / 1000 - d.updated > CHAT_RECENT_S;
-      if (stale && d.messages && d.messages.length) { await api('POST', `/api/chats/${encodeURIComponent(key)}/put-away`); return; }
-      // the conversation changed meanwhile (a question sent, New chat, the current one deleted or another opened):
-      // it stays as it is. A question: sendChat checks a few things before it shows it, and the remembered
-      // conversation landing in that moment took its place (the question then went on with the old history).
-      // New chat: the conversation it had just put away came back, and was saved again.
-      // What was remembered goes to Past chats then: saved in one place, the two would be one conversation.
-      if (key !== chatKey()) return;
-      if (S.chatBusy || (S.chatGen || 0) !== gen) {
-        if (d.messages && d.messages.length && !d.messages.some((m) => S.chat.some((x) => sameMsg(x, m)))) {
-          chatSaving = chatSaving.then(() => api('POST', `/api/chats/${encodeURIComponent(key)}/put-away`)).catch((e) => console.warn('could not put the conversation away', e));
-        }
-        return;
-      }
-      S.chatSummarised = !!d.summary;
-      chatSeen[key] = d.seen.filter((_, i) => !S.chat.length || S.chat.some((m) => [m.content, ...(savedAs.get(m) || [])].some((content) => sameMsg({ ...m, content }, d.messages[i]))));  // (edited here meanwhile)
-      if (d.messages && d.messages.length && !S.chat.length) { S.chat = tidyRounds(d.messages).map((m) => ({ ...m, passages: [] })); S.chatThreads[key] = S.chat; renderChat(); }
-      else if (late) persistChat();  // (a paper's conversation is shown from this browser's own copy)
+      await chats.load(key, async (d) => {
+        // the conversation changed meanwhile (a question sent, New chat, the current one deleted or another opened): it stays
+        // as it is. A question: sendChat checks a few things before it shows it, and the remembered conversation landing in
+        // that moment took its place (the question then went on with the old history). New chat: the conversation it had
+        // just put away came back, and was saved again. What was remembered goes to Past chats then.
+        const changed = S.chatThreads[key] !== thread || (!paper && (S.chatBusy || (S.chatGen || 0) !== gen) && !d.messages.some((m) => S.chatThreads[key].some((x) => x.id === m.id)));
+        const stale = key !== chatPicked && !paper && Date.now() / 1000 - d.updated > CHAT_RECENT_S;
+        if (!d.messages.length) return;
+        if (changed || stale) await api('POST', `/api/chats/${encodeURIComponent(key)}/put-away`);
+        else chats.take(key, thread, d, true);
+      });
     } catch (e) {
       console.warn('could not load the conversation', e);
       if (e.status === 503) toastErr(e, 'Your last conversation is not shown');  // (its file can't be opened just now)
     }
   }
+  /** Switch the chat to talk about one paper (id), some regions, or back to the whole library (null). Each scope keeps its
+   *  own conversation. */
   function setChatScope(id, topics = null, general = false) {
     if (S.chatBusy) { toast(`Wait for ${ai()} to finish the current answer first.`, 'info'); return false; }
-    if (S.chatPaper) savePaperThread(S.chatPaper.id, S.chat);
-    S.chatThreads[chatKey()] = S.chat;
     S.chatGeneral = !!general;
     if (general) { S.chatPaper = null; S.chatTopics = null; }
     else if (id) {
@@ -9107,7 +8909,7 @@
     } else { S.chatPaper = null; S.chatTopics = topics && topics.length ? topics : null; }
     const key = chatKey();
     S.chatSummarised = false;
-    S.chat = id && !general ? loadPaperThread(id) : (S.chatThreads[key] || []);
+    S.chatThreads[key] = S.chatThreads[key] || [];
     renderChatScope();
     restoreChat(key);
     if (S.chatPaper) askBefore(S.chatPaper.id);
@@ -9322,8 +9124,6 @@
   // finished message is never rebuilt or typeset again. A message still being answered, a novelty check (its
   // report lives in static/novelty.js) and anything chatEpoch says changed (papers On deck) are drawn afresh.
   const chatCache = new WeakMap();
-  /** The answer you are in a text box of. */
-  const answerIn = () => { const box = RB.typingIn(chatLog); return (box && drawnFor.get(box.closest('#chat-log > [data-mi]'))) || null; };
   const drawnFor = new WeakMap();  // an answer on the screen, also one that was drawn again since -> its message in S.chat
   // an answer drawn before the library had loaded (a remembered conversation as the chat opens, a first question asked
   // quickly) showed its citations as notes not made yet, and kept them so: drawn again once the library is in
@@ -9368,7 +9168,7 @@
   function chatSig(m, i) {
     if (m.pending || m.mode === 'novelty' || m.novelty) return '';
     let body;
-    try { body = JSON.stringify(m); } catch { return ''; }
+    try { body = JSON.stringify({ ...m, id: 0, v: 0, did: 0 }); } catch { return ''; }
     // a message with an interactive page or a deck is not drawn again because the library changed, or its head did (headSig):
     // its frame would be loaded again and what you had done in it lost (test_pages_e2e: Count: 1 back to Count: 0)
     const around = holdsPage(m) ? '' : [S.nodes.size, headSig(m)].join('\u0001');
@@ -9717,52 +9517,6 @@
   window.addEventListener('rb:finder-changed', () => { if (S.chat.some((m) => m.papers)) { chatEpoch++; renderChat(); } });
   // the style of creations changed (static/looks.js: the default, or the last answer's blocks restyled): drawn again
   window.addEventListener('rb:look-changed', () => { chatEpoch++; renderChat(); });
-  // a block the AI fixed after it couldn't be drawn, or you edited (static/blocks.js repaired): the answer has the new version
-  // at once, so it is drawn with it whenever that is, and the new block is what's copied and saved
-  window.addEventListener('rb:block-repaired', (e) => {
-    const { lang, before, after, to, of } = (e && e.detail) || {};
-    if (!lang || !before || !after) return;
-    const opens = new RegExp('```[ \\t]*' + lang.replace(/[^a-z0-9_+-]/g, '') + '[^\\n]*\\n', 'g');
-    // a polished block may come back as another kind (a mermaid flowchart redone as a ```diagram, static/harness.js)
-    const head = to && to !== lang ? '```' + to.replace(/[^a-z0-9_+-]/g, '') + '\n' : null;
-    const put = (m) => {
-      if (!m || m.role !== 'assistant' || typeof m.content !== 'string' || !m.content.includes(before)) return false;
-      const src = m.content;
-      opens.lastIndex = 0;
-      for (let o; (o = opens.exec(src)); opens.lastIndex = o.index + 3) {  // (looked for as text: a large deck is too long for a pattern)
-        const from = o.index + o[0].length, end = from + before.length;
-        if (!src.startsWith(before, from) || !/^\n?```/.test(src.slice(end, end + 4))) continue;
-        m.content = src.slice(0, o.index) + (head || o[0]) + after + src.slice(end);
-        return m.content !== src;
-      }
-      return false;
-    };
-    if (of === undefined) { if (S.chat.filter(put).length) saveEdited(chatKey(), S.chat); return; }
-    const was = (drawnFor.get(of) || of).content;
-    // an edit you made changes the answer it was made in only, whichever conversation is open by now
-    const gone = of instanceof Node && !of.isConnected, m = drawnFor.get(of) || of;
-    const key = S.chat.includes(m) ? chatKey() : (Object.entries(S.chatThreads).find(([k, t]) => t.includes(m) && S.chatThreads['paper-' + k] !== t) || [])[0];  // (a paper's is there under its id too)
-    if (key !== undefined && put(m)) {
-      saveEdited(key, S.chat.includes(m) ? S.chat : S.chatThreads[key], m, was);
-      if (gone) renderChat();  // it was drawn again since: what is on the screen has it too
-    } else if (gone) toast('That edit wasn’t kept: this answer was changed or taken away meanwhile. Make it again where it is now.', 'info');
-  });
-  /** An answer was edited: that is kept in this browser at once (another window may be writing in a paper's conversation, and
-   *  this one may be closed), and the library's copy at once too, or, when letters follow one another, when the typing pauses. */
-  const editT = {};
-  function saveEdited(key, thread, m, was) {
-    if (m) keepEdit(key, thread, m, was);
-    if (key.startsWith('paper-')) savePaperThread(key.slice(6), thread);
-    const title = thread === S.chat ? chatTitle() : '';
-    const typing = editT[key];
-    clearTimeout(typing);
-    if (!typing) persistChat(key, thread, title);
-    editT[key] = setTimeout(() => {
-      delete editT[key];
-      const now = key === chatKey() ? S.chat : S.chatThreads[key];  // (the conversation may have been read again since)
-      if (now && (typing || now !== thread) && (!m || now.includes(m))) persistChat(key, now, title);
-    }, 450);
-  }
   // a figure the app made from what the answer already holds (static/harness.js: a table as a chart, steps as a
   // diagram): added to the answer, so it's kept, copied and saved with it
   /** Where the `at.k`-th top-level list, table or paragraph of an answer ends in its Markdown (at: {type, k, total},
@@ -9787,8 +9541,7 @@
     if (!m || m.role !== 'assistant' || m.pending || typeof text !== 'string' || !text.trim()) return;
     const src = String(m.content || ''), end = blockEnd(src, after), rest = end < 0 ? '' : src.slice(end).replace(/^\s+/, '');
     m.content = end < 0 ? src + text : src.slice(0, end).replace(/\s+$/, '') + text + (rest ? '\n\n' + rest : '');
-    if (S.chatPaper) savePaperThread(S.chatPaper.id, S.chat);
-    persistChat();
+    chats.edited(chatKey());
     renderChat();
   });
   /** The passages chat retrieved: page + one-line excerpt; a paper page opens the PDF viewer there. */
@@ -9954,9 +9707,6 @@
     const scope = S.chatPaper ? { paper: S.chatPaper.id, include_related: !!S.chatRelated }
       : S.chatTopics ? { topics: S.chatTopics.map((t) => t.slug) } : {};
     scope.thread = chatKey();
-    if (S.chatPaper && !round) S.chat = loadPaperThread(S.chatPaper.id); // pick up what was asked in the viewer meanwhile
-    // a round is sent the conversation before your question, and the question again, with what was asked for
-    const history = round ? chatHistory(false, at - 1) : chatHistory();
     // shown in the log as small copies; what goes to the agent is the full image (sent once, not kept)
     const docs = window.__rbChatFiles ? window.__rbChatFiles.list() : [];  // PDFs given to this chat (static/chatimg.js)
     // those this question is the first to carry: shown on it, and their chips leave the question box with it
@@ -9969,7 +9719,7 @@
     if (round) Object.assign(round, { pending: true, start: Date.now(), web: !!(S.chatGeneral && opts.more && opts.more.web && S.webAllowed) });
     else {
       S.chat.push(userMsg, pending);
-      saveAsked(question);
+      saveAsked();
     }
     S.chatBusy = true;
     S.chatStopped = false;
@@ -10004,6 +9754,9 @@
       paintLiveMD(el, noRegionBlock(noMemoryTag(noAskMarkers(text))));
     }, { reveal: true });
     try {
+      if (S.chatPaper) await restored;  // (the library's copy of a paper's conversation goes along)
+      // a round is sent the conversation before your question, and the question again, with what was asked for
+      const history = chatHistory(false, S.chat.indexOf(userMsg));
       let r;
       try {
         const url = S.chatGeneral ? '/api/general/stream' : '/api/chat/stream';
@@ -10032,7 +9785,7 @@
           live.push(t);
           if (S.voiceHook) S.voiceHook.live(t);  // t is the answer so far
         }, ctl && ctl.signal);
-        keepAnswer(userMsg, pending, answerOf(r), before ? before.content : '');
+        chats.journal(chatKey(), [pending, answerOf(r)]);
         await live.drain();  // the rest is revealed (quickly) before the answer is drawn complete
       } catch (e) {
         live.cancel();
@@ -10050,7 +9803,7 @@
       }
       delete pending.live;
       Object.assign(pending, answerOf(r));
-      keepAnswer(userMsg, pending, pending, before ? before.content : '');
+      chats.journal(chatKey());
       if (!r.cut) {
         // the AI asked to see a page or figure it wasn't shown: asked again once, with it (app/pdfvision.py)
         if ((r.show || []).length && !opts.showRound && !pending.web) S.chatShowNext = { views: r.show, msg: pending };
@@ -10107,7 +9860,6 @@
       if ($('#chat').hidden) toastErr(e, `${AI()} couldn't answer`);  // (else it is said under the question)
     } finally {
       S.chatBusy = false; S.chatStop = null; S.chatStopped = false;
-      if (S.chatPaper) savePaperThread(S.chatPaper.id, S.chat);
       persistChat();
       renderChat();
       if (S.voiceHook) S.voiceHook.done(pending);  // voice mode (static/voice.js): speak the rest, then listen
@@ -10166,7 +9918,7 @@
     if (S.chatBusy) { toast(`Wait for ${ai()} to finish the current answer first.`, 'info'); return; }
     if (claudeBlocked()) return;
     // another window may have it answered by now, or just be at it
-    if (await Drafts.isElsewhere(chatKey(), m.content)) { renderChat(); return; }
+    if (await chats.isElsewhere(chatKey(), m)) { renderChat(); return; }
     await persistChat();
     if (S.chatBusy || !S.chat.includes(m)) return;
     if (!unanswered(m)) { renderChat(); return; }
@@ -10227,9 +9979,10 @@
   $('#btn-chat-clear').addEventListener('click', async () => {
     if (S.chatBusy) { toast('Wait for the current answer to finish first.', 'info'); return; }
     S.chatGen = (S.chatGen || 0) + 1;  // a remembered conversation still loading (restoreChat) doesn't come back
-    const had = keepable(S.chat).length;
-    if (!await archiveChat()) return;
-    S.chat = []; asked.clear(); keepBox(); setAnswers(chatKey(), []); S.chatSummarised = false; if (S.chatPaper) savePaperThread(S.chatPaper.id, S.chat); persistChat();
+    const had = keepable(S.chat).length, key = chatKey();
+    try { await chats.begin(key); }
+    catch (e) { toastErr(e, 'The conversation could not be kept in Past chats, so it stays open'); return; }
+    S.chatSummarised = false;
     // a new conversation starts with nothing attached: what you attached (papers, notes, questions, regions) and
     // images waiting in the question box went with the last one
     S.chatAttach = []; saveAttach(); renderAttachChips();
@@ -10275,13 +10028,6 @@
   $('#btn-chat-handoff').addEventListener('click', () => continueOnPhone());
 
   // ---------- Past chats: a new conversation keeps the last one (as <key>~<stamp>, app/chats.py) ----------
-  /** Keep the conversation on screen as an earlier one, so starting another doesn't lose it. */
-  async function archiveChat(key = chatKey(), thread = S.chat, title = chatTitle()) {
-    const msgs = keepable(thread);
-    if (!msgs.length) return true;
-    try { await api('PUT', `/api/chats/${encodeURIComponent(key + '~' + Date.now().toString(36))}`, { messages: msgs, title, library: Drafts.lib }); return true; }
-    catch (e) { toastErr(e, 'The conversation could not be kept in Past chats, so it stays open'); return false; }
-  }
   function chatScopeName(base, title) {
     if (base === 'library') return 'Library';
     if (base === 'general') return 'General';
@@ -10316,10 +10062,8 @@
         const del = h('button', { class: 'btn btn-text btn-sm pc-del', type: 'button', text: 'Delete', title: 'Delete this conversation',
           onclick: async (e) => {
             e.stopPropagation();
-            try { await api('DELETE', `/api/chats/${encodeURIComponent(t.key)}`); } catch (err) { toastErr(err, 'Could not delete it'); return; }
-            if (now || (!stamp && S.chatThreads[base])) { S.chatThreads[base] = []; if (now) { S.chatGen = (S.chatGen || 0) + 1; S.chat = []; renderChat(); } }
-            if (!stamp) setAnswers(base, []);
-            if (!stamp && base.startsWith('paper-')) savePaperThread(base.slice(6), []);
+            if (!stamp) S.chatGen = (S.chatGen || 0) + 1;
+            try { await chats.forget(t.key); } catch (err) { toastErr(err, 'Could not delete it'); return; } finally { renderChat(); }
             row.remove();
           } });
         const row = h('div', { class: 'pc-row' + (now ? ' now' : ''), role: 'button', tabindex: '0', title: now ? 'The conversation you’re in' : 'Open this conversation',
@@ -10349,19 +10093,9 @@
     if (ok === false) return;
     openChat();
     if (stamp) {
-      let d;
-      try { d = await api('GET', `/api/chats/${encodeURIComponent(t.key)}`); } catch (e) { toastErr(e, 'Could not open that conversation'); return; }
       await restoreChat(base);
-      if (!await archiveChat(base, S.chat, chatTitle())) return;
-      setAnswers(base, []);
       S.chatGen = (S.chatGen || 0) + 1;
-      S.chat = tidyRounds(d.messages || []).map((m) => ({ ...m, passages: [] }));
-      S.chatSummarised = !!d.summary;
-      S.chatThreads[base] = S.chat;
-      if (S.chatPaper) savePaperThread(S.chatPaper.id, S.chat);
-      if (await persistChat(base, S.chat, d.title || chatTitle())) {  // (not saved: it stays in Past chats)
-        try { await api('DELETE', `/api/chats/${encodeURIComponent(t.key)}`); } catch { /* it stays listed; harmless */ }
-      }
+      try { await chats.reopen(base, t.key); } catch (e) { toastErr(e, 'Could not open that conversation'); return; }
     } else {
       await restoreChat(base);
     }

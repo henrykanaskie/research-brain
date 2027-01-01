@@ -2,7 +2,7 @@
  *
  * What is being typed is kept at every keystroke, so that closing the app, a crash or an update never loses it: the question
  * in the chat box ('chat') or about a paper beside its PDF ('ask.<paper>'), text of a note ('note.<id>'), a note on a piece of
- * evidence ('ev.<question>:<evidence>'), an answer that is shown and not saved yet ('answer.<conversation>', static/app.js) and a note on a highlight in the PDF window ('hl.<paper>:<highlight>', ':new' for one
+ * evidence ('ev.<question>:<evidence>'), an answer that is shown and not saved yet ('answer.<conversation>', static/chatkeep.js) and a note on a highlight in the PDF window ('hl.<paper>:<highlight>', ':new' for one
  * that is not saved yet), and what is typed in a form (typing), until it is saved. Each is kept as <what it is>@<window>, so no window writes over the text of
  * another, and belongs to the library this window opened: with another one it is not shown, and it is there again when its own
  * is opened. So does everything else here that holds words or names of a library (at).
@@ -15,15 +15,14 @@
   const held = async () => { try { return (await navigator.locks.query()).held.filter((l) => l.mode === 'exclusive').map((l) => l.name); } catch { return []; } };  // (not known at this address)
   const same = (a, b) => a.role === b.role && String(a.content || '').trim() === String(b.content || '').trim();
   let opened = () => {};
-  // a question being answered is a lock that its window holds: another one can see it, and learns when it is over
-  const lockOf = (thread, question) => `rb.answering.${Drafts.lib}/${thread}/${String(question).trim()}`;
+  // a question being answered (its id) is a lock that its window holds: another one can see it, and learns when it is over
+  const lockOf = (thread, question) => `rb.answering.${Drafts.lib}/${thread}/${question}`;
   const mine = new Map(), others = new Map(), looking = new Set();
-  const known = new Map();  // a paper's conversation as this window last read or wrote it (others)
   const Drafts = {
     lib: '',
     ready: new Promise((r) => { opened = r; }),  // once the library is known
     win: Date.now().toString(36) + Math.random().toString(36).slice(2, 10),
-    /** The key of something of this library that is no text being typed: a paper's conversation, saved views. */
+    /** The key of something of this library that is no text being typed: saved views. */
     at: (name) => `rb.in.${encodeURIComponent(Drafts.lib)}/${name}`,
     key: (name) => `rb.draft.in.${encodeURIComponent(Drafts.lib)}/${name}`,
     own: (what) => `${what}@${Drafts.win}`,
@@ -125,46 +124,14 @@
       return others.get(name);
     },
 
-    /** A paper's conversation, which the app and its PDF window each keep a copy of while they are open. thread() reads what
-     *  is kept (null: nothing). Before keepThread() writes this window's copy, others() puts into it what another window has
-     *  added since this one last read or wrote: two questions asked at once are both kept, each with its answer. An answer
-     *  that was changed there takes the place of the one here, unless that was changed too. null: it is `inUse` here, so this copy is not
-     *  to be written yet. */
-    thread(paper) {
-      const t = read(Drafts.at(`paperChat.${paper}`)), msgs = Array.isArray(t) ? t : null;
-      if (msgs) known.set(Drafts.at(`paperChat.${paper}`), msgs);
-      return msgs;
+    /** A version between two releases kept a paper's conversation here: its answers go to the library, if it has none to
+     *  the question (static/chatkeep.js left). */
+    moved(paper) {
+      const key = Drafts.at(`paperChat.${paper}`), old = read(key), list = [];
+      remove(key);
+      if (Array.isArray(old)) old.forEach((m, i) => { if (i && m.role === 'assistant' && old[i - 1].role === 'user') list.push({ question: old[i - 1], answer: m, fresh: true }); });
+      if (list.length) write(Drafts.key(`answer.paper-${paper}@before`), { list, at: Date.now() });
     },
-    others(paper, live, inUse) {
-      const key = Drafts.at(`paperChat.${paper}`), was = known.get(key), there = read(key);
-      if (!was || !live.length || !Array.isArray(there)) return false;
-      const times = (list, m) => list.filter((x) => same(x, m)).length;
-      let added = false, wait = false;
-      there.forEach((m, i) => {
-        const nth = times(there.slice(0, i + 1), m);  // (the same words can be asked twice)
-        if (nth <= times(was, m) || nth <= times(live, m)) return;
-        const before = there[i - 1];
-        let at = live.length;
-        if (before) {
-          let n = times(there.slice(0, i), before);
-          const found = live.findIndex((x) => same(x, before) && !--n);
-          if (found >= 0) at = found + 1;
-        } else at = 0;
-        while (m.role === 'user' && live[at] && live[at].role !== 'user') at++;  // not between a question and its answer
-        const old = live[at], older = m.role === 'assistant' && at && old && old.role === 'assistant' && times(was, old) && !times(there, old);
-        if (older && old === inUse) { wait = true; return; }
-        live.splice(at, older ? 1 : 0, { ...m });
-        added = true;
-      });
-      return wait ? null : added;
-    },
-    keepThread(paper, msgs) {
-      const key = Drafts.at(`paperChat.${paper}`);
-      if (!Drafts.lib) return;
-      write(key, msgs);
-      known.set(key, msgs);
-    },
-
     /** What an earlier version kept of a paper here without saying of which library: its conversation, and a question being
      *  typed beside its PDF. {chat, more: what this library's own conversation does not have, ask}, or null when there is
      *  nothing, or it was settled here. Only you can say whose it is. */
@@ -186,7 +153,9 @@
       if (b.ask) write(Drafts.key(`ask.${paper}@before`), { text: b.ask, at: Date.now() });
       remove(`rb.paperChat.${paper}`); remove(`rb.draft.ask.${paper}`);
       Drafts.settle(paper);
-      return b.more.length ? [...b.chat, ...now.filter((m) => !b.chat.some((x) => same(x, m)))] : now;
+      if (!b.more.length) return now;
+      const here = [...now];
+      return [...b.chat.map((m) => { const i = here.findIndex((x) => same(x, m)); return i < 0 ? m : here.splice(i, 1)[0]; }), ...here];
     },
     /** What is asked about it. */
     whose(b) {
