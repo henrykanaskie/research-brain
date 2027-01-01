@@ -498,6 +498,8 @@ def test_new_chat_says_where_the_last_one_is(ctx, server, how):
     """"The last one is in Past chats" was said of one that was deleted in another window."""
     _put(server, DECK)
     a, b = _window(ctx, server), _window(ctx, server)
+    for p in (a, b):
+        _until(lambda p=p: p.evaluate("window.__rb.S.chat.length") == 2, p)
     a.locator("#btn-chat-history" if how == "Delete" else "#btn-chat-clear").click()
     if how == "Delete":
         a.locator(".pc-row.now .pc-del").click()

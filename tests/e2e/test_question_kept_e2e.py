@@ -137,16 +137,19 @@ def test_a_question_in_general_and_new_chat_after_it(ctx, server):
 
 def test_a_question_in_each_of_two_windows_at_once(ctx, server):
     a, b = _chat(ctx, server), _chat(ctx, server)
+    for p in (a, b):  # (a question asked while the last conversation is still read begins a new one)
+        p.wait_for_function("performance.getEntriesByType('resource').some((e) => e.name.endsWith('/api/chats/library') && e.responseEnd)")
+        p.wait_for_timeout(200)
     _being_answered(a, server, "asked in the first")
     _being_answered(b, server, "asked in the second")
     for p in (a, b):
         p.evaluate("window.__release()")
         _answered(p, 1)
         p.wait_for_timeout(500)
+    _until(lambda: len(_kept(server)) == 4, b)
     kept = _kept(server)
     assert [r for r, _ in kept] == ["user", "assistant"] * 2 and sorted(_asked(server)) == ["asked in the first", "asked in the second"]
-    shown = b.evaluate("window.__rb.S.chat.map((m) => m.role)")
-    assert shown == ["user", "assistant"] * 2
+    _until(lambda: b.evaluate("window.__rb.S.chat.map((m) => m.role)") == ["user", "assistant"] * 2, b)
     expect(b.locator(".msg-unanswered")).to_have_count(0)
 
 

@@ -9,6 +9,7 @@ where they need it empty.
 from __future__ import annotations
 
 import os
+import time
 from pathlib import Path
 
 import pytest
@@ -25,6 +26,37 @@ if os.environ.get("PYTEST_XDIST_WORKER"):
         _expect.set_options(timeout=15_000)
     except ImportError:  # pragma: no cover
         pass
+
+
+def _saved_before_it_closes():
+    """A browser closes once its conversations are saved: one on its way was written after the next test had begun on an
+    empty one (_an_empty_conversation). A test that holds a save back waits three seconds for it at its end."""
+    try:
+        from playwright.sync_api import Browser, BrowserContext
+    except ImportError:  # pragma: no cover
+        return
+    new, close, saves = Browser.new_context, BrowserContext.close, {}
+
+    def new_context(self, *a, **kw):
+        ctx = new(self, *a, **kw)
+        going = saves[id(ctx)] = set()
+        ctx.on("request", lambda r: going.add(r) if r.method != "GET" and "/api/chats/" in r.url else None)
+        for done in ("requestfinished", "requestfailed"):
+            ctx.on(done, lambda r: going.discard(r))
+        return ctx
+
+    def close_context(self, *a, **kw):
+        going, until = saves.pop(id(self), ()), time.monotonic() + 3
+        try:
+            while going and self.pages and time.monotonic() < until:
+                self.pages[0].wait_for_timeout(50)
+        except Exception:  # noqa: BLE001  (the page is gone: nothing to wait for)
+            pass
+        return close(self, *a, **kw)
+    Browser.new_context, BrowserContext.close = new_context, close_context
+
+
+_saved_before_it_closes()
 
 
 @pytest.fixture(autouse=True)
