@@ -329,12 +329,12 @@
        *  `key`: where this window shows it, if it does. */
       async forget(t, key) {
         const thread = key && threads[key], none = [];
-        if (thread) { deleted.add(thread); threads[key] = none; }
+        if (thread) { deleted.add(thread); begun.add(threads[key] = none); }  // (what you ask next, before the answer too, is none of another one there)
         let d;
         try { d = await remove(t); }
         catch (e) { if (thread) { deleted.delete(thread); if (threads[key] === none) threads[key] = thread; } throw e; }
         if (!thread) return;
-        (d.key === key ? open : begun).add(none);  // (the current one in the library is another by now: it stays that)
+        if (d.key === key) open.add(none);  // (else the current one in the library is another by now, and stays that)
         journal(key);
       },
       /** A question that nothing follows, or null while that is not known: null, or what is said of it. */

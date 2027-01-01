@@ -393,7 +393,8 @@ def test_past_chats_says_which_conversation_this_window_has(ctx, server, does):
         _until(lambda: there() == ["A third", "Something new"], a)
 
 
-def test_delete_in_past_chats_is_of_the_one_in_the_list(ctx, server):
+@pytest.mark.parametrize("slow", [False, True])
+def test_delete_in_past_chats_is_of_the_one_in_the_list(ctx, server, slow):
     """The list was open as another window began a new conversation, and that one was deleted."""
     _put(server, DECK)
     a, b = _window(ctx, server), _window(ctx, server)
@@ -404,6 +405,8 @@ def test_delete_in_past_chats_is_of_the_one_in_the_list(ctx, server):
     _ask(b, "Something new")
     _ended(b)
     a.bring_to_front()
+    if slow:  # (the reply comes after the next question is asked)
+        a.evaluate("() => { const real = window.fetch; window.fetch = async (u, o) => { const r = await real(u, o); if ((o || {}).method === 'DELETE') await new Promise((f) => setTimeout(f, 3000)); return r; }; }")
     a.locator(".pc-row.now .pc-del").click()
     there = lambda: [x for t in _call(server["base"], "GET", "/api/chats") for x in _kept(server, t["key"])[:1]]  # noqa: E731
     _until(lambda: there() == ["Something new"], a)
