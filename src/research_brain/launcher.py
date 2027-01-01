@@ -182,6 +182,41 @@ def quit_server(base: str, window_closed: bool = False, wait: float = 3) -> str:
     return f"research brain was not stopped. {why}"
 
 
+def stop(port: int, wait: float) -> tuple[int, str]:
+    """`research-brain quit`: stop the research brain of this account on this port, and wait until it is gone. One that is
+    starting, or started again after the library was switched or an update, is stopped once it runs, within `wait` seconds.
+    The code to end with, and what to say: 0 stopped, 1 not stopped, 3 nothing there to stop."""
+    from . import serving, updates
+    begun, asked, told = time.monotonic(), False, False
+    while True:
+        # an update first sees the new version answer: one stopped before that would be taken for one that doesn't start
+        updating = updates.in_progress() is not None
+        if not updating and _port_busy(port):
+            if why := quit_server(f"http://127.0.0.1:{port}", wait=5):
+                time.sleep(0.3)
+                if _port_busy(port):
+                    return 1, why
+                continue  # it was stopping just then
+            asked, until = True, min(time.monotonic() + 10, begun + wait)
+            while _port_busy(port) and time.monotonic() < until:
+                time.sleep(0.1)
+        elif not updating and port not in (at := serving.ports()):
+            if asked:
+                return 0, "research brain was stopped."
+            if time.monotonic() - begun > 1.5:  # (one that is started this moment has not said so yet)
+                return 3, (f"Nothing was stopped: nothing answers on port {port}. "
+                           + (f"Yours runs on port {at[0]}. To stop it:  research-brain quit --port {at[0]}" if at else
+                              "If you gave research brain another port, give the same one here: research-brain quit --port 8991."))
+        elif not (asked or told):
+            told = True
+            print("research brain is being updated. It is stopped once that is done." if updating else
+                  "research brain is starting. It is stopped as soon as it runs.", flush=True)
+        if time.monotonic() - begun > wait:
+            return 1, ("research brain was asked to stop, and is still finishing." if asked else
+                       "research brain is still starting, and was not stopped. Try again in a moment.")
+        time.sleep(0.2)
+
+
 def _listener_mine(port: int, limit: float = 20) -> bool | None:
     """Whether the program listening on this port runs as this account, as the system says it. None when that can't be told."""
     try:
@@ -608,8 +643,8 @@ end idle
 on quit
 	if not selfQuit then
 		try
-			-- the command makes sure that it is your research brain that it stops, and takes a few seconds at most
-			do shell script quoted form of rbCmd & " quit --port " & portNumber & " >> " & quoted form of logPath & " 2>&1 </dev/null"
+			-- the command makes sure that it is your research brain that it stops; 3: there is none
+			do shell script quoted form of rbCmd & " quit --wait 5 --port " & portNumber & " >> " & quoted form of logPath & " 2>&1 </dev/null || [ $? = 3 ]"
 		on error
 			display notification "It may still be running. What it said is at the end of " & logPath with title "research brain"
 		end try

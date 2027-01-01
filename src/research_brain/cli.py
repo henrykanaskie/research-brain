@@ -39,7 +39,7 @@ import time
 import urllib.request
 from pathlib import Path
 
-from . import __version__, localauth, paths
+from . import __version__, localauth, paths, serving
 
 
 HOST = "127.0.0.1"  # the only address the server listens on: this computer
@@ -123,6 +123,11 @@ def cmd_serve(a) -> int:
         if not a.no_open:
             _open_browser(url)
         return 0
+    with serving.on(port):
+        return _serve(a, port, url)
+
+
+def _serve(a, port: int, url: str) -> int:
     _claude_hint()
     restart_file = Path(tempfile.mkdtemp(prefix="rb_sup_")) / "restart.json"
     first = True
@@ -429,11 +434,11 @@ def cmd_link(a) -> int:
 def cmd_quit(a) -> int:
     """Stop the research brain of this account that runs on this port (the Dock applet's Quit too)."""
     from . import launcher
-    if why := launcher.quit_server(f"http://{HOST}:{a.port}", wait=5):
-        print(f"{why}\nYours also stops by closing its windows (within a few minutes), or with Ctrl+C where research-brain serve "
-              "runs.", file=sys.stderr)
-        return 1
-    return 0
+    code, said = launcher.stop(a.port, a.wait)
+    if code == 1:
+        said += "\nYours also stops by closing its windows (within a few minutes), or with Ctrl+C where research-brain serve runs."
+    print(said, file=sys.stderr if code else None)
+    return code
 
 
 def cmd_move_legacy(a) -> int:
@@ -558,6 +563,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     q = sub.add_parser("quit", help="stop research brain")
     q.add_argument("--port", type=int, default=int(os.environ.get("RB_PORT", "8765")))
+    q.add_argument("--wait", type=float, default=150, metavar="SECONDS",
+                   help="how long to wait for one that is still starting (a first start can take two minutes)")
     q.set_defaults(fn=cmd_quit)
 
     ia = sub.add_parser("install-app", help="add research brain to the Dock/Launchpad, Start menu or app menu")

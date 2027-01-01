@@ -389,7 +389,7 @@ def test_mac_applet_starts_in_background_quits_with_the_server_and_really_compil
     src = launcher._mac_applet_source('/opt/my "rb"/research-brain', 8765)
     assert 'property rbCmd : "/opt/my \\"rb\\"/research-brain"' in src
     assert "on reopen" in src and "on idle" in src and "continue quit" in src
-    assert "/api/quit" not in src and '" quit --port "' in src and "local-token" not in src  # through the command
+    assert "/api/quit" not in src and '" quit --wait 5 --port "' in src and "local-token" not in src  # through the command
     assert "http://127.0.0.1:8765" in src and "</dev/null >/dev/null 2>&1 &" in src
     if sys.platform != "darwin":
         pytest.skip("osacompile is part of macOS")
