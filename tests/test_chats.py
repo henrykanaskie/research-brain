@@ -553,3 +553,31 @@ def test_what_each_window_did_to_a_message_is_kept():
     assert chats.merge(both, theirs[:1] + start[1:2] + both[2:], chats.marks(both)) is None   # unpinned here: it stays so
     assert chats.merge(both, start, chats.marks(start)) == both                 # nothing done here: as the other left it
     assert chats.merge(theirs, mine, [s.split("~")[0] for s in seen]) is None   # a page from before the update: as it was
+
+
+def test_an_answer_of_a_closed_window_goes_under_its_question(client):
+    """POST /api/chats/{key}/answer: what a window showed and could not save any more (static/app.js keepAnswer)."""
+    q, a = (lambda t: {"role": "user", "content": t}), (lambda t: {"role": "assistant", "content": t})
+
+    def put(msgs, key="library"):
+        client.put(f"/api/chats/{key}", json={"messages": msgs})
+
+    def add(key="library", **kw):
+        return client.post(f"/api/chats/{key}/answer", json=kw).json()["added"]
+
+    def kept(key="library"):
+        return [m["content"] for m in client.get(f"/api/chats/{key}").json()["messages"]]
+    put([q("one"), a("to one"), q("two"), q("three"), a("to three")])
+    at = client.get("/api/chats/library").json()["updated"]
+    assert add(question=q("two"), answer=a("to two"))
+    whole = ["one", "to one", "two", "to two", "three", "to three"]
+    assert kept() == whole and client.get("/api/chats/library").json()["updated"] == at   # as old as it was
+    assert not add(question=q("two"), answer=a("to two"), fresh=True) and not add(question=q("two"), answer=a("other")) and kept() == whole
+    assert not add(question=q("deleted"), answer=a("gone with it")) and not add(question=q("one"), answer=a(" ")) and kept() == whole
+    assert add(question=q("two"), answer=a("to two, having read on"), instead="to two")   # a second round of the same answer
+    assert kept()[3] == "to two, having read on" and len(kept()) == 6
+    assert add(question=q("never saved"), answer=a("nor this"), fresh=True, title="General", key="general")
+    assert kept("general") == ["never saved", "nor this"] and client.get("/api/chats/general").json()["title"] == "General"
+    client.delete("/api/chats/library")
+    assert not add(question=q("one"), answer=a("to one")) and kept() == []
+    assert client.post("/api/chats/..x/answer", json={"question": q("one"), "answer": a("b")}).status_code == 400

@@ -8816,7 +8816,8 @@
   }
   /** A question that nothing follows here: null while that is not known, else what is said of it. One that is being answered
    *  in another window is not asked again here; its answer is shown once it is saved. */
-  const noAnswer = (m) => ({ true: 'It is being answered in another window.', false: 'No answer was saved.' })[Drafts.elsewhere(chatKey(), m.content, (over) => {
+  const noAnswer = (m) => ({ true: 'It is being answered in another window.', false: 'No answer was saved.' })[Drafts.elsewhere(chatKey(), m.content, async (over) => {
+    if (over) await takeAnswers(chatKey());  // (its window was closed with it)
     if (over && !S.chatBusy && S.chat.includes(m)) persistChat().then(renderChat); else renderChat();
   })] || null;
   /** The question just put in the conversation is saved with it, not only once it is answered. A conversation that is still
@@ -8837,6 +8838,41 @@
       ...(m.pin ? { pin: { b: m.pin.b | 0 } } : {}),  // a part of it you pinned (paintChatMarks)
       ...(m.cut ? { cut: true } : {}), ...(m.stopped ? { stopped: true } : {}), ...((m.notes || []).length ? { notes: m.notes } : {}), ...(m.withheld ? { withheld: m.withheld } : {}), ...(m.sent ? { sent: m.sent } : {}), ...(m.left_out ? { left_out: m.left_out } : {}), ...(m.week ? { week: m.week } : {}), ...(m.weeks ? { weeks: m.weeks } : {}),
       ...((m.images || []).length || m.imagesDropped ? { imagesDropped: (m.images || []).length || m.imagesDropped } : {}) }));
+  // answers shown here that are not yet saved with their conversation, kept in this browser until they are (Drafts): the
+  // window can be closed the moment an answer is there. conversation -> [{msg, question, answer, instead, fresh, title}]
+  const answers = new Map();
+  function setAnswers(key, list) {
+    if (list.length) answers.set(key, list); else if (!answers.delete(key)) return;
+    Drafts.set('answer.' + key, list.length ? { list: list.map(({ msg, ...x }) => x) } : null);
+  }
+  /** `fields`: the answer to q, which `msg` shows; instead: the answer it takes the place of (a round of it, sendChat). */
+  function keepAnswer(q, msg, fields, instead = '') {
+    const key = chatKey(), list = answers.get(key) || [], had = list.find((x) => x.msg === msg);
+    const [question, answer] = keepable([q, { ...fields, role: 'assistant' }]);
+    if (!answer || !answer.content.trim()) return;
+    const fresh = asked.has(q.content) || !!(had && had.fresh);  // the question is not saved either
+    setAnswers(key, [...list.filter((x) => x !== had), { msg, question, answer, instead, fresh, title: chatTitle() }]);
+    if (Drafts.get(Drafts.own('answer.' + key)) && asked.delete(q.content)) keepBox();  // it is kept with its answer now, not in the box
+  }
+  /** What was just saved of a conversation is kept here no longer. */
+  function answersSaved(key, mine) {
+    const has = (m) => mine.some((x) => x.role === m.role && x.content === m.content);
+    setAnswers(key, (answers.get(key) || []).filter((x) => !has(x.answer)).map((x) => ({ ...x, fresh: x.fresh && !has(x.question) })));
+  }
+  /** Answers that closed windows left of a conversation go into it, each under its question (app/chats.py add_answer).
+   *  Whether there were any. */
+  async function takeAnswers(key) {
+    await Drafts.ready;
+    let any = false;
+    for (const [name, d] of await Drafts.left('answer.' + key)) {
+      if (name === Drafts.own('answer.' + key)) continue;  // (shown here, and being saved)
+      try {
+        for (const x of d.list) any = (await api('POST', `/api/chats/${encodeURIComponent(key)}/answer`, x)).added || any;
+        Drafts.drop(name);
+      } catch (e) { console.warn('could not save an answer of a closed window', e); }  // (the next time)
+    }
+    return any;
+  }
   // images aren't kept with a saved conversation (only how many there were): "[2 images attached]"
   function imagesNote(n) { return `${n} image${n === 1 ? '' : 's'} attached`; }
   /** Save the conversation with the library (older turns are condensed there, see app/chats.py). */
@@ -8853,6 +8889,7 @@
         if (key === chatKey()) S.chatSummarised = !!d.summary;
         if (d.merged && S.chatThreads[key] === thread) takeMerged(thread, d.merged, sent);
         if (mine.filter((m) => asked.delete(m.content)).length) keepBox();
+        answersSaved(key, mine);
         return true;
       })
       .catch((e) => {
@@ -8894,6 +8931,7 @@
     if (S.chatThreads[key] && S.chatThreads[key].length) return;
     const gen = S.chatGen || 0;
     try {
+      const late = await takeAnswers(key);
       const d = await api('GET', `/api/chats/${encodeURIComponent(key)}`);
       const stale = key !== chatPicked && !key.startsWith('paper-') && d.updated && Date.now() / 1000 - d.updated > CHAT_RECENT_S;
       if (stale && d.messages && d.messages.length) { await api('POST', `/api/chats/${encodeURIComponent(key)}/put-away`); return; }
@@ -8912,6 +8950,7 @@
       S.chatSummarised = !!d.summary;
       chatSeen[key] = d.seen.filter((_, i) => !S.chat.length || S.chat.some((m) => sameMsg(m, d.messages[i])));
       if (d.messages && d.messages.length && !S.chat.length) { S.chat = tidyRounds(d.messages).map((m) => ({ ...m, passages: [] })); S.chatThreads[key] = S.chat; renderChat(); }
+      else if (late) persistChat();  // (a paper's conversation is shown from this browser's own copy)
     } catch (e) {
       console.warn('could not load the conversation', e);
       if (e.status === 503) toastErr(e, 'Your last conversation is not shown');  // (its file can't be opened just now)
@@ -9780,6 +9819,21 @@
     renderChat();
     // paint only the live bubble while streaming, and keep the log pinned to the bottom unless scrolled up
     // (pending.live is what is shown so far: a redraw of the whole log mid-answer draws no more than that)
+    /** The answer as it is shown and kept. */
+    const answerOf = (r) => {
+      const answer = noAskMarkers(r.answer || '');
+      // a round that was stopped before it wrote anything keeps the answer as it was
+      const keep = round && !answer.trim();
+      return { pending: false, content: keep ? before.content : answer,
+        sources: keep ? before.sources || [] : r.sources || [], passages: keep ? before.passages || [] : r.passages || [],
+        ...((r.remembered || []).length ? { remembered: r.remembered } : {}), ...(r.cut ? { cut: true } : {}), ...(r.stopped ? { stopped: true } : {}),
+        ...(r.papers && (r.papers.items || []).length ? { papers: r.papers.items } : {}),
+        ...(r.intent ? { intent: r.intent } : {}), ...((r.views || []).length ? { views: r.views } : {}), ...(!keep && r.given ? { given: r.given } : {}),
+        ...(r.more && r.more.deep ? { deep: r.more.deep } : {}),
+        ...(!keep && r.withheld ? { withheld: r.withheld } : {}), ...(!keep && r.sent ? { sent: r.sent } : {}), ...(!keep && r.left_out ? { left_out: r.left_out } : {}), ...(!keep && r.week ? { week: r.week } : {}),
+        ...(!keep && (r.notes || []).length ? { notes: [...(pending.notes || []), ...r.notes].slice(0, 6) } : {}),  // papers searched in place of web search (app/litsearch.py)  // private notes that matched and were not sent (static/privacy.js)
+        ...(!keep && r.citecheck ? { citecheck: r.citecheck } : {}) };  // (static/citecheck.js) what was asked for (app/intent.py): static/harness.js offers it if missing
+    };
     const live = streamRenderer((text) => {
       pending.live = text || ' ';
       const el = $$('.chat-live', chatLog).pop();
@@ -9815,6 +9869,7 @@
           live.push(t);
           if (S.voiceHook) S.voiceHook.live(t);  // t is the answer so far
         }, ctl && ctl.signal);
+        keepAnswer(userMsg, pending, answerOf(r), before ? before.content : '');
         await live.drain();  // the rest is revealed (quickly) before the answer is drawn complete
       } catch (e) {
         live.cancel();
@@ -9831,18 +9886,8 @@
         }
       }
       delete pending.live;
-      const answer = noAskMarkers(r.answer || '');
-      // a round that was stopped before it wrote anything keeps the answer as it was
-      const keep = round && !answer.trim();
-      Object.assign(pending, { pending: false, content: keep ? before.content : answer,
-        sources: keep ? before.sources || [] : r.sources || [], passages: keep ? before.passages || [] : r.passages || [],
-        ...((r.remembered || []).length ? { remembered: r.remembered } : {}), ...(r.cut ? { cut: true } : {}), ...(r.stopped ? { stopped: true } : {}),
-        ...(r.papers && (r.papers.items || []).length ? { papers: r.papers.items } : {}),
-        ...(r.intent ? { intent: r.intent } : {}), ...((r.views || []).length ? { views: r.views } : {}), ...(!keep && r.given ? { given: r.given } : {}),
-        ...(r.more && r.more.deep ? { deep: r.more.deep } : {}),
-        ...(!keep && r.withheld ? { withheld: r.withheld } : {}), ...(!keep && r.sent ? { sent: r.sent } : {}), ...(!keep && r.left_out ? { left_out: r.left_out } : {}), ...(!keep && r.week ? { week: r.week } : {}),
-        ...(!keep && (r.notes || []).length ? { notes: [...(pending.notes || []), ...r.notes].slice(0, 6) } : {}),  // papers searched in place of web search (app/litsearch.py)  // private notes that matched and were not sent (static/privacy.js)
-        ...(!keep && r.citecheck ? { citecheck: r.citecheck } : {}) });  // (static/citecheck.js) what was asked for (app/intent.py): static/harness.js offers it if missing
+      Object.assign(pending, answerOf(r));
+      keepAnswer(userMsg, pending, pending, before ? before.content : '');
       if (!r.cut) {
         // the AI asked to see a page or figure it wasn't shown: asked again once, with it (app/pdfvision.py)
         if ((r.show || []).length && !opts.showRound && !pending.web) S.chatShowNext = { views: r.show, msg: pending };
@@ -10021,7 +10066,7 @@
     S.chatGen = (S.chatGen || 0) + 1;  // a remembered conversation still loading (restoreChat) doesn't come back
     const had = keepable(S.chat).length;
     if (!await archiveChat()) return;
-    S.chat = []; asked.clear(); keepBox(); S.chatSummarised = false; if (S.chatPaper) savePaperThread(S.chatPaper.id, S.chat); persistChat();
+    S.chat = []; asked.clear(); keepBox(); setAnswers(chatKey(), []); S.chatSummarised = false; if (S.chatPaper) savePaperThread(S.chatPaper.id, S.chat); persistChat();
     // a new conversation starts with nothing attached: what you attached (papers, notes, questions, regions) and
     // images waiting in the question box went with the last one
     S.chatAttach = []; saveAttach(); renderAttachChips();
@@ -10110,6 +10155,7 @@
             e.stopPropagation();
             try { await api('DELETE', `/api/chats/${encodeURIComponent(t.key)}`); } catch (err) { toastErr(err, 'Could not delete it'); return; }
             if (now || (!stamp && S.chatThreads[base])) { S.chatThreads[base] = []; if (now) { S.chatGen = (S.chatGen || 0) + 1; S.chat = []; renderChat(); } }
+            if (!stamp) setAnswers(base, []);
             if (!stamp && base.startsWith('paper-')) savePaperThread(base.slice(6), []);
             row.remove();
           } });
@@ -10144,6 +10190,7 @@
       try { d = await api('GET', `/api/chats/${encodeURIComponent(t.key)}`); } catch (e) { toastErr(e, 'Could not open that conversation'); return; }
       await restoreChat(base);
       if (!await archiveChat(base, S.chat, chatTitle())) return;
+      setAnswers(base, []);
       S.chatGen = (S.chatGen || 0) + 1;
       S.chat = tidyRounds(d.messages || []).map((m) => ({ ...m, passages: [] }));
       S.chatSummarised = !!d.summary;
