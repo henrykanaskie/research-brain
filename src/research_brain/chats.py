@@ -539,6 +539,8 @@ def merge(kept: list[dict], mine: list[dict]) -> tuple[list[dict], dict]:
                 at = ids.index(own[i - 1]) + 1
             elif i > last:
                 at = len(out)
+            elif at and m["role"] == "user":  # not between a question and its answers
+                at += len(_answers(out, at - 1))
             out.insert(at, m)
         at += 1
     return out, names

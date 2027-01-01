@@ -164,7 +164,7 @@
         if (gives.has(m)) return;
         if (!m.pending && m !== box && dead.has(m.id)) { changed = true; return; }
         if (isKept(m) && !folded.has(m.id) && !dead.has(m.id)) saved.delete(m);
-        let at = all.indexOf(thread[i - 1]) + 1;
+        let at = i || !join ? all.indexOf(thread[i - 1]) + 1 : all.length;  // (asked before what the library has was here)
         if (at && m.role === 'user') while (at < all.length && all[at].role === 'assistant') at++;  // (after the answers there, which may have just come)
         all.splice(at, 0, m);
       });

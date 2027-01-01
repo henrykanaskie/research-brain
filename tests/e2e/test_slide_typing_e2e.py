@@ -281,7 +281,7 @@ def test_a_slide_about_a_paper_typed_in_in_two_windows(ctx, server):
 
 @pytest.mark.parametrize("types", [False, True])
 def test_a_conversation_begun_anew_beside_the_pdf_does_not_come_back(ctx, server, types):
-    """Unless you typed in it since: then it is yours."""
+    """It stays on the screen of the other window, and is the current one again only once you do something in it there."""
     key, _, app = _paper_decks(ctx, server)
     pdf = ctx.new_page()
     pdf.goto(f"{server['base']}/viewer/{key[6:]}")
@@ -297,7 +297,7 @@ def test_a_conversation_begun_anew_beside_the_pdf_does_not_come_back(ctx, server
         app.wait_for_timeout(600)
     app.evaluate("document.activeElement.blur()")
     app.wait_for_timeout(800)
-    expect(app.locator("#chat-log .md-visual-slides")).to_have_count(1 if types else 0)
+    expect(app.locator("#chat-log .md-visual-slides")).to_have_count(1)
     if types:  # (the one begun there stays a new one only until something is said in it)
         assert [_decks(server, t["key"]) for t in _call(server["base"], "GET", "/api/chats")] == [[" AAA"]]
     else:

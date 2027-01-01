@@ -766,6 +766,13 @@ def test_an_answer_goes_under_its_question_when_another_window_asked_meanwhile()
     assert got == _msgs("u1", "a1", "u2", "a2", "u3", "a3")
 
 
+def test_a_question_never_comes_between_another_and_its_answers():
+    from research_brain import chats
+    kept = _msgs("u1", "a1", "a1.w", "u2", "a2")
+    both, _ = chats.merge(kept, _msgs("u1", "a1", "u3", "a3", "u2", "a2"))
+    assert [m["id"] for m in both] == ["u1", "a1", "a1.w", "u3", "a3", "u2", "a2"]
+
+
 def test_what_each_window_did_to_a_message_is_kept():
     """A pin in one window took away the one another window had put on another message."""
     from research_brain import chats
