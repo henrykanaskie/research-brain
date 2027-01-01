@@ -38,9 +38,9 @@ def _asked(server, key="library"):
 def _until(so, page=None):
     """On a slow computer it is saved a moment later still."""
     end = time.monotonic() + 15
-    while not so() and time.monotonic() < end:
+    while not (is_so := so()) and time.monotonic() < end:  # (asked once: it can be so for a moment only)
         page.wait_for_timeout(100) if page else time.sleep(0.1)
-    assert so()
+    assert is_so
 
 
 def _answered(page, n):
