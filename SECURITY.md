@@ -87,6 +87,9 @@ the token keeps out everything on the computer that isn't yours.
   and the app's page included, or it gets `401`: JSON for the API, and for a browser a short page that says how to
   open the app. It comes in one of three forms, each compared in constant time:
   - `X-RB-Token: <token>` from programs you run (the launcher, `research-brain`, scripts): they read the file.
+    research brain's own (quitting, and a PDF downloaded in its window) first let the one on the port show that it is yours,
+    and send the token over that same connection. One that can't show it, because it is busy or of version 3.1.0 or older,
+    gets the token when the system says that your account runs it. `research-brain quit` stops it from a terminal this way.
   - A cookie from a browser research brain opened: `HttpOnly`, `SameSite=Strict`, 30 days, renewed when the app's
     page loads. Its value is an HMAC of the token, not the token.
   - `Authorization: Bearer <key>` from the browser extension, its own revocable key (see the extension, below).

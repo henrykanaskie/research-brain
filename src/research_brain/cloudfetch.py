@@ -28,11 +28,10 @@ import re
 import sys
 import threading
 import time
-import urllib.request
 import uuid
 from dataclasses import dataclass
 
-from . import applog, netgate, localauth
+from . import applog, netgate
 from urllib.parse import parse_qs, quote, unquote, urlencode, urlsplit, urlunsplit
 
 SHAREPOINT = (".sharepoint.com", ".sharepoint.us", ".sharepoint-mil.us", ".sharepoint.cn", ".sharepoint.de")
@@ -238,19 +237,19 @@ def import_deck(server: str, name: str, data: bytes) -> dict:
 
 
 def _hand_over(server: str, path: str, body: bytes, ctype: str) -> dict:
-    req = urllib.request.Request(server.rstrip("/") + path, data=body, method="POST",
-                                 headers=localauth.headers({"Content-Type": ctype}))
+    from . import launcher
     try:
-        with urllib.request.urlopen(req, timeout=600) as r:
-            return json.loads(r.read() or b"{}")
-    except urllib.error.HTTPError as e:
-        try:
-            detail = json.loads(e.read() or b"{}").get("detail")
-        except ValueError:
-            detail = None
-        raise CloudError(str(detail or f"research brain couldn't add it (HTTP {e.code}).")) from None
+        with launcher.request(server, path, body, ctype, timeout=600) as r:
+            status, said = r.status, r.read()
     except OSError as e:
         raise CloudError(f"research brain couldn't add it: {e}") from None
+    try:
+        got = json.loads(said or b"{}")
+    except ValueError:
+        got = {}
+    if status >= 400:
+        raise CloudError(str(got.get("detail") or f"research brain couldn't add it (HTTP {status})."))
+    return got
 
 
 class Fetcher:

@@ -3,6 +3,7 @@
     research-brain                       start the app (same as `serve`) and open it in the browser
     research-brain open                  open it like an app: starts it if needed, stops after its windows close
     research-brain link                    print a one-time address that opens it in any browser on this computer
+    research-brain quit                  stop it
     research-brain install-app [--remove] add it to the Dock/Launchpad (macOS), Start menu or app menu
     research-brain uninstall             remove the program (your library stays)
     research-brain serve [--port P] [--vault DIR | --profile NAME] [--no-open]
@@ -425,6 +426,16 @@ def cmd_link(a) -> int:
     return 0
 
 
+def cmd_quit(a) -> int:
+    """Stop the research brain of this account that runs on this port (the Dock applet's Quit too)."""
+    from . import launcher
+    if why := launcher.quit_server(f"http://{HOST}:{a.port}", wait=5):
+        print(f"{why}\nYours also stops by closing its windows (within a few minutes), or with Ctrl+C where research-brain serve "
+              "runs.", file=sys.stderr)
+        return 1
+    return 0
+
+
 def cmd_move_legacy(a) -> int:
     if _port_in_use("127.0.0.1", a.port):
         print(f"Stop research_brain first (something is listening on port {a.port}).", file=sys.stderr)
@@ -544,6 +555,10 @@ def build_parser() -> argparse.ArgumentParser:
     ln.add_argument("--port", type=int, default=int(os.environ.get("RB_PORT", "8765")))
     ln.add_argument("--path", default="/", help="the page to land on")
     ln.set_defaults(fn=cmd_link)
+
+    q = sub.add_parser("quit", help="stop research brain")
+    q.add_argument("--port", type=int, default=int(os.environ.get("RB_PORT", "8765")))
+    q.set_defaults(fn=cmd_quit)
 
     ia = sub.add_parser("install-app", help="add research brain to the Dock/Launchpad, Start menu or app menu")
     ia.add_argument("--remove", action="store_true", help="take the entry away again")

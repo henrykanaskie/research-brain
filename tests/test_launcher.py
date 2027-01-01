@@ -383,13 +383,14 @@ def test_quit_stops_the_server_and_a_stopping_server_says_so(client, monkeypatch
 
 
 def test_mac_applet_starts_in_background_quits_with_the_server_and_really_compiles(tmp_path, monkeypatch):
-    """The AppleScript applet source (quoting, reopen/idle/quit handlers, /api/quit); on macOS, osacompile builds
+    """The AppleScript applet source (quoting, reopen/idle/quit handlers); on macOS, osacompile builds
     an applet that stays open with the brain icon (RB_APP_WINDOW=browser: the AppleScript app, used without pywebview)."""
     from research_brain import launcher
     src = launcher._mac_applet_source('/opt/my "rb"/research-brain', 8765)
     assert 'property rbCmd : "/opt/my \\"rb\\"/research-brain"' in src
     assert "on reopen" in src and "on idle" in src and "continue quit" in src
-    assert "/api/quit" in src and "http://127.0.0.1:8765" in src and "</dev/null >/dev/null 2>&1 &" in src
+    assert "/api/quit" not in src and '" quit --port "' in src and "local-token" not in src  # through the command
+    assert "http://127.0.0.1:8765" in src and "</dev/null >/dev/null 2>&1 &" in src
     if sys.platform != "darwin":
         pytest.skip("osacompile is part of macOS")
     monkeypatch.setenv("RB_MAC_APP_DIR", str(tmp_path))
