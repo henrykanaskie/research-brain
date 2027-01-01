@@ -149,15 +149,14 @@
   }
   /** Stop every repair being asked for (the chat's Stop): the server stops the AI's work on it (app/cancel.py). */
   function stopRepairs() { for (const c of [...inflight]) c.abort(); inflight.clear(); }
-  /** `where`: the element the change came from (or a message index). An edit you made (Edit figure, Style, a slide)
-   *  changes that answer only; without it (the AI fixed a block that couldn't be drawn) every copy gets the fix. */
-  function repaired(lang, before, after, where) {
-    let mi;
-    if (typeof where === 'number') mi = where;
-    else if (where && where.closest) { const m = where.closest('[data-mi]'); if (m) mi = Number(m.dataset.mi); }
+  /** `where`: what the change came from, an element of the answer or the message itself. An edit you made (Edit figure, Style,
+   *  a slide) changes that answer only, also when it was drawn again or moved meanwhile (static/app.js knows which message an
+   *  element was drawn for). Without it (the AI fixed a block that couldn't be drawn) every copy gets the fix. `to`: the kind
+   *  of block it is now, when that is another. */
+  function repaired(lang, before, after, where, to) {
     const detail = { lang: norm(lang), before, after };
-    if (Number.isInteger(mi)) detail.mi = mi;
-    if (where && where.closest && !where.isConnected) detail.redrawn = true;  // its answer was drawn again since the edit
+    if (where) detail.of = where.closest ? where.closest('[data-mi]') : where;
+    if (to) detail.to = norm(to);
     try { window.dispatchEvent(new CustomEvent('rb:block-repaired', { detail })); } catch { /* old browser */ }
   }
 

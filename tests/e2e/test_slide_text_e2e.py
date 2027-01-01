@@ -201,3 +201,98 @@ def test_an_edit_just_made_outlives_the_conversation_being_drawn_again(engine, s
     page.wait_for_function("""() => { const c = window.__rb.S.chat; const t = c[c.length - 1].content || '';
       return /"body"/.test(t) && /Cambria/.test(t); }""", timeout=10_000)
     ctx.close()
+
+
+HEADINGS = """() => window.__rb.S.chat.filter((m) => m.role === 'assistant')
+  .map((m) => (m.content.match(/Cambria|Georgia/g) || []).join())"""
+MORE_ABOVE = """() => { const rb = window.__rb;
+  rb.S.chat.unshift({ role: 'user', content: 'Asked in another window' }, { role: 'assistant', content: 'Answered there.', sources: [], passages: [] });
+  rb.renderChat(); }"""
+
+
+def _heading(box, font):
+    expect(box.locator(".sl-th")).to_have_count(3, timeout=20_000)
+    if not box.locator(".sl-text").is_visible():
+        box.locator(".sl-textbtn").click()
+    box.locator(".sl-text select[aria-labelledby$='-heading']").first.select_option(font)
+
+
+def test_an_edit_goes_to_the_answer_it_was_made_in(engine, server):
+    """Two answers hold the same slides, and messages come in above them just after an edit of the first: it went to the second."""
+    ctx, page, _ = _open(engine, server, DECK_ANSWER, "Make slides for my group meeting")
+    page.evaluate("""a => { const rb = window.__rb;
+      rb.S.chat.push({ role: 'user', content: 'Again' }, { role: 'assistant', content: a, sources: [], passages: [] }); rb.renderChat(); }""", DECK_ANSWER)
+    decks = page.locator("#chat-log .msg.assistant .md-visual-slides")
+    expect(decks).to_have_count(2)
+    page.wait_for_timeout(500)
+    _heading(decks.first, "Cambria")
+    page.evaluate(MORE_ABOVE)
+    page.wait_for_timeout(1200)
+    assert page.evaluate(HEADINGS) == ["", "Cambria", ""]
+    _heading(decks.nth(1), "Georgia")
+    page.wait_for_timeout(1200)
+    assert page.evaluate(HEADINGS) == ["", "Cambria", "Georgia"]
+    ctx.close()
+
+
+def test_the_later_of_two_quick_edits_is_kept(engine, server):
+    """One just before the conversation is drawn again and one just after: the first was written over the second."""
+    ctx, page, _ = _open(engine, server, DECK_ANSWER, "Make slides for my group meeting")
+    deck = page.locator("#chat-log .msg.assistant .md-visual-slides").last
+    expect(deck.locator(".sl-th")).to_have_count(3)
+    page.wait_for_timeout(500)
+    page.evaluate("""more => { const pick = (font) => { const s = [...document.querySelectorAll('#chat-log .sl-text')].pop().querySelector("select[aria-labelledby$='-heading']");
+        s.value = font; s.dispatchEvent(new Event('input', { bubbles: true })); s.dispatchEvent(new Event('change', { bubbles: true })); };
+      const open = () => { const b = [...document.querySelectorAll('#chat-log .sl-textbtn')].pop(); if (b) b.click(); return !!b; };
+      window.__edits = (async () => {
+        open(); pick('Cambria');
+        eval(more)();
+        while (!open()) await new Promise((r) => setTimeout(r, 5));  // the slides as they are drawn again, at once
+        pick('Georgia');
+      })(); }""", MORE_ABOVE)
+    page.evaluate("window.__edits")
+    page.wait_for_timeout(1500)
+    assert page.evaluate(HEADINGS) == ["", "Georgia"]
+    ctx.close()
+
+
+def test_an_edit_outlives_a_paper_s_conversation_being_read_again(engine, server):
+    """Something was asked beside the paper's PDF: the conversation is read again here, from what the browser keeps of it."""
+    import urllib.request
+    req = urllib.request.Request(server["base"] + "/api/notes", method="POST", headers={"Content-Type": "application/json"},
+                                 data=json.dumps({"type": "paper", "title": "Sheaths"}).encode())
+    pid = json.load(urllib.request.urlopen(req, timeout=30))["id"]
+    ctx, page, _ = _open(engine, server, DECK_ANSWER, "Make slides for my group meeting")
+    page.evaluate("([id, a]) => { const rb = window.__rb; rb.chatAboutPaper(id); rb.S.chat.push({ role: 'user', content: 'Slides' }, { role: 'assistant', content: a, sources: [], passages: [] }, { role: 'user', content: 'Again' }, { role: 'assistant', content: a, sources: [], passages: [] }); rb.renderChat(); return rb.persistChat(); }", [pid, DECK_ANSWER])
+    page.evaluate("id => window.__rb.Drafts.keepThread(id, window.__rb.S.chat.map(({ role, content }) => ({ role, content })))", pid)
+    decks = page.locator("#chat-log .msg.assistant .md-visual-slides")
+    expect(decks).to_have_count(2)
+    _heading(decks.first, "Cambria")
+    page.evaluate("""id => { const k = window.__rb.Drafts.at('paperChat.' + id), t = JSON.parse(localStorage.getItem(k));
+      localStorage.setItem(k, JSON.stringify([{ role: 'user', content: 'Beside the PDF' }, { role: 'assistant', content: 'There.' }, ...t]));
+      window.dispatchEvent(new StorageEvent('storage', { key: k })); }""", pid)
+    expect(page.locator("#chat-log")).to_contain_text("Beside the PDF")
+    page.wait_for_timeout(1500)
+    assert page.evaluate(HEADINGS) == ["", "Cambria", ""]
+    chat = json.load(urllib.request.urlopen(f"{server['base']}/api/chats/paper-{pid}", timeout=30))["messages"]
+    assert [("Cambria" in m["content"]) for m in chat if m["role"] == "assistant"] == [False, True, False]
+    ctx.close()
+
+
+def test_an_edit_made_while_the_conversation_is_being_saved_is_kept(engine, server):
+    """The answer to that save brings what another window said, and the slides as they were when it was sent."""
+    ctx, page, _ = _open(engine, server, DECK_ANSWER, "Make slides for my group meeting")
+    deck = page.locator("#chat-log .msg.assistant .md-visual-slides").last
+    expect(deck.locator(".sl-th")).to_have_count(3)
+    held = []
+    page.route("**/api/chats/*", lambda r: held.append(r) if r.request.method == "PUT" and not held else r.fallback())
+    page.evaluate("void window.__rb.persistChat()")
+    while not held:
+        page.wait_for_timeout(50)
+    _heading(deck, "Cambria")
+    sent = held[0].request.post_data_json["messages"]
+    there = [{"role": "user", "content": "Asked in another window"}, {"role": "assistant", "content": "Answered there."}]
+    held[0].fulfill(json={"summary": "", "seen": [], "merged": there + sent})
+    expect(page.locator("#chat-log")).to_contain_text("Answered there.")
+    assert page.evaluate(HEADINGS) == ["", "Cambria"]
+    ctx.close()

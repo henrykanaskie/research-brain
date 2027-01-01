@@ -8764,7 +8764,16 @@
   function loadPaperThread(id) {
     try {
       const t = Drafts.thread(id);
-      if (t) return tidyRounds(t).map((m) => ({ ...m, passages: [] }));
+      if (t) {
+        // a message that was here already stays the one it was: what is drawn of it, and an edit of it, goes on
+        const had = (S.chatThreads[id] || []).filter((m) => !m.pending && !m.error);
+        return S.chatThreads[id] = tidyRounds(t).map((m) => {
+          const i = had.findIndex((x) => sameMsg(x, m)), was = i < 0 ? null : had.splice(i, 1)[0];
+          if (!was) return { ...m, passages: [] };
+          delete was.failed;
+          return Object.assign(was, m);
+        });
+      }
     } catch { /* storage unavailable */ }
     return S.chatThreads[id] || [];
   }
@@ -8867,7 +8876,7 @@
   let chatLeft = null;  // saves the conversation that could not be saved, once research brain is there again (loadStatus)
   function persistChat(key = chatKey(), thread = S.chat, title = chatTitle()) {
     S.chatThreads[key] = thread;
-    const mine = keepable(thread), sent = new Set(kept(thread));
+    const mine = keepable(thread), sent = new Map(kept(thread).map((m) => [m, m.content]));
     return chatSaving = chatSaving.then(() => api('PUT', `/api/chats/${encodeURIComponent(key)}`, { messages: mine, title, seen: chatSeen[key] || [], library: Drafts.lib }))
       .then((d) => {
         chatSaveErr = ''; chatLeft = null;
@@ -8892,7 +8901,7 @@
     const mine = thread.slice(), had = mine.length;
     const now = mine.findIndex((m) => m.pending), q = now > 0 ? mine[now - 1] : null;  // being answered: the two stay together
     const next = all.map((m) => {
-      const i = mine.findIndex((x) => sameMsg(x, m));
+      const i = mine.findIndex((x) => sameMsg(sent.has(x) ? { ...x, content: sent.get(x) } : x, m));  // (edited here since it was sent)
       if (i < 0) return { ...m, passages: [] };
       for (const k of ['pin', 'regionEdit']) if (m[k]) mine[i][k] = m[k]; else delete mine[i][k];  // done to it there (app/chats.py DONE_TO)
       return mine.splice(i, 1)[0];
@@ -9166,6 +9175,7 @@
   // finished message is never rebuilt or typeset again. A message still being answered, a novelty check (its
   // report lives in static/novelty.js) and anything chatEpoch says changed (papers On deck) are drawn afresh.
   const chatCache = new WeakMap();
+  const drawnFor = new WeakMap();  // an answer on the screen, also one that was drawn again since -> its message in S.chat
   // an answer drawn before the library had loaded (a remembered conversation as the chat opens, a first question asked
   // quickly) showed its citations as notes not made yet, and kept them so: drawn again once the library is in
   // (its blocks are kept rendered by their text, mdCacheMap: those with such a citation are rendered again too).
@@ -9375,7 +9385,7 @@
         hit.el.dataset.mi = String(i); kids.push(hit.el); return;
       }
       const at = kids.length, whole = marked(m, () => build(m, i)) !== false;
-      if (kids[at]) { kids[at].dataset.mi = String(i); if (whole) fresh.push(kids[at]); if (sig && whole) chatCache.set(m, { sig, head: headSig(m), el: kids[at] }); }
+      if (kids[at]) { kids[at].dataset.mi = String(i); drawnFor.set(kids[at], m); if (whole) fresh.push(kids[at]); if (sig && whole) chatCache.set(m, { sig, head: headSig(m), el: kids[at] }); }
     });
     S.chatQueue.forEach((q, i) => kids.push(h('div', { class: 'msg user queued' },
       h('div', { class: 'msg-queued' }, h('span', { class: 'lbl', text: i ? `Queued (${i + 1})` : `Queued: sends when ${ai()} finishes` }),
@@ -9564,25 +9574,43 @@
   window.addEventListener('rb:finder-changed', () => { if (S.chat.some((m) => m.papers)) { chatEpoch++; renderChat(); } });
   // the style of creations changed (static/looks.js: the default, or the last answer's blocks restyled): drawn again
   window.addEventListener('rb:look-changed', () => { chatEpoch++; renderChat(); });
-  // a block the AI fixed after it couldn't be drawn (static/blocks.js repair): the answer keeps the fixed version,
-  // so it draws straight away next time and the corrected block is what's copied and saved
+  // a block the AI fixed after it couldn't be drawn, or you edited (static/blocks.js repaired): the answer has the new version
+  // at once, so it is drawn with it whenever that is, and the new block is what's copied and saved
   window.addEventListener('rb:block-repaired', (e) => {
-    const { lang, before, after, to, mi, redrawn } = (e && e.detail) || {};
+    const { lang, before, after, to, of } = (e && e.detail) || {};
     if (!lang || !before || !after) return;
     const fence = new RegExp('(```[ \\t]*' + lang.replace(/[^a-z0-9_+-]/g, '') + '[^\\n]*\\n)' + before.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(\\n?```)');
     // a polished block may come back as another kind (a mermaid flowchart redone as a ```diagram, static/harness.js)
     const head = to && to !== lang ? '```' + to.replace(/[^a-z0-9_+-]/g, '') + '\n' : null;
-    let changed = false;
-    // an edit you made (mi: the answer it was in) changes that answer only, not the same figure in another one
-    const has = (m) => !!m && m.role === 'assistant' && typeof m.content === 'string' && m.content.includes(before);
-    // (messages of another window came in meanwhile, and it has another number now: the last answer that holds it)
-    for (const m of Number.isInteger(mi) ? [has(S.chat[mi]) ? S.chat[mi] : [...S.chat].reverse().find(has)] : S.chat) {
-      if (!has(m)) continue;
+    const put = (m) => {
+      if (!m || m.role !== 'assistant' || typeof m.content !== 'string' || !m.content.includes(before)) return false;
       const next = m.content.replace(fence, (_, a, b) => (head || a) + after + b);
-      if (next !== m.content) { m.content = next; changed = true; }
-    }
-    if (changed) { if (S.chatPaper) savePaperThread(S.chatPaper.id, S.chat); persistChat(); if (redrawn) { chatEpoch++; renderChat(); } }
+      return next !== m.content && !!(m.content = next);
+    };
+    if (of === undefined) { if (S.chat.filter(put).length) saveEdited(chatKey(), S.chat); return; }
+    // an edit you made changes the answer it was made in only, whichever conversation is open by now
+    const gone = of instanceof Node && !of.isConnected, m = drawnFor.get(of) || of;
+    const key = S.chat.includes(m) ? chatKey() : (Object.entries(S.chatThreads).find(([k, t]) => t.includes(m) && S.chatThreads['paper-' + k] !== t) || [])[0];  // (a paper's is there under its id too)
+    if (key !== undefined && put(m)) {
+      saveEdited(key, S.chat.includes(m) ? S.chat : S.chatThreads[key], m);
+      if (gone) renderChat();  // it was drawn again since: what is on the screen has it too
+    } else if (gone) toast('That edit wasn’t kept: this answer was changed or taken away meanwhile. Make it again where it is now.', 'info');
   });
+  /** An answer was edited: a paper's conversation is kept in this browser at once (another window may be writing in it), and
+   *  the library's copy at once too, or, when letters follow one another, when the typing pauses. */
+  const editT = {};
+  function saveEdited(key, thread, m) {
+    if (key.startsWith('paper-')) savePaperThread(key.slice(6), thread);
+    const title = thread === S.chat ? chatTitle() : '';
+    const typing = editT[key];
+    clearTimeout(typing);
+    if (!typing) persistChat(key, thread, title);
+    editT[key] = setTimeout(() => {
+      delete editT[key];
+      const now = key === chatKey() ? S.chat : S.chatThreads[key];  // (the conversation may have been read again since)
+      if (now && (typing || now !== thread) && (!m || now.includes(m))) persistChat(key, now, title);
+    }, 450);
+  }
   // a figure the app made from what the answer already holds (static/harness.js: a table as a chart, steps as a
   // diagram): added to the answer, so it's kept, copied and saved with it
   /** Where the `at.k`-th top-level list, table or paragraph of an answer ends in its Markdown (at: {type, k, total},
