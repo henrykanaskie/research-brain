@@ -14,8 +14,10 @@
   const texts = new WeakMap();  // a message -> its text, and what was done to it, as last seen here
   const saved = new WeakMap();  // a message -> the revision of it that the library has
   const known = new WeakMap();  // a conversation -> the ids of its messages that the library can have
+  const earlier = new WeakMap();  // a message -> its texts here before another window's: {content, v}, the last first
   const open = new WeakSet();   // conversations that were read from the library
   const begun = new WeakSet();  // ... that New chat began
+  const other = new WeakSet();  // ... that are not the current one in the library any more
   const apart = new WeakSet();  // ... that go on in Past chats: another window began a new one
   const deleted = new WeakSet();  // ... that were deleted here: what was still to be saved of them is not
   const told = new WeakSet();   // ... of which it was said that they went on elsewhere
@@ -96,13 +98,14 @@
 
     // ---------------------------------------------------------------- saving, and what comes back
     const next = (fn) => { const p = chain.then(() => loading).then(fn); chain = p.catch(() => {}); return p; };
-    /** Saves a conversation: one after the other, each as it is by then. */
+    const again = new WeakMap();  // a conversation that could not be saved -> {n: how often it was tried again, t: the next time}
+    /** Saves a conversation: one after the other, each as it is by then. One that can't be saved just now is tried again. */
     const save = (key, title = page.title(key), thread = threads[key]) => {
-      return next(async () => {
+      const p = next(async () => {
         if (deleted.has(thread)) return null;
         open.add(thread);
         const messages = keepable(thread), revs = thread.filter(isKept).map((m) => [m, rev(m)]);
-        const d = await call('PUT', path(key), { messages, title, gone: gone(thread), begun: begun.has(thread) && !known.has(thread), by: win, library: Drafts.lib });
+        const d = await call('PUT', path(key), { messages, title, gone: gone(thread), begun: other.has(thread) || (begun.has(thread) && !known.has(thread)), by: win, library: Drafts.lib });
         for (const [id, now] of Object.entries(d.names)) {  // (an earlier save got there without its reply, and came back as a message of its own)
           const twin = thread.findIndex((m) => m.id === now), m = thread.find((x) => x.id === id);
           if (m && twin >= 0) thread.splice(twin, 1);
@@ -115,27 +118,34 @@
         if (threads[key] === thread && thread.some((m) => isKept(m) && saved.has(m) && !isSaved(m)) && !editing.has(thread)) page.save(key);  // (edited meanwhile)
         return d;
       });
+      p.then(() => { clearTimeout((again.get(thread) || {}).t); again.delete(thread); }, (e) => {
+        if (e.status && e.status < 500) return;
+        const x = again.get(thread) || { n: 0 };
+        clearTimeout(x.t);
+        x.t = setTimeout(() => { x.n++; if (unsaved(thread)) keep(key, thread); }, Math.min(60000, 3000 * 2 ** x.n));
+        again.set(thread, x);
+      });
+      return p;
     };
     /** Another window has this conversation as `d`: here it is the same now. What is newer here stays, and so does a message
      *  you are in a box of, until you leave it. */
     function take(key, thread, d, join = false) {
       const ids = new Set([...d.messages.map((m) => m.id), ...d.gone, ...d.folded]);
-      let had = known.get(thread), more = false, twice = false, changed = false;
+      const had = known.get(thread); let more = false, twice = null, changed = false;
       const shared = join || thread.some((m) => ids.has(m.id)), on = threads[key] === thread && key === page.key();
-      if (!shared && thread.length && (had || d.messages.length)) {  // it is another conversation by now
-        if (!had || apart.has(thread) || unsaved(thread) || thread.some((m) => m.pending)) return;
-        if (on && window.RB.later(page.log, () => refresh(key))) return;
-        if (on && d.messages.length) page.say('Another conversation was begun or opened in another window. The one that was here is in Past chats.');
-        known.delete(thread); had = null;
-        thread.length = 0; changed = true;
+      if (!shared && thread.length) {  // another one is there by now. This one stays here, and goes on when you do something in it
+        if (had && had.size) other.add(thread);
+        return;
       }
+      if (d.key === key) other.delete(thread);
       if (d.key !== key && !apart.has(thread)) { apart.add(thread); page.say('A new conversation was begun in another window. This one is kept in Past chats.'); }
       const out = new Set(had ? gone(thread) : []), box = on && page.part() ? page.of(page.part()) : null, mine = new Map(thread.map((m) => [m.id, m]));
       const all = d.messages.filter((x) => !out.has(x.id)).map((x) => {
         const m = mine.get(x.id);
         if (!m) {
           more = changed = true;
-          twice = twice || thread.some((y) => y.id && (y.id.startsWith(x.id + '.') || x.id.startsWith(y.id + '.')));
+          const y = thread.find((t) => t.id && (t.id.startsWith(x.id + '.') || x.id.startsWith(t.id + '.')));
+          if (y) twice = [y, x.id];
           return asSaved({ ...x, passages: [] });
         }
         if (m.pending) return m;
@@ -154,7 +164,9 @@
         if (gives.has(m)) return;
         if (!m.pending && m !== box && dead.has(m.id)) { changed = true; return; }
         if (isKept(m) && !folded.has(m.id) && !dead.has(m.id)) saved.delete(m);
-        all.splice(all.indexOf(thread[i - 1]) + 1, 0, m);
+        let at = i || !join ? all.indexOf(thread[i - 1]) + 1 : all.length;  // (asked before what the library has was here)
+        if (at && m.role === 'user') while (at < all.length && all[at].role === 'assistant') at++;  // (after the answers there, which may have just come)
+        all.splice(at, 0, m);
       });
       const now = all.findIndex((m) => m.pending);
       if (now > 0) all.push(...all.splice(now - 1, 2));  // being answered: last, under its question
@@ -164,18 +176,23 @@
       if (waiting.size) window.RB.later(page.log, () => { waiting.clear(); refresh(key); });
       if (!changed || !on) return;
       page.show(d);
-      if (twice) page.say('This answer was changed in another window too. Both versions are here now, one under the other.');
+      if (twice) page.say('This answer was changed in another window too. Both versions are here now, one under the other.' + (!(twice[0].v || {})[win] ? '' : ` Yours is the ${thread.indexOf(twice[0]) < thread.findIndex((m) => m.id === twice[1]) ? 'first' : 'second'}.`));
       else if (more && shared && !join && !told.has(thread)) { told.add(thread); if (page.went) page.went(key); }
     }
     function did(m, x) { for (const k of ['pin', 'regionEdit', 'did']) if (x[k]) m[k] = x[k]; else delete m[k]; }
-    function put(m, x) { const keep = (m.did || 0) > (x.did || 0) ? { ...m } : x; Object.assign(m, x); did(m, keep); asSaved(m); }
+    function put(m, x) {
+      if (m.content !== x.content) earlier.set(m, [{ content: m.content, v: m.v }, ...(earlier.get(m) || [])].slice(0, 20));
+      const keep = (m.did || 0) > (x.did || 0) ? { ...m } : x; Object.assign(m, x); did(m, keep); asSaved(m);
+    }
     /** The library's copy is read again: another window changed it, or may have. */
     const refresh = (key) => next(async () => {
       const thread = threads[key];
       if (!thread || !open.has(thread) || (key === page.key() && page.busy())) return;  // (it comes with the answer, as that is saved)
       if (unsaved(thread)) { page.save(key); return; }
       const d = await call('GET', path(key));
-      if (threads[key] === thread) take(key, thread, d);
+      if (threads[key] !== thread) return;
+      take(key, thread, d);
+      if (unsaved(thread)) page.save(key);  // (the library has an older copy by now: what it lacks is here)
     }).catch((e) => console.warn('could not read the conversation again', e));
     const all = () => { for (const key of Object.keys(threads)) refresh(key); };
 
@@ -231,23 +248,32 @@
       const opens = new RegExp('```[ \\t]*' + lang.replace(/[^a-z0-9_+-]/g, '') + '[^\\n]*\\n', 'g');
       // a polished block may come back as another kind (a mermaid flowchart redone as a ```diagram, static/harness.js)
       const head = to && to !== lang ? '```' + to.replace(/[^a-z0-9_+-]/g, '') + '\n' : null;
-      const change = (m) => {
-        if (!m || m.role !== 'assistant' || typeof m.content !== 'string' || !m.content.includes(before)) return false;
-        const src = m.content;
+      const changed = (src) => {
         opens.lastIndex = 0;
         for (let o; (o = opens.exec(src)); opens.lastIndex = o.index + 3) {  // (looked for as text: a large deck is too long for a pattern)
           const from = o.index + o[0].length, end = from + before.length;
           if (!src.startsWith(before, from) || !/^\n?```/.test(src.slice(end, end + 4))) continue;
-          stamp(m);
-          m.content = src.slice(0, o.index) + (head || o[0]) + after + src.slice(end);
-          return m.content !== src;
+          return src.slice(0, o.index) + (head || o[0]) + after + src.slice(end);
         }
-        return false;
+        return null;
+      };
+      const change = (m) => {
+        if (!m || m.role !== 'assistant' || typeof m.content !== 'string') return false;
+        // (made from a text that another window has changed since: it is a second version of the answer, see app/chats.py merge)
+        const from = [m, ...(of === undefined ? [] : earlier.get(m) || [])].find((x) => x.content.includes(before) && changed(x.content) !== null);
+        if (!from || (from !== m && !isSaved(m))) return false;
+        const text = changed(from.content);
+        stamp(m);
+        if (from === m && text === m.content) return false;
+        if (from !== m) m.v = { ...from.v };
+        m.content = text;
+        return true;
       };
       if (of === undefined) { if ((threads[page.key()] || []).filter(change).length) edited(page.key()); return; }
       // an edit you made changes the answer it was made in only, whichever conversation is open by now
       const m = page.of(of) || of, off = of instanceof Node && !of.isConnected, [key, thread] = [...Object.entries(threads), ...Object.entries(before)].find(([, t]) => t && t.includes(m)) || [];
-      if (key !== undefined && change(m)) {
+      e.detail.kept = key !== undefined && change(m);
+      if (e.detail.kept) {
         edited(key, thread);
         if (off) page.show();  // it was drawn again since: what is on the screen has it too
       } else if (off) page.say('That edit wasn’t kept: this answer was changed or taken away meanwhile. Make it again where it is now.');
@@ -256,7 +282,7 @@
     return {
       /** The conversation is this one from here on: what it does not have was taken out. */
       replace(key, list) { if (threads[key]) known.set(list, new Set(known.get(threads[key]))); threads[key] = list; },
-      keepable, save, refresh, journal, asked, take, unsaved, edited,
+      keepable, save, journal, asked, take, unsaved, edited,
       saved: () => chain,
       /** The library's copy, for a conversation that is shown for the first time. Saves wait for what then() does with it. */
       load(key, then) {

@@ -1817,11 +1817,15 @@ const chats = window.RBChat({
   show: () => renderAsk(), part: () => { const box = RB.typingIn(askLog); return box && box.closest(".am"); }, of: (el) => el._of,
   save: () => saveThread(), drafts: () => keepAskDraft(), say: (text) => toast(text),
 });
+const UNSAVED = "This conversation could not be saved. It stays here until you close the window.";
 let saveSaid = false;
 function saveThread() {
-  return chats.save(KEY).then(() => { saveSaid = false; }, (e) => {
+  return chats.save(KEY).then(() => {
+    if (saveSaid && $("#toast").textContent.startsWith(UNSAVED)) $("#toast").className = "err";
+    saveSaid = false;
+  }, (e) => {
     console.warn("could not save the conversation", e);
-    if (!e.offline && !saveSaid) { saveSaid = true; toast(`This conversation could not be saved. It stays here until you close the window. ${e.message}`, true); }
+    if (!e.offline && !saveSaid) { saveSaid = true; toast(`${UNSAVED} ${e.message}`, true); clearTimeout(toast._t); }  // (it stays until it is saved)
   });
 }
 // Follow the answer while you're at the bottom; scroll up and the log stays where you put it, also when the answer
@@ -1833,11 +1837,14 @@ for (const ev of ["touchmove", "pointerdown", "keydown"]) askLog.addEventListene
 askLog.addEventListener("scroll", () => {
   const top = askLog.scrollTop;
   if (performance.now() - askUserAt < 800) {
-    if (askLog.scrollHeight - top - askLog.clientHeight < 24 && top >= askTop) askFollow = true;
+    if (askLog.scrollHeight - top - askLog.clientHeight < 24 && top >= askTop) askFollow = !RB.typingIn(askLog);
     else if (top < askTop - 1) askFollow = false;
   }
   askTop = top;
 }, { passive: true });
+// in a text box of an answer (a slide, a caption) the log stays with it, whatever is added at the end meanwhile
+askLog.addEventListener("focusin", () => { if (RB.typingIn(askLog)) askFollow = false; });
+askLog.addEventListener("focusout", () => setTimeout(() => { if (!RB.typingIn(askLog) && askLog.scrollHeight - askLog.scrollTop - askLog.clientHeight < 24) askFollow = true; }));
 /** The message you're reading and how far it is from the log's top, to put it back there after a redraw. */
 function askAnchor() {
   const top = askLog.getBoundingClientRect().top;

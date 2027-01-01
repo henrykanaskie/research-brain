@@ -1412,7 +1412,7 @@
     }
   }
 
-  /** Opens the editor for a figure. src: the block's text; onSave(newSrc) keeps it. */
+  /** Opens the editor for a figure. src: the block's text; onSave(newSrc) keeps it, or gives false when it can't. */
   async function open(lang, src, { title, onSave } = {}) {
     if (!EDITABLE.has(lang)) return null;
     if (openNow) openNow.close(true);
@@ -2129,8 +2129,9 @@
       // a table of your own: the block is the chart drawn from it, with the table kept in it
       const data = canData && dataChanged();
       const out = withStyle(lang, data ? base : src, sane(st));
+      const was = saved;
       saved = JSON.stringify(sane(st) || {});
-      if (out !== src && onSave) onSave(out, { data });
+      if (out !== src && onSave && onSave(out, { data }) === false) { saved = was; return; }  // (your work stays here)
       close(true);
     }
     const api = { useTable, useFile, setMap, askAI, data: () => (dat ? { ...clone(dat), text: texts[dat.t] } : null), source: () => withStyle(lang, base, sane(st)),
@@ -2222,7 +2223,10 @@
       const swap = !!(orig && info && info.data);
       const next = orig && !swap ? withStyle(keepLang, keepSrc, styleIn(next0, lang)) : next0;
       // kept in the answer (static/app.js saves the chat on rb:block-repaired), and drawn again in place
-      if (window.RBBlocks) window.RBBlocks.repaired(keepLang, keepSrc, next, box, swap ? lang : undefined);  // this answer only
+      if (next !== keepSrc && window.RBBlocks && !window.RBBlocks.repaired(keepLang, keepSrc, next, box, swap ? lang : undefined)) {  // this answer only
+        if (box.isConnected) say('This couldn’t be saved: the answer no longer has the figure as it was. Your work is still here.', 'error');
+        return false;
+      }
       const pre = document.createElement('pre'), c = document.createElement('code');
       c.className = 'language-' + (swap ? lang : keepLang); c.textContent = next; pre.append(c);
       const parent = box.parentElement;

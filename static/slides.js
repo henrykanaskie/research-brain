@@ -1869,6 +1869,15 @@
       const next = read(text), was = outline.slides[sel], now = next && next.slides && next.slides[sel];
       return !!next && Array.isArray(next.slides) && (!was || (!!now && now.layout === was.layout && next.slides.length === outline.slides.length));
     };
+    /** A box gets another text, and the cursor stays where it was in it. */
+    const retext = (b, now) => {
+      const was = b.value, at = b === document.activeElement && b.selectionStart !== null ? [b.selectionStart, b.selectionEnd] : null;
+      let p = 0, q = 0;  // what is the same before the change, and after it
+      while (p < was.length && was[p] === now[p]) p++;
+      while (q < Math.min(was.length, now.length) - p && was[was.length - 1 - q] === now[now.length - 1 - q]) q++;
+      b.value = now;
+      if (at) b.setSelectionRange(...at.map((c) => (c <= p ? c : Math.max(p, c >= was.length - q ? c + now.length - was.length : Math.min(c, now.length - q)))));
+    };
     bx.adopt = (text) => {
       const into = (a, b) => {  // (what the boxes write to stays the same object)
         for (const k of Object.keys(a)) if (!(k in b)) { if (Array.isArray(a)) a.length = b.length; else delete a[k]; }
@@ -1881,7 +1890,7 @@
       const fresh = el('div');
       paintEditor(fresh);
       const here = boxesOf(editor), there = boxesOf(fresh);
-      if (here.length === there.length) here.forEach((b, i) => { if (b.type === 'checkbox') b.checked = there[i].checked; else if (b.value !== there[i].value) b.value = there[i].value; });
+      if (here.length === there.length) here.forEach((b, i) => { if (b.type === 'checkbox') b.checked = there[i].checked; else if (b.value !== there[i].value) retext(b, there[i].value); });
       else if (!editor.contains(document.activeElement)) paintEditor();
       refresh(0);
     };

@@ -727,10 +727,11 @@
     box.appendChild(el);
     for (const old of $$('.toast:not(.notice)', box).slice(0, -5)) old.remove();
     // long enough to read: a floor per kind, more for a longer message (about 15 characters a second), and the clock
-    // stops while the pointer rests on it or the window is in the background
+    // stops while the pointer rests on it or the window is in the background. That a conversation is not saved stays
+    // until it is
     const life = Math.min(30000, Math.max(opts.ms || (kind === 'error' ? 10000 : 6000), 3000 + 70 * String(msg || '').length));
     let timer = 0;
-    const arm = () => { clearTimeout(timer); timer = setTimeout(() => (document.hidden ? arm() : kill()), life); };
+    const arm = () => { clearTimeout(timer); timer = setTimeout(() => (document.hidden || (chatLeft && el.textContent.includes(CHAT_UNSAVED)) ? arm() : kill()), life); };
     el.addEventListener('mouseenter', () => clearTimeout(timer));
     el.addEventListener('mouseleave', arm);
     arm();
@@ -8383,7 +8384,7 @@
     const gap = chatLog.scrollHeight - top - chatLog.clientHeight;
     if (chatDrag || performance.now() - chatUserAt < 800) {
       if (chatDrag) chatUser();
-      if (gap < 24 && top >= chatTop) chatFollow = true;
+      if (gap < 24 && top >= chatTop) chatFollow = !RB.typingIn(chatLog);
       else if (top < chatTop - 1) chatFollow = false;
     } else if (top < chatTop - 1 && gap > 24 && Math.abs(top - chatProg) >= 2) {
       // it moved up, the log didn't move it, and it isn't the log getting shorter at the bottom: that was you
@@ -8399,6 +8400,9 @@
       chatPlaceQ = requestAnimationFrame(() => { chatPlaceQ = 0; chatLastPlace = !chatFollow ? chatAnchor() : null; });
     }
   }, { passive: true });
+  // in a text box of an answer (a slide, a caption) the log stays with it, whatever is added at the end meanwhile
+  chatLog.addEventListener('focusin', () => { if (RB.typingIn(chatLog)) { chatFollow = false; chatJumpShow(); } });
+  chatLog.addEventListener('focusout', () => setTimeout(() => { if (!RB.typingIn(chatLog) && chatLog.scrollHeight - chatLog.scrollTop - chatLog.clientHeight < 24) chatFollow = true; }));
   // "Jump to latest": shown whenever you're not following and there is more below; one click follows again
   const chatJump = document.createElement('button');
   chatJump.type = 'button';

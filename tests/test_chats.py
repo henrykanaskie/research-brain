@@ -46,10 +46,10 @@ def test_a_conversation_is_remembered_older_turns_condensed_and_past_chats_kept(
     paper(client, "Sheath paper", "sheath ions")
     instruction, context, _ = server._chat_prompt(server.ChatIn(question="And now?", history=d["messages"][-4:], thread="library"))
     assert "Earlier in this conversation, condensed" in context and "Question number 0" in context
-    # New conversation: forgotten
+    # New conversation: empty, and the one that was is in Past chats
     client.put("/api/chats/library", json={"messages": []})
     assert client.get("/api/chats/library").json()["messages"] == []
-    assert client.get("/api/chats").json() == []
+    assert [(t["key"][:8], t["count"]) for t in client.get("/api/chats").json()] == [("library~", chats.KEEP)]
 
     # Past chats: the earlier conversation is kept as <key>~<stamp>
     msgs = [{"role": "user", "content": "What is a cross section?"},
@@ -154,7 +154,7 @@ def test_a_new_chat_puts_away_what_another_window_went_on_with(client):
 def test_a_conversation_kept_by_an_earlier_version(client, server):
     """Its messages have no ids: they get the same ones wherever it is read. A window of that version sends them without."""
     import json
-    old = [{"role": r, "content": c} for r, c in (("user", "go on"), ("assistant", "one"), ("user", "go on"), ("assistant", "two"))]
+    old = [{"role": r, "content": c} for r, c in (("user", "go on"), ("assistant", "one"), ("user", "go on"), ("assistant", "two\n```slides\n# A\n- b\n```"))]
     client.put("/api/chats/library", json={"messages": old})
     f = next(server.store.root.rglob("state/chats/library.json"))
     f.write_text(json.dumps({"title": "t", "summary": "", "messages": old, "updated": 1000.0}), encoding="utf-8")
@@ -163,12 +163,12 @@ def test_a_conversation_kept_by_an_earlier_version(client, server):
     a = [*one[:1], {**one[1], "content": "one, edited", "v": {"A": 1}}, *one[2:]]
     client.put("/api/chats/library", json={"messages": a, "gone": []})
     r = client.put("/api/chats/library", json={"messages": [*one, *_msgs("u5", "a5")], "gone": []}).json()
-    assert [m["content"] for m in r["messages"]] == ["go on", "one, edited", "go on", "two", "say u5", "say a5"]
+    assert [m["content"] for m in r["messages"]] == ["go on", "one, edited", "go on", old[3]["content"], "say u5", "say a5"]
     # the window of the earlier version: what it edits and asks is kept, and its ids stay for the others
     plain = [{"role": m["role"], "content": m["content"]} for m in r["messages"]]
-    plain[3]["content"] = "two, edited there"
+    plain[3]["content"] = there = "two\n```slides\n# A\n- b, edited there\n```"
     got = client.put("/api/chats/library", json={"messages": plain + [{"role": "user", "content": "more"}]}).json()["messages"]
-    assert [m["id"] for m in got[:6]] == [m["id"] for m in r["messages"]] and got[3]["content"] == "two, edited there" and len(got) == 7
+    assert [m["id"] for m in got[:6]] == [m["id"] for m in r["messages"]] and got[3]["content"] == there and len(got) == 7
     late = client.put("/api/chats/library", json={"messages": r["messages"], "gone": []}).json()["messages"]
     assert late == got
     # its New chat: a copy for Past chats, then nothing. What another window had said meanwhile is not lost with it
@@ -177,6 +177,123 @@ def test_a_conversation_kept_by_an_earlier_version(client, server):
     client.put("/api/chats/library", json={"messages": []})
     assert client.get("/api/chats/library").json()["messages"] == []
     assert sorted(t["count"] for t in client.get("/api/chats").json()) == [7, 8]
+
+
+def _earlier(client, *said, key="library"):
+    """A window of an earlier version saves: the whole conversation as it has it, without ids."""
+    r = client.put(f"/api/chats/{key}", json={"messages": [{k: m[k] for k in ("role", "content", "pin") if k in m} for m in _msgs(*said)]})
+    assert r.status_code == 200
+    return r.json()
+
+
+def _kept(client):
+    """{the conversation: what is said in it}, those in Past chats by their number."""
+    keys = sorted(t["key"] for t in client.get("/api/chats").json())
+    return {k if "~" not in k else f"past {i}": [m["content"] for m in client.get(f"/api/chats/{k}").json()["messages"]] for i, k in enumerate(keys)}
+
+
+def test_the_same_words_twice_in_a_window_of_an_earlier_version_are_two_messages(client):
+    """The second "go on" had the id of the first: it was shown in its place, and asked again it took the first one away."""
+    first, more = [("u", "go on"), ("a", "A1")], [("u", "x"), ("a", "A2"), ("u", "go on")]
+    _earlier(client, *first)
+    got = _earlier(client, *first, *more)["messages"]
+    assert [m["content"] for m in got] == ["go on", "A1", "x", "A2", "go on"] and len({m["id"] for m in got}) == 5
+    again = client.put("/api/chats/library", json={"messages": [*got[:4], *_msgs(("u9", "go on"), "a9")], "gone": [got[4]["id"]]}).json()
+    assert [m["content"] for m in again["messages"]] == ["go on", "A1", "x", "A2", "go on", "say a9"]
+
+
+def test_the_same_words_again_and_again_in_a_long_conversation_of_an_earlier_version(client):
+    from research_brain import chats
+    said = []
+    for i in range(chats.KEEP):
+        said += [("u", "go on"), ("a", f"part {i}.")]
+        got = _earlier(client, *said)
+        assert [m["content"] for m in got["messages"]] == [t for _, t in said][-chats.KEEP:] and len(set(_ids(got))) == len(got["messages"]), i
+    assert got["summary"].count("go on") == chats.KEEP // 2
+    # a window that has the last of it only, and says the same words
+    tail = [(m["role"][0], m["content"]) for m in got["messages"]]
+    assert [m["content"] for m in _earlier(client, *tail, ("u", "go on"))["messages"]][-2:] == [tail[-1][1], "go on"]
+
+
+def test_a_window_of_an_earlier_version_keeps_what_others_said(client):
+    """It sends the conversation as it has it: what newer windows said in it meanwhile was gone with that."""
+    _earlier(client, "u1", "a1")
+    had = client.get("/api/chats/library").json()["messages"]
+    client.put("/api/chats/library", json={"messages": [*had, *_msgs("u2", "a2")], "gone": []})
+    for _ in range(2):
+        _earlier(client, "u1", "a1", "u3")
+        _earlier(client, "u1", "a1", "u3", "a3")
+    assert _kept(client) == {"library": ["say u1", "say a1", "say u2", "say a2", "say u3", "say a3"]}
+
+
+@pytest.mark.parametrize("asked", ["u7", "u1"])
+def test_another_conversation_from_a_window_of_an_earlier_version_goes_beside_the_one_that_is_there(client, asked):
+    """Version 3.1.0 starts a paper's conversation empty when it is not in the browser: the first question there, also when
+    it is one that had been asked, took the place of the whole conversation."""
+    client.put("/api/chats/paper-p", json={"messages": _msgs("u1", "a1", "u2", "a2"), "gone": []})
+    _earlier(client, (asked, f"say {asked}"), key="paper-p")
+    for n in (7, 8, 9):
+        _earlier(client, (asked, f"say {asked}"), *(f"a{i}" for i in range(7, n + 1)), key="paper-p")
+    assert _kept(client) == {"paper-p": [f"say {asked}", "say a7", "say a8", "say a9"], "past 1": ["say u1", "say a1", "say u2", "say a2"]}
+
+
+@pytest.mark.parametrize("more", [0, 30])   # (30: it is in the condensed part)
+def test_the_same_answer_to_another_question_is_another_one(client, more):
+    there = ["u3", ("a3", "Yes."), *(x for i in range(4, 4 + more) for x in (f"u{i}", f"a{i}"))]
+    _earlier(client, *there)
+    for said in (["u1"], ["u1", ("a1", "Yes.")], ["u1", ("a1", "Yes."), "u2"]):
+        _earlier(client, *said)
+    kept = _kept(client)
+    assert kept["library"] == ["say u1", "Yes.", "say u2"] and len(kept) == 2 and kept["past 1"][-1] == (f"say a{3 + more}" if more else "Yes.")
+
+
+def test_two_windows_of_an_earlier_version_with_a_conversation_each(client):
+    for i in range(1, 4):
+        for w in (10, 20):
+            _earlier(client, *(f"{x}{w + n}" for n in range(1, i + 1) for x in "ua"))
+    assert sorted(_kept(client).values()) == [[f"say {x}{w + n}" for n in (1, 2, 3) for x in "ua"] for w in (10, 20)]
+
+
+def test_past_chats_in_a_window_of_an_earlier_version(client):
+    """It opens one: a copy of the one that is there, then the other in its place, and that is deleted in Past chats."""
+    one, two = ("u1", "a1"), ("u2", "a2")
+    _earlier(client, *one, key="library~lx3k9a01")
+    _earlier(client, *two)
+    client.put("/api/chats/library", json={"messages": [*client.get("/api/chats/library").json()["messages"], *_msgs("u3")], "gone": []})
+    _earlier(client, *two, key="library~lx3k9a02")
+    _earlier(client, *one)
+    client.delete("/api/chats/library~lx3k9a01")
+    there = _kept(client)
+    assert there.pop("library") == ["say u1", "say a1"] and ["say u2", "say a2", "say u3"] in there.values()
+    # New chat there, with nothing in it: what another window asked meanwhile is not gone with it
+    _earlier(client)
+    assert client.get("/api/chats/library").json()["messages"] == [] and ["say u1", "say a1"] in _kept(client).values()
+
+
+def test_an_edited_answer_and_a_window_of_an_earlier_version(client):
+    """It has the slides from before the edit: they do not take the edited ones' place, nor stand beside them. What is edited there too does."""
+    deck = "Here\n```slides\n# One\n- a\n- b\n```"
+    _earlier(client, "u1", ("a", deck))
+    q, a = client.get("/api/chats/library").json()["messages"]
+    new = deck.replace("- b", "- b new")
+    client.put("/api/chats/library", json={"messages": [q, {**a, "content": new, "v": {"W": 5}, "pin": {"b": 0}, "did": 5}], "gone": []})
+    for _ in range(2):
+        got = _earlier(client, "u1", ("a", deck), "u2")["messages"]
+        assert [m["content"] for m in got] == ["say u1", new, "say u2"] and got[1]["pin"] == {"b": 0}
+    for there in ("- a there", "- a there, and more"):
+        got = _earlier(client, "u1", ("a", deck.replace("- a", there)), "u2")["messages"]
+        assert [m["content"] for m in got] == ["say u1", new, deck.replace("- a", there), "say u2"]
+
+
+def test_what_is_pinned_in_a_condensed_part_comes_back_with_its_question(client):
+    from research_brain import chats
+    had = _msgs(*(x for i in range(chats.KEEP) for x in (f"u{i}", f"a{i}")))
+    client.put("/api/chats/library", json={"messages": had, "gone": []})
+    for i, both in ((5, ["u2", "a2"]), (8, ["u4", "a4"])):   # an answer, and a question
+        had[i].update(pin={"b": 0}, did=i)
+        got = _ids(client.put("/api/chats/library", json={"messages": had, "gone": []}).json())
+        assert [x for x in got if x in both] == both, got
+    assert got[:4] == ["u2", "a2", "u4", "a4"] and len(got) == chats.KEEP + 4
 
 
 def test_a_conversation_an_earlier_version_saved_meanwhile(client):
@@ -222,19 +339,23 @@ def test_an_old_question_is_condensed_once_however_often_the_chat_is_saved(clien
     assert [r["summary"].count(f"Q: message {i}.") for i in range(0, 16, 2)] == [1] * 8, r["summary"]
 
 
-def test_conversation_names_are_checked_and_space_is_capped(client, server, monkeypatch):
-    """Bad conversation keys are refused, and only the newest MAX_THREADS conversations are kept."""
+def test_conversation_names_are_checked(client):
     for key in ("../../etc", "Library", "paper-", "topics-a+b+c+d+e+f+g+h+i+j"):
         assert client.put(f"/api/chats/{key}", json={"messages": []}).status_code in (400, 404), key
     assert client.get("/api/chats/paper-..").status_code in (400, 404)
     assert client.put("/api/chats/general~BAD", json={"messages": [{"role": "user", "content": "q"}]}).status_code == 400
 
+
+def test_no_conversation_goes_without_you(server):
+    """Past 150 conversations, or 3 million characters in all, the oldest were deleted without a word, and one that was longer
+    than that by itself deleted every other and then itself."""
     from research_brain import chats
-    monkeypatch.setattr(chats, "MAX_THREADS", 3)
-    for i in range(5):
-        client.put(f"/api/chats/paper-p{i}", json={"messages": [{"role": "user", "content": f"q{i}"}]})
-    keys = {t["key"] for t in client.get("/api/chats").json()}
-    assert len(keys) == 3 and "paper-p4" in keys and "paper-p0" not in keys
+    for i in range(160):
+        chats.save(server.store, f"paper-p{i}", _msgs("u1", "a1"), gone=[])
+    page = "```page\n" + "x" * 390_000 + "\n```"
+    said = [x for i in range(9) for x in (f"u{i}", (f"a{i}", page))]
+    assert len(chats.save(server.store, "library", _msgs(*said), gone=[])["messages"]) == 18
+    assert {t["key"]: t["count"] for t in chats.list_threads(server.store)} == {**{f"paper-p{i}": 2 for i in range(160)}, "library": 18}
 
 
 def test_asking_about_topics_uses_only_their_papers(client, server):
@@ -643,6 +764,13 @@ def test_an_answer_goes_under_its_question_when_another_window_asked_meanwhile()
     assert got == _msgs("u1", "a1", "u2", "a2")
     got = chats.merge(_msgs("u1", "u2", "a2"), _msgs("u1", "a1", "u3", "a3"))[0]
     assert got == _msgs("u1", "a1", "u2", "a2", "u3", "a3")
+
+
+def test_a_question_never_comes_between_another_and_its_answers():
+    from research_brain import chats
+    kept = _msgs("u1", "a1", "a1.w", "u2", "a2")
+    both, _ = chats.merge(kept, _msgs("u1", "a1", "u3", "a3", "u2", "a2"))
+    assert [m["id"] for m in both] == ["u1", "a1", "a1.w", "u3", "a3", "u2", "a2"]
 
 
 def test_what_each_window_did_to_a_message_is_kept():

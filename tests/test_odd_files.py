@@ -217,7 +217,7 @@ def test_a_library_of_an_old_release_is_none_of_it_odd(tmp_path, monkeypatch, re
             assert c.get(u, params=q).status_code != 500, u
     privacy.guard_prompt("about the plume", "claude")
     saves = [("PUT", "/api/privacy/settings", {"private_by_default": ["journal"]}), ("PUT", "/api/ui-state", {"state": {"theme": "dark"}}), ("POST", f"/api/notes/{pid}/opened", {}),
-             ("PUT", "/api/chats/library", {"messages": [{"role": "user", "content": "Hi"}]}), ("POST", f"/api/papers/{pid}/cards", {"kind": "claim", "text": "It swings at 30 kHz"}),
+             ("PUT", "/api/chats/library", {"messages": [{"role": "user", "content": "Hi"}], "gone": []}), ("POST", f"/api/papers/{pid}/cards", {"kind": "claim", "text": "It swings at 30 kHz"}),
              ("POST", "/api/topics", {"name": "A region more", "members": [pid]}), ("POST", "/api/subsections", {"name": "Part", "ids": [pid]}), ("POST", "/api/chat/stream", {"question": "Why?", "thread": "library"})]
     saves += [("PUT", f"/api/questions/{qid}/evidence/{e['id']}", {"verdict": "supports"}) for e in c.get(f"/api/questions/{qid}/evidence").json()["items"][:1]]
     saves += [("PUT", f"/api/finder/items/{i['id']}", {"status": "dismissed"}) for i in c.get("/api/finder").json()["items"][:1]]

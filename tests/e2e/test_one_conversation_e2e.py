@@ -267,6 +267,215 @@ def test_an_edit_goes_to_its_answer_while_saves_are_slow(ctx, server):
     assert _kept(server)[::2] == ["Asked in another window", "Make slides", "Again"]
 
 
+def test_a_question_asked_as_an_answer_arrives_goes_after_it(ctx, server):
+    """It stood between the other window's question and the answer to that, and was saved so."""
+    asked = [{"role": "user", "content": "Asked there", "id": "w.1"}, {"role": "assistant", "content": "Answered there", "id": "w.2"}]
+    _call(server["base"], "PUT", "/api/chats/library", {"messages": asked[:1], "gone": []})
+    page = _window(ctx, server)
+    _until(lambda: page.evaluate("window.__rb.S.chat.length") == 1, page)
+    page.wait_for_timeout(500)
+    page.evaluate(SLOW, [["GET"], "1200"])
+    _call(server["base"], "PUT", "/api/chats/library", {"messages": asked, "gone": []})   # (the window reads it again)
+    page.wait_for_timeout(400)
+    _ask(page, "Asked here")
+    _ended(page)
+    page.wait_for_timeout(1500)
+    shown = page.evaluate("window.__rb.S.chat.map((m) => m.content)")
+    assert shown[:3] == ["Asked there", "Answered there", "Asked here"] and len(shown) == 4
+    _until(lambda: _kept(server) == shown, page)
+
+
+def test_what_an_older_copy_of_the_conversation_lacks_is_saved_again(ctx, server):
+    """A sync program can bring one. The window had the rest and knew it was not kept, but saved it only the next time you came to it."""
+    _put(server, DECK[:1])
+    page = _window(ctx, server)
+    _until(lambda: page.evaluate("window.__rb.S.chat.length") == 1, page)
+    file = server["vault"] / "state" / "chats" / "library.json"
+    before = file.read_bytes()
+    _ask(page, "And then?")
+    _ended(page)
+    had = _kept(server)
+    assert len(had) == 3
+    file.write_bytes(before)
+    page.evaluate("window.dispatchEvent(new Event('focus'))")
+    _until(lambda: _kept(server) == had, page)
+
+
+def _said_since(page):
+    """The notices shown from now on, also those that are gone again."""
+    page.evaluate("""() => { window.__said = []; new MutationObserver((ms) => ms.forEach((m) => { const t = m.target.closest && m.target.closest('#toast, .toast'); if (t) window.__said.push(t.innerText);
+      m.addedNodes.forEach((n) => n.matches && n.matches('.toast') && window.__said.push(n.innerText)); })).observe(document.body, { childList: true, subtree: true }); }""")
+    return lambda: page.evaluate("window.__said")
+
+
+@pytest.mark.parametrize("how", ["New chat", "Delete"])
+def test_a_conversation_ended_in_another_window_stays_and_goes_on_here(ctx, server, how):
+    """It was gone from this window without a word, and after the next question there "this conversation went on in another window"."""
+    _put(server, DECK)
+    a, b = _window(ctx, server), _window(ctx, server)
+    expect(b.locator("#chat-log .md-visual-slides")).to_have_count(1)
+    said = _said_since(b)
+    if how == "New chat":
+        a.locator("#btn-chat-clear").click()
+    else:
+        a.locator("#btn-chat-history").click()
+        a.locator(".pc-row.now .pc-del").click()
+        a.keyboard.press("Escape")
+    _until(lambda: a.evaluate("window.__rb.S.chat.length") == 0, a)
+    _ask(a, "Something new")
+    _ended(a)
+    b.wait_for_timeout(500)
+    assert b.evaluate("window.__rb.S.chat.map((m) => m.content)") == [m["content"].strip() for m in DECK] and said() == []
+    _ask(b, "And then?")
+    _ended(b)
+    there = lambda: sorted(_kept(server, t["key"])[::2] for t in _call(server["base"], "GET", "/api/chats"))  # noqa: E731
+    _until(lambda: there() == [["Make slides", "And then?"], ["Something new"]], b)
+    assert b.evaluate("window.__rb.S.chat.filter((m) => m.role === 'user').map((m) => m.content)") == ["Make slides", "And then?"]
+    now = _kept(server)[0]
+    assert [x for x in said() if "Past chats" in x] == (["A new conversation was begun in another window. This one is kept in Past chats."] if now == "Something new" else [])
+    _ask(a, "More of it")
+    _ended(a)
+    _until(lambda: there() == [["Make slides", "And then?"], ["Something new", "More of it"]], a)
+
+
+def test_new_chat_in_the_app_leaves_the_paper_s_conversation_beside_its_pdf(ctx, server):
+    pid = _paper(server)
+    app, pdf = _about(_window(ctx, server), pid), _pdf(ctx, server, pid)
+    app.locator("#btn-chat-clear").click()
+    _until(lambda: app.evaluate("window.__rb.S.chat.length") == 0, app)
+    pdf.wait_for_timeout(700)
+    expect(pdf.locator("#askLog .md-visual-slides")).to_have_count(1)
+    _in_slide_beside_the_pdf(pdf)
+    _type(pdf, " goes on")
+    _until(lambda: [_decks(server, t["key"]) for t in _call(server["base"], "GET", "/api/chats") if "paper-" + pid in t["key"]] == [[" goes on"]], pdf)
+
+
+CHART = [{"role": "user", "content": "Plot it"}, {"role": "assistant", "content": "Here:\n\n```chart\n" + json.dumps({
+    "kind": "line", "title": "Thrust vs power", "data": [{"P": 1, "T": 52}, {"P": 2, "T": 98}, {"P": 3, "T": 141}],
+    "x": {"field": "P", "title": "Power (kW)"}, "y": {"field": "T", "title": "Thrust (mN)"}}) + "\n```\n"}]
+
+
+def _chart(page):
+    """The figure, drawn, with the pointer on it."""
+    page.bring_to_front()
+    box = page.locator("#chat-log .md-visual-chart, #askLog .md-visual-chart").first
+    expect(box.locator(".md-visual-fig svg")).to_be_visible(timeout=30000)
+    page.wait_for_timeout(500)
+    box.scroll_into_view_if_needed()
+    box.hover()
+    return box
+
+
+def _sheet(page):
+    """Edit figure, with another title typed in it."""
+    _chart(page).locator(".fe-edit").click()
+    sheet = page.locator(".fe-sheet")
+    sheet.locator('.fe-words label:has(small:text-is("Thrust vs power")) input').fill("My own title")
+    return sheet
+
+
+@pytest.mark.parametrize("about", ["library", "paper"])
+def test_a_figure_edited_while_another_window_gave_it_a_caption(ctx, server, about):
+    """Save said "Figure saved" and closed, and the edit was nowhere: the answer no longer had the figure it was made from."""
+    if about == "library":
+        key = "library"
+        _put(server, CHART)
+        a, b = _window(ctx, server), _window(ctx, server)
+    else:
+        pid = _paper(server, CHART)
+        key = f"paper-{pid}"
+        a, b = _pdf(ctx, server, pid), _window(ctx, server)
+        b.evaluate("id => window.__rb.chatAboutPaper(id)", pid)
+    sheet = _sheet(b)
+    _chart(a).get_by_role("button", name="Caption").click()
+    a.keyboard.type("Said elsewhere")
+    a.keyboard.press("Enter")
+    _until(lambda: "Said elsewhere" in _kept(server, key)[1], a)
+    _until(lambda: b.evaluate("window.__rb.S.chat[1].content").count("Said elsewhere") == 1, b)
+    b.bring_to_front()
+    sheet.get_by_role("button", name="Save").click()
+    _until(lambda: [("My own title" in t, "Said elsewhere" in t) for t in _kept(server, key)[1:]] == [(False, True), (True, False)], b)
+    expect(sheet).to_have_count(0)
+    expect(b.locator(".toast", has_text=TWICE)).to_contain_text("Yours is the second")
+    expect(b.locator("#chat-log .md-visual-chart")).to_have_count(2)
+
+
+def test_a_figure_s_edit_stays_in_its_sheet_when_the_answer_cannot_take_it(ctx, server):
+    _put(server, CHART)
+    b = _window(ctx, server)
+    sheet = _sheet(b)
+    b.evaluate("window.__rb.S.chat.length = 0; window.__rb.renderChat()")   # (the answer is gone)
+    sheet.get_by_role("button", name="Save").click()
+    expect(b.locator(".toast", has_text="That edit wasn’t kept")).to_be_visible()
+    assert b.locator(".toast", has_text="Figure saved").count() == 0
+    expect(sheet.locator('.fe-words label:has(small:text-is("Thrust vs power")) input')).to_have_value("My own title")
+
+
+@pytest.mark.parametrize("beside", [False, True])   # (in the app, and beside the PDF)
+def test_the_cursor_stays_where_it_was_as_another_window_types_in_the_same_slide(ctx, server, beside):
+    """It went to the end of the text, and what was typed next landed there."""
+    pid = _paper(server)
+    a = _about(_window(ctx, server), pid)
+    b = _pdf(ctx, server, pid) if beside else _about(_window(ctx, server), pid)
+    (_in_slide_beside_the_pdf if beside else _in_slide)(b)
+    b.evaluate("document.hasFocus = () => false")   # (you are in the other window meanwhile)
+    at = lambda: b.evaluate("(() => { const t = document.activeElement; return [t.value.slice(0, t.selectionStart), t.value.slice(t.selectionEnd)]; })()")  # noqa: E731
+    for _ in range(len("damps it")):
+        b.keyboard.press("ArrowLeft")
+    before, after = at()
+    assert after == "damps it"
+    _in_slide(a)
+    _type(a, " at the end")
+    _until(lambda: at() == [before, "damps it at the end"], b)
+    a.keyboard.press("Control+Home")
+    _type(a, "First. ")
+    _until(lambda: at() == ["First. " + before, "damps it at the end"], b)
+    b.bring_to_front()
+    _type(b, "now ")
+    _until(lambda: "Pulsing now damps it at the end" in _kept(server, f"paper-{pid}")[1], b)
+
+
+@pytest.mark.parametrize("beside", [False, True])
+def test_the_box_you_type_in_stays_in_sight_as_an_answer_comes_from_another_window(ctx, server, beside):
+    """The chat followed its end, and the slide being typed in was far above it."""
+    said = [x for i in range(4) for x in ({"role": "user", "content": f"Question {i}"}, {"role": "assistant", "content": f"Answer {i}. " + "The breathing mode is an oscillation. " * 12})]
+    pid = _paper(server, [*said, *DECK])
+    b = _pdf(ctx, server, pid) if beside else _about(_window(ctx, server), pid)
+    (_in_slide_beside_the_pdf if beside else _in_slide)(b)
+    _type(b, " typed")
+    b.wait_for_timeout(1200)
+    top = lambda: b.evaluate("document.activeElement.getBoundingClientRect().top")  # noqa: E731
+    was, key = top(), f"paper-{pid}"
+    _until(lambda: _decks(server, key) == [" typed"], b)
+    there = _call(server["base"], "GET", f"/api/chats/{key}")["messages"]
+    _call(server["base"], "PUT", f"/api/chats/{key}", {"gone": [], "messages": [*there, {"role": "user", "content": "Asked there", "id": "x.1"},
+                                                        {"role": "assistant", "content": "And so on.\n\n" * 40, "id": "x.2"}]})
+    expect(b.locator("#chat-log, #askLog").get_by_text("Asked there")).to_have_count(1)
+    b.wait_for_timeout(1500)
+    _type(b, " more")
+    b.wait_for_timeout(1000)
+    assert abs(top() - was) < 40, (was, top())
+
+
+@pytest.mark.parametrize("beside", [False, True])
+def test_a_save_that_failed_is_tried_again_by_itself(ctx, server, beside):
+    """It waited for the next letter, and the notice went while the words were not saved."""
+    pid = _paper(server)
+    page = _pdf(ctx, server, pid) if beside else _about(_window(ctx, server), pid)
+    down = [True]
+    page.route("**/api/chats/**", lambda r: r.fulfill(status=503, json={"detail": "The file can't be opened just now."}) if r.request.method == "PUT" and down else r.fallback())
+    (_in_slide_beside_the_pdf if beside else _in_slide)(page)
+    _type(page, " typed")
+    notice = page.locator("#toast.show, .toast", has_text="could not be saved")
+    expect(notice).to_be_visible()
+    page.wait_for_timeout(13000)
+    expect(notice).to_be_visible()
+    assert _decks(server, f"paper-{pid}") == [""]
+    down.clear()
+    _until(lambda: _decks(server, f"paper-{pid}") == [" typed"], page)
+    expect(notice).to_have_count(0, timeout=15000)
+
+
 WORDS = "last => [...new Set(window.__rb.S.chat.map((m) => m.content || '').filter((t) => t.includes(last)).map((t) => t.split(last)[1].split('\"')[0]))].sort()"
 
 

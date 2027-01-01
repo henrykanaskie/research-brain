@@ -1281,10 +1281,13 @@ manifest and its service worker, which caches `/static/` only).
   wherever it is read. An answer that was edited has `v` `{window: when it last edited it}`: one text was made from another when
   its `v` has all of the other's. `did`: when its `pin` or `regionEdit` last changed. None of these goes to an AI or into an export.
 - `PUT /api/chats/{key}` body `{"messages", "title", "gone", "begun", "by", "library"}`: `gone` the ids of what the window took
-  out, `begun` the conversation began with New chat, `by` the window. → the conversation as it is kept now, with what other
+  out, `begun` it began with New chat, or is not the current conversation any more (when it is not in Past chats either, it is
+  the current one again, and that one goes there), `by` the window. → the conversation as it is kept now, with what other
   windows said, and `names` `{id: the id it has here}`. A later edit takes the place of the one it was made from; of two made from
   the same text both are kept. When the conversation was put away meanwhile, what is new goes there, and `key` says so.
-  Without `gone` (a window of an earlier version) the conversation is replaced by what is sent.
+  Without `gone` (a window of an earlier version, which sends the whole conversation as it has it, without ids) nothing is
+  taken out either. Messages of another conversation than the one that is here become the current one, and that one goes to
+  Past chats, unless they go on with one that is there already: that one gets them. So it does when `messages` is empty, unless a copy of it is there already.
 - `GET /api/events` sends `chat-changed` `{"key", "by"}` when a conversation changed: a window that has it open reads it again.
 - `POST /api/chats/{key}/reopen` → the conversation: one of Past chats is the current one again, and the current one goes there.
 
