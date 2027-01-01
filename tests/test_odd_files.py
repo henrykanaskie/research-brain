@@ -254,6 +254,29 @@ def test_an_entry_that_every_reader_passes_over_holds_no_file(tmp_path, monkeypa
             fsio.write_atomic(lib / name, json.dumps(FILES[name]))
 
 
+@pytest.mark.parametrize("title", ["Explanations", "Topic-recs", "Refs cache", "Copies seen", "Vectors of a flow", "Chunks of ice", "Card vectors", "Restore", "Main regions", "Privacy", "Linked", "Meta"])
+def test_a_title_that_is_also_the_name_of_a_file_of_the_app_is_a_title_like_any_other(tmp_path, monkeypatch, title):
+    """A question called Explanations lost what you had said of its evidence; the cards of a paper of that name stopped the AI."""
+    from research_brain import fsio, stateshape
+    library(tmp_path / "vault", {})
+    server = load_server(monkeypatch, tmp_path, offline_scholar=True, RB_OFFLINE="1")
+    with TestClient(server.app, headers={"Host": "127.0.0.1"}) as c:
+        q = c.post("/api/notes", json={"type": "question", "title": title, "body": "Why tides?"}).json()["id"]
+        f = tmp_path / "vault" / "state" / "questions" / f"{q}.json"
+        evidence = {**FILES["state/questions/a.json"]["items"][0], "verdict": "supports", "user_note": "My own remark"}
+        f.parent.mkdir(exist_ok=True)
+        fsio.write_atomic(f, json.dumps({"items": [evidence], "scout": {}, "agent": {}}))
+        assert fsio.load_json(f)["items"][0]["user_note"] == "My own remark" and not stateshape.made_again(f)
+        assert "My own remark" in json.dumps(c.get(f"/api/questions/{q}/evidence").json()) and "My own remark" in f.read_text()
+        p = c.post("/api/notes", json={"type": "paper", "title": title, "abstract": "x"}).json()["id"]
+        assert c.post(f"/api/papers/{p}/cards", json={"kind": "claim", "text": "A card of mine"}).status_code in (200, 201)
+        fsio.write_atomic(tmp_path / "vault" / "cards" / f"{q}.json", json.dumps({"paper": q, "cards": [{**CARD, "paper": q, "text": "Under the question's name"}]}))
+        assert "A card of mine" in json.dumps(c.get(f"/api/papers/{p}/cards").json())
+        for d in ("cards", "state/questions", "state/ai-summaries", "state/chats"):
+            assert not stateshape.made_again(tmp_path / "vault" / d / f"{q}.json")
+        assert not fsio.odd()
+
+
 def test_an_odd_entry_in_what_is_made_again_goes_and_the_others_stay(tmp_path):
     """A number for an author's name from a service, and a region had no recommendations any more, whatever you pressed."""
     from research_brain import fsio, refexplorer

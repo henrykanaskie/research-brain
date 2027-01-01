@@ -99,7 +99,7 @@ HERE = {
                      # (of a deleted note, in its folder in the trash; what it names is checked one by one when it comes back)
     "main-regions.json": each(MAYBE),   # (in the trash as well: which region was each paper's first before they were changed)
 }
-# What the app makes again by itself, from your papers or by asking once more (fsio.load_made): by the names of the files.
+# What the app makes again by itself, from your papers or by asking once more (fsio.load_made): by the names of the files in .index.
 _ROWS = [[ANY]]
 MADE_AGAIN = {
     "*.ocr.json": {"total": NUMBER, "pages!!": each({"text": TEXT})},
@@ -165,9 +165,8 @@ def _odd(value) -> bool:
 
 def shape_at(path):
     """The shape of the JSON file at `path`, by its name and the folder it is in; None when no list above has it."""
-    for made, shape in MADE_AGAIN.items():
-        if fnmatchcase(Path(path).name, made):
-            return shape
+    if made := made_again(path):
+        return MADE_AGAIN[made]
     name, folder, above = (*reversed(Path(path).parts[-3:]), "", "")[:3]
     if folder == "state":
         return SHAPES.get(name) or HERE.get(f"state/{name}")
@@ -184,8 +183,11 @@ def as_ours(path, value) -> bool:
     return shape is None or value in ({}, []) or not _odd(value) and _is(value, shape)
 
 
-def made_again(path) -> bool:
-    return any(fnmatchcase(Path(path).name, made) for made in MADE_AGAIN)
+def made_again(path) -> str:
+    """The name in MADE_AGAIN that the file goes by, "" for any other. Only in the index: a question called "Explanations" keeps its
+    evidence in state/questions/explanations.json. (A name with a dot inside is no note's id: those lie beside the texts.)"""
+    path = Path(path)
+    return next((made for made in MADE_AGAIN if fnmatchcase(path.name, made) and (made.startswith("*.") or path.parent.name == ".index")), "")
 
 
 def what_fits(path, value) -> dict:
