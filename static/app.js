@@ -8928,14 +8928,22 @@
   window.addEventListener('rb:block-repaired', (e) => {
     const { lang, before, after, to, mi } = (e && e.detail) || {};
     if (!lang || !before || !after) return;
-    const fence = new RegExp('(```[ \\t]*' + lang.replace(/[^a-z0-9_+-]/g, '') + '[^\\n]*\\n)' + before.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(\\n?```)');
+    const opens = new RegExp('```[ \\t]*' + lang.replace(/[^a-z0-9_+-]/g, '') + '[^\\n]*\\n', 'g');
     // a polished block may come back as another kind (a mermaid flowchart redone as a ```diagram, static/harness.js)
     const head = to && to !== lang ? '```' + to.replace(/[^a-z0-9_+-]/g, '') + '\n' : null;
+    const put = (src) => {  // looked for as text: a large deck is too long for a pattern
+      opens.lastIndex = 0;
+      for (let o; (o = opens.exec(src)); opens.lastIndex = o.index + 3) {
+        const from = o.index + o[0].length, end = from + before.length;
+        if (src.startsWith(before, from) && /^\n?```/.test(src.slice(end, end + 4))) return src.slice(0, o.index) + (head || o[0]) + after + src.slice(end);
+      }
+      return src;
+    };
     let changed = false;
     // an edit you made (mi: the answer it was in) changes that answer only, not the same figure in another one
     for (const m of Number.isInteger(mi) ? [S.chat[mi]].filter(Boolean) : S.chat) {
       if (m.role !== 'assistant' || typeof m.content !== 'string' || !m.content.includes(before)) continue;
-      const next = m.content.replace(fence, (_, a, b) => (head || a) + after + b);
+      const next = put(m.content);
       if (next !== m.content) { m.content = next; changed = true; }
     }
     if (changed) { if (S.chatPaper) savePaperThread(S.chatPaper.id, S.chat); persistChat(); }
