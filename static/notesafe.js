@@ -147,7 +147,7 @@
       ];
     });
     if (restored && r) {
-      if (r.reloadCur) await r.reloadCur();
+      if (r.reloadCur) await r.reloadCur({ now: true });
       r.toast(`Restored the version from ${when(restored.at)}.`, 'ok');
     }
   }

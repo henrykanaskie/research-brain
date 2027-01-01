@@ -2217,12 +2217,7 @@
       const swap = !!(orig && info && info.data);
       const next = orig && !swap ? withStyle(keepLang, keepSrc, styleIn(next0, lang)) : next0;
       // kept in the answer (static/app.js saves the chat on rb:block-repaired), and drawn again in place
-      if (swap) {
-        const detail = { lang: keepLang, before: keepSrc, after: next, to: lang };
-        const m = box.closest && box.closest('[data-mi]');
-        if (m) detail.mi = Number(m.dataset.mi);
-        try { window.dispatchEvent(new CustomEvent('rb:block-repaired', { detail })); } catch { /* old browser */ }
-      } else if (window.RBBlocks) window.RBBlocks.repaired(keepLang, keepSrc, next, box);  // this answer only
+      if (window.RBBlocks) window.RBBlocks.repaired(keepLang, keepSrc, next, box, swap ? lang : undefined);  // this answer only
       const pre = document.createElement('pre'), c = document.createElement('code');
       c.className = 'language-' + (swap ? lang : keepLang); c.textContent = next; pre.append(c);
       const parent = box.parentElement;

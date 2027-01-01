@@ -115,11 +115,7 @@
     return svgPng(new XMLSerializer().serializeToString(c), r.width || 600, r.height || 400, 2);
   }
   function replaceBlock(lang, before, after, newLang, box) {
-    // this answer only (the figure you polished, not the same one in another answer)
-    const m = box && box.closest && box.closest('[data-mi]');
-    const detail = { lang, before, after, to: newLang || lang };
-    if (m) detail.mi = Number(m.dataset.mi);
-    window.dispatchEvent(new CustomEvent('rb:block-repaired', { detail }));
+    window.RBBlocks.repaired(lang, before, after, box, newLang);  // this answer only (not the same figure in another one)
     const rb = window.__rb; if (rb && rb.renderChat) rb.renderChat();
   }
   const busy = new Set();

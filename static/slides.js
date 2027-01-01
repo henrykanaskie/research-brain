@@ -1163,23 +1163,20 @@
     rev.append(revIn, revGo);
     const say = (t, err) => { msg.textContent = t || ''; msg.classList.toggle('err', !!err); };
 
-    // keep an edit: the answer gets the new outline (static/app.js rb:block-repaired), and Show code shows it
-    let saveT = 0;
-    function persist(now) {
-      clearTimeout(saveT);
-      const go = () => {
-        const next = JSON.stringify(outline, null, 2);
-        if (next === cur) return;
-        B().repaired('slides', cur, next, bx);  // this answer only
-        rememberAll(cur, false);
-        cur = next;
-        remember(cur, sel);
-        rememberAll(cur, allSlides);
-        const vis = bx.closest('.md-visual');
-        const code = vis && vis.querySelector('.md-visual-code code');
-        if (code) code.textContent = next;
-      };
-      if (now) go(); else saveT = setTimeout(go, 450);
+    // keep an edit: the answer gets the new outline (static/app.js rb:block-repaired), and Show code shows it. At once, at
+    // every letter: when the conversation is drawn again, it is drawn with it
+    function persist() {
+      const next = JSON.stringify(outline, null, 2);
+      if (next === cur) return;
+      B().repaired('slides', cur, next, bx);  // this answer only
+      remember(cur, -1);
+      rememberAll(cur, false);
+      cur = next;
+      remember(cur, sel);
+      rememberAll(cur, allSlides);
+      const vis = bx.closest('.md-visual');
+      const code = vis && vis.querySelector('.md-visual-code code');
+      if (code) code.textContent = next;
     }
 
     function figs() { return answerFigures(bx).concat(refFigures(bx, outline.figures_from)); }
@@ -1232,7 +1229,7 @@
       try {
         const r = await api('POST', '/api/slides/revise', { outline, instruction: `The deck has ${have} slides but ${outline.asked} were asked for. Add ${outline.asked - have} slides with real content from the topic (methods, results, discussion, limitations, next steps), each with a clear title and 2 to 4 short points. Keep every existing slide.` });
         if (r && r.outline && (r.outline.slides || []).length > (outline.slides || []).length) {
-          outline.slides = r.outline.slides; persist(true); await refresh(0); say('');
+          outline.slides = r.outline.slides; persist(); await refresh(0); say('');
         } else say('');
       } catch (e) { say(''); }
     }
@@ -1502,7 +1499,7 @@
       return [sel, talk && talk.id, b, p ? !!p.backup : '', p ? !!p.moved : '', pf ? `${pf.status}:${pf.page}:${pf.credit}` : ''].join('|');
     }
     function changed(structural) {
-      persist(structural);
+      persist();
       refresh(structural ? 0 : 280);
     }
 
@@ -2060,8 +2057,8 @@
       if (tid) outline.template = tid; else delete outline.template;
       if (mimic) outline.mimic = tid; else if (outline.mimic && outline.mimic !== tid) delete outline.mimic;  // another look: no longer that deck's
       say('');
+      persist();
       await refresh(0);
-      persist(true);
     }
     file.addEventListener('change', async () => {
       const f = file.files && file.files[0];
@@ -2318,7 +2315,7 @@
           `${on ? '✓ ' : ''}Charts editable in PowerPoint`, el('small', { text: on ? 'In the .pptx a chart is a real chart. Click for pictures' : 'Now: charts as pictures. Click for real charts' }));
         b.addEventListener('click', () => {
           if (on) outline.charts = 'pictures'; else delete outline.charts;
-          closeMenu(true); persist(true);
+          closeMenu(true); persist();
           say(on ? 'Charts will be pictures in the PowerPoint file.' : 'Charts will be editable charts in the PowerPoint file, where PowerPoint has that kind of chart.');
           if (sel >= 0) paintEditor();
         });
@@ -2375,7 +2372,7 @@
       try {
         const r = await api('POST', '/api/slides/revise', { outline, instruction: how });
         outline.slides = r.outline.slides; outline.title = r.outline.title;
-        sel = -1; bigAt = -1; paintEditor(); persist(true); await refresh(0);
+        sel = -1; bigAt = -1; paintEditor(); persist(); await refresh(0);
         revIn.value = ''; rev.hidden = true; revBtn.setAttribute('aria-expanded', 'false');
         say((r.warnings && r.warnings.length) ? `Revised. ${r.warnings[0]}` : 'Revised.');
       } catch (e) { say(e.message, true); }

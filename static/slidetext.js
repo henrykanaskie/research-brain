@@ -29,7 +29,7 @@
     return r.json();
   }
 
-  /** The newest deck in the chat: {mi, src, outline}. */
+  /** The newest deck in the chat: {of: its message, src, outline}. */
   function lastDeck() {
     const S = rb().S;
     const chat = (S && S.chat) || [];
@@ -39,7 +39,7 @@
       const all = [...m.content.matchAll(FENCE)];
       if (!all.length) continue;
       const src = all[all.length - 1][1];
-      try { return { mi: i, src, outline: JSON.parse(src) }; } catch { return null; }
+      try { return { of: m, src, outline: JSON.parse(src) }; } catch { return null; }
     }
     return null;
   }
@@ -61,7 +61,7 @@
       } catch { return false; }
     }
     const next = JSON.stringify({ ...deck.outline, type: r.type }, null, 2);
-    if (next !== deck.src && window.RBBlocks) window.RBBlocks.repaired('slides', deck.src, next, deck.mi);
+    if (next !== deck.src && window.RBBlocks) window.RBBlocks.repaired('slides', deck.src, next, deck.of);
     if (rb().renderChat) rb().renderChat();
     say(`Done: ${r.said}${r.default ? ', on every deck from now on' : ''} (no AI needed). Use Text above the slides to fine-tune.`);
     return true;

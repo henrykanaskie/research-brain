@@ -6180,7 +6180,11 @@
     if (!id) return;
     if (S.onOpenNote) { try { S.onOpenNote(id); } catch (e) { console.warn(e); } } // static/shortcuts.js: back/forward history
     const seq = ++openSeq;
-    if (S.cur && S.cur.id !== id && !(await leaveNote())) return;  // a failed save: you chose to stay
+    if (S.cur && S.cur.id !== id) {
+      if (!(await leaveNote())) return;  // a failed save: you chose to stay
+      const box = typingIn();
+      if (box) { box.blur(); if (unsaved() && !(await leaveNote())) return; }  // (half a tag is one as its box is left)
+    }
     if (seq !== openSeq) return;
     if (S.selected !== hostOf(id) || (S.cur && S.cur.id !== id)) {
       S.selected = hostOf(id); firePulse(S.selected);
@@ -6205,6 +6209,7 @@
     } catch (e) {
       if (seq !== openSeq) return;
       toastErr(e, 'Could not open the note');
+      if (S.cur && S.cur.id === id && typingIn()) return;  // open already: what you type in it stays
       pbody.replaceChildren(h('div', { class: 'empty-list', text: e.message }));
       return;
     }
@@ -6213,9 +6218,8 @@
     // the note already open, read again (clicked in a list while it was open): what was changed while it was being
     // read is kept and saved. It was thrown away, so a status chosen in that moment silently went back.
     const fresh = !S.cur || S.cur.id !== id || S.cur._yaml_error;  // (one that can be read again: its kept text comes back)
-    S.cur = withMine(note);
     if (fresh || !Object.keys(S.patch).length) S.saveErr = null;  // (why the text that is still here was not saved)
-    renderPanel();
+    renderPanel(note);
     if (fresh) bringBack(id).catch((e) => console.error(e));
     emit('panel', { id: note.id, type: note.type || 'note' });
     if (center && userMovedAt < openedAt) centerOn(id);  // not if you've moved the graph since
@@ -6245,7 +6249,9 @@
   const changedNow = (now, ...what) => h('div', { class: 'dup-box changed-now', role: 'alert' }, 'This was changed somewhere else since you opened it, so nothing was saved over it. It says now:',
     h('blockquote', { text: now || '(nothing)' }), ...what);
 
-  async function reloadCur({ keepScroll = true } = {}) {
+  /** The open note is read again and drawn. While you type in it that waits (renderPanel); now: it doesn't, as you asked for
+   *  another text in it (theirs, an earlier version). */
+  async function reloadCur({ keepScroll = true, now = false } = {}) {
     if (!S.cur) return;
     const id = S.cur.id, seq = openSeq;
     await flushSave();
@@ -6256,8 +6262,7 @@
       if (seq !== openSeq || !S.cur || S.cur.id !== id) return;
       indexNote(note);
       const top = pbody.scrollTop, mended = S.cur._yaml_error && !note._yaml_error;
-      S.cur = withMine(note);
-      renderPanel();
+      if (!renderPanel(note, now)) return;
       if (keepScroll) pbody.scrollTop = top;
       if (mended) await bringBack(id);
     } catch (e) { toastErr(e); }
@@ -6378,6 +6383,7 @@
   /** Text of this note that a closed window kept (keepText) and nobody saved: it is there again, and saved. When the note
    *  says something newer, that is what is shown, and you are asked which to keep. One window's after the other's. */
   async function bringBack(id) {
+    await Drafts.ready;  // (a note can be open before the library is known)
     const own = Drafts.own('note.' + id), kept = Drafts.get(own);  // now: what you type while the rest is looked for goes there too
     for (const [name, d] of await Drafts.left('note.' + id)) {
       if (name === own && !kept) continue;
@@ -6386,7 +6392,11 @@
   }
   /** True when that is settled and the next one can be looked at. */
   async function bringOne(id, name, d) {
-    await flushSave();  // the one before it, or what you typed meanwhile
+    do {
+      await boxLeft();  // it goes in the boxes: not while you type in one
+      if (!S.cur || S.cur.id !== id) return false;
+      await flushSave();  // the one before it, or what you typed meanwhile
+    } while (typingIn());
     const note = S.cur;
     if (!note || note.id !== id || note._yaml_error || unsaved()) return false;
     const plain = (v) => (Array.isArray(v) ? v.join('; ') : String(v ?? '')).trim(), was = d.revs || {};
@@ -6400,7 +6410,7 @@
       for (const k of Object.keys(patch)) if (k in was) S.cur.revs[k] = was[k];
       if (patch.tags) S.cur.tagsWas = d.tagsWas;
       queueSave(patch);  // (kept as this window's own from here)
-      renderPanel();
+      renderPanel(S.cur, true);
       if (!newer.length) toast(`What you typed in “${truncate(tt(note.title) || id, 50)}” had not been saved. It is back.`, 'info', { ms: 12000 });
     }
     if (!Object.keys(patch).length || name !== Drafts.own('note.' + id)) Drafts.drop(name);
@@ -6576,7 +6586,7 @@
         S.saveErr = null; clearTimeout(S.saveTimer); S.saveTimer = null;
         keepText();
         S.staleAsk = null;
-        await reloadCur();
+        await reloadCur({ now: true });
         if (!unsaved()) setSaveInd('', 'Saved');
         toast('Took the saved one. Your text is under Versions.', 'ok');
       } else S.staleLater = Date.now() + 60000;  // Save (or leaving the note) asks again at once
@@ -6667,36 +6677,44 @@
     new ResizeObserver(() => { const w = pbody.clientWidth; if (w && w !== lastW) { lastW = w; $$('textarea.title-input', pbody).forEach(autosize); } }).observe(pbody);
   }
 
-  /** The box of the open note you are typing in, when the note is drawn again: call what it returns once that is done, and
-   *  the cursor is where it was. Without it the next letters went to the app, as shortcuts. */
-  function typingIn(n) {
-    const el = document.activeElement;
-    if (S.drawn !== n.id || !el || !pbody.contains(el) || !el.matches('textarea, input:not([type]), input[type=text], input[type=search], input[type=number]')) return null;
-    const same = () => $$(el.tagName, pbody).filter((x) => x.className === el.className && x.getAttribute('aria-label') === el.getAttribute('aria-label'));
-    const at = same().indexOf(el), top = pbody.scrollTop, own = el.scrollTop;
-    let sel = null;
-    try { sel = [el.selectionStart, el.selectionEnd]; } catch { /* a number has none */ }
-    if (el.classList.contains('body-field')) S.bodyMode[n.id] = 'edit';
-    return () => {
-      const x = same()[at];
-      if (!x) return;
-      if (!x.value) x.value = el.value;  // (half a tag)
-      x.focus({ preventScroll: true });
-      if (sel && sel[0] != null) try { x.setSelectionRange(...sel); } catch { /* as above */ }
-      x.scrollTop = own; pbody.scrollTop = top;
-    };
+  /** The box of the open note you are typing in (or a button of the form it is in), null when there is none. The note is not
+   *  drawn again under it (renderPanel): a box put in its place is not the one you are in, whatever is copied over to it.
+   *  waiting: you have not left it for good either while a dialog is open over it, or you go on with Tab from button to button. */
+  function typingIn(waiting = false) {
+    const el = document.activeElement, there = (x) => x.getClientRects().length > 0;
+    if (waiting && $$('[aria-modal="true"]').some(there)) return el;
+    if (!el || !pbody.contains(el) || !there(el)) return null;
+    return el.matches('textarea, input:not([type=button], [type=checkbox], [type=radio], [type=file])') || el.closest('form') || (waiting && el.matches(':focus-visible')) ? el : null;
   }
-  function renderPanel() {
+  /** Once you have left it. (Looked at now and then: not every browser says so when a box goes away with its part of the panel.) */
+  async function boxLeft() { while (typingIn(true)) await new Promise((r) => setTimeout(r, 150)); }
+  let late = false, lateWait = null;
+  function drawOnceLeft() {
+    late = true;
+    lateWait = lateWait || boxLeft().then(() => { lateWait = null; if (late) return reloadCur(); });
+  }
+  /** Draws the open note, as it was just read (`note`) or as it is here. While you type in it that waits until you have left
+   *  the box, and false is returned. Until then all of it stays as it was read before, with what it was based on (S.cur.revs),
+   *  so that saving over what another window wrote is still asked about. */
+  function renderPanel(note = S.cur, now = false) {
+    if (!note) return false;
+    const box = S.cur && S.cur.id === note.id ? typingIn() : null;
+    if (box && !now) {
+      if (note !== S.cur && !note._yaml_error) { S.cur.links = note.links; rerenderLists(); }  // (a link just made shows)
+      drawOnceLeft();
+      return false;
+    }
+    const label = box && box.getAttribute('aria-label');
+    if (box) box.blur();  // what is done as it is left goes with the text it was based on
+    late = false;
+    if (note !== S.cur) S.cur = withMine(note);
     const n = S.cur;
-    if (!n) return;
-    const goOn = typingIn(n);
-    S.drawn = n.id;
     const typeEl = $('#panel-type');
     const custom = (S.renderers || {})[n.type]; // other types (static/questions.js: "question") render themselves
     typeEl.replaceChildren(h('span', { class: 'tdot ' + (n.type || 'note') }), custom ? custom.label : n.type === 'paper' ? 'Paper' : n.type === 'fragment' ? 'Fragment' : 'Note',
       ...(n.type === 'paper' && n.source === 'linked' && !n.has_pdf ? [h('span', { class: 'kind-link', title: 'Linked article: the link, full text and metadata are saved, not the PDF file', html: LINK_SVG })] : []));
     setSaveInd('', '');
-    if (n._yaml_error) { pbody.replaceChildren(...renderUnreadable(n)); pbody.scrollTop = 0; return; }
+    if (n._yaml_error) { pbody.replaceChildren(...renderUnreadable(n)); pbody.scrollTop = 0; return true; }
     const kids = custom ? custom.render(n) : n.type === 'fragment' ? renderFragmentView(n) : renderNoteView(n);
     pbody.replaceChildren(...kids);
     pbody.scrollTop = 0;
@@ -6705,7 +6723,9 @@
     if (document.fonts && document.fonts.status !== 'loaded') document.fonts.ready.then(() => $$('textarea.title-input', pbody).forEach(autosize));
     applyClaude(pbody);
     for (const fn of S.panelHooks || []) { try { fn(n, pbody); } catch (e) { console.error(e); } } // static/topics.js etc.
-    if (goOn) goOn();
+    const again = label && $(`[aria-label="${CSS.escape(label)}"]`, pbody);
+    if (again) again.focus({ preventScroll: true });  // you go on in the text you asked for
+    return true;
   }
 
   /** The same for one whose file was wiped or cut short (app/store.py _torn): the text shown can be put back in it. */
@@ -6938,7 +6958,7 @@
       });
       return [h('span', { text: label }), inp];
     };
-    return h('details', { class: 'disclose', style: { marginTop: '12px' } },
+    return h('details', { class: 'disclose', style: { marginTop: '12px' }, open: S.detailsOpen === n.id, ontoggle: (e) => { S.detailsOpen = e.currentTarget.open ? n.id : null; } },
       h('summary', null, h('span', { class: 'hint', text: 'Edit details' })),
       h('div', { class: 'meta-edit' },
         mk('Authors', 'authors', (n.authors || []).join('; '), 'Separate with semicolons'),
@@ -7247,9 +7267,10 @@
     const input = h('input', { type: 'text', placeholder: 'Add tags, separated by commas', spellcheck: false, 'aria-label': 'Add tags' });
     const tags = Array.isArray(n.tags) ? n.tags.slice() : [];
     const commit = () => queueSave({ tags: tags.slice() });
-    const draw = () => {
-      box.replaceChildren(...tags.map((t, i) => h('span', { class: 'chip' }, t,
-        h('button', { type: 'button', title: 'Remove tag', 'aria-label': 'Remove tag ' + t, text: '×', onclick: (e) => { e.stopPropagation(); tags.splice(i, 1); commit(); draw(); input.focus(); } }))), input);
+    const draw = () => {  // (the box itself stays where it is: you may be typing in it)
+      for (const c of [...box.children]) if (c !== input) c.remove();
+      input.before(...tags.map((t, i) => h('span', { class: 'chip' }, t,
+        h('button', { type: 'button', title: 'Remove tag', 'aria-label': 'Remove tag ' + t, text: '×', onclick: (e) => { e.stopPropagation(); tags.splice(i, 1); commit(); draw(); input.focus(); } }))));
       input.placeholder = tags.length ? '' : 'Add tags, separated by commas';
     };
     const addFrom = (txt) => {
@@ -7269,10 +7290,9 @@
     box.addEventListener('click', () => input.focus());
     box.__set = (now) => {
       if (now.join('\n') === tags.join('\n')) return;
-      const typing = document.activeElement === input;
       tags.splice(0, tags.length, ...now); draw();
-      if (typing) input.focus();
     };
+    box.append(input);
     draw();
     return box;
   }
@@ -7310,15 +7330,16 @@
       h('div', { class: 'frow' }, save, cancel));
     latex(q, qLive);
     latex(note, noteLive);
-    const toggle = h('button', { class: 'btn btn-sm', type: 'button', onclick: () => {
-      form.hidden = !form.hidden;
-      if (form.hidden) return;
-      q.focus();
-      if (!done) done = Drafts.typing('frag.' + n.id, { quote: q, where: loc, text: note }, () => ({ title: n.title }));
-    } }, 'Add fragment');
+    const open = (on) => {
+      form.hidden = !on;
+      S.fragOpen = on ? n.id : null;
+      if (on && !done) done = Drafts.typing('frag.' + n.id, { quote: q, where: loc, text: note }, () => ({ title: n.title }));
+    };
+    const toggle = h('button', { class: 'btn btn-sm', type: 'button', onclick: () => { open(form.hidden); if (!form.hidden) q.focus(); } }, 'Add fragment');
     let done = null;  // kept in the browser until it is added or cancelled
+    if (S.fragOpen === n.id && Drafts.get(Drafts.own('frag.' + n.id))) open(true);  // the note was drawn again
     const clear = () => { q.value = loc.value = note.value = ''; qLive.innerHTML = noteLive.innerHTML = ''; if (done) done(); };
-    cancel.onclick = () => { form.hidden = true; clear(); };
+    cancel.onclick = () => { open(false); clear(); };
     form.addEventListener('keydown', (e) => { if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') { e.preventDefault(); form.requestSubmit(); } });
     form.addEventListener('submit', async (e) => {
       e.preventDefault();
@@ -7332,6 +7353,7 @@
         S.quoteIdx.set(created.id, created.quote || q.value);
         toast('Fragment added', 'ok', { action: { label: 'Open', fn: () => openNote(created.id, { center: true }) } });
         clear();
+        open(false);
         await refreshGraph();
         if (S.cur && S.cur.id === n.id) await reloadCur();
       } catch (err) {
@@ -7353,7 +7375,7 @@
 
     // quote
     const qView = h('div', { class: 'quote-block md', title: 'Double-click to edit' });
-    const qEdit = h('textarea', { class: 'field quote-field', rows: 4, placeholder: 'The passage or equation. LaTeX works.' });
+    const qEdit = h('textarea', { class: 'field quote-field', rows: 4, 'aria-label': 'Quote', placeholder: 'The passage or equation. LaTeX works.' });
     const qLive = h('div', { class: 'md live' });
     const qEditWrap = h('div', { class: 'mine', hidden: true }, qEdit, qLive);
     qEdit.value = n.quote || '';
@@ -7969,7 +7991,7 @@
     if (!S.cur) return;
     const rel = $('.section[data-sec="Similar"]', pbody), lin = $('.section[data-sec="Links"]', pbody);
     if (rel) { const x = renderRelated(S.cur); rel.replaceWith(x); applyClaude(x); }
-    if (lin) { const x = renderLinked(S.cur); lin.replaceWith(x); applyClaude(x); }
+    if (lin) { const x = renderLinked(S.cur); applyClaude(x); for (const part of ['.sec-head', '.rows']) $(part, lin).replaceWith($(part, x)); }  // (its box stays: you may be typing in it)
   }
 
   function renderDanger(n) {
@@ -8781,7 +8803,16 @@
   function loadPaperThread(id) {
     try {
       const t = Drafts.thread(id);
-      if (t) return tidyRounds(t).map((m) => ({ ...m, passages: [] }));
+      if (t) {
+        // a message that was here already stays the one it was: what is drawn of it, and an edit of it, goes on
+        const had = (S.chatThreads[id] || []).filter((m) => !m.pending && !m.error);
+        return S.chatThreads[id] = tidyRounds(t).map((m) => {
+          const i = had.findIndex((x) => sameMsg(x, m)), was = i < 0 ? null : had.splice(i, 1)[0];
+          if (!was) return { ...m, passages: [] };
+          delete was.failed;
+          return Object.assign(was, m);
+        });
+      }
     } catch { /* storage unavailable */ }
     return S.chatThreads[id] || [];
   }
@@ -8920,7 +8951,7 @@
   let chatLeft = null;  // saves the conversation that could not be saved, once research brain is there again (loadStatus)
   function persistChat(key = chatKey(), thread = S.chat, title = chatTitle()) {
     S.chatThreads[key] = thread;
-    const mine = keepable(thread), sent = new Set(kept(thread));
+    const mine = keepable(thread), sent = new Map(kept(thread).map((m) => [m, m.content]));
     return chatSaving = chatSaving.then(() => api('PUT', `/api/chats/${encodeURIComponent(key)}`, { messages: mine, title, seen: chatSeen[key] || [], library: Drafts.lib }))
       .then((d) => {
         chatSaveErr = ''; chatLeft = null;
@@ -8947,7 +8978,7 @@
     const mine = thread.slice(), had = mine.length;
     const now = mine.findIndex((m) => m.pending), q = now > 0 ? mine[now - 1] : null;  // being answered: the two stay together
     const next = all.map((m) => {
-      const i = mine.findIndex((x) => sameMsg(x, m));
+      const i = mine.findIndex((x) => sameMsg(sent.has(x) ? { ...x, content: sent.get(x) } : x, m));  // (edited here since it was sent)
       if (i < 0) return { ...m, passages: [] };
       for (const k of ['pin', 'regionEdit']) if (m[k]) mine[i][k] = m[k]; else delete mine[i][k];  // done to it there (app/chats.py DONE_TO)
       return mine.splice(i, 1)[0];
@@ -9223,6 +9254,7 @@
   // finished message is never rebuilt or typeset again. A message still being answered, a novelty check (its
   // report lives in static/novelty.js) and anything chatEpoch says changed (papers On deck) are drawn afresh.
   const chatCache = new WeakMap();
+  const drawnFor = new WeakMap();  // an answer on the screen, also one that was drawn again since -> its message in S.chat
   // an answer drawn before the library had loaded (a remembered conversation as the chat opens, a first question asked
   // quickly) showed its citations as notes not made yet, and kept them so: drawn again once the library is in
   // (its blocks are kept rendered by their text, mdCacheMap: those with such a citation are rendered again too).
@@ -9432,7 +9464,7 @@
         hit.el.dataset.mi = String(i); kids.push(hit.el); return;
       }
       const at = kids.length, whole = marked(m, () => build(m, i)) !== false;
-      if (kids[at]) { kids[at].dataset.mi = String(i); if (whole) fresh.push(kids[at]); if (sig && whole) chatCache.set(m, { sig, head: headSig(m), el: kids[at] }); }
+      if (kids[at]) { kids[at].dataset.mi = String(i); drawnFor.set(kids[at], m); if (whole) fresh.push(kids[at]); if (sig && whole) chatCache.set(m, { sig, head: headSig(m), el: kids[at] }); }
     });
     S.chatQueue.forEach((q, i) => kids.push(h('div', { class: 'msg user queued' },
       h('div', { class: 'msg-queued' }, h('span', { class: 'lbl', text: i ? `Queued (${i + 1})` : `Queued: sends when ${ai()} finishes` }),
@@ -9621,25 +9653,43 @@
   window.addEventListener('rb:finder-changed', () => { if (S.chat.some((m) => m.papers)) { chatEpoch++; renderChat(); } });
   // the style of creations changed (static/looks.js: the default, or the last answer's blocks restyled): drawn again
   window.addEventListener('rb:look-changed', () => { chatEpoch++; renderChat(); });
-  // a block the AI fixed after it couldn't be drawn (static/blocks.js repair): the answer keeps the fixed version,
-  // so it draws straight away next time and the corrected block is what's copied and saved
+  // a block the AI fixed after it couldn't be drawn, or you edited (static/blocks.js repaired): the answer has the new version
+  // at once, so it is drawn with it whenever that is, and the new block is what's copied and saved
   window.addEventListener('rb:block-repaired', (e) => {
-    const { lang, before, after, to, mi, redrawn } = (e && e.detail) || {};
+    const { lang, before, after, to, of } = (e && e.detail) || {};
     if (!lang || !before || !after) return;
     const fence = new RegExp('(```[ \\t]*' + lang.replace(/[^a-z0-9_+-]/g, '') + '[^\\n]*\\n)' + before.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(\\n?```)');
     // a polished block may come back as another kind (a mermaid flowchart redone as a ```diagram, static/harness.js)
     const head = to && to !== lang ? '```' + to.replace(/[^a-z0-9_+-]/g, '') + '\n' : null;
-    let changed = false;
-    // an edit you made (mi: the answer it was in) changes that answer only, not the same figure in another one
-    const has = (m) => !!m && m.role === 'assistant' && typeof m.content === 'string' && m.content.includes(before);
-    // (messages of another window came in meanwhile, and it has another number now: the last answer that holds it)
-    for (const m of Number.isInteger(mi) ? [has(S.chat[mi]) ? S.chat[mi] : [...S.chat].reverse().find(has)] : S.chat) {
-      if (!has(m)) continue;
+    const put = (m) => {
+      if (!m || m.role !== 'assistant' || typeof m.content !== 'string' || !m.content.includes(before)) return false;
       const next = m.content.replace(fence, (_, a, b) => (head || a) + after + b);
-      if (next !== m.content) { m.content = next; changed = true; }
-    }
-    if (changed) { if (S.chatPaper) savePaperThread(S.chatPaper.id, S.chat); persistChat(); if (redrawn) { chatEpoch++; renderChat(); } }
+      return next !== m.content && !!(m.content = next);
+    };
+    if (of === undefined) { if (S.chat.filter(put).length) saveEdited(chatKey(), S.chat); return; }
+    // an edit you made changes the answer it was made in only, whichever conversation is open by now
+    const gone = of instanceof Node && !of.isConnected, m = drawnFor.get(of) || of;
+    const key = S.chat.includes(m) ? chatKey() : (Object.entries(S.chatThreads).find(([k, t]) => t.includes(m) && S.chatThreads['paper-' + k] !== t) || [])[0];  // (a paper's is there under its id too)
+    if (key !== undefined && put(m)) {
+      saveEdited(key, S.chat.includes(m) ? S.chat : S.chatThreads[key], m);
+      if (gone) renderChat();  // it was drawn again since: what is on the screen has it too
+    } else if (gone) toast('That edit wasn’t kept: this answer was changed or taken away meanwhile. Make it again where it is now.', 'info');
   });
+  /** An answer was edited: a paper's conversation is kept in this browser at once (another window may be writing in it), and
+   *  the library's copy at once too, or, when letters follow one another, when the typing pauses. */
+  const editT = {};
+  function saveEdited(key, thread, m) {
+    if (key.startsWith('paper-')) savePaperThread(key.slice(6), thread);
+    const title = thread === S.chat ? chatTitle() : '';
+    const typing = editT[key];
+    clearTimeout(typing);
+    if (!typing) persistChat(key, thread, title);
+    editT[key] = setTimeout(() => {
+      delete editT[key];
+      const now = key === chatKey() ? S.chat : S.chatThreads[key];  // (the conversation may have been read again since)
+      if (now && (typing || now !== thread) && (!m || now.includes(m))) persistChat(key, now, title);
+    }, 450);
+  }
   // a figure the app made from what the answer already holds (static/harness.js: a table as a chart, steps as a
   // diagram): added to the answer, so it's kept, copied and saved with it
   /** Where the `at.k`-th top-level list, table or paragraph of an answer ends in its Markdown (at: {type, k, total},
