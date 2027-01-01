@@ -124,6 +124,7 @@
 
   function openPop() {
     rb.closeMenus();
+    nameIn.value = '';
     render();
     pop.hidden = false; btn.setAttribute('aria-expanded', 'true');
     const f = pop.querySelector('button, input, select'); if (f) f.focus({ preventScroll: true });
@@ -146,6 +147,21 @@
     h('div', { class: 'spacer' }),
     isActive() ? h('button', { class: 'btn btn-text btn-sm', text: 'Clear filter', onclick: () => { F = EMPTY(); changed(); render(); } }) : '');
   }
+
+  // the name for a view to save: the same box each time the rest is drawn again, as you may be typing in it
+  const nameIn = h('input', { type: 'text', placeholder: 'Name this view', 'aria-label': 'View name', spellcheck: false });
+  const save = () => {
+    const name = nameIn.value.trim();
+    if (!name) { nameIn.focus(); return; }
+    const v = { name, filter: JSON.parse(JSON.stringify(F)), search: S.search || '' };
+    views = [v, ...views.filter((x) => x.name.toLowerCase() !== name.toLowerCase())];
+    keepViews();
+    curView = name;
+    nameIn.value = '';
+    render(); updateButton();
+  };
+  nameIn.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); save(); } });
+  const saveRow = h('div', { class: 'gv-save' }, nameIn, h('button', { class: 'btn btn-sm', type: 'button', text: 'Save', onclick: save }));
 
   function render() {
     // type
@@ -203,32 +219,20 @@
           h('button', { class: 'v-del', title: `Remove “${v.name}”`, 'aria-label': `Remove ${v.name}`, text: '×',
             onclick: (e) => { e.stopPropagation(); views = views.filter((x) => x !== v); if (curView === v.name) curView = null; keepViews(); render(); updateButton(); } }))))
       : h('div', { class: 'gv-empty', text: 'Save the current filter and search to come back to it.' });
-    const nameIn = h('input', { type: 'text', placeholder: 'Name this view', 'aria-label': 'View name', spellcheck: false });
-    const save = () => {
-      const name = nameIn.value.trim();
-      if (!name) { nameIn.focus(); return; }
-      const v = { name, filter: JSON.parse(JSON.stringify(F)), search: S.search || '' };
-      views = [v, ...views.filter((x) => x.name.toLowerCase() !== name.toLowerCase())];
-      keepViews();
-      curView = name;
-      render(); updateButton();
-    };
-    nameIn.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); save(); } });
-    const saveBtn = h('button', { class: 'btn btn-sm', type: 'button', text: 'Save', onclick: save });
 
-    pop.replaceChildren(
+    window.RB.reconcileKids(pop, [
       h('span', { class: 'menu-label', text: 'Show' }),
       h('div', { class: 'gv-row' }, seg),
       h('div', { class: 'gv-row' }, h('span', { class: 'l', text: 'Years' }), yIn('yearFrom', ymin), h('span', { class: 'dash', text: 'to' }), yIn('yearTo', ymax)),
       h('div', { class: 'gv-row' }, h('span', { class: 'l', text: 'Tag' }), tagSel),
       h('div', { class: 'gv-row' }, h('span', { class: 'l', text: 'Region' }), regSel),
       h('div', { class: 'gv-row' }, h('span', { class: 'l', text: 'Status' }), stSel),
-      topicRow || '',
+      ...(topicRow ? [topicRow] : []),
       footEl,
       h('div', { class: 'menu-sep' }),
       h('span', { class: 'menu-label', text: 'Saved views' }),
       list,
-      h('div', { class: 'gv-save' }, nameIn, saveBtn));
+      saveRow]);
   }
 
   function describe(v) {
@@ -381,10 +385,7 @@
     if (early.length) keepViews();
     apply();
     if (!pop.hidden) {  // opened before they were here
-      const name = pop.querySelector('[aria-label="View name"]'), typed = name ? name.value : '', at = name === document.activeElement;
-      render();
-      const box = pop.querySelector('[aria-label="View name"]');
-      if (box) { box.value = typed; if (at) box.focus(); }
+      if (document.activeElement === nameIn || !window.RB.later(pop, render)) render();  // (not under a year you are typing)
     }
   });
 })();

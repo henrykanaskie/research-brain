@@ -312,6 +312,102 @@ def test_a_script_can_be_written_while_manim_is_installed(ctx, server):
     _goes_on(ctx, page, box, lambda: _asked(page, "/api/manim/status"))
 
 
+# ---------------------------------------------------------------- the map, references, settings
+def test_a_view_can_be_named_while_the_saved_ones_come(ctx, server):
+    page = _page(ctx, server)
+    page.locator("#btn-filter, .gv-btn").first.click()
+    _goes_on(ctx, page, page.get_by_label("View name"), lambda: page.evaluate("window.dispatchEvent(new CustomEvent('rb:graph-kept'))"))
+
+
+def test_the_filter_of_the_reference_explorer_stays_while_regions_load(ctx, server):
+    _paper(server, doi="10.1000/one")
+    page = _page(ctx, server)
+    held = []
+    page.route("**/api/topics*", lambda r: held.append(r))
+    page.evaluate("window.__rbRefExplorer.openPicker()")
+    page.wait_for_timeout(300)
+    assert held
+    _goes_on(ctx, page, page.locator(".rx-pick-search"), lambda: [r.continue_() for r in held])
+
+
+PLAN = {"provider": "claude", "name": "Claude", "plans": [], "windows": [{"kind": "reported", "window": "five_hour", "used": 0.2}]}
+
+
+def test_your_own_limits_stay_while_the_part_to_ask_before_is_saved(ctx, server):
+    page = _page(ctx, server)
+
+    def plan(route):
+        d = route.fetch().json()
+        route.fulfill(json={**d, "active": "claude", "agents": [PLAN]})
+    page.route("**/api/plan-usage", plan)
+    page.route("**/api/plan-usage/settings", plan)
+    page.evaluate("window.__rbSettings.open('usage')")
+    buffer, week = page.locator("#ls-plan-buffer"), page.locator("#ls-plan-seven_day")
+    page.locator(".ls-plan-own summary").click()
+    buffer.fill("20")
+    with page.expect_response("**/api/plan-usage/settings"):
+        week.click()
+        page.keyboard.type("50")
+    page.wait_for_timeout(200)
+    page.keyboard.type("00")
+    expect(week).to_have_value("5000")
+    expect(buffer).to_have_value("20")
+
+
+def test_what_is_new_about_the_plan_is_shown_once_you_leave_the_number(ctx, server):
+    page = _page(ctx, server)
+    used = {"n": 0.2}
+
+    def plan(route):
+        d = route.fetch().json()
+        w = {"window": "five_hour", "label": "5-hour session", "used": used["n"], "kind": "reported"}
+        route.fulfill(json={**d, "active": "claude", "agents": [{**PLAN, "windows": [w]}]})
+    page.route("**/api/plan-usage", plan)
+    page.evaluate("document.querySelector('#btn-usage').click()")
+    box = page.locator("#up-buffer")
+    box.click()
+    used["n"] = 0.61
+    with page.expect_response("**/api/plan-usage"):
+        page.evaluate("window.__rbUsage.refresh()")
+    page.wait_for_timeout(200)
+    expect(box).to_be_focused()
+    _leave(page)
+    expect(page.locator("#usage-pop")).to_contain_text("61")
+
+
+def test_a_programs_path_can_be_typed_while_they_are_looked_for(ctx, server):
+    page = _page(ctx, server)
+    page.route("**/api/programs/pick-file", lambda r: r.fulfill(status=501, json={"detail": "No file chooser on this computer."}))
+    page.evaluate("window.__rbSettings.open('setup')")
+    sec = page.locator("#ls-setup")
+    sec.locator("li .btn", has_text="Locate").first.click()
+    box = sec.locator(".su-paste input")
+    held = []
+    page.route("**/api/programs/refresh", lambda r: held.append(r))
+    sec.locator("#su-again").click()
+
+    def again():
+        assert held
+        with page.expect_response("**/api/programs/refresh"):
+            held[0].continue_()
+    _goes_on(ctx, page, box, again)
+
+
+def test_a_new_backup_folder_can_be_typed_while_a_backup_runs(ctx, server, tmp_path):
+    page = _page(ctx, server)
+    real = _call(server["base"], "GET", "/api/backup")
+    n = {"n": 0}
+
+    def state(route):
+        n["n"] += 1
+        route.fulfill(json={**real, "choice": "set", "destination": str(tmp_path), "ask": False, "reachable": True, "last": None,
+                            "running": {"files": n["n"], "copied_bytes": 0}})
+    page.route("**/api/backup", state)
+    page.evaluate("window.__rbSettings.open('backup')")
+    page.locator("#bk-change").click()
+    _goes_on(ctx, page, page.locator("#bk-path"), lambda: _asked(page, "/api/backup", 2))
+
+
 # ---------------------------------------------------------------- beside a PDF
 def test_a_note_on_a_highlight_can_be_typed_while_another_window_highlights(ctx, server):
     pid = _paper(server)

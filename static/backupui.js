@@ -339,11 +339,10 @@
         if (!ok) return;
         try { paint(await call('PUT', '/api/backup', { choice: 'off' })); say('Backups are off. The ones already made stay in the folder.'); } catch (e) { say(e.message, true); }
       } });
-      const typing = document.activeElement, choosing = going && more && !more.hidden;
+      const choosing = going && more && !more.hidden;
       if (!choosing) more = el('div', { hidden: true }, p('Backups already made stay in the old folder; the new folder starts with a full copy.'), ...chooser('Use this folder', st));
       kids.push(el('div', { class: 'ls-row' }, now, restore, change, off), more);
-      body.replaceChildren(...kids);
-      if (choosing && more.contains(typing)) typing.focus({ preventScroll: true });
+      window.RB.reconcileKids(body, kids);  // (the folder being typed stays where it is)
       if (run) poll();
     }
     /** After "Back up now": say how it went once it is over. */
