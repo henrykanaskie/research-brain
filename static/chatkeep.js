@@ -56,7 +56,7 @@
     let chain = Promise.resolve(), loading = Promise.resolve();
     const before = {};           // the conversation that was here last under a key: a letter may still be typed in it
     const waiting = new Map();  // the message you are in a box of -> what another window made of it meanwhile
-    const remove = (t) => call('DELETE', path(t.key, '?' + (t.ids || []).map((id) => 'id=' + encodeURIComponent(id)).join('&')));
+    const remove = (t) => call('DELETE', path(t.key, `?updated=${t.updated || 0}`));  // (that one as it was then, or none)
     const path = (key, more = '') => `/api/chats/${encodeURIComponent(key)}${more}`;
     const call = page.api;
     const isSaved = (m) => saved.get(stamp(m)) === rev(m);
@@ -107,7 +107,11 @@
         open.add(thread);
         const messages = keepable(thread), revs = thread.filter(isKept).map((m) => [m, rev(m)]);
         const d = await call('PUT', path(key), { messages, title, gone: gone(thread), begun: other.has(thread) || (begun.has(thread) && !known.has(thread)), by: win, library: Drafts.lib });
-        if (deleted.has(thread)) { await remove({ key: d.key, ids: messages.slice(-1).map((m) => d.names[m.id] || m.id) }); return null; }  // (it was on its way as you did)
+        if (deleted.has(thread)) {  // (it was on its way as you did; when it was used elsewhere since, it stays)
+          const there = new Set(d.messages.map((m) => m.id));
+          if (messages.length && messages.every((m) => there.has(d.names[m.id] || m.id))) await remove(d).catch((e) => console.warn('could not delete it again', e));
+          return null;
+        }
         for (const [id, now] of Object.entries(d.names)) {  // (an earlier save got there without its reply, and came back as a message of its own)
           const twin = thread.findIndex((m) => m.id === now), m = thread.find((x) => x.id === id);
           if (m && twin >= 0) thread.splice(twin, 1);
@@ -317,7 +321,7 @@
         let at = t.key;
         if (unsaved(thread)) {  // (saving it can make it the current one, and the one picked goes to Past chats then)
           await save(key);
-          at = ((await call('GET', '/api/chats')).find((x) => x.key.split('~')[0] === key && (x.ids || []).some((id) => t.ids.includes(id))) || t).key;
+          at = ((await call('GET', '/api/chats')).find((x) => x.key.split('~')[0] === key && x.updated === t.updated) || t).key;
         }
         const d = await next(() => (at === key ? call('GET', path(key)) : call('POST', path(at, '/reopen'))));
         turnTo(key, thread, []);
@@ -328,13 +332,12 @@
       /** A conversation of Past chats is deleted, with what was typed in it last.
        *  `key`: where this window shows it, if it does. */
       async forget(t, key) {
-        const thread = key && threads[key], none = [];
+        const thread = key && threads[key], none = [];  // (none: what is here from now on)
         if (thread) { deleted.add(thread); begun.add(threads[key] = none); }  // (what you ask next, before the answer too, is none of another one there)
-        let d;
-        try { d = await remove(t); }
-        catch (e) { if (thread) { deleted.delete(thread); if (threads[key] === none) threads[key] = thread; } throw e; }
+        try { await remove(t); }
+        catch (e) { if (thread) { deleted.delete(thread); if (threads[key] === none && !none.length) threads[key] = thread; } throw e; }
         if (!thread) return;
-        if (d.key === key) open.add(none);  // (else the current one in the library is another by now, and stays that)
+        if (t.key === key) open.add(none);  // (else the current one in the library is another by now, and stays that)
         journal(key);
       },
       /** A question that nothing follows, or null while that is not known: null, or what is said of it. */

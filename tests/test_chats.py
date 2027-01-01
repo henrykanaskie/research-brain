@@ -827,13 +827,21 @@ def test_an_answer_of_a_closed_window_goes_under_its_question(client):
     assert client.post("/api/chats/..x/answer", json={"question": _msgs("u1")[0], "answer": _msgs("a1")[0]}).status_code == 400
 
 
-def test_delete_finds_the_conversation_that_is_meant(server):
+def test_delete_is_of_the_one_that_was_listed_or_of_none(server, client):
+    """Two that begin with the same question, without ids, as an earlier version kept them."""
     from research_brain import chats
-    say = lambda i: [{"role": "user", "content": i, "id": i}]  # noqa: E731
-    chats.save(server.store, "library", say("one"), gone=[])
-    away = chats.put_away(server.store, "library", ["one"])["key"]
-    chats.save(server.store, "library", say("two"), gone=[])
-    assert chats.delete(server.store, "library", ["none of them"]) == ""
-    assert chats.delete(server.store, "library", ["one"]) == away
-    assert [t["key"] for t in chats.list_threads(server.store)] == ["library"]
-    assert chats.delete(server.store, away, ["two"]) == "library" and chats.list_threads(server.store) == []
+    say = lambda a: [{"role": "user", "content": "Summarize my library"}, {"role": "assistant", "content": a}]  # noqa: E731
+    c = client
+    for a in ("one", "two"):
+        c.put("/api/chats/library", json={"messages": say(a)})
+        c.post("/api/chats/library/put-away")
+    c.put("/api/chats/library", json={"messages": say("three")})
+    rows = c.get("/api/chats").json()
+    assert len(rows) == 3
+    c.post("/api/chats/library/put-away")
+    c.put("/api/chats/library", json={"messages": say("four")})
+    for _ in range(2):
+        assert c.delete("/api/chats/library", params={"updated": rows[0]["updated"]}).status_code == 409
+        assert c.delete(f"/api/chats/{rows[1]['key']}", params={"updated": rows[1]["updated"]}).status_code == 200
+    left = [chats.load(server.store, t["key"])["messages"][1]["content"] for t in chats.list_threads(server.store)]
+    assert left == ["four", "three", "one"]

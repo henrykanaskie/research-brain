@@ -393,8 +393,7 @@ def test_past_chats_says_which_conversation_this_window_has(ctx, server, does):
         _until(lambda: there() == ["A third", "Something new"], a)
 
 
-@pytest.mark.parametrize("slow", [False, True])
-def test_delete_in_past_chats_is_of_the_one_in_the_list(ctx, server, slow):
+def test_delete_in_past_chats_is_of_the_one_in_the_list(ctx, server):
     """The list was open as another window began a new conversation, and that one was deleted."""
     _put(server, DECK)
     a, b = _window(ctx, server), _window(ctx, server)
@@ -405,16 +404,41 @@ def test_delete_in_past_chats_is_of_the_one_in_the_list(ctx, server, slow):
     _ask(b, "Something new")
     _ended(b)
     a.bring_to_front()
-    if slow:  # (the reply comes after the next question is asked)
-        a.evaluate("() => { const real = window.fetch; window.fetch = async (u, o) => { const r = await real(u, o); if ((o || {}).method === 'DELETE') await new Promise((f) => setTimeout(f, 3000)); return r; }; }")
     a.locator(".pc-row.now .pc-del").click()
-    there = lambda: [x for t in _call(server["base"], "GET", "/api/chats") for x in _kept(server, t["key"])[:1]]  # noqa: E731
+    expect(a.locator(".toast", has_text="Nothing was deleted")).to_be_visible()
+    there = lambda: sorted(x for t in _call(server["base"], "GET", "/api/chats") for x in _kept(server, t["key"])[:1])  # noqa: E731
+    expect(a.locator(".pc-row")).to_have_count(2)   # the list as it is now
+    assert there() == ["Make slides", "Something new"] and a.evaluate("window.__rb.S.chat.length") == 2
+    expect(a.locator(".pc-row.now")).to_contain_text("Make slides")
+    # the reply comes after the next question is asked: that one begins a conversation of its own
+    a.evaluate("() => { const real = window.fetch; window.fetch = async (u, o) => { const r = await real(u, o); if ((o || {}).method === 'DELETE') await new Promise((f) => setTimeout(f, 3000)); return r; }; }")
+    a.locator(".pc-row.now .pc-del").click()
     _until(lambda: there() == ["Something new"], a)
     assert a.evaluate("window.__rb.S.chat.length") == 0
     a.keyboard.press("Escape")
     _ask(a, "A third")
     _ended(a)
-    _until(lambda: sorted(there()) == ["A third", "Something new"], a)
+    _until(lambda: there() == ["A third", "Something new"], a)
+
+
+@pytest.mark.parametrize("pause", [0, 250])
+def test_a_double_click_on_delete_deletes_one(ctx, server, pause):
+    """Conversations of an earlier version that begin with the same question."""
+    for answer in ("One", "Two", "Three"):
+        _put(server, [{"role": "user", "content": "Summarize my library"}, {"role": "assistant", "content": answer}])
+        _call(server["base"], "POST", "/api/chats/library/put-away", {"ids": [_call(server["base"], "GET", "/api/chats/library")["messages"][0]["id"]]})
+    page = _window(ctx, server)
+    page.locator("#btn-chat-history").click()
+    expect(page.locator(".pc-row")).to_have_count(3)
+    box = page.locator(".pc-row").nth(1).locator(".pc-del").bounding_box()
+    page.mouse.move(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+    for n in (1, 2):
+        page.mouse.down(click_count=n)
+        page.mouse.up(click_count=n)
+        page.wait_for_timeout(pause)
+    page.wait_for_timeout(1000)
+    assert sorted(_kept(server, t["key"])[1] for t in _call(server["base"], "GET", "/api/chats")) == ["One", "Three"]
+    expect(page.locator(".pc-row")).to_have_count(2)
 
 
 def test_what_is_deleted_while_it_is_saved_stays_deleted(ctx, server):

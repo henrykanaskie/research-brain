@@ -27,7 +27,7 @@ for _ext, _type in ((".mjs", "text/javascript"), (".js", "text/javascript"), (".
     mimetypes.add_type(_type, _ext)
 
 import numpy as np
-from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, Request, UploadFile
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from starlette.concurrency import run_in_threadpool
@@ -3846,14 +3846,14 @@ def api_chat_reopen(key: str):
 
 
 @app.delete("/api/chats/{key}")
-def api_chat_thread_delete(key: str, id: list[str] = Query(default=[])):
-    """id: messages of the one that is meant, as the list had them (app/chats.py delete)."""
+def api_chat_thread_delete(key: str, updated: float | None = None):
+    """updated: as GET /api/chats has it, so that it is the one that was shown (app/chats.py delete)."""
     from . import chat_session
-    key = _chat_call(chats_mod.delete, store, key, id)
-    if key:
-        chat_session.drop(key)
-        _chat_changed(key)
-    return {"ok": True, "key": key}
+    if not _chat_call(lambda k: chats_mod.delete(store, chats_mod.valid_key(k), updated), key):
+        raise HTTPException(409, "It was used in another window since this list was shown.")
+    chat_session.drop(key)
+    _chat_changed(key)
+    return {"ok": True}
 
 
 # Every chat may draw (diagrams, charts, figures; static/visuals.js draws them) and may remember a lasting fact

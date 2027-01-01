@@ -779,19 +779,15 @@ def mark_compaction_used(store, key: str | None) -> None:
         print(f"[research_brain] {key}: the compaction is not marked as used: {type(e).__name__}")
 
 
-def delete(store, key: str, ids=()) -> str:
-    """`ids`: messages of the conversation that is meant. It can be kept under another key by now (New chat in another window), and
-    the one under `key` is another one then. Returns the key it was under, or "" when it was deleted already."""
-    key = valid_key(key)
+def delete(store, key: str, updated: float | None = None) -> bool:
+    """`updated`: when the conversation that is meant was last used, as the list has it. Another one can be under `key` by now (New
+    chat in another window), or more be said in it: then nothing is deleted, and that is said (False)."""
     with _lock:
-        if ids and not _has(load(store, key), ids):
-            base = key.split("~")[0]
-            there = load(store, base) if _has(load(store, base), ids) else _put_away_with(store, base, ids)
-            if not there:
-                return ""
-            key = there["key"]
-        _path(store, key).unlink(missing_ok=True)
-    return key
+        p = _path(store, key)
+        if updated is not None and p.exists() and load(store, key)["updated"] != updated:
+            return False
+        p.unlink(missing_ok=True)
+    return True
 
 
 def put_away(store, key: str, ids: list | None = None) -> dict:
