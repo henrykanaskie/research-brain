@@ -59,8 +59,15 @@ def page(engine, srv):
     p.route("**/api/blocks/repair", answer)
     p.route("**/api/blocks/polish", lambda r: (p.asked.append("polish"), r.fulfill(status=409, json={"detail": "no"}))
             if r.request.method == "POST" else r.fulfill(json={"auto": True, "agent": "x"}))
+    saves = set()
+    p.on("request", lambda r: saves.add(r) if r.method != "GET" and "/api/chats/" in r.url else None)
+    for done in ("requestfinished", "requestfailed"):
+        p.on(done, saves.discard)
     _open(p, srv)
     yield p
+    until = time.monotonic() + 15  # (a save on its way as the window closes brought its conversation back in the next test)
+    while saves and not p.is_closed() and time.monotonic() < until:
+        p.wait_for_timeout(50)
     ctx.close()
 
 
