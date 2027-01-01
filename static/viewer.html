@@ -1865,7 +1865,8 @@ async function loadThreadFirst() {
   if (!askInput.value) {
     const left = await Drafts.left(`ask.${ID}`);
     if (!left.length || askInput.value) return;
-    askInput.value = left.map(([, d]) => d.text).join("\n\n"); askInput.dispatchEvent(new Event("input"));
+    // (one that was asked there is in the box only if its save did not arrive)
+    askInput.value = left.flatMap(([, d]) => [...(d.asked || []).filter(([id]) => !ASK.thread.some((m) => m.id === id)).map((q) => q[1]), d.text]).filter((x) => x.trim()).join("\n\n"); askInput.dispatchEvent(new Event("input"));
     for (const [name] of left) if (name !== Drafts.own(`ask.${ID}`)) Drafts.drop(name);
   }
 }
@@ -2257,7 +2258,7 @@ askInput.addEventListener("keydown", (e) => {
 });
 /* a question being typed about this paper is kept at every keystroke (closing the window, a crash or an update never
    loses it) and is back in the box when the paper is opened again, until it is sent or deleted (static/drafts.js) */
-function keepAskDraft() { const text = [...chats.asked(), askInput.value].filter((x) => x.trim()).join("\n\n"); Drafts.set(`ask.${ID}`, text ? { text } : null); }
+function keepAskDraft() { const asked = chats.asked().map((m) => [m.id, m.content]), text = askInput.value; Drafts.set(`ask.${ID}`, text.trim() || asked.length ? { text, asked } : null); }
 askInput.addEventListener("input", () => { askInput.style.height = "auto"; askInput.style.height = Math.min(160, askInput.scrollHeight + 2) + "px"; });
 askInput.addEventListener("input", () => Drafts.ready.then(keepAskDraft));
 $("#askRelated").addEventListener("change", (e) => { ASK.related = e.target.checked; });

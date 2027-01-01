@@ -8833,7 +8833,7 @@
   });
   const { keepable } = chats;
   /** What is in the box, the questions waiting for their turn and those not saved yet, kept in this browser (Drafts). */
-  function keepBox() { const text = [...chats.asked(), ...S.chatQueue, $('#chat-input').value].filter((x) => x.trim()).join('\n\n'); Drafts.set('chat', text ? { text } : null); }
+  function keepBox() { const text = [...chats.asked().map((m) => m.content), ...S.chatQueue, $('#chat-input').value].filter((x) => x.trim()).join('\n\n'); Drafts.set('chat', text ? { text } : null); }
   /** A question and what was drawn under it go out of the conversation: back into the box, or to be asked again. */
   function takeOut(i, n = 2) { if (i >= 0) { S.chat.splice(i, n); keepBox(); } }  // (-1: another conversation is open by now)
   /** Tells the other windows that the question asked here has its answer, or gets none: its conversation is saved. */

@@ -79,7 +79,7 @@
       page.drafts();
     }
     /** Questions that are nowhere else yet: they stay with what is being typed. */
-    const asked = () => [...new Set(Object.values(threads))].flat().filter((m) => m.role === 'user' && isKept(m) && !saved.has(m) && !listed.has(m)).map((m) => m.content);
+    const asked = () => [...new Set(Object.values(threads))].flat().filter((m) => m.role === 'user' && isKept(m) && !saved.has(m) && !listed.has(m)).map(stamp);
     /** What closed windows left of a conversation goes into it, each answer under its question (app/chats.py add_answer). */
     async function left(key) {
       await Drafts.ready;
