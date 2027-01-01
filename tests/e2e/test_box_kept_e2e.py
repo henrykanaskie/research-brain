@@ -6,6 +6,8 @@ Run:  python -m pytest -q tests/e2e/test_box_kept_e2e.py
 """
 from __future__ import annotations
 
+import re
+
 import pytest
 
 pytest.importorskip("playwright.sync_api")
@@ -227,6 +229,44 @@ def test_taking_the_last_region_away_keeps_you_in_the_box(ctx, server):
     page.keyboard.type("gn")  # (G then N is a shortcut of the app)
     expect(box).to_be_focused()
     assert box.input_value() == "gn" and page.evaluate("document.activeElement === window.__was")
+
+
+# ---------------------------------------------------------------- memory and weeks
+def test_a_line_about_you_can_be_typed_while_an_answer_ends(ctx, server):
+    page = _page(ctx, server)
+    page.evaluate("window.__rbMemory.open()")
+    box = page.locator(".mm-about input.mm-ab-in").last
+    expect(box).to_be_visible()
+
+    def again():
+        with page.expect_response("**/api/memory/pending"):
+            page.evaluate("window.dispatchEvent(new CustomEvent('rb:ai-done'))")
+    _goes_on(ctx, page, box, again)
+
+
+def test_a_line_of_the_week_can_be_typed_while_it_loads(ctx, server):
+    _call(server["base"], "PUT", "/api/weeks/settings", {"on": True})
+    page = _page(ctx, server)
+    page.evaluate("window.RB.commands.run('weeks.open')")
+    box = page.locator(".mm .wk .wk-add textarea")
+    expect(box).to_be_visible()
+    page.wait_for_timeout(500)
+    page.evaluate("window.__rbMemory.close()")
+    held, slow = [], [True]
+    page.route(re.compile("/api/weeks"), lambda r: held.append(r) if slow else r.continue_())  # opened again, on a slow computer
+    page.evaluate("window.RB.commands.run('weeks.open')")
+
+    def again():
+        page.wait_for_timeout(200)
+        assert held
+        slow.clear()
+        for r in held:
+            r.continue_()
+    _goes_on(ctx, page, box, again)
+    page.locator(".mm .wk .wk-add").get_by_role("button", name="Add").click()
+    expect(page.locator(".mm .wk .wk-entry", has_text="one 你好")).to_be_visible()
+    expect(box).to_have_value("")
+    expect(box).to_be_focused()
 
 
 def test_nothing_is_drawn_under_a_dialog_opened_from_the_box(ctx, server):

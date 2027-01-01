@@ -82,13 +82,14 @@
   const orphans = (cls, rows) => [...edits].filter(([id, el]) => el.classList.contains(cls) && !rows.some((x) => x.id === id)).map(([, el]) => el);
 
   let about = { on: true, items: [] }, aboutAdd = null;
-  async function load() {
+  /** After something you did, or as the view opens. `own`: the box you did it in, which may be drawn again at once. */
+  async function load(own = null) {
     try { data = await api('GET', '/api/memory'); }
     catch (e) { data = { core: '', findings: [], summary: [], ...data, error: e.message }; }  // said where the findings are
     try { about = await api('GET', '/api/memory/about'); } catch (e) { about = { ...about, error: e.message }; }
     try { waiting = (await api('GET', '/api/memory/pending')).pending || []; } catch { /* keep what we have */ }
     await RB.pressEnd();
-    paint();
+    if (RB.typingIn(view) === own || !RB.later(view, paint)) paint();
     badge();
   }
 
@@ -105,7 +106,7 @@
     b.title = waiting.length ? `${waiting.length} finding${waiting.length === 1 ? '' : 's'} from Research waiting for your approval` : 'What the AI remembers about you, the library map and Research findings';
   }
   async function refreshWaiting() {
-    try { waiting = (await api('GET', '/api/memory/pending')).pending || []; badge(); if (view) paint(); } catch { /* the next look will show it */ }
+    try { waiting = (await api('GET', '/api/memory/pending')).pending || []; badge(); if (view && !RB.later(view, paint)) paint(); } catch { /* the next look will show it */ }
   }
   function pendingSection() {
     if (!waiting.length) return null;
@@ -141,7 +142,7 @@
       let was = it.text;
       const { over, done } = kept(it, inp, end, () => ({ was }), (d) => { was = d.was; });
       const save = async () => {
-        try { await api('PUT', `/api/memory/about/${encodeURIComponent(it.id)}`, { text: inp.value, was }); done(); edits.delete(it.id); load(); } catch (e) {
+        try { await api('PUT', `/api/memory/about/${encodeURIComponent(it.id)}`, { text: inp.value, was }); done(); edits.delete(it.id); load(inp); } catch (e) {
           const now = rb.changedElsewhere(e, (line) => inp.closest('li').append(line));
           if (now) was = now.now; else toastErr(e, "Couldn't save");
         }
@@ -163,7 +164,7 @@
     if (!aboutAdd) (aboutAdd = add).addEventListener('keydown', async (e) => {
       if (e.key !== 'Enter' || !add.value.trim()) return;
       e.preventDefault();
-      try { await api('POST', '/api/memory/about', { text: add.value }); add.value = ''; added(); load(); } catch (err) { toastErr(err, "Couldn't add it"); }
+      try { await api('POST', '/api/memory/about', { text: add.value }); add.value = ''; added(); load(add); } catch (err) { toastErr(err, "Couldn't add it"); }
     });
     // models on this computer (small) add to memory only when you allow it: one filled it with lines about papers
     const loc = h('input', { type: 'checkbox', 'aria-label': 'Let AI models on this computer add to memory' });
@@ -216,7 +217,7 @@
     const save = async () => {
       try {
         await api('PUT', `/api/memory/findings/${encodeURIComponent(f.id)}`, { text: ta.value, was });
-        done(); edits.delete(f.id); toast('Finding saved', 'info'); load();
+        done(); edits.delete(f.id); toast('Finding saved', 'info'); load(ta);
       } catch (e) {
         const now = rb.changedElsewhere(e, (line) => ta.after(line));
         if (now) was = now.now; else toastErr(e, "Couldn't save");
@@ -300,5 +301,5 @@
   // a Research answer may have proposed a finding: show the count on the Memory button
   refreshWaiting();
   window.addEventListener('rb:ai-done', refreshWaiting);  // after each chat answer (static/app.js)
-  window.__rbMemory = { open, close, isOpen, reload: load, refreshWaiting };
+  window.__rbMemory = { open, close, isOpen, reload: () => load(), refreshWaiting };
 })();

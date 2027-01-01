@@ -125,7 +125,7 @@
   // "<week> <line id>" -> its row with the box you are writing in: the same one each time the list is drawn again, so that
   // nothing else you do, here or in another window, takes away what is typed
   const edits = new Map();
-  let showRemoved = false, draft = '', draftLocked = false, focusAdd = false;
+  let showRemoved = false, adding = null, focusAdd = false;  // adding: the box for a line of your own, the same one each time too
   const FOLD = 8;         // a group longer than this shows its first lines and "Show all"
   let unfolded = new Set();
   let by = 'kind';
@@ -188,7 +188,7 @@
       } else if (s.on) w = await api('GET', `/api/weeks/${encodeURIComponent(key)}`);
     } catch (e) { why = (e && e.message) || 'Your weekly memory could not be read.'; }
     await window.RB.pressEnd();
-    if (mine !== asked) return;
+    if (mine !== asked || window.RB.later(sec, () => load(key))) return;  // (you are writing in it)
     st = s; wk = w; failed = why;
     if (why) toast(why, 'error');
     paint();
@@ -196,10 +196,11 @@
   const reload = () => load(wk ? wk.week : '');
   async function go(key) { showRemoved = false; unfolded = new Set(); await load(key); }
   async function act(fn, errMsg, changed) {
+    const own = window.RB.typingIn(sec);  // the box you did it in, which may be drawn again at once
     try {
       const r = await fn();
       if (r && r.week && typeof r.week === 'object') wk = r.week; else if (r && r.week && r.lines) wk = r;
-      paint();
+      if (window.RB.typingIn(sec) === own || !window.RB.later(sec, paint)) paint();
       return true;
     } catch (e) {
       const now = changed && rb.changedElsewhere(e, changed.put);
@@ -281,20 +282,26 @@
         } }));
   }
   function addBox() {
+    if (!adding) adding = makeAddBox();
+    if (focusAdd) { focusAdd = false; setTimeout(() => { const ta = $('textarea', adding); ta.focus({ preventScroll: true }); ta.scrollIntoView({ block: 'nearest' }); }, 0); }
+    return adding;
+  }
+  function makeAddBox() {
     const ta = h('textarea', { class: 'wk-in wk-add-in', maxlength: 2000, 'aria-label': 'Add what else you did or what happened',
       placeholder: 'Add what else you did or what happened, e.g. “Ran the probe sweep on Tuesday; the trace was clean.”' });
     const count = h('span', { class: 'wk-count' });
     const keep = h('input', { type: 'checkbox' });
-    keep.onchange = () => { draftLocked = keep.checked; };
     const done = rb.Drafts.typing('week', { text: ta, keep });
-    if (draft) ta.value = draft;
-    keep.checked = draftLocked;
     const btn = h('button', { type: 'button', class: 'btn btn-sm wk-add-btn', text: 'Add' });
-    const upd = () => { draft = ta.value; count.textContent = ta.value.length > 1500 ? `${ta.value.length} / 2000` : ''; btn.disabled = !ta.value.trim(); };
+    const upd = () => { count.textContent = ta.value.length > 1500 ? `${ta.value.length} / 2000` : ''; btn.disabled = !ta.value.trim(); };
     const add = async () => {
       if (!ta.value.trim()) return;
       const text = ta.value, locked = keep.checked;
-      if (await act(() => api('POST', `/api/weeks/${wk.week}/entries`, { text, locked }), "Couldn't add it")) { done(); draft = ''; draftLocked = false; focusAdd = true; paint(); }
+      if (await act(() => api('POST', `/api/weeks/${wk.week}/entries`, { text, locked }), "Couldn't add it")) {
+        if (ta.value === text) { ta.value = ''; keep.checked = false; done(); }  // (else you typed on meanwhile)
+        upd();
+        if ([ta, null].includes(window.RB.typingIn(sec))) { focusAdd = true; paint(); }  // (else you went on somewhere else here)
+      }
     };
     ta.addEventListener('input', upd);
     ta.addEventListener('keydown', (ev) => {
@@ -303,7 +310,6 @@
     });
     btn.onclick = add;
     upd();
-    if (focusAdd) { focusAdd = false; setTimeout(() => { ta.focus({ preventScroll: true }); ta.scrollIntoView({ block: 'nearest' }); }, 0); }
     return h('div', { class: 'wk-add' }, ta, h('div', { class: 'wk-add-row' },
       h('label', { class: 'wk-keep', title: 'A line kept on this computer is never given to an AI, not even with the week.' }, keep, ' Keep on this computer'),
       h('span', { class: 'spacer' }), count, btn));
