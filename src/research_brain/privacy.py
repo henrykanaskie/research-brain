@@ -840,8 +840,7 @@ def _md_span(idx: dict, text: str, m: re.Match, starts) -> tuple[int, int, str]:
         return (m.start() + at, m.end(), REDACTED) if len(label) > 3 else (m.start("ref"), m.end(), "a private note")
     if m.lastgroup == "attr":
         start = text.rfind("<", max(0, m.start() - 2000), m.start())
-        end = _QUOTED_RE.sub(lambda q: "_" * len(q[0]), text[m.end():m.end() + 2000]).find(">")
-        end = -1 if end < 0 else m.end() + end
+        end = next((m.end() + k.start() for k in _TAG_END_RE.finditer(text[m.end():m.end() + 2000]) if k[0] == ">"), -1)
         if start < 0 or ">" in _QUOTED_RE.sub("", text[start:m.start()]):
             return m.start("attr"), m.end("attr"), '"a private note"'
         end = m.end() if end < 0 else end + 1
@@ -862,6 +861,7 @@ def _md_span(idx: dict, text: str, m: re.Match, starts) -> tuple[int, int, str]:
 
 _TITLE_AFTER_RE = re.compile(r"[ \t]+\"[^\"\n]*\"")
 _QUOTED_RE = re.compile(r"\"[^\"]*\"|'[^']*'")
+_TAG_END_RE = re.compile(_QUOTED_RE.pattern + "|>")   # (a > in quotes doesn't end it)
 _URL_RE = re.compile(r"(?i)(?<![a-z0-9+.-])(?!file:)[a-z][a-z0-9+.-]{0,20}://[^\s\"'<>]*")
 _URL_CUT_RE = re.compile(rf"[\[\]{{}}|\\^`]|{_BEYOND}")   # "https://a.org/x，Marmot.md": the address ends there
 _FILE_END_RE = re.compile(r"(?i:\.md(?:own|wn|txt|text)?\b)|\.md(?!\d|[a-z](?![a-z0-9]))")   # ("plan.mdword" too: a space was lost. Not .mdb, .md5)
