@@ -410,6 +410,30 @@ def test_a_figure_s_edit_stays_in_its_sheet_when_the_answer_cannot_take_it(ctx, 
     expect(sheet.locator('.fe-words label:has(small:text-is("Thrust vs power")) input')).to_have_value("My own title")
 
 
+@pytest.mark.parametrize("beside", [False, True])   # (in the app, and beside the PDF)
+def test_the_cursor_stays_where_it_was_as_another_window_types_in_the_same_slide(ctx, server, beside):
+    """It went to the end of the text, and what was typed next landed there."""
+    pid = _paper(server)
+    a = _about(_window(ctx, server), pid)
+    b = _pdf(ctx, server, pid) if beside else _about(_window(ctx, server), pid)
+    (_in_slide_beside_the_pdf if beside else _in_slide)(b)
+    b.evaluate("document.hasFocus = () => false")   # (you are in the other window meanwhile)
+    at = lambda: b.evaluate("(() => { const t = document.activeElement; return [t.value.slice(0, t.selectionStart), t.value.slice(t.selectionEnd)]; })()")  # noqa: E731
+    for _ in range(len("damps it")):
+        b.keyboard.press("ArrowLeft")
+    before, after = at()
+    assert after == "damps it"
+    _in_slide(a)
+    _type(a, " at the end")
+    _until(lambda: at() == [before, "damps it at the end"], b)
+    a.keyboard.press("Control+Home")
+    _type(a, "First. ")
+    _until(lambda: at() == ["First. " + before, "damps it at the end"], b)
+    b.bring_to_front()
+    _type(b, "now ")
+    _until(lambda: "Pulsing now damps it at the end" in _kept(server, f"paper-{pid}")[1], b)
+
+
 WORDS = "last => [...new Set(window.__rb.S.chat.map((m) => m.content || '').filter((t) => t.includes(last)).map((t) => t.split(last)[1].split('\"')[0]))].sort()"
 
 
