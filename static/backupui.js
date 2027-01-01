@@ -317,7 +317,8 @@
       if (st.same_volume) kids.push(p('This folder is on the same drive as your library. If that drive fails, both are lost. A folder on another drive is safer.', 'bk-warn'));
       const out = (last && last.left_out) || {};
       if (out.links || out.temporary || out.online_only || out.unreadable) {
-        kids.push(p([out.links ? `${count(out.links, 'link')} in your folders ${out.links === 1 ? 'was' : 'were'} not followed: what a link points at is somewhere else and is not in the backup.` : '',
+        kids.push(p([out.links ? `${count(out.links, 'link')} in your folders ${out.links === 1 ? 'was' : 'were'} not followed${(last.links || []).length ? ` (${last.links.slice(0, 5).join(', ')}${out.links > 5 ? ` and ${out.links - 5} more` : ''})` : ''}: what a link points at is somewhere else and is not in the backup.` : '',
+          (last.links || []).includes('.trash') ? 'The trash of your library (.trash) is such a link, so what you deleted is not in the backup. To have it there, keep the folder itself in the library, not a link to it.' : '',
           out.temporary ? `${count(out.temporary, 'file')} with a name ending in .tmp, .lock or .partial ${out.temporary === 1 ? 'was' : 'were'} not copied.` : '',last.left_out.online_only ? `${count(last.left_out.online_only, 'file')} only in the cloud (not downloaded) ${last.left_out.online_only === 1 ? 'was' : 'were'} not copied.` : '',
           last.left_out.unreadable ? `${count(last.left_out.unreadable, 'file or folder', 'files or folders')} could not be read and ${last.left_out.unreadable === 1 ? 'was' : 'were'} not copied.` : '',
           out.kept ? `Of what was not copied, the backup still has ${count(out.kept, 'file')} as last copied.` : ''].filter(Boolean).join(' '), last.left_out.unreadable ? 'bk-warn' : ''));

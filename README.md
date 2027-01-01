@@ -905,7 +905,8 @@ another drive is best (an external drive, or a folder a sync service keeps a cop
   in your documents folder), until it is back or you make a new folder of that name, and a note whose file was wiped or
   cut short, until it is whole again or deleted. Idea cards, chats and the other things the app keeps in its own folders
   stay too when they are gone with their folder, until they are back or you press *Go on without them*, also when you went on in a new file of the same name. Settings names them. Such a folder may be a link to one elsewhere; other
-  links are not followed.
+  links are not followed, also not one in place of the trash folder (`.trash`): Settings names them, and what they lead
+  to is not in the backup.
 - **When:** once a day while research brain is open, and soon after it starts when a day was missed. If the drive
   is not connected, the backup is skipped and made when it is back; after a week without one the window tells you. It
   tells you at once when a backup fails, for example because the drive is full. While your documents or papers folder

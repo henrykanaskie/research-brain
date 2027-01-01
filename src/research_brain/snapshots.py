@@ -4,7 +4,7 @@ What is copied. The library folder (state, settings that belong to the library, 
 note versions), the documents folder when it is elsewhere (papers, notes, questions, highlights, regions) and the
 papers folder when it is elsewhere (the PDFs). A folder of notes, or one of the app's own (MAY_LINK), that is a link to one elsewhere is copied too. Left out: what the app can make again or what is not the library
 (.index but for the two files stateshape.IN_INDEX names, exports, backups, a .git folder, temporary and lock files), other links (a symbolic link or a junction is never
-followed, so nothing outside the library is ever read), files that are only in the cloud (reading one would
+followed, so nothing outside the library is ever read; the trash is no exception, and Settings names them), files that are only in the cloud (reading one would
 download it; they are counted), and PDFs in your own folders of papers (app/linked.py: research brain keeps no copy
 of those, and the backup records where they are).
 
@@ -509,11 +509,12 @@ def _same(a, b) -> bool:
     return a == b
 
 
-def _walk(root: Path, others: list[Path], counts: dict, unseen: list[str], skip_top=SKIP_TOP, own=()):
+def _walk(root: Path, others: list[Path], counts: dict, unseen: list[str], skip_top=SKIP_TOP, own=(), links=None):
     """Every regular file under `root` as (relative path with "/", os.DirEntry), never through a link, unless it is one of
     the app's own folders that you keep elsewhere (own: their relative paths, _doc_folders and MAY_LINK), and never
     into another backed-up folder (it has its own turn). Of the library's .index only stateshape.IN_INDEX. unseen
-    gets the relative path of each folder that can't be listed: what is in it is there and not known."""
+    gets the relative path of each folder that can't be listed: what is in it is there and not known. links gets that of
+    each link that is not followed."""
     base = fsio.long(root, always=True)
     stack = [("", base)]
     while stack:
@@ -533,6 +534,8 @@ def _walk(root: Path, others: list[Path], counts: dict, unseen: list[str], skip_
                 linked = _is_link(e)
                 if linked and sub not in own:
                     counts["links"] += 1
+                    if links is not None:
+                        links.append(sub)
                     continue
                 is_dir = e.is_dir(follow_symlinks=linked)
                 is_file = e.is_file(follow_symlinks=False)
@@ -1046,13 +1049,13 @@ def _run(lib: Library, dest: Path, started: dt.datetime, progress, same: bool, c
             raise _DestError(OSError(errno.ENOSPC, os.strerror(errno.ENOSPC)))
         done, ever = set(), set()   # what was dealt with, whatever came of it; what was listed at any look
         for look in range(LOOKS):   # until nothing new is there: a file renamed or moved meanwhile has another path now
-            here, hidden, vanished, before = set(), [], [], len(done)
+            here, hidden, vanished, links, before = set(), [], [], [], len(done)
             seen = dict.fromkeys(counts, 0)
             for rname, root in lib.roots.items():
                 others = [r for k, r in roots.items() if k != rname]
                 unseen: list[str] = []
                 for rel, e in _walk(root, others, seen, unseen, SKIP_TOP if _same(root, lib.vault) else SKIP_TOP_OTHER,
-                                    own[rname]):
+                                    own[rname], links):
                     key = (rname, rel)
                     here.add(key)
                     if key in done:
@@ -1186,7 +1189,7 @@ def _run(lib: Library, dest: Path, started: dt.datetime, progress, same: bool, c
         return {
             "ok": True, "id": sid, "at": _iso(started), "destination": str(dest), "store": str(store),
             "files": len(entries), "bytes": total, "copied_files": copied_files, "copied_bytes": copied_bytes,
-            "unchanged_files": len(entries) - copied_files, "left_out": counts, "browsable": browsable,
+            "unchanged_files": len(entries) - copied_files, "left_out": counts, "links": sorted(links)[:50], "browsable": browsable,
             **checked, "removed": pruned["removed"], "freed": pruned["freed"],
             "damaged_lists": pruned["damaged_lists"], "torn": sorted(rel for _r, rel in torn),
             "away": sorted({fsio.plain(folders[k]) for k in away} | {fsio.plain(p) for p in folders_gone(lib.vault)}),

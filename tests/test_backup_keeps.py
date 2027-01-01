@@ -854,6 +854,21 @@ def test_a_folder_of_the_apps_that_is_a_link_to_one_elsewhere_is_copied(lib, tmp
         S.check_destination(lib, tmp_path / "other disk" / "backups")
 
 
+def test_a_trash_folder_that_is_a_link_is_not_followed_and_is_named(lib, tmp_path):
+    """What the link leads to may be anything, backups too. The report says that the trash is not in the backup."""
+    far = tmp_path / "other disk"
+    far.mkdir()
+    (far / "secret.txt").write_text("not of the library")
+    shutil.rmtree(lib.vault / ".trash", ignore_errors=True)
+    try:
+        (lib.vault / ".trash").symlink_to(far, target_is_directory=True)
+    except OSError:
+        pytest.skip("no links here")
+    r = _run(lib, tmp_path)
+    assert r["links"] == [".trash"] and r["left_out"]["links"] == 1
+    assert not any("secret.txt" in p or ".trash" in p for p in _listed(r["store"], r["id"]))
+
+
 @pytest.mark.parametrize("wiped", [b"", b"\0" * 17, b"\xff\xfe"])
 def test_a_folder_whose_mark_was_wiped_is_the_same_folder(lib, tmp_path, wiped):
     cards = lib.vault / "cards"

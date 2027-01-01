@@ -363,8 +363,19 @@ def test_chats_gone_with_their_folder_are_said_and_can_be_let_go(ctx, server):
     backed_up(lambda: _call(server["base"], "POST", "/api/backup/run"))
     chats.rename(server["tmp"] / "chats-away")
     chats.mkdir()
+    trash, real = server["vault"] / ".trash", server["tmp"] / "trash-elsewhere"
+    trash.rename(real)
+    try:
+        trash.symlink_to(real, target_is_directory=True)
+    except OSError:                                                 # Windows without the right to make links
+        real.rename(trash)
     assert backed_up(lambda: _call(server["base"], "POST", "/api/backup/run"))["lost"] == {"state/chats": 1}
     page.evaluate("window.__rbSettings.open('backup')")
+    if trash.is_symlink():
+        expect(page.locator("#ls-backup")).to_contain_text("The trash of your library (.trash) is such a link, so what you deleted is not in the backup")
+        _shot(page, "backup-7-trash-is-a-link")
+        trash.unlink()
+        real.rename(trash)
     sec = page.locator("#ls-backup")
     expect(sec.locator("#bk-lost")).to_contain_text("chats (1 file)")
     sec.locator("#bk-let-go").scroll_into_view_if_needed()
