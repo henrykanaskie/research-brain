@@ -1,0 +1,330 @@
+"""One conversation in several windows, the PDF window too: an edit of an answer goes to that answer and is there once,
+whoever made it and however late it is saved. Both versions are kept only when two windows edited the same text.
+
+Run:  python -m pytest -q tests/e2e/test_one_conversation_e2e.py
+"""
+from __future__ import annotations
+
+import json
+
+import pytest
+
+pytest.importorskip("playwright.sync_api")
+from playwright.sync_api import TimeoutError, expect  # noqa: E402
+
+from test_notes_e2e import _call  # noqa: E402
+from test_question_kept_e2e import _until  # noqa: E402
+from test_slide_text_e2e import DECK_ANSWER, HEADINGS, MORE_ABOVE, _heading  # noqa: E402
+from test_slide_typing_e2e import LAST, STRAY, TWICE, _ask, _decks, _ended, _in_slide, _kept, _type, _window, empty  # noqa: E402, F401
+
+DECK = [{"role": "user", "content": "Make slides"}, {"role": "assistant", "content": DECK_ANSWER}]
+# what is asked of the conversations takes ms() milliseconds longer
+SLOW = """([methods, ms]) => { const real = window.fetch, wait = new Function('return ' + ms);
+  window.fetch = async (u, o) => { if (String(u).includes('/api/chats/') && methods.includes((o && o.method) || 'GET')) await new Promise((r) => setTimeout(r, wait())); return real(u, o); }; }"""
+
+
+def _put(server, messages, key="library"):
+    _call(server["base"], "PUT", f"/api/chats/{key}", {"messages": messages})
+
+
+def _paper(server, messages=DECK):
+    pid = _call(server["base"], "POST", "/api/notes", {"type": "paper", "title": "Flow pulsing", "body": "x"})["id"]
+    _put(server, messages, f"paper-{pid}")
+    return pid
+
+
+def _about(page, pid, decks=1):
+    page.evaluate("id => window.__rb.chatAboutPaper(id)", pid)
+    expect(page.locator("#chat-log .md-visual-slides")).to_have_count(decks)
+    page.wait_for_timeout(500)
+    return page
+
+
+def _kept_here(page, pid):
+    """As an earlier version left it: the paper's conversation in this browser's storage too."""
+    page.evaluate("([id, had]) => localStorage.setItem(window.RBDrafts.at('paperChat.' + id), JSON.stringify(had))", [pid, DECK])
+
+
+def _pdf(ctx, server, pid):
+    page = ctx.new_page()
+    page.goto(f"{server['base']}/viewer/{pid}?tab=ask")
+    page.wait_for_function("window.RBDrafts && window.RBDrafts.lib")
+    page.locator("#tabAsk").click()
+    page.evaluate(STRAY)
+    expect(page.locator("#askLog .am.ai").first).to_be_visible()
+    return page
+
+
+def _in_slide_beside_the_pdf(page):
+    page.bring_to_front()
+    deck = page.locator("#askLog .md-visual-slides").last
+    expect(deck.locator(".sl-th").nth(1)).to_be_visible()
+    page.wait_for_timeout(300)
+    if not deck.locator("textarea:visible").count():
+        deck.locator(".sl-th").nth(1).click()
+    deck.locator("textarea:visible").first.click()
+    page.keyboard.press("Control+End")
+
+
+def _shown(page):
+    """The line typed in of each version of the slides in an app window."""
+    return page.evaluate("last => window.__rb.S.chat.map((m) => m.content || '').filter((t) => t.includes(last)).map((t) => t.split(last)[1].split('\"')[0])", LAST)
+
+
+def test_slides_edited_beside_the_pdf_are_kept_and_shown_in_the_app(ctx, server):
+    """Nothing in the PDF window heard of the edit: it was on the screen, and gone with the window."""
+    pid = _paper(server)
+    app, pdf = _about(_window(ctx, server), pid), _pdf(ctx, server, pid)
+    _in_slide_beside_the_pdf(pdf)
+    _type(pdf, " beside the PDF")
+    _until(lambda: _decks(server, f"paper-{pid}") == [" beside the PDF"], pdf)
+    _until(lambda: _shown(app) == [" beside the PDF"], app)
+    _type(pdf, " and closed")
+    pdf.close()
+    pdf = _pdf(ctx, server, pid)
+    _until(lambda: _decks(server, f"paper-{pid}") == [" beside the PDF and closed"], pdf)
+    _in_slide_beside_the_pdf(pdf)
+    assert pdf.evaluate("document.activeElement.value").endswith(" beside the PDF and closed")
+
+
+@pytest.mark.parametrize("what", ["style", "edit", "caption"])
+def test_a_figure_changed_beside_the_pdf_is_kept(ctx, server, what):
+    chart = {"kind": "line", "title": "Thrust vs power", "data": [{"P": 1, "T": 52}, {"P": 2, "T": 98}, {"P": 3, "T": 141}],
+             "x": {"field": "P", "title": "Power (kW)"}, "y": {"field": "T", "title": "Thrust (mN)"}}
+    pid = _paper(server, [DECK[0], {"role": "assistant", "content": f"Here:\n\n```chart\n{json.dumps(chart)}\n```\n"}])
+    pdf = _pdf(ctx, server, pid)
+    box = pdf.locator("#askLog .md-visual-chart")
+    expect(box.locator(".md-visual-fig svg")).to_be_visible(timeout=30000)
+    pdf.wait_for_timeout(500)
+    box.scroll_into_view_if_needed()
+    box.hover()
+    if what == "style":
+        box.locator(".lk-btn").click()
+        pdf.locator('.lk-menu [data-look="paper"]').click()
+        said = '"look":"paper"'
+    elif what == "caption":
+        box.get_by_role("button", name="Caption").click()
+        pdf.keyboard.type("Thrust rises")
+        pdf.keyboard.press("Enter")
+        said = "Thrust rises"
+    else:
+        box.locator(".fe-edit").click()
+        sheet = pdf.locator(".fe-sheet")
+        sheet.locator('.fe-words label:has(small:text-is("Thrust vs power")) input').fill("Force")
+        sheet.get_by_role("button", name="Save").click()
+        said = '"Force"'
+    _until(lambda: said in _kept(server, f"paper-{pid}")[1].replace('": ', '":'), pdf)
+    expect(box.locator(".md-visual-fig svg")).to_be_visible()
+
+
+@pytest.mark.parametrize("about", ["library", "paper"])
+@pytest.mark.parametrize("leaves", [True, False])
+def test_slides_edited_in_turn_in_two_windows_are_there_once(ctx, server, about, leaves):
+    """Each turn left another deck, and said that the answer had been changed in another window too."""
+    if about == "library":
+        key = "library"
+        _put(server, DECK)
+        pages = [_window(ctx, server) for _ in range(2)]
+    else:
+        pid = _paper(server)
+        key = f"paper-{pid}"
+        pages = [_about(_window(ctx, server), pid) for _ in range(2)]
+    want = ""
+    for turn in range(5):
+        page = pages[turn % 2]
+        _in_slide(page)
+        assert page.evaluate("document.activeElement.value").endswith(LAST + want)
+        _type(page, f" {turn}")
+        want += f" {turn}"
+        _until(lambda: _decks(server, key) == [want], page)
+        if leaves:
+            page.evaluate("document.activeElement.blur()")
+        _until(lambda: pages[1 - turn % 2].evaluate("s => { const S = window.__rb.S; return S.chat.some((m) => m.content.includes(s)); }", want) or not leaves, page)
+        page.wait_for_timeout(700)
+    for page in pages:
+        page.evaluate("document.activeElement.blur()")
+        _until(lambda: _shown(page) == [want], page)
+        expect(page.locator("#chat-log .md-visual-slides")).to_have_count(1)
+        expect(page.locator(".toast", has_text=TWICE)).to_have_count(0)
+
+
+def test_a_question_asked_before_the_library_s_copy_has_come(ctx, server):
+    """One window: the slides edited in it stood beside the ones the library had."""
+    pid = _paper(server)
+    page = _window(ctx, server)
+    _kept_here(page, pid)
+    page.evaluate(SLOW, [["GET"], "1500"])
+    page.locator("#btn-chat").click()
+    page.evaluate("id => window.__rb.chatAboutPaper(id)", pid)
+    _in_slide(page)
+    _type(page, " mine", 20)
+    _ask(page, "And the cost?")
+    _ended(page)
+    page.wait_for_timeout(2000)
+    assert _decks(server, f"paper-{pid}") == [" mine"] == _shown(page)
+    assert len(_kept(server, f"paper-{pid}")) == 4
+    # asked while the conversation is still to come: it goes along to the AI, and the question comes after it
+    page.reload()
+    page.wait_for_function("window.__rb && window.__rb.S.loaded && window.RBDrafts.lib")
+    page.evaluate(SLOW, [["GET"], "1500"])
+    page.locator("#btn-chat").click()
+    with page.expect_request("**/api/chat/stream") as sent:
+        page.evaluate("id => { window.__rb.chatAboutPaper(id); void window.__rb.sendChat('And now?'); }", pid)
+    assert [m["content"] for m in sent.value.post_data_json["history"]][::2] == ["Make slides", "And the cost?"]
+    _ended(page)
+    _until(lambda: _kept(server, f"paper-{pid}")[::2] == ["Make slides", "And the cost?", "And now?"], page)
+
+
+def test_slides_about_a_paper_edited_while_the_browser_s_storage_is_full(ctx, server):
+    pid = _paper(server)
+    page = _window(ctx, server)
+    _kept_here(page, pid)
+    _about(page, pid)
+    _in_slide(page)
+    page.evaluate("""() => { let s = 'x'.repeat(1 << 20); for (let k = 0; s.length; ) { try { localStorage.setItem('fill' + k, s); k++; } catch { s = s.slice(0, s.length >> 1); } } }""")
+    _type(page, " some words", 60)
+    page.wait_for_timeout(1200)
+    _type(page, " more", 60)
+    page.evaluate("document.activeElement.blur()")
+    page.wait_for_timeout(1500)
+    page.evaluate("Object.keys(localStorage).filter((k) => k.startsWith('fill')).forEach((k) => localStorage.removeItem(k))")
+    assert _decks(server, f"paper-{pid}") == [" some words more"] == _shown(page)
+
+
+def test_letters_of_a_closed_window_go_to_their_own_conversation(ctx, server):
+    """New chat in another window, and the same question asked there: the conversation was listed twice, with and without them."""
+    _put(server, DECK)
+    a, b = _window(ctx, server), _window(ctx, server)
+    expect(b.locator("#chat-log .md-visual-slides")).to_have_count(1)
+    a.evaluate(SLOW, [["PUT"], "60000"])
+    _in_slide(a)
+    _type(a, " last letters", 30)
+    a.close()
+    b.bring_to_front()
+    b.locator("#btn-chat-clear").click()
+    _until(lambda: _kept(server) == [], b)
+    _ask(b, "Make slides")
+    _ended(b)
+    b.close()
+    page = _window(ctx, server)
+    past = lambda: [_decks(server, t["key"]) for t in _call(server["base"], "GET", "/api/chats") if "~" in t["key"]]  # noqa: E731
+    _until(lambda: past() == [[" last letters"]], page)
+    assert _kept(server)[0] == "Make slides" and len(_kept(server)) == 2 and _decks(server) == []
+
+
+def test_every_letter_beside_the_pdf_stays_while_the_app_edits_the_same_slides(ctx, server):
+    """The PDF window drew its conversation again, and the letters went to the page."""
+    pid = _paper(server)
+    app, pdf = _about(_window(ctx, server), pid), _pdf(ctx, server, pid)
+    _in_slide_beside_the_pdf(pdf)
+    _in_slide(app)
+    _type(app, " app")
+    _until(lambda: _decks(server, f"paper-{pid}") == [" app"], app)
+    pdf.bring_to_front()
+    _type(pdf, " mine and more")
+    assert pdf.evaluate("window.__stray") == ""
+    assert pdf.evaluate("document.activeElement.value").endswith(LAST + " mine and more")
+    _until(lambda: _decks(server, f"paper-{pid}") == [" app", " mine and more"], pdf)
+    pdf.evaluate("document.activeElement.blur()")
+    expect(pdf.locator("#askLog .md-visual-slides")).to_have_count(2)
+
+
+def test_saves_whose_replies_are_lost_leave_one_version(ctx, server):
+    """Each of them left another deck, also once another window had edited it meanwhile."""
+    _put(server, DECK)
+    a, b = _window(ctx, server), _window(ctx, server)
+    _in_slide(a)
+    _in_slide(b)
+    _type(b, " theirs")
+    _until(lambda: _decks(server) == [" theirs"], b)
+    a.evaluate("""() => { const real = window.fetch; window.__lost = true;
+      window.fetch = async (u, o) => { const r = await real(u, o); if (window.__lost && o && o.method === 'PUT' && String(u).includes('/api/chats/')) throw new TypeError('Failed to fetch'); return r; }; }""")
+    a.bring_to_front()
+    for w in " one", " two", " three":
+        _type(a, w)
+        a.wait_for_timeout(700)
+    a.evaluate("window.__lost = false")
+    _type(a, " four")
+    _until(lambda: sorted(_decks(server)) == [" one two three four", " theirs"], a)
+    a.evaluate("document.activeElement.blur()")
+    _until(lambda: sorted(_shown(a)) == sorted(_shown(b)) == [" one two three four", " theirs"], a)
+
+
+def test_an_edit_goes_to_its_answer_while_saves_are_slow(ctx, server):
+    """Two answers with the same slides, and messages put in above them while a save is under way: all of it was there twice."""
+    _put(server, [*DECK, {"role": "user", "content": "Again"}, DECK[1]])
+    page = _window(ctx, server)
+    decks = page.locator("#chat-log .msg.assistant .md-visual-slides")
+    expect(decks).to_have_count(2)
+    page.evaluate(SLOW, [["PUT"], "300 + Math.random() * 1700"])
+    page.wait_for_timeout(500)
+    _heading(decks.first, "Cambria")
+    page.evaluate(MORE_ABOVE)
+    _heading(decks.nth(1), "Georgia")
+    page.wait_for_timeout(6000)
+    assert page.evaluate(HEADINGS) == ["", "Cambria", "Georgia"]
+    assert [("Cambria" in t, "Georgia" in t) for t in _kept(server)[1::2]] == [(False, False), (True, False), (False, True)]
+    assert _kept(server)[::2] == ["Asked in another window", "Make slides", "Again"]
+
+
+WORDS = "last => [...new Set(window.__rb.S.chat.map((m) => m.content || '').filter((t) => t.includes(last)).map((t) => t.split(last)[1].split('\"')[0]))].sort()"
+
+
+@pytest.mark.parametrize("ms", [0, 900])
+def test_three_windows_at_once_lose_nothing(ctx, server, ms):
+    """The app twice and the PDF window, each typing in the same slides, asking, beginning anew and closing while saves are
+    slow: every word and question is kept, once, in its own conversation, and the windows show what the library has."""
+    pid = _paper(server)
+    key = f"paper-{pid}"
+    a, b, pdf = _about(_window(ctx, server), pid), _about(_window(ctx, server), pid), _pdf(ctx, server, pid)
+    for page in (a, b, pdf):
+        page.evaluate(SLOW, [["GET", "PUT", "POST"], str(ms)])
+    log = lambda page: "#askLog" if page is pdf else "#chat-log"  # noqa: E731
+
+    def type_in(page, n, words):
+        page.bring_to_front()
+        deck = page.locator(f"{log(page)} .md-visual-slides").nth(n)
+        for _ in range(20):  # (it can be drawn again just then, with what another window typed)
+            try:
+                if not deck.locator("textarea:visible").count():
+                    deck.locator(".sl-th").nth(1).click(timeout=1500)
+                deck.locator("textarea:visible").first.click(timeout=1500)
+                break
+            except TimeoutError:
+                continue
+        page.keyboard.press("Control+End")
+        _type(page, words, 20)
+        assert words in page.evaluate("document.activeElement.value")
+
+    def settled():
+        for page in (a, b, pdf):
+            page.evaluate("document.activeElement.blur()")
+        _until(lambda: a.evaluate(WORDS, LAST) == b.evaluate(WORDS, LAST) == sorted(_decks(server, key)), a)
+        a.wait_for_timeout(700 + 3 * ms)
+        assert a.evaluate(WORDS, LAST) == b.evaluate(WORDS, LAST) == sorted(_decks(server, key))
+        return _decks(server, key)
+    type_in(pdf, 0, " p1")
+    type_in(a, 0, " a1")       # of the same slides or of those with p1, as it comes
+    type_in(pdf, 0, " p2")
+    type_in(a, 0, " a2")
+    type_in(pdf, 0, " p3")
+    type_in(a, 0, " a3")
+    decks = settled()
+    assert all(any(w in d for d in decks) for w in (" p1", " p2", " p3", " a1", " a2", " a3")), decks
+    words = [set(d.split()) for d in decks]
+    assert not any(x <= y for i, x in enumerate(words) for j, y in enumerate(words) if i != j), decks
+    _ask(b, "And the cost?")
+    type_in(a, 0, " a4")
+    _ended(b)
+    decks = settled()
+    assert sum(" a4" in d for d in decks) == 1 and _kept(server, key).count("And the cost?") == 1
+    type_in(a, 0, " a5")
+    a.locator("#btn-chat-clear").click()   # New chat, with the last letters on their way
+    _until(lambda: a.evaluate("window.__rb.S.chat.length") == 0, a)
+    a.close()
+    b.evaluate("document.activeElement.blur()")
+    there = lambda: {t["key"]: _kept(server, t["key"]) for t in _call(server["base"], "GET", "/api/chats")}  # noqa: E731
+    _until(lambda: [sum(" a5" in t for t in said) for said in there().values()] == [1], b)
+    [said] = there().values()
+    assert said.count("And the cost?") == 1 and len([t for t in said if LAST in t]) == len(decks)
+    assert pdf.evaluate("window.__stray") == ""

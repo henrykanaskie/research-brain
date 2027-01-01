@@ -1702,8 +1702,8 @@
       box.append(el('p', { class: 'sl-pfnote sl-pfperm', text: (d && d.permission) || 'Reusing a published figure may need the publisher’s permission. The credit stays on the slide.' }));
       return box;
     }
-    function paintEditor() {
-      if (sel < 0 || !outline.slides[sel]) { editor.replaceChildren(); return; }
+    function paintEditor(to = editor) {
+      if (sel < 0 || !outline.slides[sel]) { to.replaceChildren(); return; }
       const s = outline.slides[sel];
       const kind = el('select', { id: id() });
       for (const [v, l] of KINDS) { const o = el('option', { value: v, text: l }); if (v === s.layout) o.selected = true; kind.append(o); }
@@ -1859,8 +1859,32 @@
           outline.slides.splice(sel, 1); sel = Math.min(sel, outline.slides.length - 1); changed(true); paintEditor();
         } }),
         el('button', { class: 'sl-btn', type: 'button', text: 'Done', onclick: () => select(-1) }));
-      editor.replaceChildren(el('div', { class: 'sl-ed' }, rows), acts);
+      to.replaceChildren(el('div', { class: 'sl-ed' }, rows), acts);
     }
+    // These slides were changed in another window, and the cursor rests in one of them here (static/chatkeep.js): every box
+    // says what it says there, and stays the box you are in. Not when the slide that is open has other boxes by now
+    const boxesOf = (part) => [...part.querySelectorAll('input, textarea, select')];
+    const read = (text) => { try { return JSON.parse(text); } catch { return null; } };
+    bx.fits = (text) => {
+      const next = read(text), was = outline.slides[sel], now = next && next.slides && next.slides[sel];
+      return !!next && Array.isArray(next.slides) && (!was || (!!now && now.layout === was.layout && next.slides.length === outline.slides.length));
+    };
+    bx.adopt = (text) => {
+      const into = (a, b) => {  // (what the boxes write to stays the same object)
+        for (const k of Object.keys(a)) if (!(k in b)) { if (Array.isArray(a)) a.length = b.length; else delete a[k]; }
+        for (const k of Object.keys(b)) if (a[k] && b[k] && typeof a[k] === 'object' && typeof b[k] === 'object' && Array.isArray(a[k]) === Array.isArray(b[k])) into(a[k], b[k]); else a[k] = b[k];
+      };
+      if (text === cur) return;
+      into(outline, read(text));
+      cur = text;
+      remember(cur, sel); rememberAll(cur, allSlides);
+      const fresh = el('div');
+      paintEditor(fresh);
+      const here = boxesOf(editor), there = boxesOf(fresh);
+      if (here.length === there.length) here.forEach((b, i) => { if (b.type === 'checkbox') b.checked = there[i].checked; else if (b.value !== there[i].value) b.value = there[i].value; });
+      else if (!editor.contains(document.activeElement)) paintEditor();
+      refresh(0);
+    };
     function select(i, keepBig) {
       if (i !== sel) { pf.open = false; pf.page = 0; pf.box = null; }
       sel = i;

@@ -184,9 +184,9 @@ nothing it could sign in with.
   this address, with the library they belong to (`static/drafts.js`), whether or not they are private, and so is an answer in the
   chat, or an edit of one, that is not saved yet with its question. Each is removed when
   it is saved, sent or discarded (an answer in a review also when you close the review). Text whose note, paper or line was
-  deleted meanwhile is offered when the app opens: it can become a new note, always a private one, or be discarded. The conversation about a
-  paper, the saved views and filter of the map and what is attached to General are kept there the same way, and stay. When
-  another library is opened there they stay, not shown and not saved into that one, until their own library is opened again:
+  deleted meanwhile is offered when the app opens: it can become a new note, always a private one, or be discarded. The saved
+  views and filter of the map and what is attached to General are kept there the same way, and stay. A conversation is not: it is
+  in the library only. When another library is opened there they stay, not shown and not saved into that one, until their own library is opened again:
   on a browser you share, save first, or clear the browser's data for this address. Versions before this one kept a paper's
   conversation and a question typed beside its PDF without the library: those are shown and saved only once you say that
   they are of the library you have open.

@@ -1266,21 +1266,31 @@ manifest and its service worker, which caches `/static/` only).
   no `assistant` message follows has no answer: the chat shows it with Ask again and doesn't send it with the next question.
   While it is being answered in another window of the same browser (a Web Lock says so, `static/drafts.js` answering) that is
   said instead, and the answer is shown once it is saved.
-- An answer that is shown is kept in the browser until the conversation is saved with it (`static/app.js` keepAnswer). What a
-  closed window left is saved by the next one: `POST /api/chats/{key}/answer` body `{"question", "answer", "title", "instead",
-  "fresh", "turn"}` → `{"added"}`. It goes under that question, if the question is still there and has no other answer; `instead`:
-  the text of the answer it takes the place of; `fresh`: the question had not been saved either and is added too. An edit of an
-  answer (its slides, a figure's caption) is kept and sent the same way. `instead` is a list then: each text the answer can have
-  in the library, the newest last. The answer with one of them is replaced, under whichever question with these words it is, or in
-  Past chats when the conversation was put away meanwhile. When it has none of them it was edited in another window too, and the
-  edit is added beside the answer that is there. `turn`: `[which, of how many]` questions with these words it answers, counted
-  from 0; it says which of two equal answers is meant, and an edit is not put beside an answer when one of those questions is gone.
+- An answer that is shown is kept in the browser until the conversation is saved with it (`static/chatkeep.js` journal). What a
+  closed window left is saved by the next one: `POST /api/chats/{key}/answer` body `{"question", "answer", "title", "fresh"}` →
+  `{"added"}`. It goes under that question, if the question is still there (in Past chats too) and has no other answer; `fresh`:
+  the question had not been saved either and is added too. An edit of an answer (its slides, a figure's caption) is kept and
+  sent the same way.
+
+## ADDED: One conversation in several windows (src/research_brain/chats.py merge, static/chatkeep.js)
+- The library has the one copy that is kept, also of a conversation about a paper. Every message has an `id` that never
+  changes, made by the window it was written in; a message saved by an earlier version is given one made from its words, the same
+  wherever it is read. An answer that was edited has `v` `{window: when it last edited it}`: one text was made from another when
+  its `v` has all of the other's. `did`: when its `pin` or `regionEdit` last changed. None of these goes to an AI or into an export.
+- `PUT /api/chats/{key}` body `{"messages", "title", "gone", "begun", "by", "library"}`: `gone` the ids of what the window took
+  out, `begun` the conversation began with New chat, `by` the window. → the conversation as it is kept now, with what other
+  windows said, and `names` `{id: the id it has here}`. A later edit takes the place of the one it was made from; of two made from
+  the same text both are kept. When the conversation was put away meanwhile, what is new goes there, and `key` says so.
+  Without `gone` (a window of an earlier version) the conversation is replaced by what is sent.
+- `GET /api/events` sends `chat-changed` `{"key", "by"}` when a conversation changed: a window that has it open reads it again.
+- `POST /api/chats/{key}/reopen` → the conversation: one of Past chats is the current one again, and the current one goes there.
 
 ## ADDED: The chat opens on the conversation just left, or on a new one (src/research_brain/chats.py put_away)
 - `POST /api/chats/{key}/put-away` → `{"key": "<key>~<stamp>"}` (`""` when there was nothing to keep): the
   conversation under `key` becomes an earlier one (Past chats), whole and with the time it was last used, and `key`
   starts empty. The page calls it when the chat is opened on a conversation last used more than an hour ago; one
-  used since then goes on. A paper's conversation is never put away.
+  used since then goes on. A paper's conversation is never put away for its age. New chat calls it with
+  `{"ids": [the messages it has], "by"}`: a conversation that is another one by now stays.
 
 - A conversation whose file can't be opened just now: `GET`, `PUT` and `put-away` answer 503 in plain words and change
   nothing; `GET /api/chats` lists it with `held: true` (and `count` 0).

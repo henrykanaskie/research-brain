@@ -36,6 +36,13 @@ MAX_THREADS = 150
 KEY_RE = re.compile(r"(?:library|general|paper-[a-z0-9][a-z0-9-]{0,160}|topics-[a-z0-9][a-z0-9-]{0,80}(\+[a-z0-9][a-z0-9-]{0,80}){0,7})"
                     r"(?:~[a-z0-9]{4,20})?")
 _lock = threading.RLock()
+_ID = re.compile(r"[\w.:-]{1,200}")
+IDS = 1000      # how many messages that left a conversation are remembered by their ids
+EDITORS = 30    # and how many windows that edited an answer
+
+
+def _number(n) -> bool:
+    return isinstance(n, (int, float)) and not isinstance(n, bool)
 
 
 class ChatError(ValueError):
@@ -223,6 +230,13 @@ def _clean(m: dict) -> dict | None:
     if not text.strip():
         return None
     out = {"role": m["role"], "content": cut_text(text)}
+    if isinstance(m.get("id"), str) and _ID.fullmatch(m["id"]):  # which message it is, for good (named)
+        out["id"] = m["id"]
+    v = {w: n for w, n in m["v"].items() if _number(n)} if isinstance(m.get("v"), dict) else {}
+    if v:  # which edit of it: when each window last changed its text (covers)
+        out["v"] = dict(sorted(v.items(), key=lambda x: x[1])[-EDITORS:])
+    if _number(m.get("did")):  # when it was last pinned, or its region changes answered (DONE_TO)
+        out["did"] = m["did"]
     if isinstance(m.get("sources"), list):  # just what the answer cited: ids and titles, not the passages
         out["sources"] = [{"id": str(s.get("id", ""))[:200], "title": str(s.get("title", ""))[:300]}
                           for s in m["sources"][:12] if isinstance(s, dict) and s.get("id")]
@@ -370,13 +384,13 @@ def _tidy_summary(summary: str) -> str:
 
 def load(store, key: str) -> dict:
     """The conversation kept under `key`, an empty one when there is none. Raises OSError when its file can't be opened just
-    now: that is not an empty conversation, which New chat may forget and the window may start over."""
-    d = fsio.load_json(_path(store, key))
-    if not d:
-        return {"key": key, "title": "", "summary": "", "messages": [], "updated": 0}
-    msgs = [c for c in (_clean(m) for m in tidy(d.get("messages") or [])) if c]
+    now: that is not an empty conversation, which New chat may forget and the window may start over. `gone` and `folded`:
+    the ids of the messages that were taken out of it, and of those its summary has."""
+    d = fsio.load_json(_path(store, key)) or {}
     out = {"key": key, "title": str(d.get("title") or ""), "summary": _tidy_summary(str(d.get("summary") or "")),
-           "messages": msgs, "updated": d.get("updated") or 0}
+           "messages": _cleaned(d.get("messages")), "updated": d.get("updated") or 0,
+           **{k: [i for i in d[k] if isinstance(i, str)] if isinstance(d.get(k), list) else [] for k in ("gone", "folded")}}
+    named(out["messages"])
     if isinstance(d.get("compaction"), dict):
         out["compaction"] = d["compaction"]
     return out
@@ -391,175 +405,238 @@ def summary_for(store, key: str | None) -> str:
         return ""
 
 
-def _names(messages: list[dict]) -> list[str]:
-    """Each message, short. The same words said again are a message of their own."""
-    out, times = [], {}
-    for m in messages:
-        k = hashlib.sha1(f"{m['role']} {m['content']}".encode("utf-8", "replace")).hexdigest()[:12]
-        times[k] = times.get(k, 0) + 1
-        out.append(f"{k}.{times[k]}")
-    return out
+def _cleaned(messages) -> list[dict]:
+    return [c for c in (_clean(m) for m in tidy(messages or [])) if c]
 
 
+# ---------------------------------------------------------------- one conversation in several windows
+# Every message has an id that never changes, made by the window it was written in (static/chatkeep.js). An answer whose text
+# was edited has a revision as well, `v`: for each window that edited it, when it last did. So two copies of a conversation
+# are put together by what each message is, not by what it says.
 DONE_TO = ("pin", "regionEdit")  # what you do to a message that is there already
 
 
-def _done(m: dict) -> str:
-    return hashlib.sha1(json.dumps([m.get(k) for k in DONE_TO], sort_keys=True).encode()).hexdigest()[:8]
+def _said(m: dict) -> tuple:
+    return m["role"], m["content"].strip()
 
 
-def marks(messages: list[dict]) -> list[str]:
-    """Each message, short, and what was done to it: what a window sends back to say which of the kept messages it has seen
-    (merge)."""
-    return [f"{k}~{_done(m)}" for k, m in zip(_names(messages), messages)]
+def named(messages: list[dict], kept: list[dict] = ()) -> dict:
+    """Gives the messages of an earlier version, which have no id, theirs: that of the kept message with the same words, else
+    one made from the words (and how often they were said before), which is the same wherever it is made. A whole conversation
+    whose ids an earlier version took off the file is known by its words too. Returns {id it had: id it has here}."""
+    there, words = {m["id"] for m in kept}, {_said(m) for m in kept}
+    taken = {m.get("id") for m in messages}
+    both = sum(_said(m) in words for m in messages)
+    lost = there.isdisjoint(taken) and both > max(1, min(len(messages), len(kept)) // 2)
+    times, names = {}, {}
+    for m in messages:
+        was, say = m.get("id"), _said(m)
+        if was and not lost:
+            continue
+        here = next((k["id"] for k in kept if _said(k) == say and k["id"] not in taken), None)
+        if not here and not was:
+            times[say] = times.get(say, 0) + 1
+            here = f"t:{hashlib.sha1(' '.join(say).encode('utf-8', 'replace')).hexdigest()[:16]}.{times[say]}"
+        if here:
+            m["id"] = here
+            taken.add(here)
+            if was:
+                names[was] = here
+    return names
 
 
-def merge(kept: list[dict], mine: list[dict], seen) -> list[dict] | None:
-    """Two windows went on with one conversation. `kept`: as the other one saved it; `mine`: as this one has it; `seen`:
-    the marks of what this one was last given. None when nothing in `kept` is new to this one. Else both: what the other
-    window said, changed or did to a message (a pin), and what this one did, each after the message it followed."""
-    seen, own, theirs = dict(str(s).partition("~")[::2] for s in seen), _names(mine), _names(kept)
-    there = dict(zip(theirs, kept))
+def covers(a: dict, b: dict) -> bool:
+    """Whether the text of `a` is that of `b`, or was made from it."""
+    v = a.get("v", {})
+    return all(v.get(w, 0) >= n for w, n in b.get("v", {}).items())
 
-    def joined(m: dict, k: str) -> dict:  # what this window did to it, else what the other one did
-        if k not in there or seen.get(k) != _done(m) or _done(there[k]) == _done(m):
-            return m
-        return {**{f: v for f, v in m.items() if f not in DONE_TO}, **{f: there[k][f] for f in DONE_TO if f in there[k]}}
-    both = [joined(m, k) for m, k in zip(mine, own)]
-    have = dict(zip(own, both))
-    if all(k in seen or k in have for k in theirs) and both == mine:
-        return None
-    stay = [k for k in theirs if k not in seen or k in have]  # (without what this window took out)
-    out = [have.get(k, there[k]) for k in stay]
-    shared = [i for i, k in enumerate(own) if k in stay]
+
+def _from_one(a: dict, b: dict, w: str) -> bool:
+    """Whether two texts are edits that the window `w` made from the same one."""
+    return covers(b, a) or {**a.get("v", {}), w: 0} == {**b.get("v", {}), w: 0}
+
+
+def merge(kept: list[dict], mine: list[dict]) -> tuple[list[dict], dict]:
+    """The kept conversation with what a window has of it: a message that is new goes after the one it followed there, and a
+    later edit of an answer takes the place of the earlier one. Of two edits made from the same text both are kept, the
+    window's as a message of its own. Returns it, and {id in the window: id it has now}."""
+    out, names, own = list(kept), {}, [m["id"] for m in mine]
+    last = max((i for i, k in enumerate(own) if k in {m["id"] for m in kept}), default=-1)
     at = 0
-    for i, (m, k) in enumerate(zip(both, own)):
-        if k in stay:
-            at = stay.index(k) + 1
-        elif k not in seen or not shared or i < shared[0]:  # (seen and gone: the other window changed it, or took it out)
-            if i and m["role"] == "assistant" and own[i - 1] in stay:  # an answer goes under its question
-                at = stay.index(own[i - 1]) + 1
-            elif not shared or i > shared[-1]:
+    for i, m in enumerate(mine):
+        ids = [x["id"] for x in out]
+        beside = -1
+        while m["id"] in ids and not covers(m, out[ids.index(m["id"])]) and not covers(out[ids.index(m["id"])], m):
+            if _said(m) == _said(out[ids.index(m["id"])]):  # the same in both (a space typed first): what either makes of it next is later
+                at = ids.index(m["id"])
+                v = {w: min(n, m["v"][w]) for w, n in out[at]["v"].items() if w in m["v"]}
+                out[at], m = {**out[at], "v": v}, {**m, "v": v}
+                break
+            beside = ids.index(m["id"])
+            v = out[beside].get("v", {})
+            w = min(w for w, n in m["v"].items() if n > v.get(w, 0))
+            name = f"{m['id']}.{w}"
+            while name in ids and not _from_one(m, out[ids.index(name)], w):  # (that window had another one beside it before)
+                name += "-"
+            m = {**m, "id": name}
+            names[own[i]] = name
+        if m["id"] in ids:
+            at = ids.index(m["id"])
+            x = out[at]
+            done = m if m.get("did", 0) >= x.get("did", 0) else x
+            out[at] = {**{k: f for k, f in ({**x, **m} if not covers(x, m) else x).items() if k not in (*DONE_TO, "did")},
+                       **{k: done[k] for k in (*DONE_TO, "did") if k in done}}
+        else:
+            if beside >= 0:
+                at = beside + 1
+            elif i and m["role"] == "assistant" and own[i - 1] in ids:  # an answer goes under its question
+                at = ids.index(own[i - 1]) + 1
+            elif i > last:
                 at = len(out)
             out.insert(at, m)
-            stay.insert(at, k)
-            at += 1
-    return out
+        at += 1
+    return out, names
 
 
-def save(store, key: str, messages: list, title: str = "", seen=None) -> dict:
+def _has(d: dict, ids) -> bool:
+    """Whether any of these is a message of this conversation."""
+    return not {*(m["id"] for m in d["messages"]), *d["gone"], *d["folded"]}.isdisjoint(ids)
+
+
+def _put_away_with(store, key: str, ids) -> dict | None:
+    """The conversation in Past chats that has one of these messages."""
+    for p in sorted(_dir(store).glob(f"{key}~*.json"), reverse=True):
+        try:
+            if any(i.startswith("t:") or i in p.read_text(encoding="utf-8", errors="replace") for i in ids):
+                d = load(store, p.stem)
+                if _has(d, ids):
+                    return d
+        except OSError:  # (it can't be opened just now)
+            continue
+    return None
+
+
+def save(store, key: str, messages: list, title: str = "", gone: list | None = None, begun: bool = False) -> dict:
     """Store a conversation: the last KEEP messages in full, older ones folded into its summary (all but those
-    with a part you pinned). `seen`: the marks of what the window was last given; when another window has said
-    something since, both are kept (merge), and the answer has "merged": the whole conversation, for the window."""
+    with a part you pinned). `gone`: the ids of what the window took out; `begun`: it began with New chat, so it is none of
+    the one that is here. What it sends is put together with what is kept (merge), and it is given all of it, with "names":
+    the ids that are others here. When its conversation was put away in another window meanwhile, what is new goes there
+    (and "key" says so); if no other was begun, it is the current one again. Without `gone` it is a window of an earlier
+    version, which sends the conversation as it is to be."""
     key = valid_key(key)
     with _lock:
         cur = load(store, key)
-        msgs = [c for c in (_clean(m) for m in tidy(messages or [])) if c]
-        both = merge(cur["messages"], msgs, seen) if seen is not None else None
-        if both and not msgs:  # New chat here, and it went on in another window: that one goes to Past chats
+        msgs = _cleaned(messages)
+        if gone is None:
+            return _save_whole(store, key, cur, msgs, title)
+        ids = {m["id"] for m in msgs if "id" in m}
+        was = cur if not ids or _has(cur, ids) else _put_away_with(store, key, ids) or cur
+        if begun and was is cur and cur["messages"] and not _has(cur, ids):
             put_away(store, key)
-        elif both:
-            return {**save(store, key, both, title), "merged": both}
-        summary = cur["summary"]
-        if not msgs:  # a new conversation: forget this one entirely
+            was = cur = load(store, key)
+        names = named(msgs, was["messages"])
+        if names:  # (an earlier version took the ids off, and has folded more by now)
+            left = _not_folded(msgs, was)
+            was["folded"] += [m["id"] for m in msgs[:len(msgs) - len(left)]]
+            msgs = left
+        there = {m["id"] for m in was["messages"]}
+        msgs = [m for m in msgs if m["id"] in there or m["id"] not in was["gone"] and (m["id"] not in was["folded"] or m.get("pin"))]
+        both, more = merge(was["messages"], msgs)
+        both = [m for m in both if m["id"] not in gone]
+        names = {**{a: more.get(b, b) for a, b in names.items()}, **more}
+        if both == was["messages"] and set(gone) <= set(was["gone"]):
+            return {**cur, "names": names}
+        to = key if was is cur or not cur["messages"] else was["key"]
+        out = _keep(store, to, was, both, title, gone)
+        if to != was["key"]:
+            _path(store, was["key"]).unlink(missing_ok=True)
+        return {**out, "names": names}
+
+
+def _not_folded(msgs: list[dict], cur: dict) -> list[dict]:
+    """Without what is no longer in the file, and before something that is: the summary has it already."""
+    there = {m["id"] for m in cur["messages"]}
+    return msgs[next((i for i, m in enumerate(msgs) if m["id"] in there), 0) if cur["summary"] else 0:]
+
+
+def _save_whole(store, key: str, cur: dict, msgs: list[dict], title: str) -> dict:
+    """What a window of an earlier version sends, every time: the whole conversation, without ids. Its New chat sends a copy
+    for Past chats, and then an empty one."""
+    if not msgs:
+        past = _put_away_with(store, key, [m["id"] for m in cur["messages"]])
+        if past and not {m["id"] for m in cur["messages"]} <= {m["id"] for m in past["messages"]}:
+            put_away(store, key)  # (another window went on with it)
+        else:
             _path(store, key).unlink(missing_ok=True)
-            return {"key": key, "title": title, "summary": "", "messages": [], "updated": 0}
-        if len(msgs) > KEEP:
-            cut = len(msgs) - KEEP
-            if msgs[cut]["role"] == "assistant":  # don't split a question from its answer
-                cut += 1
-            # a part you pinned (static/app.js paintChatMarks) is one you come back to: its message stays word for
-            # word, with the question or answer it belongs to, however long the conversation gets
-            old, stay = msgs[:cut], set()
-            for i, m in enumerate(old):
-                if m.get("pin"):
-                    stay.add(i)
-                    mate = i - 1 if m["role"] == "assistant" else i + 1
-                    if 0 <= mate < len(old) and old[mate]["role"] != m["role"]:
-                        stay.add(mate)
-            # an open window sends the whole conversation with every save: what was folded by an earlier one (no longer in
-            # the file, and before something that is) is in the summary already
-            have = {(m["role"], m["content"]) for m in cur["messages"]}
-            kept = [(m["role"], m["content"]) in have for m in msgs]
-            new_from = len(kept) - kept[::-1].index(True) if True in kept else 0
-            summary = fold(summary, [m for i, m in enumerate(old) if i not in stay and (kept[i] or i >= new_from)])
-            msgs = [m for i, m in enumerate(old) if i in stay] + msgs[cut:]
-        d = {"key": key, "title": (title or cur["title"])[:300], "summary": summary, "messages": msgs,
-             "updated": time.time()}
-        if cur.get("compaction"):  # the summary you reviewed for the AI (app/compaction.py) stays with the chat
-            d["compaction"] = cur["compaction"]
-        _write(store, key, d)
-        _prune(store)
-        return d
+        return {**load(store, key), "title": title}
+    named(msgs, cur["messages"] or load(store, key.split("~")[0])["messages"])
+    there, ids = [m["id"] for m in cur["messages"]], {m["id"] for m in msgs}
+    for m in msgs:
+        if m["id"] in there:
+            m.update({k: v for k, v in cur["messages"][there.index(m["id"])].items() if k in ("v", "did")})
+    for q, a in zip(msgs, msgs[1:]):  # an answer with other words under its question: it was edited there
+        x = cur["messages"][there.index(q["id"]) + 1:][:1] if q["id"] in there else []
+        if a["role"] == "assistant" and a["id"] not in there and x and x[0]["role"] == "assistant" and x[0]["id"] not in ids:
+            a.update(id=x[0]["id"], v={**x[0].get("v", {}), "earlier": int(time.time() * 1000)})
+    return _keep(store, key, cur, [m for m in _not_folded(msgs, cur) if m["id"] in there or m["id"] not in cur["folded"] or m.get("pin")], title)
 
 
-def add_answer(store, key: str, question: dict, answer: dict, title: str = "", instead: str | list[str] = "",
-               fresh: bool = False, turn: list[int] | None = None) -> bool:
-    """An answer that a closed window had shown and not saved goes under its question, if that is still there and has no
-    other answer by now. `instead`: the text of the answer it takes the place of (it read on and wrote it again), or, of an
-    answer you edited, each text it can have here, the newest last. An edited answer is looked for in Past chats too; if it
-    has another text by now it was edited elsewhere as well, and both are kept. `turn`: [which, of how many] questions with
-    these words it was. `fresh`: the question had not been saved either, so it comes along. Whether it was added."""
+def _keep(store, key: str, cur: dict, msgs: list[dict], title: str = "", gone=(), updated: float = 0) -> dict:
+    """Write a conversation: `cur` as it was, `msgs` as it is."""
+    summary, folded = cur["summary"], cur["folded"]
+    if len(msgs) > KEEP:
+        cut = len(msgs) - KEEP
+        if msgs[cut]["role"] == "assistant":  # don't split a question from its answer
+            cut += 1
+        # a part you pinned (static/app.js paintChatMarks) is one you come back to: its message stays word for
+        # word, with the question or answer it belongs to, however long the conversation gets
+        old, stay = msgs[:cut], set()
+        for i, m in enumerate(old):
+            if m.get("pin"):
+                stay.add(i)
+                mate = i - 1 if m["role"] == "assistant" else i + 1
+                if 0 <= mate < len(old) and old[mate]["role"] != m["role"]:
+                    stay.add(mate)
+        out = [m for i, m in enumerate(old) if i not in stay]
+        summary, folded = fold(summary, out), [*folded, *(m["id"] for m in out)][-IDS:]
+        msgs = [m for i, m in enumerate(old) if i in stay] + msgs[cut:]
+    d = {"key": key, "title": (title or cur["title"])[:300], "summary": summary, "messages": msgs,
+         "updated": updated or time.time(), "gone": list(dict.fromkeys([*cur["gone"], *gone]))[-IDS:], "folded": folded}
+    if cur.get("compaction"):  # the summary you reviewed for the AI (app/compaction.py) stays with the chat
+        d["compaction"] = cur["compaction"]
+    _write(store, key, d)
+    _prune(store)
+    return d
+
+
+def add_answer(store, key: str, question: dict, answer: dict, title: str = "", fresh: bool = False) -> bool:
+    """An answer, or an edit of one, that a closed window had shown and not saved goes under its question, in Past chats too;
+    not when the question is gone, or has another answer by now. `fresh`: the question had not been saved either, so it comes
+    along. Whether it was added."""
     key = valid_key(key)
-    q, a = _clean(question), _clean(answer)
-    if not q or not a or (q["role"], a["role"]) != ("user", "assistant"):
+    pair = _cleaned([question, answer])
+    if [m["role"] for m in pair] != ["user", "assistant"]:
         return False
-    edited = isinstance(instead, list)
-    first = [(_clean({**answer, "content": t}) or {}).get("content") for t in (instead if edited else [instead]) if t][::-1]
-    nth, of = turn if turn and len(turn) == 2 else (-1, 1)
     with _lock:
         cur = load(store, key)
-        msgs = cur["messages"]
-
-        def under(msgs: list[dict]) -> list[range]:  # where the answers to each question with these words are, the likeliest first
-            asks = [i for i, m in enumerate(msgs) if m["role"] == "user" and m["content"] == q["content"]]
-            runs = [range(i + 1, next((j for j in range(i + 1, len(msgs)) if msgs[j]["role"] == "user"), len(msgs))) for i in asks]
-            own = [runs[nth]] if 0 <= nth < len(runs) >= of else []
-            return own + [r for r in runs[::-1] if r not in own]
-
-        def find(msgs: list[dict]) -> int | None:  # the answer it takes the place of; -1: it is there already
-            runs = under(msgs)
-            for some in ([runs[:1], runs] if nth >= 0 else [runs]):
-                if any(msgs[i]["content"] == a["content"] for r in some for i in r):
-                    return -1
-                at = next((i for t in first for r in some for i in r if msgs[i]["content"] == t), None)
-                if at is not None:
-                    return at
-            return None
-
-        def put(key: str, d: dict) -> bool:  # (the time stays that of the question: a conversation left long ago is still one)
-            _write(store, key, {**d, "title": d["title"] or title[:300], "updated": d["updated"] or time.time()})
-            return True
-
-        def swap(key: str, d: dict, at: int) -> bool:
-            old = d["messages"][at]
-            d["messages"][at] = {**a, **{k: old[k] for k in DONE_TO if k in old}}
-            return put(key, d)
-        at = find(msgs) if first else None
-        if at is not None:
-            return at >= 0 and swap(key, cur, at)
-        if edited and "~" not in key:  # New chat in another window put it away meanwhile
-            for p in sorted(_dir(store).glob(f"{key}~*.json"), reverse=True):
-                try:
-                    past = load(store, p.stem)
-                except OSError:  # (it can't be opened just now)
-                    continue
-                at = find(past["messages"])
-                if at is not None:
-                    return at >= 0 and swap(p.stem, past, at)
-        runs = under(msgs)
-        if edited and len(runs) < of:  # some of these questions are gone: nothing says that the others are its own
-            runs = []
-        for r in runs:
-            if any(msgs[i]["content"] == a["content"] for i in r):
-                return False
-            if not r or edited:
-                msgs.insert(r.start, a)
-                return put(key, cur)
-        if not fresh:
+        named(pair, cur["messages"])
+        q, a = (m["id"] for m in pair)
+        d = cur if _has(cur, [q, a]) else _put_away_with(store, key, [q, a])
+        if not d and not fresh:
             return False
-        msgs += [q, a]
-        return put(key, cur)
+        d = d or cur
+        msgs = d["messages"]
+        ids = [m["id"] for m in msgs]
+        if {q, a} & {*d["gone"], *d["folded"]}:
+            return False
+        if a not in ids and q in ids and [m["role"] for m in msgs[ids.index(q) + 1:][:1]] == ["assistant"]:
+            return False
+        both, _ = merge(msgs, pair if q in ids or a not in ids else pair[1:])
+        if both == msgs:
+            return False
+        # (the time stays that of the question: a conversation left long ago is still one)
+        _keep(store, d["key"], d, both, d["title"] or title, updated=d["updated"])
+        return True
 
 
 def _write(store, key: str, d: dict) -> None:
@@ -616,17 +693,18 @@ def delete(store, key: str) -> None:
         _path(store, key).unlink(missing_ok=True)
 
 
-def put_away(store, key: str) -> dict:
+def put_away(store, key: str, ids: list | None = None) -> dict:
     """The conversation under `key` becomes an earlier one (Past chats), as it is and with the time it was last
     used, and `key` starts empty: what opening the chat does with a conversation left a while ago (static/app.js
-    restoreChat). Returns {"key": the key it is kept under, or ""}."""
+    restoreChat), and New chat. `ids`: the messages the window has; when the conversation is another one by now, that one
+    stays. Returns {"key": the key it is kept under, or ""}."""
     key = valid_key(key)
     if "~" in key:
         raise ChatError("That is already an earlier conversation")
     with _lock:
         p = _path(store, key)
         d = fsio.load_json(p)  # (one that can't be opened just now stays where it is, and that is said: 503)
-        if not d.get("messages"):
+        if not d.get("messages") or ids is not None and not _has(load(store, key), ids):
             return {"key": ""}
         ms, digits = int(float(d.get("updated") or time.time()) * 1000), "0123456789abcdefghijklmnopqrstuvwxyz"
         while True:  # a stamp of its own (the time it was last used, in base 36, as the page names them)
@@ -640,6 +718,19 @@ def put_away(store, key: str) -> dict:
             ms += 1
         fsio.replace(p, _path(store, kept))
     return {"key": kept}
+
+
+def reopen(store, key: str) -> dict:
+    """An earlier conversation is the current one again, and the one that was goes to Past chats."""
+    base = valid_key(key).split("~")[0]
+    with _lock:
+        d = load(store, key)
+        if base == key or not d["messages"]:
+            raise ChatError("That conversation is not in Past chats any more")
+        put_away(store, base)
+        out = _keep(store, base, d, d["messages"])
+        _path(store, key).unlink(missing_ok=True)
+        return out
 
 
 def list_threads(store) -> list[dict]:

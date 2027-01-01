@@ -711,7 +711,7 @@ WHY_NOT_CALLED = {
         POST /api/extension/connect; POST /api/looks/detect; PUT /api/agents/active""",
     "writes in the library on this computer; what that starts by itself is run by use_everything": """
         PATCH /api/cards/{cid}; POST /api/chat/file; POST /api/chats/{key}/compact; POST /api/chats/{key}/compact/keep; POST /api/chats/{key}/compact/locate
-        POST /api/chats/{key}/answer; POST /api/chats/{key}/put-away; POST /api/cite/auto-exports; POST /api/cite/format; POST /api/cite/keys; PUT /api/cite/keys/{nid}
+        POST /api/chats/{key}/answer; POST /api/chats/{key}/put-away; POST /api/chats/{key}/reopen; POST /api/cite/auto-exports; POST /api/cite/format; POST /api/cite/keys; PUT /api/cite/keys/{nid}
         PUT /api/finder/items/{iid}; POST /api/finder/items/{iid}/added; PATCH /api/fragments/{fid}; POST /api/linked-folders/preview
         POST /api/links/ai-connect/legacy; POST /api/links/ai/keep; POST /api/locate; PUT /api/memory/about/{item_id}
         PUT /api/memory/findings/{entry_id}; POST /api/memory/pending/{pid}/accept; POST /api/notes/convert-html; POST /api/notes/{nid}/focus
