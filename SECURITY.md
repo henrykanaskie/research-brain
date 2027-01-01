@@ -815,20 +815,30 @@ questions and highlights you marked shareable, and what you type.
   - **Its file is gone, and it was not deleted in the app** (a sync program, a folder moved, or you deleted it in Finder): the app can't
     tell which, so all its words stay out too, those read from a private paper's PDF included, whatever becomes of other items with
     the same words. The app says so. This ends only when:
-    - all of it is back in its file; or
-    - a note that you marked shareable yourself says just the same. One that quotes it, or is shareable by default, doesn't count; or
+    - all that it said is back in its file. Its title is not part of that: back under another title, the old one counts no more; or
+    - you mark a note that says just the same shareable, or the private note that has all its text (see below). One that only quotes
+      it, or is shareable by default, doesn't count; or
     - you say in Settings, Permissions that you deleted it.
+  - **All it said is in another private note** (you merged two notes, or made a copy and deleted the first): nothing is said while
+    that note is there, private, with all of the text. The words are still kept: once it lacks some of them, or is deleted, the app says
+    that the old one is gone. If you mark that note shareable, with all of the text in it, you let the old one go as well.
   - **An older or shorter copy comes back in its place:** the words that are missing stay out in the same way, and the app says that
     a part is missing.
   - **A file renamed outside the app** is no loss. One that the app has saved has its `id:` in it and is the same note under any name. One
     without it (written in Obsidian, say) counts as renamed when a new private file without an `id:`, with at least half of its words, is
     first seen as the old one goes. If you edited it too, what the edit took out is private no longer; a new note that you began from
     the old one and that has no `id:` looks just the same to the app.
-    When the new name was there before the old one went, or comes later, it may be a copy as well. Then nothing is said while it has all
-    the words, and they are still kept: once it doesn't have them, the app says that the old one is gone.
+  - **Copied back by hand from the library's `.trash`, and then lost:** it counts as deleted in the app, as its file there is the same.
+    (Undo, and the trash in the app, don't have this.)
   - To hold back the words of what is gone, the library keeps the item's title and a hash of each run of 8 words
     (`state/private_lost.json`), not the text. Who has that file can't read the text from it, but can check whether a sentence they
-    already have was in it.
+    already have was in it. Of one that ended, only the title, the times and one hash of it all stay.
+  - **That list itself is lost or damaged:** the app goes by its copy of it in `.index/`. Without that, it keeps what can still be read,
+    says that there may be more whose words it no longer knows, and goes on sending.
+  - **Two computers with one synced library:** each has its own copy of the list in `.index/`, and puts back into the shared one what
+    another computer's version lacks. What you let go on one counts on the others, if they knew the item with the same words; one that
+    last saw an older version of it asks again. A note deleted in the app on one computer is told as gone on another when the sync
+    program takes the note away there before its `.trash` has arrived. When `.index/` is synced too, or deleted, what only it knew is lost.
   - The words can't be kept when the app's own index (`.index/`) is lost together with the file. Then only the name and title are.
 - A deleted item counts as shareable once an item with its id is in the library again and is shareable: the item restored, or
   added again, and unlocked.

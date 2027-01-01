@@ -477,6 +477,10 @@ class MetaIndex:
             self._self_writes[note["id"]] = (time.monotonic(), st)
             self._external.discard(note["id"])
             n = dict(note)
+            if n["id"] not in self.notes:
+                from . import privacy
+                with contextlib.suppress(OSError):  # (then it is not known to be back)
+                    privacy.came_back(self.store, {n["id"]})
             try:
                 self._put_rows([(n, st)])
             except sqlite3.DatabaseError as e:

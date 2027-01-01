@@ -1640,6 +1640,11 @@ def _notices() -> list[dict]:
             f"Part of what {'this private item' if len(part) == 1 else 'these private items'} said is missing from {'its file' if len(part) == 1 else 'their files'}: {_named(part)}. An older or "
             "shorter copy may have taken the place of a file. The words that are missing are still kept out of what goes to an AI. Put the whole file back from a "
             "backup or your cloud service, or, if you took them out yourself, say so in Settings, Permissions.")))
+    if privacy.lost_unknown():
+        lasting.append(("lost list", (
+            "The list of private items whose files went away was lost or damaged itself (private_lost.json, in the folder state of your library). research "
+            "brain kept the words of those items out of what goes to an AI, and no longer knows them all: until the list is back, look yourself at what you "
+            "send. Put the file back from a backup or your cloud service, or, to go on without it, say so in Settings, Permissions.")))
     now = [n for n in (privacy.on_hold(), privacy.unread(), _paths.settings_gone() if _paths.settings_lost() else "") if n]
     now += [f"{e} Until then nothing goes to an AI: some of them may be private." if getattr(e, "folder", e.path) in (store.docs, *store.layout.gone)
             else str(e) for e in store.away()]

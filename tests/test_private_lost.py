@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import time
 
 import pytest
 from test_privacy import FakeBackend, _use, server  # noqa: F401  (server is a fixture)
@@ -290,16 +291,217 @@ def test_a_lost_note_stays_held_when_its_double_goes_too(server, monkeypatch, ho
     monkeypatch.setattr(srv.privacy, "RECHECK_SECONDS", 0.0)
     first, double = _add(c, title="Drive", body=f"{OTHER}\n\n{more}"), _add(c, title="Drive (copy)", body=OTHER)
     srv.store.note_path(first).unlink()
-    assert not _sent(srv, c, OTHER) and _lost(c) == [("Drive", False)], "you are told, as you may think it is still there"
-    assert len([n for n in c.get("/api/status").json()["told"] if "“Drive”" in n["text"]]) == 1
+    assert not _sent(srv, c, OTHER) and _lost(c) == ([("Drive", False)] if more else []), "nothing is missing while the double has it all"
     if restart:
         _restart(srv, monkeypatch)
     _rewrite(srv, c, double, how)
     for _ in range(2):
         assert not _sent(srv, c, OTHER) and _lost(c) == [("Drive", False)]
+        assert len([n for n in c.get("/api/status").json()["told"] if "“Drive”" in n["text"]]) == 1
         _restart(srv, monkeypatch)
     c.post("/api/privacy/let-go", json={"ids": [first]})
     assert _sent(srv, c, OTHER)
+
+
+@pytest.mark.parametrize("looks", [1, 2])
+@pytest.mark.parametrize("own_id", [True, False])
+@pytest.mark.parametrize("order", ["before", "after"])
+def test_two_notes_merged_outside_the_app_are_one_note(server, monkeypatch, own_id, looks, order):  # noqa: F811
+    srv, c = server
+    monkeypatch.setattr(srv.privacy, "RECHECK_SECONDS", 0.0)
+    texts = {"Wall": OTHER, "Plan": IDEA}
+    for name, text in texts.items():
+        _by_hand(srv, name, (f"---\nid: {name.lower()}\ntitle: The {name.lower()} of the thruster\n---\n" if own_id else "") + text)
+    srv.store.note_path("wall").unlink()
+    if looks == 2:
+        srv.store.meta.sync(force=True)
+    f = srv.store.note_path("plan")
+    f.write_text(f.read_text(encoding="utf-8").replace(IDEA, f"{IDEA}\n\n{OTHER}" if order == "after" else f"{OTHER}\n\n{IDEA}"), encoding="utf-8")
+    srv.store.meta.sync(force=True)
+    assert not _sent(srv, c, OTHER) and _lost(c) == []
+    _restart(srv, monkeypatch)
+    c.post("/api/notes/plan/privacy", json={"private": False})
+    assert _sent(srv, c, OTHER) and _sent(srv, c, IDEA), "you said that this note may be sent"
+
+
+def test_a_copy_that_grew_may_be_sent_once_you_share_it(server, monkeypatch):  # noqa: F811
+    srv, c = server
+    monkeypatch.setattr(srv.privacy, "RECHECK_SECONDS", 0.0)
+    first = _add(c, body=OTHER)
+    copy = _add(c, title="Quokka drive, newer", body=OTHER)
+    srv.store.note_path(first).unlink()
+    srv.store.meta.sync(force=True)
+    c.put(f"/api/notes/{copy}", json={"body": f"{OTHER}\n\n{SECOND}"})
+    assert _lost(c) == []
+    c.post(f"/api/notes/{copy}/privacy", json={"private": False})
+    assert _sent(srv, c, OTHER) and _sent(srv, c, SECOND) and _lost(c) == []
+
+
+def _damage(f, how: str) -> None:
+    if how == "missing":
+        f.unlink()
+    else:
+        f.write_text("" if how == "empty" else f.read_text(encoding="utf-8")[:-40], encoding="utf-8")
+
+
+def _told_of_the_list(c) -> list[str]:
+    return [n["text"] for n in c.get("/api/status").json()["told"] if "private_lost.json, in the folder" in n["text"]]
+
+
+@pytest.mark.parametrize("how", ["missing", "empty", "cut short"])
+@pytest.mark.parametrize("running", [True, False])
+def test_a_lost_note_stays_held_when_the_list_of_them_goes(server, monkeypatch, how, running):  # noqa: F811
+    srv, c = server
+    monkeypatch.setattr(srv.privacy, "RECHECK_SECONDS", 0.0)
+    nid = _add(c)
+    srv.store.note_path(nid).unlink()
+    assert not _sent(srv, c, IDEA)
+    f = srv.store.root / "state" / "private_lost.json"
+    _damage(f, how)
+    if not running:
+        _forget(srv, monkeypatch)
+    assert not _sent(srv, c, IDEA) and _lost(c) == [("Quokka drive", False)] and _told_of_the_list(c) == []
+    assert nid in json.loads(f.read_text(encoding="utf-8"))
+
+
+def _forget(srv, monkeypatch):
+    """As _restart, with what was read of the list forgotten as well."""
+    monkeypatch.setattr(srv.privacy, "_lost_read", ((), {}, None, None))
+    _restart(srv, monkeypatch)
+
+
+@pytest.mark.parametrize("how", ["missing", "empty", "cut short"])
+def test_you_are_told_when_the_list_and_its_copy_are_gone(server, monkeypatch, how):  # noqa: F811
+    srv, c = server
+    monkeypatch.setattr(srv.privacy, "RECHECK_SECONDS", 0.0)
+    f, copy = srv.store.root / "state" / "private_lost.json", srv.store.root / ".index" / "private_lost.json"
+    assert _sent(srv, c, SECOND) and _told_of_the_list(c) == [] and not f.exists(), "there never was one"
+    for title, body in (("Wall", OTHER), ("Quokka drive", IDEA)):
+        nid = _add(c, title=title, body=body)
+        srv.store.note_path(nid).unlink()
+        assert not _sent(srv, c, body)
+    _damage(f, how)
+    copy.unlink(missing_ok=True)
+    _forget(srv, monkeypatch)
+    assert len(_told_of_the_list(c)) == 1 and c.get("/api/privacy").json()["lost_unknown"] is True
+    assert _sent(srv, c, OTHER) is (how != "cut short"), "what can still be read of it counts"
+    nid = _add(c, title="Another", body=MORE)
+    srv.store.note_path(nid).unlink()
+    for _ in range(2):
+        assert not _sent(srv, c, MORE) and len(_told_of_the_list(c)) == 1, "a new list doesn't hide that the old one went"
+        _forget(srv, monkeypatch)
+    assert c.post("/api/privacy/let-go", json={"ids": ["?"]}).json()["lost_unknown"] is False
+    for _ in range(2):
+        assert _told_of_the_list(c) == []
+        _forget(srv, monkeypatch)
+
+
+def _second_computer(srv, tmp_path, whole_seconds: bool = False):
+    """A copy of the library as a sync program makes it: without .index, and maybe with times to the second."""
+    there = tmp_path / "second" / "vault"
+    _sync(srv.store.root, there, whole_seconds)
+    return there
+
+
+def _sync(a, b, whole_seconds: bool = False) -> None:
+    files = {p.relative_to(a) for p in a.rglob("*") if p.is_file() and p.relative_to(a).parts[0] != ".index" and p.name != "library.json" and p.suffix != ".tmp"}
+    for r in files:
+        if not (b / r).exists() or (b / r).read_bytes() != (a / r).read_bytes():
+            (b / r).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(a / r, b / r)
+            if whole_seconds:
+                os.utime(b / r, (int((a / r).stat().st_mtime),) * 2)
+    for p in [p for p in b.rglob("*") if p.is_file()]:
+        if p.relative_to(b).parts[0] != ".index" and p.name != "library.json" and p.relative_to(b) not in files:
+            p.unlink()
+
+
+def _open(srv, monkeypatch, root):
+    from research_brain.store import Store
+    monkeypatch.setattr(srv.privacy, "RECHECK_SECONDS", 0.0)
+    monkeypatch.setattr(srv.privacy, "_lost_read", ((), {}, None, None))
+    store = Store(root)
+    srv.privacy.configure(store)
+    store.meta.sync(force=True)
+    srv.privacy.refresh()
+    return store
+
+
+@pytest.fixture
+def two(server, monkeypatch, tmp_path):  # noqa: F811
+    srv, c = server
+    yield srv, c, lambda root: _open(srv, monkeypatch, root)
+    srv.privacy.configure(srv.store)
+
+
+@pytest.mark.parametrize("whole_seconds", [True, False])
+def test_what_you_delete_in_the_app_is_not_lost_on_your_other_computer(two, tmp_path, whole_seconds):
+    srv, c, opened = two
+    nid = _add(c)
+    there = _second_computer(srv, tmp_path, whole_seconds)
+    opened(there).delete(nid)
+    _sync(there, srv.store.root, whole_seconds)
+    opened(srv.store.root)
+    assert srv.privacy.lost_items() == [] and srv.privacy.find_leaks(IDEA) == []
+
+
+def test_what_you_let_go_stays_so_on_your_other_computer_until_it_is_back(two, tmp_path):
+    srv, c, opened = two
+    nid = _add(c)
+    there = _second_computer(srv, tmp_path)
+    opened(there)
+    opened(srv.store.root)
+    f = srv.store.note_path(nid)
+    raw = f.read_bytes()
+    f.unlink()
+    opened(srv.store.root)
+    assert [x["id"] for x in srv.privacy.lost_items()] == [nid]
+    srv.privacy.let_go([nid])
+    _sync(srv.store.root, there)
+    opened(there)
+    assert srv.privacy.lost_items() == [] and srv.privacy.find_leaks(IDEA) == []
+    for root in (there, srv.store.root):
+        store = opened(root)
+        g = store.notes_dir / f.name
+        g.write_bytes(raw)
+        store.meta.sync(force=True)
+        g.unlink()
+        store.meta.sync(force=True)
+        srv.privacy.refresh()
+        assert srv.privacy.find_leaks(IDEA), "it was back, private, and is lost again"
+
+
+def test_losses_are_not_forgotten_when_the_other_computers_list_wins(two, tmp_path):
+    srv, c, opened = two
+    one, other = _add(c), _add(c, title="Wall", body=OTHER)
+    there = _second_computer(srv, tmp_path)
+    opened(there).note_path(other).unlink()
+    opened(there)
+    here = opened(srv.store.root)
+    here.note_path(one).unlink()
+    opened(srv.store.root)
+    here.note_path(other).unlink()
+    shutil.copy2(there / "state" / "private_lost.json", srv.store.root / "state" / "private_lost.json")
+    opened(srv.store.root)
+    assert {x["id"] for x in srv.privacy.lost_items()} == {one, other}
+    assert srv.privacy.find_leaks(IDEA) and srv.privacy.find_leaks(OTHER)
+
+
+@pytest.mark.skipif(not hasattr(time, "tzset"), reason="the time zone can't be changed here")
+def test_the_newest_loss_is_the_newest_in_any_time_zone(server, monkeypatch):  # noqa: F811
+    srv, c = server
+    monkeypatch.setattr(srv.privacy, "RECHECK_SECONDS", 0.0)
+    try:
+        for zone, title, body in (("UTC-9", "Tokyo", OTHER), ("UTC+5", "New York", IDEA)):
+            nid = _add(c, title=title, body=body)
+            monkeypatch.setenv("TZ", zone)
+            time.tzset()
+            srv.store.note_path(nid).unlink()
+            srv.store.meta.sync(force=True)
+        assert [t for t, _ in _lost(c)] == ["New York", "Tokyo"]
+    finally:
+        monkeypatch.delenv("TZ")
+        time.tzset()
 
 
 def test_what_may_be_a_rename_is_told_once_the_words_are_gone(server, monkeypatch):  # noqa: F811
@@ -348,7 +550,6 @@ def test_many_notes_renamed_at_once_and_then_edited_are_not_lost(server, monkeyp
 
 def test_many_lost_notes_do_not_slow_the_app(server, monkeypatch):  # noqa: F811
     import random
-    import time
     srv, c = server
     P, rnd = srv.privacy, random.Random(3)
     monkeypatch.setattr(P, "RECHECK_SECONDS", 0.0)
