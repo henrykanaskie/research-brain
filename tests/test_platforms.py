@@ -144,19 +144,101 @@ def test_backup_snapshot(tmp_path):
     assert "a.md" in tracked and ".gitignore" in tracked and not any(t.startswith("pdfs/") for t in tracked)
 
 
-@pytest.mark.skipif(os.name == "nt", reason="Windows forgets who started a program once that one has ended")
+LEAVES_ONE = ("import subprocess, sys; print(subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'], stdout=2).pid, "
+              "flush=True)")
+
+
+def _ended(pid) -> bool:
+    from test_agent_cli_adapters import _alive
+    until = time.monotonic() + 10
+    while _alive(pid) and time.monotonic() < until:
+        time.sleep(0.05)
+    return not _alive(pid)
+
+
 def test_kill_tree_stops_what_a_program_that_has_ended_left_running():
     from research_brain import procs
     from test_agent_cli_adapters import _alive
-    p = subprocess.Popen([sys.executable, "-c", "import subprocess, sys; print(subprocess.Popen([sys.executable, '-c', "
-                          "'import time; time.sleep(60)'], stdout=2).pid)"], stdout=subprocess.PIPE, **procs.popen_kwargs())
+    p = procs.start([sys.executable, "-c", LEAVES_ONE], stdout=subprocess.PIPE)
     child = int(p.communicate(timeout=30)[0])
     assert p.returncode == 0 and _alive(child)
     procs.kill_tree(p)
-    until = time.monotonic() + 10
-    while _alive(child) and time.monotonic() < until:
-        time.sleep(0.05)
-    assert not _alive(child)
+    assert _ended(child)
+
+
+@pytest.mark.skipif(os.name != "nt", reason="a job object of Windows")
+def test_on_windows_an_ai_program_and_what_it_left_end_with_research_brain():
+    """Also when research brain is ended from outside and stops nothing itself. The first program it starts ends by itself before
+    that, and its own goes on for now."""
+    code = (f"import os, sys\nfrom research_brain import procs\np = procs.start([sys.executable, '-c', {LEAVES_ONE!r}], stdout=-1)\n"
+            "q = procs.start([sys.executable, '-c', 'import time; time.sleep(60)'])\nassert p.rb_job and q.rb_job\n"
+            "print(int(p.communicate()[0]), q.pid, flush=True)\nsys.stdin.readline()\nos._exit(0)")
+    from test_agent_cli_adapters import _alive
+    app = subprocess.Popen([sys.executable, "-c", code], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
+                           env={**os.environ, "PYTHONPATH": str(ROOT / "src")})
+    started = [int(n) for n in app.stdout.readline().split()]
+    assert len(started) == 2 and all(map(_alive, started))
+    app.communicate("\n", timeout=30)
+    assert all(map(_ended, started))
+
+
+@pytest.mark.parametrize("refuses", ["", "CreateJobObjectW", "SetInformationJobObject", "AssignProcessToJobObject", "NtResumeProcess", "everything"])
+def test_an_ai_program_starts_with_a_windows_job_or_without(win, monkeypatch, refuses):
+    """The calls of Windows are played. It joins the job before it runs; whatever Windows refuses, one program runs, as before."""
+    import ctypes
+    done, programs = [], []
+
+    class Call:
+        def __init__(self, name):
+            self.name = name
+
+        def __call__(self, *a):
+            done.append(self.name)
+            if self.name == "NtResumeProcess":
+                programs[-1].running = refuses != self.name
+                return 0 if refuses != self.name else -1073741790
+            return 0 if refuses == self.name else 7
+
+    class Dll:
+        def __getattr__(self, name):
+            self.__dict__[name] = Call(name)
+            return self.__dict__[name]
+
+    class Program:
+        stdin = stdout = stderr = None
+
+        def __init__(self, cmd, creationflags=0, **kw):
+            self._handle = self.pid = 40 + len(programs)
+            self.running, self.returncode = not creationflags & 4, None
+            programs.append(self)
+
+        def kill(self):
+            self.running, self.returncode = False, 1
+
+        def poll(self):
+            return self.returncode
+        wait = poll
+
+    def calls():
+        if refuses == "everything":
+            raise OSError("no such library")
+        return Dll(), Dll()
+    monkeypatch.setattr(win, "popen_kwargs", lambda: {"creationflags": 0x200})
+    monkeypatch.setattr(win, "_windows_calls", calls)
+    monkeypatch.setattr(win.subprocess, "Popen", Program)
+    monkeypatch.setattr(win.subprocess, "run", lambda *a, **k: None)
+    p = win.start(["agent.exe"])
+    assert p is programs[-1] and p.running and [x.running for x in programs[:-1]] == [False] * (refuses == "NtResumeProcess")
+    if refuses:
+        assert not hasattr(p, "rb_job") and done.count("CloseHandle") == (refuses not in ("CreateJobObjectW", "everything"))
+    else:
+        assert done == ["CreateJobObjectW", "SetInformationJobObject", "AssignProcessToJobObject", "NtResumeProcess"]
+        p.returncode = 0  # it ended by itself
+    win.kill_tree(p)
+    win.kill_tree(p)
+    assert refuses or done[4:] == ["TerminateJobObject", "CloseHandle"]  # once
+    if ctypes.sizeof(ctypes.c_void_p) == 8:
+        assert ctypes.sizeof(win._Job.limits()) == 144  # as Windows has it
 
 
 def test_kill_tree_stops_a_process():

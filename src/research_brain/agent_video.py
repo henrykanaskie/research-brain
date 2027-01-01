@@ -730,9 +730,8 @@ def _run_studio_job(root: Path, backend_id: str, bin_path: str, model: str, prom
             "encoding": "utf-8",
             "errors": "replace",
             "bufsize": 1,
-            **procs.popen_kwargs(),
         }
-        proc = subprocess.Popen(procs.resolve(cmd), **popen_kw)
+        proc = procs.start(cmd, **popen_kw)
         with _job_lock:
             _active_proc = proc
 

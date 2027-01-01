@@ -272,10 +272,9 @@ class LiveSession(_Base):
         if system:
             cmd += ["--system-prompt", system]
         try:
-            self.proc = subprocess.Popen(procs.resolve(cmd), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                         stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace",
-                                         cwd=claude_cli._workdir, env=claude_cli._env(), bufsize=1,
-                                         **procs.popen_kwargs())
+            self.proc = procs.start(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                    text=True, encoding="utf-8", errors="replace", cwd=claude_cli._workdir,
+                                    env=claude_cli._env(), bufsize=1)
         except (procs.UnsafeCommand, OSError) as e:
             raise SessionError(f"Couldn't start claude: {e}")
         self.lines: queue.Queue = queue.Queue()
