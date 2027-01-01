@@ -9984,7 +9984,8 @@
     if (S.chatBusy) { toast('Wait for the current answer to finish first.', 'info'); return; }
     S.chatGen = (S.chatGen || 0) + 1;  // a remembered conversation still loading (restoreChat) doesn't come back
     const had = keepable(S.chat).length, key = chatKey();
-    try { await chats.begin(key); }
+    let there;
+    try { there = await chats.begin(key); }
     catch (e) { toastErr(e, 'The conversation could not be kept in Past chats, so it stays open'); return; }
     S.chatSummarised = false;
     // a new conversation starts with nothing attached: what you attached (papers, notes, questions, regions) and
@@ -9993,7 +9994,8 @@
     if (window.__rbChatImages && window.__rbChatImages.clear) window.__rbChatImages.clear();
     if (window.__rbMimic) window.__rbMimic.clear();
     renderChatScope(); renderChat();
-    if (had) toast('Started a new conversation. The last one is in Past chats.', 'ok', { action: { label: 'Past chats', fn: openPastChats } });
+    if (had && !there) toast('Started a new conversation. The last one was deleted in another window.', 'ok');
+    else if (had) toast('Started a new conversation. The last one is in Past chats.', 'ok', { action: { label: 'Past chats', fn: openPastChats } });
   });
   $('#btn-chat-history').addEventListener('click', () => openPastChats());
 
@@ -10059,19 +10061,19 @@
       const heldNote = held ? h('div', { class: 'pc-empty', text: `${held === 1 ? 'One conversation is' : `${held} conversations are`} not listed: research brain can’t open ${held === 1 ? 'its file' : 'their files'} just now. Another program may be using ${held === 1 ? 'it' : 'them'}, or your cloud folder has not downloaded ${held === 1 ? 'it' : 'them'} yet. Nothing is lost: open Past chats again in a moment.` }) : null;
       if (held && !rows.length) { body.replaceChildren(heldNote); return; }
       if (!rows.length) { body.replaceChildren(h('div', { class: 'pc-empty', text: 'No conversations yet. They’re kept here as you talk with ' + ai() + '.' })); return; }
-      const cur = chatKey();
+      const cur = chatKey(), shown = Object.fromEntries([...new Set(rows.map((t) => t.key.split('~')[0]))].map((k) => [k, chats.shown(k, rows)]));
       body.replaceChildren(...(heldNote ? [heldNote] : []), h('div', { class: 'pc-list' }, rows.map((t) => {
         const [base, stamp] = t.key.split('~');
-        const now = !stamp && base === cur;
+        const here = shown[base] === t, now = here && base === cur;
         const del = h('button', { class: 'btn btn-text btn-sm pc-del', type: 'button', text: 'Delete', title: 'Delete this conversation',
           onclick: async (e) => {
             e.stopPropagation();
-            if (!stamp) S.chatGen = (S.chatGen || 0) + 1;
-            try { await chats.forget(t.key); } catch (err) { toastErr(err, 'Could not delete it'); return; } finally { renderChat(); }
+            if (!stamp || here) S.chatGen = (S.chatGen || 0) + 1;
+            try { await chats.forget(t.key, here ? base : ''); } catch (err) { toastErr(err, 'Could not delete it'); return; } finally { renderChat(); }
             row.remove();
           } });
         const row = h('div', { class: 'pc-row' + (now ? ' now' : ''), role: 'button', tabindex: '0', title: now ? 'The conversation you’re in' : 'Open this conversation',
-          onclick: () => { if (now) { CMD.close(false); openChat(); return; } CMD.close(false); openPastChat(t); },
+          onclick: () => { if (now) { CMD.close(false); openChat(); return; } CMD.close(false); openPastChat(t, rows); },
           onkeydown: (e) => { if (e.key === 'Enter') row.click(); } },
           h('div', { class: 'pc-top' }, h('span', { class: 'pc-scope', text: chatScopeName(base, t.title) }),
             h('span', { class: 'pc-when', text: (now ? 'Open now · ' : !stamp ? 'Current · ' : '') + whenText(t.updated) }), del),
@@ -10083,7 +10085,7 @@
   }
   /** Open a conversation from Past chats in its own scope. An earlier one becomes the current conversation
    *  there again (and the one that was current there is kept in Past chats). */
-  async function openPastChat(t) {
+  async function openPastChat(t, rows) {
     const [base, stamp] = t.key.split('~');
     chatPicked = stamp ? '' : base;  // the current conversation of a scope, picked: it opens however old it is
     let ok;
@@ -10096,12 +10098,11 @@
     }
     if (ok === false) return;
     openChat();
-    if (stamp) {
-      await restoreChat(base);
+    if (!stamp) await restoreChat(base);
+    if (chats.shown(base, rows) !== t) {  // (the current one of a scope is not what is here when it was begun in another window)
+      if (stamp) await restoreChat(base);
       S.chatGen = (S.chatGen || 0) + 1;
-      try { await chats.reopen(base, t.key); } catch (e) { toastErr(e, 'Could not open that conversation'); return; }
-    } else {
-      await restoreChat(base);
+      try { await chats.reopen(base, t); } catch (e) { toastErr(e, 'Could not open that conversation'); return; }
     }
     chatFollow = true;
     renderChatScope();

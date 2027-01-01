@@ -788,7 +788,7 @@ def put_away(store, key: str, ids: list | None = None) -> dict:
     """The conversation under `key` becomes an earlier one (Past chats), as it is and with the time it was last
     used, and `key` starts empty: what opening the chat does with a conversation left a while ago (static/app.js
     restoreChat), and New chat. `ids`: the messages the window has; when the conversation is another one by now, that one
-    stays. Returns {"key": the key it is kept under, or ""}."""
+    stays. Returns {"key": the key it is kept under, or ""}, and then "past": whether it is in Past chats already."""
     key = valid_key(key)
     if "~" in key:
         raise ChatError("That is already an earlier conversation")
@@ -796,7 +796,7 @@ def put_away(store, key: str, ids: list | None = None) -> dict:
         p = _path(store, key)
         d = fsio.load_json(p)  # (one that can't be opened just now stays where it is, and that is said: 503)
         if not d.get("messages") or ids is not None and not _has(load(store, key), ids):
-            return {"key": ""}
+            return {"key": "", **({"past": bool(_put_away_with(store, key, ids))} if ids else {})}
         ms, digits = int(float(d.get("updated") or time.time()) * 1000), "0123456789abcdefghijklmnopqrstuvwxyz"
         while True:  # a stamp of its own (the time it was last used, in base 36, as the page names them)
             n, stamp = ms, ""
@@ -834,7 +834,10 @@ def list_threads(store) -> list[dict]:
             continue
         msgs = tidy(d.get("messages") or [])
         first = next((m.get("content", "") for m in msgs if m.get("role") == "user"), "")
+        if any("id" not in m for m in msgs):  # (of an earlier version)
+            named(msgs := _cleaned(msgs))
         out.append({"key": p.stem, "title": d.get("title") or "", "updated": d.get("updated") or 0,
+                    "ids": [m["id"] for m in (msgs[:1] + msgs[-1:])],  # the first and the last: a window knows its own by them
                     "count": len(msgs), "summarised": bool(d.get("summary")), "first": _gist(first, 120)})
     out.sort(key=lambda t: t["updated"], reverse=True)
     return out

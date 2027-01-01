@@ -338,6 +338,65 @@ def test_a_conversation_ended_in_another_window_stays_and_goes_on_here(ctx, serv
     _until(lambda: there() == [["Make slides", "And then?"], ["Something new", "More of it"]], a)
 
 
+@pytest.mark.parametrize("does", ["Open", "Open, edited", "Delete the other", "Delete this"])
+def test_past_chats_says_which_conversation_this_window_has(ctx, server, does):
+    """The one begun in another window was said to be open here: a click on it did nothing, and Delete emptied this screen."""
+    _put(server, DECK)
+    a, b = _window(ctx, server), _window(ctx, server)
+    b.locator("#btn-chat-clear").click()
+    _until(lambda: b.evaluate("window.__rb.S.chat.length") == 0, b)
+    _ask(b, "Something new")
+    _ended(b)
+    b.close()
+    a.bring_to_front()
+    a.wait_for_timeout(500)
+    a.locator("#btn-chat-history").click()
+    now, other = a.locator(".pc-row.now"), a.locator(".pc-row:not(.now)")
+    expect(now).to_have_count(1)
+    expect(now).to_contain_text("Make slides")
+    expect(other).to_contain_text("Something new")
+    here = lambda: a.evaluate("window.__rb.S.chat.filter((m) => m.role === 'user').map((m) => m.content)")  # noqa: E731
+    there = lambda: sorted(_kept(server, t["key"])[0] for t in _call(server["base"], "GET", "/api/chats"))  # noqa: E731
+    if does.startswith("Open"):
+        if "edited" in does:  # (what is not saved yet makes this one the current one first)
+            a.evaluate("() => { const m = window.__rb.S.chat[1]; m.content += ' Edited.'; }")
+        other.click()
+        _until(lambda: here() == ["Something new"], a)
+        assert there() == ["Make slides", "Something new"]
+        if "edited" in does:
+            assert any(x.endswith("Edited.") for t in _call(server["base"], "GET", "/api/chats") for x in _kept(server, t["key"]))
+        _ask(a, "More of it")
+        _ended(a)
+        _until(lambda: sorted(len(_kept(server, t["key"])) for t in _call(server["base"], "GET", "/api/chats")) == [2, 4], a)
+    elif does == "Delete the other":
+        other.locator(".pc-del").click()
+        _until(lambda: there() == ["Make slides"], a)
+        assert here() == ["Make slides"]
+    else:
+        now.locator(".pc-del").click()
+        _until(lambda: there() == ["Something new"] and here() == [], a)
+        a.keyboard.press("Escape")
+        _ask(a, "A third")
+        _ended(a)
+        _until(lambda: there() == ["A third", "Something new"], a)
+
+
+@pytest.mark.parametrize("how", ["New chat", "Delete"])
+def test_new_chat_says_where_the_last_one_is(ctx, server, how):
+    """"The last one is in Past chats" was said of one that was deleted in another window."""
+    _put(server, DECK)
+    a, b = _window(ctx, server), _window(ctx, server)
+    a.locator("#btn-chat-history" if how == "Delete" else "#btn-chat-clear").click()
+    if how == "Delete":
+        a.locator(".pc-row.now .pc-del").click()
+    _until(lambda: a.evaluate("window.__rb.S.chat.length") == 0, a)
+    said = _said_since(b)
+    b.locator("#btn-chat-clear").click()
+    _until(lambda: b.evaluate("window.__rb.S.chat.length") == 0, b)
+    _until(lambda: any("Started a new conversation" in x for x in said()), b)
+    assert any("is in Past chats" in x for x in said()) == (how == "New chat") == bool(_call(server["base"], "GET", "/api/chats"))
+
+
 def test_new_chat_in_the_app_leaves_the_paper_s_conversation_beside_its_pdf(ctx, server):
     pid = _paper(server)
     app, pdf = _about(_window(ctx, server), pid), _pdf(ctx, server, pid)

@@ -220,10 +220,11 @@
     // ---------------------------------------------------------------- an edit of an answer
     const editing = new Map();  // a conversation that is typed in -> the timer
     const keep = (key, thread) => (threads[key] === thread ? page.save(key) : leave(key, thread).catch((e) => console.warn('could not save an edit', e)));
-    /** A conversation is saved as it is and goes to Past chats. */
+    /** A conversation is saved as it is and goes to Past chats. false: it is not there, as it was deleted in another window. */
     async function leave(key, thread) {
       if (unsaved(thread)) await save(key, page.title(key), thread);
-      await next(() => call('POST', path(key, '/put-away'), { ids: thread.map((m) => m.id).filter(Boolean), by: win }));
+      const d = await next(() => call('POST', path(key, '/put-away'), { ids: thread.map((m) => m.id).filter(Boolean), by: win }));
+      return !!d.key || d.past !== false;
     }
     /** Another conversation is here from now on. What was typed in the last one meanwhile is saved with it. */
     function turnTo(key, thread, list) {
@@ -290,30 +291,40 @@
         loading = Promise.all([loading, p.catch(() => {})]);
         return p;
       },
-      /** New chat: the conversation is saved as it is, goes to Past chats, and an empty one is there. */
+      /** New chat: the conversation is saved as it is, goes to Past chats (see leave), and an empty one is there. */
       async begin(key) {
-        const thread = threads[key];
-        if (thread.some(isKept)) await leave(key, thread);
+        const thread = threads[key], there = !thread.some(isKept) || await leave(key, thread);
         turnTo(key, thread, []);
         begun.add(threads[key]);
         journal(key);
+        return there;
       },
-      /** One of Past chats is the conversation here again, and this one goes there. */
-      async reopen(key, earlier) {
+      /** Which of `rows` (GET /api/chats) is the conversation that this window has for `key`: the current one there may be
+       *  another by now, begun in another window. */
+      shown(key, rows) {
+        const here = new Set((threads[key] || []).map((m) => m.id)), has = (t) => (t.ids || []).filter((id) => here.has(id)).length;
+        return rows.filter((t) => t.key.split('~')[0] === key && has(t)).sort((a, b) => has(b) - has(a) || a.key.length - b.key.length)[0];
+      },
+      /** One of Past chats, or the one that is current in the library, is the conversation here, and this one goes there. */
+      async reopen(key, t) {
         const thread = threads[key] || [];
-        if (unsaved(thread)) await save(key);
-        const d = await next(() => call('POST', path(earlier, '/reopen')));
+        let at = t.key;
+        if (unsaved(thread)) {  // (saving it can make it the current one, and the one picked goes to Past chats then)
+          await save(key);
+          at = ((await call('GET', '/api/chats')).find((x) => x.key.split('~')[0] === key && (x.ids || []).some((id) => t.ids.includes(id))) || t).key;
+        }
+        const d = await next(() => (at === key ? call('GET', path(key)) : call('POST', path(at, '/reopen'))));
         turnTo(key, thread, []);
         open.add(threads[key]);
         take(key, threads[key], d);
         journal(key);
       },
-      /** The conversation is deleted, with what was typed in it last. */
-      async forget(key) {
-        const thread = threads[key];
-        if (thread) { deleted.add(thread); open.add(threads[key] = []); }
-        try { await call('DELETE', path(key)); } catch (e) { if (thread) { deleted.delete(thread); threads[key] = thread; } throw e; }
-        journal(key);
+      /** A conversation is deleted, with what was typed in it last. `key`: where this window shows it, if it does. */
+      async forget(at, key) {
+        const thread = key && threads[key];
+        if (thread) { deleted.add(thread); (at === key ? open : begun).add(threads[key] = []); }
+        try { await call('DELETE', path(at)); } catch (e) { if (thread) { deleted.delete(thread); threads[key] = thread; } throw e; }
+        if (thread) journal(key);
       },
       /** A question that nothing follows, or null while that is not known: null, or what is said of it. */
       noAnswer: (key, m) => ({ true: 'It is being answered in another window.', false: 'No answer was saved.' })[Drafts.elsewhere(key, stamp(m).id, async (over) => {
