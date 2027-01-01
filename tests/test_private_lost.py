@@ -524,8 +524,9 @@ def test_a_new_note_begun_from_the_old_one_is_no_rename_when_it_has_an_id(server
     srv, c = server
     monkeypatch.setattr(srv.privacy, "RECHECK_SECONDS", 0.0)
     old = _by_hand(srv, "Week 1", ("---\nid: week-1\n---\n" if own_id else "") + f"{OTHER}\n\n{IDEA}\n\n{SECOND}")
-    old.unlink()
-    _by_hand(srv, "Week 2", ("---\nid: week-2\n---\n" if own_id else "") + f"{OTHER}\n\n{IDEA}\n\n{MORE}")
+    with srv.store.meta.lock:  # (the app's own look at the folder doesn't come between the two)
+        old.unlink()
+        _by_hand(srv, "Week 2", ("---\nid: week-2\n---\n" if own_id else "") + f"{OTHER}\n\n{IDEA}\n\n{MORE}")
     assert _lost(c) == ([("week-1", False)] if own_id else []), "without one it may be renamed and edited"
     assert _sent(srv, c, SECOND) is not own_id
 
