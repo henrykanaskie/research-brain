@@ -1081,9 +1081,8 @@ def run(url: str, start) -> int | None:
                 state["failed"] = True
             win.destroy()
             return
-        if not start():
-            from .launcher import not_started_page
-            win.load_html(not_started_page(loading))
+        from .launcher import start_or_say
+        if not start_or_say(win, start, loading, closed):
             return
         win.load_url(app_url())
         state["loaded"] = True

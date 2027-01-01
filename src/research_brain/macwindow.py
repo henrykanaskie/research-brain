@@ -470,9 +470,8 @@ def run(url: str, start) -> int:
         win.events.shown.wait(20)  # the native window exists from here on
         AppHelper.callAfter(_style, win.native, header, keep)
         AppHelper.callAfter(_listen, win, header, keep)
-        if not start():
-            from .launcher import not_started_page
-            win.load_html(not_started_page(LOADING))
+        from .launcher import start_or_say
+        if not start_or_say(win, start, LOADING, closed):
             return
         win.load_url(localauth.entry_url(url, f"/?app=mac&v={__version__}"))  # signs the window in
         state["loaded"] = True

@@ -177,12 +177,43 @@ def why_not_started() -> str:
             if back else "") + (f"What it said is at the end of {paths.user_data_dir() / 'app.log'}")
 
 
+NOT_STARTED_CSS = """p{max-width:34em;padding:0 24px;line-height:1.6;overflow-wrap:anywhere;-webkit-user-select:text;user-select:text;cursor:text}
+button{display:block;margin-top:20px;height:32px;padding:0 14px;border:0;border-radius:3px;background:#15181B;color:#F7F7F4;font:inherit;cursor:pointer}
+button:focus-visible{outline:2px solid #15181B;outline-offset:2px}button:disabled{opacity:.55;cursor:default}
+p,button{app-region:no-drag;-webkit-app-region:no-drag}
+@media (prefers-color-scheme:dark){button{background:#E4E7EA;color:#15181B}button:focus-visible{outline-color:#E4E7EA}}"""
+
+
 def not_started_page(loading: str) -> str:
-    """The window's first page (macwindow.py, winwindow.py LOADING), when the app did not start: why, to be read and copied."""
+    """The window's first page (macwindow.py, winwindow.py LOADING), when the app did not start: why, to be read and copied,
+    and Try again (start_again). Not after an update that is taken back: the version it goes back to is the one to open."""
     import html
-    return loading.replace("<p>", '<p style="max-width:34em;padding:0 24px;line-height:1.6;overflow-wrap:anywhere;'
-                           '-webkit-user-select:text;user-select:text;cursor:text">', 1).replace(
-        "is starting{more}", f"didn't start.<br><br>{html.escape(why_not_started())}")
+
+    from . import migrate, slots
+    again = bool(migrate.why_not()) or not slots.untried()
+    button = ("""<button type="button" onclick="window.rbAgain=1;this.disabled=true;this.textContent='Trying again'">Try again</button>"""
+              if again else "")
+    return loading.replace("</style>", NOT_STARTED_CSS + "</style>", 1).replace(
+        "is starting{more}", f"didn't start.<br><br>{html.escape(why_not_started())}{button}")
+
+
+def start_or_say(win, start, loading: str, closed) -> bool:
+    """Start the server behind the window's first page. When it doesn't start the page says why, and Try again on it starts
+    it once more. False once the window was closed."""
+    while not start():
+        win.load_html(not_started_page(loading))
+        while True:
+            if closed.wait(0.3):
+                return False
+            try:
+                if win.evaluate_js("window.rbAgain || 0"):
+                    break
+            except Exception as e:  # the page is not there yet, or the window is closing
+                print(f"[research_brain] the page of a failed start: {type(e).__name__}", file=sys.stderr)
+                if closed.wait(2):
+                    return False
+        win.load_html(loading.replace("{more}", ""))
+    return True
 
 
 def _window_log() -> None:
