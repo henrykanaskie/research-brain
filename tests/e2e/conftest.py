@@ -85,6 +85,7 @@ def ctx(browser, server):
     c.route("**/*", route)
     c.external = external
     yield c
+    c.unroute_all(behavior="ignoreErrors")  # (a request on its way as the page closes is let go by both, which is no fault of the app)
     c.close()
     assert not external, f"the app tried to reach the network: {external}"
 
