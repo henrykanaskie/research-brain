@@ -2,7 +2,7 @@
  *
  * What is being typed is kept at every keystroke, so that closing the app, a crash or an update never loses it: the question
  * in the chat box ('chat') or about a paper beside its PDF ('ask.<paper>'), text of a note ('note.<id>'), a note on a piece of
- * evidence ('ev.<question>:<evidence>') and a note on a highlight in the PDF window ('hl.<paper>:<highlight>', ':new' for one
+ * evidence ('ev.<question>:<evidence>'), an answer that is shown and not saved yet ('answer.<conversation>', static/app.js) and a note on a highlight in the PDF window ('hl.<paper>:<highlight>', ':new' for one
  * that is not saved yet), and what is typed in a form (typing), until it is saved. Each is kept as <what it is>@<window>, so no window writes over the text of
  * another, and belongs to the library this window opened: with another one it is not shown, and it is there again when its own
  * is opened. So does everything else here that holds words or names of a library (at).

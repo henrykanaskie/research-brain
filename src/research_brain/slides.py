@@ -32,7 +32,8 @@ Endpoints (installed by app/server.py):
   POST   /api/slides/export                  {outline | src, template?, figures?: {n: data URL}} -> {url, name,
                                              font_note}: a built-in theme's deck carries the app's fonts inside it
                                              (app/slides_fonts.py embed); font_note is "" unless a font the deck
-                                             uses is not in the file, and then says which
+                                             uses is not in the file, and then says which; link_note says what the
+                                             template links to that was left out (app/slides_links.py)
   POST   /api/slides/pdf                     {outline | src, template?, figures?: {n: {svg | png, bg}}, count,
                                              aspects, handout?: {per, notes, paper}, locale?} -> {url, name, note}:
                                              the deck as a PDF, one slide per page, or a handout of it
@@ -2215,6 +2216,11 @@ def export_chart_note() -> str:
     return getattr(_last_export, "chart_note", "") or ""
 
 
+def export_link_note() -> str:
+    """After export(), on the same thread: what the template links to that was left out of the deck (link_note)."""
+    return getattr(_last_export, "link_note", "") or ""
+
+
 def _chart_note(figs: dict, why: dict, outline: dict) -> str:
     made = sorted(figs.get(CHARTS_MADE) or [], key=lambda k: int(k) if k.isdigit() else 0)
     shown = {str(s.get("figure")) for s in outline.get("slides") or [] if s.get("layout") in ("figure", "image") and s.get("figure")}
@@ -2237,7 +2243,7 @@ def export(outline: dict, tid: str = "", figures: dict | None = None, cite_label
     outline, papers = with_paper_figures(outline)
     figs.update(_paper_pictures(papers))
     why: dict = {}
-    _last_export.chart_note = ""
+    _last_export.chart_note = _last_export.link_note = ""
     if charts:
         figs[CHARTS], why = chart_models(charts)
         figs[CHARTS_AS] = outline.get("charts") or "editable"
@@ -2257,6 +2263,7 @@ def export(outline: dict, tid: str = "", figures: dict | None = None, cite_label
     _last_export.font_note = ""  # a template keeps its own fonts (its note is on the page: font_info)
     prs, _planned = template_deck(outline, which, figs, label)
     _last_export.chart_note = _chart_note(figs, why, outline) if charts else ""
+    _last_export.link_note = link_note(which)
     buf = io.BytesIO()
     prs.save(buf)
     from .savefile_api import tidy_name
@@ -2636,6 +2643,8 @@ def template_deck(outline: dict, which: str, figs: dict, label, typ: dict | None
     mim = Mi.for_outline(outline) if outline.get("mimic") == which else None
     pasted = Mi.stamps(prs, mim)
     _clear_slides(prs)
+    from .slides_links import leave_out
+    leave_out(prs)  # nothing in the deck is fetched from outside it (link_note says what was left out)
     master = hints.get("master") or prs.slide_master
     layouts = choose_layouts(prs, master, hints)
     drawn = drawn_kinds(prs, master)
@@ -3282,8 +3291,32 @@ def _local_faces(names) -> list:
     return out
 
 
+_link_notes: dict[str, tuple[float, str]] = {}
+
+
+def link_note(tid: str) -> str:
+    """What the template shows only by its address outside the file, which the decks made from it leave out, as a sentence for
+    the page ("" when there is nothing of the kind)."""
+    from .slides_links import leave_out, note
+    p = _path(tid) if tid else None
+    if p is None:
+        return ""
+    stamp = p.stat().st_mtime
+    hit = _link_notes.get(tid)
+    if not hit or hit[0] != stamp:
+        try:
+            prs = _open(str(p))
+            _clear_slides(prs)  # (its own slides are in no deck made from it)
+            hit = (stamp, note(leave_out(prs)))
+        except Exception as e:
+            print(f"[research_brain] slides: what a template links to was not read: {applog.why(e)}")
+            return ""
+        _link_notes[tid] = hit
+    return hit[1]
+
+
 def font_info(tid: str, used) -> dict:
-    """{faces, font_report, font_note}: the fonts the page loads to show the deck as PowerPoint does (the ones
+    """{faces, font_report, font_note, link_note}: the fonts the page loads to show the deck as PowerPoint does (the ones
     embedded in the template, and the ones only Microsoft Office has on this computer), and which of the
     template's fonts are missing here and what the preview shows instead."""
     from . import slides_fonts as Fo
@@ -3296,7 +3329,7 @@ def font_info(tid: str, used) -> dict:
         if n and not r["embedded"] and n.lower() not in have:
             have.add(n.lower())
             local.append(n)
-    return {"faces": faces + _local_faces(local), "font_report": rep, "font_note": Fo.note(rep)}
+    return {"faces": faces + _local_faces(local), "font_report": rep, "font_note": Fo.note(rep), "link_note": link_note(tid)}
 
 
 _title_cache: dict[tuple, list] = {}
@@ -3586,7 +3619,7 @@ def api_open(body: ExportIn):
             os.startfile(arg)  # noqa: S606 (a .pptx the app just made, opened by PowerPoint)
     except OSError as e:
         return {"opened": False, "path": str(p), "reason": f"PowerPoint didn't start ({e}): presenting in the browser"}
-    return {"opened": True, "app": "PowerPoint", "path": str(p), "name": p.name, "font_note": font_note, "chart_note": chart_note}
+    return {"opened": True, "app": "PowerPoint", "path": str(p), "name": p.name, "font_note": font_note, "chart_note": chart_note, "link_note": export_link_note()}
 
 
 @router.post("/api/slides/export")
@@ -3612,7 +3645,8 @@ def api_export(body: ExportIn):
                 _files.pop(k, None)
             _files[token] = (now + 600, name, raw)
         url = f"/api/slides/file/{token}"
-    return {"url": url, "name": name, "slides": len(outline["slides"]), "bytes": len(raw), "font_note": font_note, "chart_note": chart_note}
+    return {"url": url, "name": name, "slides": len(outline["slides"]), "bytes": len(raw), "font_note": font_note, "chart_note": chart_note,
+            "link_note": export_link_note()}
 
 
 class PdfIn(BaseModel):

@@ -93,6 +93,28 @@ def test_add_a_potx_in_settings_rename_it_and_remove_it(ctx, server, tmp_path):
         page.close()
 
 
+def test_what_a_template_only_links_to_is_said_where_it_is_added_and_used(ctx, server, tmp_path):
+    from test_slides_links import _template as linking
+    page, sec = _settings(ctx, server)
+    said = "The template links to 5 pictures outside its own file. They are left out of your decks"
+    try:
+        f = tmp_path / "House.pptx"
+        f.write_bytes(linking({"picture"}))
+        sec.locator('input[type="file"]').set_input_files(str(f))
+        expect(page.get_by_text(said).first).to_be_visible()
+        page.close()
+        page = _open_deck(ctx, server, ANSWER)
+        box = page.locator("#chat-log .msg.assistant .md-visual-slides")
+        expect(box.locator(".sl-th")).to_have_count(4)
+        expect(box).to_contain_text(said)
+        with page.expect_download():
+            box.get_by_role("button", name="Download .pptx").click()
+        expect(box.get_by_text("Downloaded")).to_contain_text(said)
+    finally:
+        _clean(page, server)
+        page.close()
+
+
 @pytest.mark.parametrize("look", ["paper", "expressive"])
 def test_a_deck_uses_the_default_template_whatever_the_style(ctx, server, tmp_path, look):
     page, sec = _settings(ctx, server)

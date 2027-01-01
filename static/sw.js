@@ -39,6 +39,10 @@ self.addEventListener('fetch', (e) => {
 
 const OFFLINE = `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>research brain</title><link rel="stylesheet" href="/static/vendor/fonts/fonts.css">
-<body style="margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#EEEFEB;color:#15181B;font:16px/1.55 Archivo,sans-serif;padding:24px">
+<style>body{margin:0;box-sizing:border-box;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#EEEFEB;color:#15181B;font:16px/1.55 Archivo,sans-serif;padding:24px}
+p{color:#61676C}a{display:inline-block;padding:0 14px;border-radius:3px;background:#15181B;color:#F7F7F4;font-size:14px;line-height:32px;text-decoration:none}a:focus-visible{outline:2px solid currentColor;outline-offset:2px}
+@media (prefers-color-scheme:dark){body{background:#121518;color:#E4E7EA}p{color:#9AA1A9}a{background:#E4E7EA;color:#15181B}}</style>
+<body>
 <main style="max-width:420px"><h1 style="font:italic 500 32px/1.1 'Newsreader',Georgia,serif;margin:0 0 12px">research brain isn't running</h1>
-<p style="color:#61676C;border-left:2px solid #BD3A2C;padding-left:14px">It usually starts again by itself in a few seconds. If this stays, close this window and open research brain again.</p></main></body>`;
+<p style="border-left:2px solid #BD3A2C;padding-left:14px">It usually starts again by itself in a few seconds. If this stays, close this window and open research brain again.</p>
+<p><a href="/">Try again</a></p></main></body>`;

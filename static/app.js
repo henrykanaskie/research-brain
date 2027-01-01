@@ -143,7 +143,12 @@
   // ======================================================================
   // API
   // ======================================================================
+  const NOT_THERE = 'research brain is not answering: it was closed, or it stopped. Open it again; anything you typed stays in this window';
+  // what can make one thing after another fail, as it is said: it has one notice, however much fails (causeToast)
+  const causes = new Set([NOT_THERE]);
   function errText(data, status) {
+    // (the disk is full or gone, a folder can't be opened)
+    if (data && (status === 503 || status === 507) && typeof data.detail === 'string' && data.detail.length > 40) causes.add(data.detail);
     if (data && data.detail !== undefined) {
       const d = data.detail;
       if (typeof d === 'string') return d;
@@ -152,7 +157,6 @@
     }
     return `Request failed (HTTP ${status})`;
   }
-  const NOT_THERE = 'research brain is not answering: it was closed, or it stopped. Open it again; anything you typed stays in this window';
   async function api(method, path, body, more = {}) {
     const opt = { ...more, method, headers: {} };
     if (body !== undefined) { opt.headers['Content-Type'] = 'application/json'; opt.body = JSON.stringify(body); }
@@ -710,12 +714,14 @@
   function toast(msg, kind = 'info', opts = {}) {
     // research brain is stopping to update (static/updates.js covers the page): what fails meanwhile isn't news
     if (kind === 'error' && window.__rbUpdating) return null;
+    const cause = kind === 'error' && !opts.cause ? [...causes].find((c) => String(msg).includes(c)) : '';
+    if (cause) return causeToast(cause, String(msg).replace(cause, ''), opts.ms);
     const box = $('#toasts');
     const el = h('div', { class: `toast ${kind}`, role: kind === 'error' ? 'alert' : 'status' },
       h('span', { class: 't-msg', text: msg }),
-      opts.action ? h('button', { class: 'btn btn-sm', text: opts.action.label, onclick: (e) => { e.stopPropagation(); opts.action.fn(); kill(); } }) : null,
+      opts.action ? h('button', { class: 'btn btn-sm', text: opts.action.label, onclick: (e) => { e.stopPropagation(); if (!opts.action.stays) kill(); opts.action.fn(e.currentTarget); } }) : null,
       opts.also ? h('button', { class: 'btn btn-text btn-sm', text: opts.also.label, onclick: (e) => { e.stopPropagation(); opts.also.fn(); kill(); } }) : null);
-    const kill = () => { el.style.opacity = '0'; el.style.transition = 'opacity .2s'; setTimeout(() => el.remove(), 200); };
+    const kill = () => { if (shownCauses.get(opts.cause) === el) shownCauses.delete(opts.cause); el.style.opacity = '0'; el.style.transition = 'opacity .2s'; setTimeout(() => el.remove(), 200); };
     el.addEventListener('click', kill);
     box.appendChild(el);
     for (const old of $$('.toast:not(.notice)', box).slice(0, -5)) old.remove();
@@ -727,7 +733,39 @@
     el.addEventListener('mouseenter', () => clearTimeout(timer));
     el.addEventListener('mouseleave', arm);
     arm();
+    el.__gone = kill; el.__arm = arm;
     return el;
+  }
+  const shownCauses = new Map();  // cause -> its notice
+  /** One notice for each cause of errors: what fails meanwhile is added to it, and Try again is on it. */
+  function causeToast(cause, what, ms) {
+    const was = shownCauses.get(cause), on = was && was.isConnected ? was : null;
+    what = what.trim().replace(/[\s.]+$/, '');
+    const failed = [...(on ? on.__failed.filter((x) => x !== what) : []), ...(what ? [what] : [])].slice(-3);
+    const text = [...failed, cause].join('. ');
+    const again = cause === NOT_THERE ? askAgainThere : S.saveErr === cause || (chatLeft && chatSaveErr === cause) ? saveAgain : null;
+    if (on && (!again || $('button', on))) { on.__failed = failed; $('.t-msg', on).textContent = text; on.__arm(); return on; }
+    if (on) on.remove();
+    const el = toast(text, 'error', { ms, cause, action: again && { label: 'Try again', stays: true, fn: again } });
+    el.__failed = failed;
+    shownCauses.set(cause, el);
+    return el;
+  }
+  /** Try again when research brain was gone: once it is there, loadStatus loads and saves what it could not. */
+  async function askAgainThere(btn) {
+    btn.disabled = true; btn.textContent = 'Trying';
+    await loadStatus();
+    if (S.online) { toast('research brain is there again.', 'ok'); return; }
+    btn.disabled = false; btn.textContent = 'Try again';
+    const el = shownCauses.get(NOT_THERE);
+    if (el) el.__arm();
+  }
+  /** Try again when something could not be saved: the note that is open, and the conversation. */
+  function saveAgain(btn) {
+    btn.closest('.toast').remove();  // (it is said again if it fails again)
+    if (S.saveErr && !S.gone) doSave();
+    chatSaveErr = '';
+    if (chatLeft) chatLeft();
   }
   /** What you have to know of your library (loadStatus): one card with one message at a time, which stays until you close
    *  it, the newest first. It counts as told once it is the one that shows. */
@@ -1175,6 +1213,7 @@
       if (S.unloaded === 'failed') refreshGraph();
       const back = !S.online || S.notThere;  // (also when it was away too shortly to be missed)
       S.status = st; S.online = true;
+      if (shownCauses.has(NOT_THERE)) shownCauses.get(NOT_THERE).__gone();
       // changed in another window, and this one did not hear that research brain stopped for it
       if (Drafts.lib && st.vault && st.vault !== Drafts.lib && window.__rbOther) window.__rbOther(st.vault);
       if (!Drafts.lib && st.vault) {
@@ -8816,7 +8855,8 @@
   }
   /** A question that nothing follows here: null while that is not known, else what is said of it. One that is being answered
    *  in another window is not asked again here; its answer is shown once it is saved. */
-  const noAnswer = (m) => ({ true: 'It is being answered in another window.', false: 'No answer was saved.' })[Drafts.elsewhere(chatKey(), m.content, (over) => {
+  const noAnswer = (m) => ({ true: 'It is being answered in another window.', false: 'No answer was saved.' })[Drafts.elsewhere(chatKey(), m.content, async (over) => {
+    if (over) await takeAnswers(chatKey());  // (its window was closed with it)
     if (over && !S.chatBusy && S.chat.includes(m)) persistChat().then(renderChat); else renderChat();
   })] || null;
   /** The question just put in the conversation is saved with it, not only once it is answered. A conversation that is still
@@ -8837,6 +8877,41 @@
       ...(m.pin ? { pin: { b: m.pin.b | 0 } } : {}),  // a part of it you pinned (paintChatMarks)
       ...(m.cut ? { cut: true } : {}), ...(m.stopped ? { stopped: true } : {}), ...((m.notes || []).length ? { notes: m.notes } : {}), ...(m.withheld ? { withheld: m.withheld } : {}), ...(m.sent ? { sent: m.sent } : {}), ...(m.left_out ? { left_out: m.left_out } : {}), ...(m.week ? { week: m.week } : {}), ...(m.weeks ? { weeks: m.weeks } : {}),
       ...((m.images || []).length || m.imagesDropped ? { imagesDropped: (m.images || []).length || m.imagesDropped } : {}) }));
+  // answers shown here that are not yet saved with their conversation, kept in this browser until they are (Drafts): the
+  // window can be closed the moment an answer is there. conversation -> [{msg, question, answer, instead, fresh, title}]
+  const answers = new Map();
+  function setAnswers(key, list) {
+    if (list.length) answers.set(key, list); else if (!answers.delete(key)) return;
+    Drafts.set('answer.' + key, list.length ? { list: list.map(({ msg, ...x }) => x) } : null);
+  }
+  /** `fields`: the answer to q, which `msg` shows; instead: the answer it takes the place of (a round of it, sendChat). */
+  function keepAnswer(q, msg, fields, instead = '') {
+    const key = chatKey(), list = answers.get(key) || [], had = list.find((x) => x.msg === msg);
+    const [question, answer] = keepable([q, { ...fields, role: 'assistant' }]);
+    if (!answer || !answer.content.trim()) return;
+    const fresh = asked.has(q.content) || !!(had && had.fresh);  // the question is not saved either
+    setAnswers(key, [...list.filter((x) => x !== had), { msg, question, answer, instead, fresh, title: chatTitle() }]);
+    if (Drafts.get(Drafts.own('answer.' + key)) && asked.delete(q.content)) keepBox();  // it is kept with its answer now, not in the box
+  }
+  /** What was just saved of a conversation is kept here no longer. */
+  function answersSaved(key, mine) {
+    const has = (m) => mine.some((x) => x.role === m.role && x.content === m.content);
+    setAnswers(key, (answers.get(key) || []).filter((x) => !has(x.answer)).map((x) => ({ ...x, fresh: x.fresh && !has(x.question) })));
+  }
+  /** Answers that closed windows left of a conversation go into it, each under its question (app/chats.py add_answer).
+   *  Whether there were any. */
+  async function takeAnswers(key) {
+    await Drafts.ready;
+    let any = false;
+    for (const [name, d] of await Drafts.left('answer.' + key)) {
+      if (name === Drafts.own('answer.' + key)) continue;  // (shown here, and being saved)
+      try {
+        for (const x of d.list) any = (await api('POST', `/api/chats/${encodeURIComponent(key)}/answer`, x)).added || any;
+        Drafts.drop(name);
+      } catch (e) { console.warn('could not save an answer of a closed window', e); }  // (the next time)
+    }
+    return any;
+  }
   // images aren't kept with a saved conversation (only how many there were): "[2 images attached]"
   function imagesNote(n) { return `${n} image${n === 1 ? '' : 's'} attached`; }
   /** Save the conversation with the library (older turns are condensed there, see app/chats.py). */
@@ -8853,6 +8928,7 @@
         if (key === chatKey()) S.chatSummarised = !!d.summary;
         if (d.merged && S.chatThreads[key] === thread) takeMerged(thread, d.merged, sent);
         if (mine.filter((m) => asked.delete(m.content)).length) keepBox();
+        answersSaved(key, mine);
         return true;
       })
       .catch((e) => {
@@ -8860,8 +8936,9 @@
         chatLeft = mine.length ? () => { if (thread === S.chat && !S.chatBusy) persistChat(key, thread, title); else if (thread !== S.chat) chatLeft = null; } : null;
         // (research brain is not there: a question that goes unanswered says so in the conversation)
         if (!e.status && (S.chatBusy || (S.chat.length && S.chat[S.chat.length - 1].error))) return;
-        if (chatSaveErr !== e.message) toastErr(e, mine.length ? 'This conversation could not be saved. It stays here until you close the window' : 'The conversation kept here before was not put away');
+        const told = chatSaveErr === e.message;
         chatSaveErr = e.message;
+        if (!told) toastErr(e, mine.length ? 'This conversation could not be saved. It stays here until you close the window' : 'The conversation kept here before was not put away');
       });
   }
   /** Another window went on with this conversation: what was said there is shown here too, each message once. */
@@ -8894,6 +8971,7 @@
     if (S.chatThreads[key] && S.chatThreads[key].length) return;
     const gen = S.chatGen || 0;
     try {
+      const late = await takeAnswers(key);
       const d = await api('GET', `/api/chats/${encodeURIComponent(key)}`);
       const stale = key !== chatPicked && !key.startsWith('paper-') && d.updated && Date.now() / 1000 - d.updated > CHAT_RECENT_S;
       if (stale && d.messages && d.messages.length) { await api('POST', `/api/chats/${encodeURIComponent(key)}/put-away`); return; }
@@ -8912,6 +8990,7 @@
       S.chatSummarised = !!d.summary;
       chatSeen[key] = d.seen.filter((_, i) => !S.chat.length || S.chat.some((m) => sameMsg(m, d.messages[i])));
       if (d.messages && d.messages.length && !S.chat.length) { S.chat = tidyRounds(d.messages).map((m) => ({ ...m, passages: [] })); S.chatThreads[key] = S.chat; renderChat(); }
+      else if (late) persistChat();  // (a paper's conversation is shown from this browser's own copy)
     } catch (e) {
       console.warn('could not load the conversation', e);
       if (e.status === 503) toastErr(e, 'Your last conversation is not shown');  // (its file can't be opened just now)
@@ -9780,6 +9859,21 @@
     renderChat();
     // paint only the live bubble while streaming, and keep the log pinned to the bottom unless scrolled up
     // (pending.live is what is shown so far: a redraw of the whole log mid-answer draws no more than that)
+    /** The answer as it is shown and kept. */
+    const answerOf = (r) => {
+      const answer = noAskMarkers(r.answer || '');
+      // a round that was stopped before it wrote anything keeps the answer as it was
+      const keep = round && !answer.trim();
+      return { pending: false, content: keep ? before.content : answer,
+        sources: keep ? before.sources || [] : r.sources || [], passages: keep ? before.passages || [] : r.passages || [],
+        ...((r.remembered || []).length ? { remembered: r.remembered } : {}), ...(r.cut ? { cut: true } : {}), ...(r.stopped ? { stopped: true } : {}),
+        ...(r.papers && (r.papers.items || []).length ? { papers: r.papers.items } : {}),
+        ...(r.intent ? { intent: r.intent } : {}), ...((r.views || []).length ? { views: r.views } : {}), ...(!keep && r.given ? { given: r.given } : {}),
+        ...(r.more && r.more.deep ? { deep: r.more.deep } : {}),
+        ...(!keep && r.withheld ? { withheld: r.withheld } : {}), ...(!keep && r.sent ? { sent: r.sent } : {}), ...(!keep && r.left_out ? { left_out: r.left_out } : {}), ...(!keep && r.week ? { week: r.week } : {}),
+        ...(!keep && (r.notes || []).length ? { notes: [...(pending.notes || []), ...r.notes].slice(0, 6) } : {}),  // papers searched in place of web search (app/litsearch.py)  // private notes that matched and were not sent (static/privacy.js)
+        ...(!keep && r.citecheck ? { citecheck: r.citecheck } : {}) };  // (static/citecheck.js) what was asked for (app/intent.py): static/harness.js offers it if missing
+    };
     const live = streamRenderer((text) => {
       pending.live = text || ' ';
       const el = $$('.chat-live', chatLog).pop();
@@ -9815,6 +9909,7 @@
           live.push(t);
           if (S.voiceHook) S.voiceHook.live(t);  // t is the answer so far
         }, ctl && ctl.signal);
+        keepAnswer(userMsg, pending, answerOf(r), before ? before.content : '');
         await live.drain();  // the rest is revealed (quickly) before the answer is drawn complete
       } catch (e) {
         live.cancel();
@@ -9831,18 +9926,8 @@
         }
       }
       delete pending.live;
-      const answer = noAskMarkers(r.answer || '');
-      // a round that was stopped before it wrote anything keeps the answer as it was
-      const keep = round && !answer.trim();
-      Object.assign(pending, { pending: false, content: keep ? before.content : answer,
-        sources: keep ? before.sources || [] : r.sources || [], passages: keep ? before.passages || [] : r.passages || [],
-        ...((r.remembered || []).length ? { remembered: r.remembered } : {}), ...(r.cut ? { cut: true } : {}), ...(r.stopped ? { stopped: true } : {}),
-        ...(r.papers && (r.papers.items || []).length ? { papers: r.papers.items } : {}),
-        ...(r.intent ? { intent: r.intent } : {}), ...((r.views || []).length ? { views: r.views } : {}), ...(!keep && r.given ? { given: r.given } : {}),
-        ...(r.more && r.more.deep ? { deep: r.more.deep } : {}),
-        ...(!keep && r.withheld ? { withheld: r.withheld } : {}), ...(!keep && r.sent ? { sent: r.sent } : {}), ...(!keep && r.left_out ? { left_out: r.left_out } : {}), ...(!keep && r.week ? { week: r.week } : {}),
-        ...(!keep && (r.notes || []).length ? { notes: [...(pending.notes || []), ...r.notes].slice(0, 6) } : {}),  // papers searched in place of web search (app/litsearch.py)  // private notes that matched and were not sent (static/privacy.js)
-        ...(!keep && r.citecheck ? { citecheck: r.citecheck } : {}) });  // (static/citecheck.js) what was asked for (app/intent.py): static/harness.js offers it if missing
+      Object.assign(pending, answerOf(r));
+      keepAnswer(userMsg, pending, pending, before ? before.content : '');
       if (!r.cut) {
         // the AI asked to see a page or figure it wasn't shown: asked again once, with it (app/pdfvision.py)
         if ((r.show || []).length && !opts.showRound && !pending.web) S.chatShowNext = { views: r.show, msg: pending };
@@ -10021,7 +10106,7 @@
     S.chatGen = (S.chatGen || 0) + 1;  // a remembered conversation still loading (restoreChat) doesn't come back
     const had = keepable(S.chat).length;
     if (!await archiveChat()) return;
-    S.chat = []; asked.clear(); keepBox(); S.chatSummarised = false; if (S.chatPaper) savePaperThread(S.chatPaper.id, S.chat); persistChat();
+    S.chat = []; asked.clear(); keepBox(); setAnswers(chatKey(), []); S.chatSummarised = false; if (S.chatPaper) savePaperThread(S.chatPaper.id, S.chat); persistChat();
     // a new conversation starts with nothing attached: what you attached (papers, notes, questions, regions) and
     // images waiting in the question box went with the last one
     S.chatAttach = []; saveAttach(); renderAttachChips();
@@ -10110,6 +10195,7 @@
             e.stopPropagation();
             try { await api('DELETE', `/api/chats/${encodeURIComponent(t.key)}`); } catch (err) { toastErr(err, 'Could not delete it'); return; }
             if (now || (!stamp && S.chatThreads[base])) { S.chatThreads[base] = []; if (now) { S.chatGen = (S.chatGen || 0) + 1; S.chat = []; renderChat(); } }
+            if (!stamp) setAnswers(base, []);
             if (!stamp && base.startsWith('paper-')) savePaperThread(base.slice(6), []);
             row.remove();
           } });
@@ -10144,6 +10230,7 @@
       try { d = await api('GET', `/api/chats/${encodeURIComponent(t.key)}`); } catch (e) { toastErr(e, 'Could not open that conversation'); return; }
       await restoreChat(base);
       if (!await archiveChat(base, S.chat, chatTitle())) return;
+      setAnswers(base, []);
       S.chatGen = (S.chatGen || 0) + 1;
       S.chat = tidyRounds(d.messages || []).map((m) => ({ ...m, passages: [] }));
       S.chatSummarised = !!d.summary;

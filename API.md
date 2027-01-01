@@ -1261,6 +1261,10 @@ manifest and its service worker, which caches `/static/` only).
   no `assistant` message follows has no answer: the chat shows it with Ask again and doesn't send it with the next question.
   While it is being answered in another window of the same browser (a Web Lock says so, `static/drafts.js` answering) that is
   said instead, and the answer is shown once it is saved.
+- An answer that is shown is kept in the browser until the conversation is saved with it (`static/app.js` keepAnswer). What a
+  closed window left is saved by the next one: `POST /api/chats/{key}/answer` body `{"question", "answer", "title", "instead",
+  "fresh"}` → `{"added"}`. It goes under that question, if the question is still there and has no other answer; `instead`: the
+  text of the answer it takes the place of; `fresh`: the question had not been saved either and is added too.
 
 ## ADDED: The chat opens on the conversation just left, or on a new one (src/research_brain/chats.py put_away)
 - `POST /api/chats/{key}/put-away` → `{"key": "<key>~<stamp>"}` (`""` when there was nothing to keep): the
@@ -1411,7 +1415,7 @@ The paths the sections above don't describe. Bodies are JSON unless it says othe
 | Method | Path | What |
 | --- | --- | --- |
 | POST | `/api/slides/preview` | `{src, outline, template, figures, aspects, question}` → the slides as pictures of what the file will hold |
-| POST | `/api/slides/export` | `{src, outline, template, figures, charts}` → the .pptx, as a one-time link |
+| POST | `/api/slides/export` | `{src, outline, template, figures, charts}` → the .pptx, as a one-time link; `link_note`: what the template links to that was left out of it, as a sentence (also with an added template and in the preview's `theme`) |
 | POST | `/api/slides/open` | The same, opened in PowerPoint |
 | POST | `/api/slides/pdf` | The deck as a PDF, or a handout of it (`handout`) |
 | GET | `/api/slides/file/{token}` | The file behind a one-time link |

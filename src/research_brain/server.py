@@ -3761,6 +3761,20 @@ def api_chat_thread_save(key: str, body: ChatThreadIn):
     return _chat_marked(out)
 
 
+class ChatAnswerIn(BaseModel):
+    question: dict
+    answer: dict
+    title: str = ""
+    instead: str = ""
+    fresh: bool = False
+
+
+@app.post("/api/chats/{key}/answer")
+def api_chat_answer(key: str, body: ChatAnswerIn):
+    """An answer that a window showed, and was closed before it was saved (app/chats.py add_answer)."""
+    return {"added": _chat_call(chats_mod.add_answer, store, key, body.question, body.answer, body.title, body.instead, body.fresh)}
+
+
 class ChatHandoffIn(BaseModel):
     messages: list[dict] = []
 
