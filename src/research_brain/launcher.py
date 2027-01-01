@@ -17,7 +17,9 @@ app/uninstall.py, the whole program).
 """
 from __future__ import annotations
 
+import json
 import os
+import secrets
 import shutil
 import subprocess
 import sys
@@ -37,6 +39,22 @@ def _status_ok(url: str, timeout: float = 1.0) -> bool:
             return r.status == 200
     except OSError:
         return False
+
+
+def not_ours(port: int) -> str:
+    """What to say when the research brain that answers on this port is not this copy's: another person's on a shared
+    computer, or another copy of one's own. "" when it is, when it is too old to say, and when none answers."""
+    asked = secrets.token_urlsafe(16)
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/status?asked={asked}", timeout=2) as r:
+            said = json.loads(r.read(10_000)).get("proof")
+    except (OSError, ValueError, AttributeError):
+        return ""
+    if not said or localauth.same(str(said), localauth.proof(asked, port)):
+        return ""
+    free = next((p for p in range(port + 1, min(port + 50, 65536)) if not _port_busy(p)), port + 1)
+    return (f"The research brain running on port {port} is not this one: it is another person's on this computer, or another copy of "
+            f"yours. Open this one on a port of its own:  research-brain open --port {free}")
 
 
 # ---------------------------------------------------------------- the window
@@ -92,7 +110,7 @@ def no_window(base: str) -> str:
     from urllib.parse import urlsplit
     port = urlsplit(base).port
     return (f"research brain is running, but there is no screen or browser here to show it in. Open this address in a browser on this "
-            f"computer within 90 seconds (research-brain link prints a new one):\n{localauth.entry_url(base)}\n"
+            f"computer within 90 seconds (research-brain link prints a new one):\n{localauth.entry_url(base, anyone=True)}\n"
             f"Connected with SSH? Connect with  ssh -L {port}:127.0.0.1:{port} you@this-computer  and open the address in the browser "
             "you have in front of you.")
 
@@ -128,8 +146,17 @@ def _port_busy(port: int) -> bool:
 
 
 def _start_server(a, url: str) -> bool:
-    """Start the server in the background unless it's running; True once it answers (up to two minutes:
-    the first start builds the search index)."""
+    """Start the server in the background unless it's running; True once it answers. False also when what answers there
+    is another person's."""
+    _others[:] = [why] if (up := _started(a, url)) and (why := not_ours(a.port)) else []
+    return up and not _others
+
+
+_others: list[str] = []  # why the research brain that answers can't be opened (not_ours)
+
+
+def _started(a, url: str) -> bool:
+    """Up to two minutes: the first start builds the search index."""
     from . import updates
     if updates.wait_while_updating():  # the update script starts the new version itself: wait for it
         for _ in range(240):
@@ -170,7 +197,7 @@ def _start_server(a, url: str) -> bool:
 def why_not_started() -> str:
     """What to tell a person whose app did not start: what is wrong with a file of the library, or where to look."""
     from . import migrate, slots
-    if why := migrate.why_not():
+    if why := migrate.why_not() or "".join(_others):
         return why
     back = slots.rollback() if slots.untried() else None
     return (f"This was the first start of version {__version__}. research brain goes back to {back['version']}: open it again. "
@@ -256,7 +283,7 @@ def cmd_open(a) -> int:
     print(f"research brain didn't start. {why}", file=sys.stderr)
     _tell("research brain didn't start", why)
     from . import migrate
-    return 3 if migrate.why_not() else 1  # 3: no fault of this version (app/slots.py SHIM_SOURCE)
+    return 3 if migrate.why_not() or _others else 1  # 3: no fault of this version (app/slots.py SHIM_SOURCE)
 
 
 def _tell(title: str, msg: str) -> None:

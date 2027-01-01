@@ -522,9 +522,8 @@ def ask_images_stream(instruction: str, images: list[tuple[str, str]], system: s
 def _run_stream(cmd: list[str], stdin: str, env: dict, state: dict, heartbeat: float | None):
     """Run one stream-json CLI process, yielding text deltas. Sets state ok/code/stderr/error."""
     try:
-        proc = subprocess.Popen(procs.resolve(cmd), stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                text=True, encoding="utf-8", errors="replace", cwd=_workdir, env=env, bufsize=1,
-                                **procs.popen_kwargs())
+        proc = procs.start(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                           text=True, encoding="utf-8", errors="replace", cwd=_workdir, env=env, bufsize=1)
     except procs.UnsafeCommand as e:
         raise ClaudeError(str(e))
     except OSError as e:
@@ -690,9 +689,8 @@ def run_agent(instruction: str, context: str, system: str, mcp_config: dict, all
     env = _env()
     with _sema:
         try:
-            proc = subprocess.Popen(procs.resolve(cmd), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                    stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace",
-                                    cwd=cfg_dir, env=env, bufsize=1, **procs.popen_kwargs())
+            proc = procs.start(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                               text=True, encoding="utf-8", errors="replace", cwd=cfg_dir, env=env, bufsize=1)
         except (OSError, ValueError) as e:  # ValueError: procs.UnsafeCommand
             shutil.rmtree(cfg_dir, ignore_errors=True)
             raise ClaudeError(f"Couldn't start claude: {e}")
@@ -701,12 +699,11 @@ def run_agent(instruction: str, context: str, system: str, mcp_config: dict, all
         try:
             yield from _agent_events(proc, context, allowed_set, budget, grace)
         finally:
-            if proc.poll() is None:
-                procs.kill_tree(proc)
-                try:
-                    proc.wait(timeout=5)
-                except subprocess.TimeoutExpired:
-                    pass
+            procs.kill_tree(proc)  # nothing it started goes on without it, however it ended
+            try:
+                proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                pass
             shutil.rmtree(cfg_dir, ignore_errors=True)
 
 

@@ -1651,14 +1651,16 @@ def _notices() -> list[dict]:
 
 
 @app.get("/api/status")
-def api_status(request: Request):
+def api_status(request: Request, asked: str = ""):
     if STOPPING[0]:
         return JSONResponse({"stopping": True}, status_code=503)
+    # asked: the launcher wants to know whether this research brain is its own (launcher.not_ours)
+    proof = {"proof": localauth.proof(asked, (request.scope.get("server") or (None, None))[1])} if asked else {}
     if not localauth.signed_in(request.scope):  # asked without the access token (app/localauth.py): only that it runs
-        return {"running": True}
+        return {"running": True, **proof}
     from . import extension_sync
     told = _notices()
-    return {**_agent_status(), "embedder": embedder.kind, "notes": store.count(), "vault": str(VAULT),
+    return {**_agent_status(), **proof, "embedder": embedder.kind, "notes": store.count(), "vault": str(VAULT),
             "disk": diskspace.status(Path(store.pdf_dir), store.docs, VAULT),  # free space: the app warns when low
             "notices": [n["text"] for n in told], "told": told,  # each said once in the window (static/app.js loadStatus)
             # the extension the app carries and the folder Chrome loads it from: the extension's popup says when it

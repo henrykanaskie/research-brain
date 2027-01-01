@@ -99,6 +99,23 @@ def _starts(command: Path) -> str:
     return (os.path.expandvars(m[1]) if os.name == "nt" else m[1]) if m and "shim.py" in text else ""
 
 
+def _with_sudo(app: Path) -> None:
+    """Installed with `sudo -E`, the program belongs to the administrator, and its command and entry are in the home of the
+    account that typed it. Plain `sudo` names the administrator's home instead: go by the account's when its command starts this copy."""
+    def ours(home) -> bool:
+        return any((there := _starts(Path(home) / ".local" / "bin" / n)) and _same(there) == _same(app) for n in ("research-brain", KEPT))
+    uid = os.environ.get("SUDO_UID", "")
+    if os.name == "nt" or not uid.isdigit() or ours(Path.home()):
+        return
+    import pwd
+    try:
+        home = pwd.getpwuid(int(uid)).pw_dir
+    except (KeyError, OverflowError):
+        return
+    if ours(home):
+        os.environ["HOME"] = home
+
+
 def _uv_tool() -> tuple[list[str], str]:
     """The command that removes a copy made by `uv tool install`, and its folder; nothing when there is none."""
     uv = updates.find_program("uv")
@@ -157,9 +174,11 @@ def cmd_uninstall(a) -> int:
               "it (research-brain where shows that).", file=sys.stderr)
         return 1
     if os.name != "nt" and app.exists() and (owner := app.stat().st_uid) != os.geteuid():
-        print(f"Nothing was removed: the copy in {app.parent} belongs to another account of this computer (number {owner}). "
-              "Run this as that one, without sudo.", file=sys.stderr)
+        print(f"Nothing was removed: the copy in {app.parent} " + (
+              f"was installed with sudo. Remove it with sudo too:  sudo {Path.home()}/.local/bin/research-brain uninstall" if owner == 0 else
+              f"belongs to another account of this computer (number {owner}). Run this as that one, without sudo."), file=sys.stderr)
         return 1
+    _with_sudo(app)
     uv_tool, uv_folder = _uv_tool()
     commands = [uv_tool] if uv_tool else []
     if not commands and not os.path.lexists(app):

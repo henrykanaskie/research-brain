@@ -10,10 +10,13 @@ from __future__ import annotations
 import errno
 import os
 import re
+import shutil
+import socket
 import stat
 import subprocess
 import sys
 import time
+import types
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
@@ -361,6 +364,50 @@ def test_a_browser_gets_in_through_the_launchers_ticket(env):
     assert localauth.browser_url("http://127.0.0.1:87650/x", "http://127.0.0.1:8765") == "http://127.0.0.1:87650/x"
 
 
+def _as(uid, url):
+    """The status an account gets that opens this address."""
+    code = ("import sys, http.client, urllib.parse as u; p = u.urlsplit(sys.argv[1]); c = http.client.HTTPConnection(p.netloc, timeout=20); "
+            "c.request('GET', p.path + '?' + p.query); print(c.getresponse().status)")
+    r = subprocess.run([shutil.which("python3", path="/usr/bin:/bin"), "-I", "-S", "-c", code, url], cwd="/", capture_output=True, text=True,
+                       timeout=60, user=uid, extra_groups=[])
+    return int(r.stdout or 0)
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux") or os.geteuid() != 0 or not shutil.which("python3", path="/usr/bin:/bin"),
+                    reason="Linux, and only the administrator can act as another account")
+def test_an_address_read_from_the_process_list_lets_no_other_account_in(tmp_path, monkeypatch):
+    """Every account can read what a browser was started with. The browser it was made for still gets in afterwards."""
+    from rb_testserver import run_server
+    with run_server(tmp_path / "library") as srv:
+        monkeypatch.setattr(localauth_now(), "token", lambda: srv.token)
+        made = localauth_now().entry_url(srv.base, "/")
+        printed = localauth_now().entry_url(srv.base, "/", anyone=True)
+        assert _as(65534, made) == 401 and _as(0, made) == 303 and _as(0, made) == 401
+        assert _as(65534, printed) == 303  # an address that is printed is for any browser
+
+
+def localauth_now():
+    from research_brain import localauth
+    return localauth
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="Linux says whose a connection is")
+def test_a_ticket_made_for_a_browser_works_when_whose_it_is_cannot_be_told(tmp_path, monkeypatch):
+    """Opening the app comes first: only a connection that is known to be another account's is refused."""
+    monkeypatch.setenv("RB_DATA_DIR", str(tmp_path / "data"))
+    localauth = localauth_now()
+    with socket.create_server(("127.0.0.1", 0)) as listening, socket.create_connection(listening.getsockname()) as mine:
+        scope = {"client": mine.getsockname(), "server": listening.getsockname()}
+        assert not localauth.other_account(scope)  # its own
+        me = os.getuid()
+        full = Path("/proc/self/uid_map").read_text().split() == ["0", "0", "4294967295"]
+        monkeypatch.setattr(localauth.os, "getuid", lambda: me + 1)
+        assert localauth.other_account(scope) == (full and me != 0)  # the administrator's is never refused
+    for unknown in ({}, {"client": None, "server": None}, {"client": ("testclient", 50000), "server": ("testserver", 80)},
+                    {"client": ("127.0.0.1", 1), "server": ("127.0.0.1", 2)}):
+        assert not localauth.other_account(unknown) and localauth.redeem(localauth.make_ticket(), unknown)
+
+
 def test_the_locked_pages_button_opens_the_owners_browser_and_tells_the_caller_nothing(env, monkeypatch):
     """POST /api/local/unlock makes the server open research brain in the browser of the account it runs as, through
     a one-time address; the answer holds nothing; it lands on pages only; it can't be hammered."""
@@ -534,6 +581,7 @@ def test_the_command_line_prints_a_one_time_address(tmp_path, monkeypatch, capsy
     said = capsys.readouterr()
     assert "http://" not in said.out and "not running" in said.err and "research-brain open" in said.err
     monkeypatch.setattr(launcher, "_status_ok", lambda url, timeout=1.0: True)
+    monkeypatch.setattr(launcher, "not_ours", lambda port: "")
     assert cli.main(["link", "--port", "8799", "--path", "/viewer/n1"]) == 0
     # the address is the line that starts with http (a background task of the app may print a line of its own)
     out = next((ln for ln in capsys.readouterr().out.splitlines() if ln.startswith("http")), "")
@@ -653,3 +701,23 @@ def test_link_says_where_it_looked_when_nothing_answers(monkeypatch, capsys):
     assert cli.main(["link", "--port", "8123"]) == 1
     said = capsys.readouterr().err
     assert "on port 8123" in said and "link --port" in said
+
+
+def test_another_persons_research_brain_on_the_port_is_not_taken_for_ones_own(tmp_path, monkeypatch, capsys):
+    """Open and link printed an address that did not let in, and serve said that it may already be running."""
+    from rb_testserver import run_server
+    monkeypatch.setenv("RB_NO_ALERT", "1")
+    monkeypatch.setenv("RB_APP_WINDOW", "browser")
+    with run_server(tmp_path / "library") as srv:
+        from research_brain import cli, launcher, localauth
+        monkeypatch.setattr(launcher, "open_window", lambda url: pytest.fail("a window on it"))
+        monkeypatch.setattr(localauth, "token", lambda: "B" * 43)
+        for command in (["open"], ["link"], ["serve"]):
+            assert cli.main([*command, "--port", str(srv.port)]) in (1, 3), command
+            said = capsys.readouterr()
+            assert "is not this one" in said.err and "research-brain open --port " in said.err and "http://" not in said.out, command
+        assert "is not this one" in launcher.not_started_page("<p>research brain is starting{more}</p>")
+        monkeypatch.setattr(localauth, "token", lambda: srv.token)  # its owner's
+        assert cli.main(["link", "--port", str(srv.port)]) == 0 and "/enter?t=" in capsys.readouterr().out
+        assert launcher._start_server(types.SimpleNamespace(port=srv.port, profile=""), srv.base)
+        monkeypatch.undo()

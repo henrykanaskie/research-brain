@@ -149,8 +149,14 @@ if [ -n "$UV_BIN" ] && [ -d "$("$UV_BIN" tool dir 2>/dev/null)/research-brain" ]
   "$UV_BIN" tool uninstall research-brain >/dev/null 2>&1 || true
 fi
 # the command of another install (another RB_DATA_DIR) is kept: research-brain uninstall gives it back
-OTHER="$(tr -s / 2>/dev/null <"$WRAPPER" | sed -n 's|.* APP_DIR="\(/.*\)/app"; fi$|\1|p' || true)"
-if [ "$OTHER" = "$DATA_DIR" ] || [ ! -f "$OTHER/app/current.json" ]; then OTHER=""; fi
+copy_of() {  # COMMAND: the data folder of the copy that a research-brain command opens; "" for this one's and for one that is gone
+  local folder
+  folder="$(tr -s / 2>/dev/null <"$1" | sed -n 's|.* APP_DIR="\(/.*\)/app"; fi$|\1|p' || true)"
+  if [ "$folder" != "$DATA_DIR" ] && [ -f "$folder/app/current.json" ]; then printf '%s' "$folder"; fi
+}
+OTHER="$(copy_of "$WRAPPER")"
+THIRD="$(copy_of "$BIN_DIR/.research-brain.other")"  # only one command is kept
+if [ -z "$OTHER" ] || [ "$THIRD" = "$OTHER" ]; then THIRD=""; fi
 if ! SAID="$({ printf '%s\n' '#!/bin/sh' \
     "if [ -n \"\${RB_DATA_DIR:-}\" ]; then APP_DIR=\"\$RB_DATA_DIR/app\"; else APP_DIR=\"$DATA_DIR/app\"; fi" \
     "exec \"$BOOT_PY\" \"\$APP_DIR/bin/shim.py\" \"\$@\"" >"$WRAPPER.new" \
@@ -162,6 +168,11 @@ fi
 if [ -n "$OTHER" ]; then
   echo "  The research-brain command and the app's icon open this copy from now on. The one in $OTHER opens with:"
   echo "    RB_DATA_DIR=\"$OTHER\" research-brain open"
+fi
+if [ -n "$THIRD" ]; then
+  echo "  Uninstalling this copy gives the command back to that one, but no longer to your copy in $THIRD. That copy still opens with:"
+  echo "    RB_DATA_DIR=\"$THIRD\" research-brain open"
+  echo "  Once your other copies are uninstalled it has no command: run its installer again for one."
 fi
 TIMER="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/research-brain-backup.service"
 if [ -n "$OTHER" ] && grep -qs "^ExecStart=.*/research-brain\"\{0,1\} backup" "$TIMER"; then  # (set up by an earlier version)

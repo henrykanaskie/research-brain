@@ -92,7 +92,8 @@ there is none that can make an environment. A copy from before 2.9 (`uv tool ins
 
 The command opens the copy it was made with, also when `RB_DATA_DIR` was given only to the installer (`app/bin/shim.py` knows
 its own folder). `RB_DATA_DIR` set when it runs names another copy. There is one command for all copies of one person: the last
-installed one's. The one it replaces is kept as `~/.local/bin/.research-brain.other`.
+installed one's. The one it replaces is kept as `~/.local/bin/.research-brain.other`: one only, so with three copies the
+installer says that the command will not go back to the oldest.
 
 `research-brain uninstall` (`src/research_brain/uninstall.py`) takes all of that away again. What it may delete is a list
 of names in `src/research_brain/uninstall_run.py`: a new kind of file in `app/` has to be added there. It writes no file, so it

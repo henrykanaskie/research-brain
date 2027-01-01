@@ -96,6 +96,11 @@ the token keeps out everything on the computer that isn't yours.
   the Chrome window `research-brain open` uses, `run.sh`, and links the window hands to your browser (the PDF
   viewer) all go this way. `research-brain link` prints such an address for any browser you choose, and
   `research-brain open` does where there is no screen or browser (a server, over SSH).
+  Every account can read the address a browser is started with. On Linux a ticket made for a browser that research
+  brain starts therefore works for your account alone: the system says whose each connection is. Windows shows such an
+  address to you and administrators only. On a Mac research brain has its own window; where that can't be used and a
+  Chrome window opens instead, another account that looks at that moment could use the ticket first.
+  A printed address works in any account's browser.
 - **Typing `http://127.0.0.1:8765` by hand** in a browser with no cookie shows the short page. Its button asks the
   server to open research brain in your default browser itself (`POST /api/local/unlock`). The server runs as
   you, so the window opens in your session; the answer to whoever pressed the button holds nothing. It opens at
@@ -104,7 +109,9 @@ the token keeps out everything on the computer that isn't yours.
   app's own code and artwork under `/static/` and the web manifest (the same in every install; the refused page
   and the sealed frames need them), `/enter`, the unlock button, the extension's code-for-key trade,
   `GET /api/status` and `GET /api/heartbeat` (the launcher, the installer and an older version's update script
-  ask whether it runs; without the token `/api/status` says only `{"running": true}`), the AI agent's tool bridge
+  ask whether it runs; without the token `/api/status` says only `{"running": true}`,
+  and, asked with a made-up question, an HMAC of it by which the launcher tells your research brain from another person's on the
+  same port), the AI agent's tool bridge
   (it carries the run's own token), the empty sealed frame for AI-written pages and Pyodide's public files. `tests/test_localauth.py`
   walks every route of the app and fails if any other answers without the token.
 - **It does nothing from elsewhere.** A request that isn't from this computer is refused whatever it carries.

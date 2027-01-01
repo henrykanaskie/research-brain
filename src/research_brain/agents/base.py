@@ -188,10 +188,9 @@ def clean_env(drop: Iterable[str] = (), force: dict | None = None, keep_api_keys
 def _popen(cmd: list[str], cwd: Path | str | None, env: dict | None) -> subprocess.Popen:
     from .. import cancel, procs
     try:
-        proc = subprocess.Popen(procs.resolve(cmd), stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                text=True, encoding="utf-8", errors="replace",
-                                cwd=str(cwd) if cwd else None, env=env if env is not None else clean_env(),
-                                bufsize=1, **procs.popen_kwargs())
+        proc = procs.start(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                           text=True, encoding="utf-8", errors="replace",
+                           cwd=str(cwd) if cwd else None, env=env if env is not None else clean_env(), bufsize=1)
         cancel.track(proc)  # the answer it is for was stopped (Stop, Esc): killed then (app/cancel.py)
         return proc
     except procs.UnsafeCommand as e:

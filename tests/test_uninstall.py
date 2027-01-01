@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import sys
 import time
+import zipfile
 from pathlib import Path
 
 import pytest
@@ -92,8 +93,8 @@ class Installed:
     def yours(self) -> dict[str, bytes]:
         return _files(self.docs, self.library, self.other.parent / "none") | {str(p): p.read_bytes() for p in (self.data / "settings.json", self.other)}
 
-    def uninstall(self, python=sys.executable) -> subprocess.CompletedProcess:
-        run = ("import sys; from research_brain import cli; " + ("sys.platform = 'darwin'; " if self.mac else "")
+    def uninstall(self, python=sys.executable, first="") -> subprocess.CompletedProcess:
+        run = (first + "import sys; from research_brain import cli; " + ("sys.platform = 'darwin'; " if self.mac else "")
                + "sys.exit(cli.main(['uninstall']))")
         r = subprocess.run([str(python), "-c", run], env=self.env, cwd=self.home, capture_output=True, text=True, encoding="utf-8",
                            errors="replace", timeout=120)
@@ -283,7 +284,66 @@ def test_with_sudo_nothing_of_another_account_is_touched(installed, monkeypatch,
     monkeypatch.setattr(uninstall.os, "geteuid", lambda: os.stat(installed.app).st_uid + 1)
     monkeypatch.setattr(uninstall.updates, "how_installed", lambda: "slots")
     monkeypatch.setattr(uninstall.os, "execv", lambda *a: pytest.fail("it went on"))
-    assert uninstall.cmd_uninstall(None) == 1 and "without sudo" in capsys.readouterr().err and _files(installed.home) == before
+    whose = "without sudo" if os.stat(installed.app).st_uid else "was installed with sudo"
+    assert uninstall.cmd_uninstall(None) == 1 and whose in capsys.readouterr().err and _files(installed.home) == before
+
+
+@pytest.mark.skipif(os.name == "nt", reason="sudo")
+@pytest.mark.parametrize("whose", ["of this copy", "of another copy"])
+def test_with_sudo_the_command_and_the_entry_go_from_the_home_of_whoever_typed_it(installed, another, whose):
+    """Installed with sudo -E they are in that home, and plain sudo looked for them in the administrator's."""
+    admin = installed.home.parent / "administrator"
+    admin.mkdir()
+    accounts = f"import pwd; from types import SimpleNamespace; pwd.getpwuid = lambda n: SimpleNamespace(pw_dir={{4321: {str(installed.home)!r}}}[n]); "
+    installed.env.update(HOME=str(admin), SUDO_UID="4321")
+    installed.env.pop("XDG_DATA_HOME")
+    if not installed.mac:
+        installed.entry = _put(installed.home / ".local" / "share" / "applications" / "research-brain.desktop")
+    if whose == "of another copy":
+        _put(installed.command, installed.starts(another))
+    before = installed.yours()
+    r = installed.uninstall(first=accounts)
+    assert r.returncode == 0 and not installed.app.exists() and installed.yours() == before, r.stderr
+    assert installed.command.exists() == os.path.lexists(installed.entry) == (whose == "of another copy") and not list(admin.iterdir())
+
+
+@pytest.mark.skipif(os.name == "nt", reason="sudo")
+def test_a_copy_installed_with_sudo_says_how_to_remove_it(installed, monkeypatch, capsys):
+    """It said to run this as the administrator's account, without sudo."""
+    from research_brain import uninstall
+    for k in ("HOME", "RB_DATA_DIR", "RB_SLOT_INSTALL"):
+        monkeypatch.setenv(k, installed.env[k])
+    monkeypatch.setattr(uninstall.updates, "how_installed", lambda: "slots")
+    monkeypatch.setattr(uninstall.os, "geteuid", lambda: 4321)
+    monkeypatch.setattr(uninstall.slots, "app_dir", lambda: type("Path", (type(installed.app),), {"stat": lambda p, **k: os.stat_result((0o40755, 1, 1, 1, 0, 0, 0, 0, 0, 0))})(installed.app))
+    assert uninstall.cmd_uninstall(None) == 1
+    said = capsys.readouterr().err
+    assert "was installed with sudo" in said and f"sudo {installed.command} uninstall" in said
+
+
+@pytest.mark.skipif(os.name == "nt", reason="install.sh")
+def test_the_installer_says_which_copy_the_command_does_not_go_back_to(tmp_path):
+    """install.sh itself, in a home of its own, with a stand-in for the program that it installs."""
+    home, programs = tmp_path / "home", tmp_path / "programs"
+    wheel = tmp_path / "research_brain-9.9.9.whl"
+    with zipfile.ZipFile(wheel, "w") as z:
+        z.writestr("research_brain/__init__.py", "")
+        z.writestr("research_brain/slots.py", "import os, pathlib\n\ndef install(*a):\n    app = pathlib.Path(os.environ['RB_DATA_DIR'], 'app')\n"
+                   "    (app / 'bin').mkdir(parents=True, exist_ok=True)\n    (app / 'current.json').write_text('{}')\n"
+                   "    (app / 'bin' / 'shim.py').write_text('print(9)')\n")
+    _put(programs / "python3.13", f'#!/bin/sh\ncase "$*" in *ensurepip*) exit 0 ;; esac\nexec "{sys.executable}" "$@"\n').chmod(0o755)
+    (home / ".local").mkdir(parents=True)
+
+    def install(name) -> str:
+        r = subprocess.run(["bash", str(SRC.parent / "install.sh")], capture_output=True, text=True, timeout=60, cwd=tmp_path, env={
+            "HOME": str(home), "PATH": f"{programs}:/usr/bin:/bin", "RB_NO_UV": "1", "RB_NO_DESKTOP": "1", "RB_SOURCE": str(wheel),
+            "RB_DATA_DIR": str(tmp_path / name), "TMPDIR": str(tmp_path)})
+        assert r.returncode == 0, r.stderr
+        return r.stdout
+    assert "no longer to your copy" not in install("first") + install("second") + install("second")
+    said = install("third")
+    assert f'RB_DATA_DIR="{tmp_path / "second"}" research-brain open' in said
+    assert f"no longer to your copy in {tmp_path / 'first'}." in said and "no longer to your copy" not in install("third")
 
 
 @pytest.mark.skipif(sys.platform != "linux", reason="the timer of systemd")

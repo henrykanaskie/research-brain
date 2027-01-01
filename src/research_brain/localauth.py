@@ -21,7 +21,9 @@ account on the computer, or a program that merely knows the port, is refused too
   Requests from other devices are refused before any of this is looked at (app/security.py).
 - How a browser gets the cookie. The launcher, which can read the file, opens
   /enter?t=<ticket>&next=<path>: the ticket is "<expiry>.<nonce>.<HMAC-SHA256(token, ...)>", good for 90 seconds
-  and once (also across a restart: used tickets are noted in `used-tickets` until they expire). /enter checks it, sets the cookie and redirects to the path. research brain's own window, the browser
+  and once (also across a restart: used tickets are noted in `used-tickets` until they expire). Linux shows every account the address a
+  browser was started with, so there a ticket made for a browser that research brain starts works for your account alone (other_account);
+  one that is printed works for any. /enter checks it, sets the cookie and redirects to the path. research brain's own window, the browser
   window it opens, the PDF viewer it opens in your browser and `research-brain link` all go this way.
 - Typing the address by hand, with no cookie, shows a short page (401). Its button asks the server to open
   research brain in your default browser itself (POST /api/local/unlock): the server runs as you, so the window
@@ -44,6 +46,8 @@ import hmac
 import os
 import re
 import secrets
+import socket
+import sys
 import threading
 import time
 import urllib.parse
@@ -57,6 +61,7 @@ HEADER = "X-RB-Token"
 COOKIE = "rb_local"                 # the cookie is named rb_local_<port>: two research brains on two ports keep their own
 COOKIE_AGE = 30 * 86400
 TICKET_TTL = 90
+OWN = "~"                           # before the nonce of a ticket for this account's browsers only
 UNLOCK_EVERY = 5.0                  # the locked page's button opens a browser window at most this often (seconds),
 UNLOCK_MAX = 6                      # and at most this many times in ten minutes
 _TOKEN_RE = re.compile(r"^[A-Za-z0-9_-]{40,128}$")
@@ -74,7 +79,7 @@ PUBLIC = (
      "the browser extension trades a one-time code shown in the app for its own key (rate limited, app/extkeys.py)"),
     (re.compile(r"^/api/status$"), _GET,
      "is it running: the launcher, the installer and the Dock app ask this before any window exists; without the "
-     "token it says only that"),
+     "token it says only that, and answers the launcher's question whether it is of the same account (proof)"),
     (re.compile(r"^/api/heartbeat$"), _GET,
      "is it answering: the update script of the version being replaced asks this of the new one, and puts the old "
      "version back when there is no answer"),
@@ -168,6 +173,12 @@ def headers(extra: dict | None = None) -> dict:
     return {HEADER: token(), **(extra or {})}
 
 
+def proof(asked: str, port) -> str:
+    """What a research brain of this account answers on `port` to a question made up for the purpose (GET /api/status?asked=):
+    the launcher sees whether the one that runs there is its own, and sends nothing that lets anybody in."""
+    return hmac.new(token().encode(), f"rb-status|{port}|{asked[:100]}".encode("utf-8", "replace"), hashlib.sha256).hexdigest()
+
+
 def same(a: str, b: str) -> bool:
     """Constant-time comparison of two secrets (bytes, so any header value can be compared)."""
     return hmac.compare_digest((a or "").encode("utf-8", "surrogatepass"), (b or "").encode("utf-8", "surrogatepass"))
@@ -190,14 +201,37 @@ def _sign(tok: str, exp: int, nonce: str) -> str:
     return hmac.new(tok.encode(), f"rb-enter|{exp}|{nonce}".encode(), hashlib.sha256).hexdigest()
 
 
-def make_ticket() -> str:
+def make_ticket(anyone: bool = False) -> str:
+    """anyone: also for another account's browser (an address that is printed), else only for this account's."""
     exp = int(time.time()) + TICKET_TTL
-    nonce = secrets.token_urlsafe(12)
+    nonce = ("" if anyone else OWN) + secrets.token_urlsafe(12)
     return f"{exp}.{nonce}.{_sign(token(), exp, nonce)}"
 
 
-def redeem(ticket: str) -> bool:
-    """True once for a ticket made with this computer's token that hasn't expired."""
+def other_account(scope) -> bool:
+    """Linux: whether the browser at the other end of this connection is known to run as another account (not the
+    administrator's: on WSL the system hands the connection on as that one). False when that can't be told."""
+    client, server = scope.get("client") or ("", 0), scope.get("server") or ("", 0)
+    try:
+        if Path("/proc/self/uid_map").read_text().split() != ["0", "0", "4294967295"]:
+            return False  # in a container that numbers the accounts in its own way
+        ends = [f"{int.from_bytes(socket.inet_aton(ip), sys.byteorder):08X}:{port:04X}" for ip, port in (client, server)]
+    except (OSError, TypeError, ValueError):
+        return False
+    for table in ("tcp", "tcp6"):
+        try:
+            rows = Path("/proc/net", table).read_text().splitlines()[1:]
+        except OSError:
+            continue
+        for row in map(str.split, rows):
+            if row[1].endswith(ends[0]) and row[2].endswith(ends[1]):
+                return int(row[7]) not in (0, os.getuid())
+    return False
+
+
+def redeem(ticket: str, scope=None) -> bool:
+    """True once for a ticket made with this computer's token that hasn't expired. One that another account shows
+    (scope: its request), though it was made for this account's browser, is refused and still works for that browser."""
     parts = (ticket or "").split(".")
     if len(parts) != 3 or len(ticket) > 200 or not re.fullmatch(r"[0-9]+", parts[0]):
         return False
@@ -205,7 +239,7 @@ def redeem(ticket: str) -> bool:
     if not same(sig, _sign(token(), exp, nonce)):
         return False
     now = time.time()
-    if exp < now or exp > now + TICKET_TTL + 5:
+    if exp < now or exp > now + TICKET_TTL + 5 or (nonce.startswith(OWN) and other_account(scope or {})):
         return False
     with _lock:
         _load_used(now)
@@ -262,9 +296,9 @@ def safe_next(path: str) -> str:
     return p
 
 
-def entry_url(base: str, path: str = "/") -> str:
-    """The address the launcher opens: one use, it leaves the browser signed in at `path`."""
-    q = urllib.parse.urlencode({"t": make_ticket(), "next": safe_next(path)})
+def entry_url(base: str, path: str = "/", anyone: bool = False) -> str:
+    """The address the launcher opens: one use, it leaves the browser signed in at `path`. anyone: see make_ticket."""
+    q = urllib.parse.urlencode({"t": make_ticket(anyone), "next": safe_next(path)})
     return f"{base.rstrip('/')}/enter?{q}"
 
 

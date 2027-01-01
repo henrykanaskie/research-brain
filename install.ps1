@@ -163,15 +163,28 @@ try {
   New-Item -ItemType Directory -Path $BinDir -Force | Out-Null
   # the command of another install (another RB_DATA_DIR) is kept: research-brain uninstall gives it back
   $Before = if (Test-Path -LiteralPath $CmdPath) { [System.IO.File]::ReadAllText($CmdPath) } else { "" }
-  $Other = ""
-  if ([Environment]::ExpandEnvironmentVariables($Before) -match '"([^"]+)\\app\\bin\\shim\.py"') { $Other = $Matches[1] }
-  if ($Other -and ($Other.TrimEnd("\") -eq $DataDir.TrimEnd("\") -or -not (Test-Path -LiteralPath "$Other\app\current.json"))) { $Other = "" }
+  # the data folder of the copy that a research-brain command opens; "" for this one's and for one that is gone
+  function CopyOf($command) {
+    $folder = ""
+    if ([Environment]::ExpandEnvironmentVariables($command) -match '"([^"]+)\\app\\bin\\shim\.py"') { $folder = $Matches[1] }
+    if (-not $folder -or $folder.TrimEnd("\") -eq $DataDir.TrimEnd("\") -or -not (Test-Path -LiteralPath "$folder\app\current.json")) { return "" }
+    $folder
+  }
+  $Other = CopyOf $Before
+  $Kept = Join-Path $BinDir ".research-brain.other"  # only one command is kept
+  $Third = if ($Other -and (Test-Path -LiteralPath $Kept)) { CopyOf ([System.IO.File]::ReadAllText($Kept)) } else { "" }
+  if ($Third -eq $Other) { $Third = "" }
   [System.IO.File]::WriteAllText("$CmdPath.new", $CmdBody, [System.Text.Encoding]::ASCII)
-  if ($Other) { Move-Item -LiteralPath $CmdPath -Destination (Join-Path $BinDir ".research-brain.other") -Force }
+  if ($Other) { Move-Item -LiteralPath $CmdPath -Destination $Kept -Force }
   Move-Item -LiteralPath "$CmdPath.new" -Destination $CmdPath -Force
   if ($Other) {
     Write-Host "  The research-brain command and the Start menu entry open this copy from now on. The one in $Other opens with:"
     Write-Host "    `$env:RB_DATA_DIR = `"$Other`"; research-brain open"
+    if ($Third) {
+      Write-Host "  Uninstalling this copy gives the command back to that one, but no longer to your copy in $Third. That copy still opens with:"
+      Write-Host "    `$env:RB_DATA_DIR = `"$Third`"; research-brain open"
+      Write-Host "  Once your other copies are uninstalled it has no command: run its installer again for one."
+    }
     if ((Native { schtasks /Query /TN "research brain backup" /XML 2>$null }) -match "research-brain\.cmd") {
       Write-Host "  The nightly backup you set up runs for the copy that has the command: this one, now. To have it back up the one in"
       Write-Host "  $Other, first update that one, then run:"

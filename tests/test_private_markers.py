@@ -473,7 +473,7 @@ def app(tmp_path, monkeypatch):
 
         def wait(self, timeout=None):
             return 0
-    monkeypatch.setattr(agent_video, "subprocess", type("subprocess", (), {**vars(__import__("subprocess")), "Popen": VideoProcess}))
+    monkeypatch.setattr(agent_video.procs, "start", VideoProcess)
     monkeypatch.setattr(agent_video, "_find_cli_binary", lambda bid: "/fake/" + bid)
     monkeypatch.setattr(agent_video, "sandbox_missing", lambda: [])
     monkeypatch.setattr(agent_video, "sandbox_blocked", lambda: "")

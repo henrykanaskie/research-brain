@@ -107,7 +107,11 @@ def cmd_serve(a) -> int:
             return 2
         os.environ["RB_PROFILE"] = a.profile
     url = f"http://{HOST}:{port}"
+    from . import launcher
     if _port_in_use(HOST, port):
+        if why := launcher.not_ours(port):
+            print(why, file=sys.stderr)
+            return 3  # (no fault of this version: app/slots.py SHIM_SOURCE)
         print(f"Port {port} is already in use; research_brain may already be running: {url}")
         if not a.no_open:
             _open_browser(url)
@@ -408,7 +412,10 @@ def cmd_link(a) -> int:
               "research-brain open, or with research-brain serve --no-open, which goes on until you press Ctrl+C. Then run this "
               "again. If you gave it another port, give the same one here: research-brain link --port 8991.", file=sys.stderr)
         return 1
-    print(localauth.entry_url(url, a.path))
+    if why := launcher.not_ours(a.port):
+        print(why, file=sys.stderr)
+        return 1
+    print(localauth.entry_url(url, a.path, anyone=True))
     return 0
 
 
