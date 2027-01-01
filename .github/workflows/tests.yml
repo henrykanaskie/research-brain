@@ -223,7 +223,7 @@ jobs:
         shell: bash
         run: |
           FILES=$(python -c 'import glob, os; fs=sorted(glob.glob("tests/test_*.py")); s, n = int(os.environ["SHARD"]), int(os.environ["SHARDS"]); print(" ".join(f for i, f in enumerate(fs) if i % n == s))')
-          python -m pytest -q $FILES -m "not timing" -n auto --dist loadfile -rfEs -p no:cacheprovider
+          python -m pytest -q $FILES -m "not timing" -n auto --dist loadfile -rfEs -p no:cacheprovider --timeout 300 --durations 10  # (one that hangs is named)
 
   # The tests that skip where a program is missing, on a machine that has them all: a skip here is a failure.
   # agy is not installed here: its tests run only where someone has it.

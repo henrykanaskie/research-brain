@@ -659,7 +659,8 @@ def test_another_persons_research_brain_on_the_port_is_not_taken_for_ones_own(tm
         monkeypatch.undo()
 
 
-STAND_IN = """import http.server, json, sys
+STAND_IN = """import http.server, json, socketserver, sys
+http.server.HTTPServer.server_bind = socketserver.TCPServer.server_bind  # (its own asks for this computer's name: seconds on a Mac)
 class H(http.server.BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     def do_GET(self):
