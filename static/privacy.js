@@ -147,11 +147,15 @@
     function paintLost() {
       const gone = cur.lost || [];
       const letGo = async (ids) => {
-        try { cur = await call('POST', '/api/privacy/let-go', { ids }); paint(); say('Their words are no longer kept out.'); } catch (e) { say(e.message, true); }
+        try { cur = await call('POST', '/api/privacy/let-go', { ids }); paint(); say(ids[0] === '?' ? 'You go on without the list.' : 'Their words are no longer kept out.'); } catch (e) { say(e.message, true); }
       };
-      lost.replaceChildren(...(!gone.length ? [] : [
+      const unknown = !cur.lost_unknown ? [] : [
+        el('div', { class: 'ls-h', text: 'The list of private items whose files are gone' }),
+        el('p', { class: 'ls-p', text: 'This list (private_lost.json, in the folder state of your library) was lost or damaged, so the words of some of those items may no longer be kept out of what goes to an AI. Put the file back from a backup or your cloud service, or go on without it. What is private in your library now stays private.' }),
+        el('button', { class: 'btn btn-sm', type: 'button', text: 'Go on without the list', onclick: () => letGo(['?']) })];
+      lost.replaceChildren(...unknown, ...(!gone.length ? [] : [
         el('div', { class: 'ls-h', text: 'Private items whose files are gone' }),
-        el('p', { class: 'ls-p', text: 'Deleted or moved outside the app, or lost: research brain can’t tell. Their words are still kept out of what goes to an AI, until the file is back. Of some only a part is gone: an older or shorter copy took their place. If you deleted one yourself, say so: then its words count as private no longer, as with an item you delete in the app. Only its title still does.' }),
+        el('p', { class: 'ls-p', text: 'Deleted or moved outside the app, or lost: research brain can’t tell. Their words are still kept out of what goes to an AI, until the file is back. Where it says “a part of it”, the file is there, but not all that it said: an older or shorter copy may have taken its place. If you deleted one yourself, say so: then its words count as private no longer, as with an item you delete in the app. Only its title still does.' }),
         ...gone.map((x) => el('p', { class: 'ls-p' }, `“${x.title}”${x.part ? ' (a part of it)' : ''} `, el('button', { class: 'btn btn-text btn-sm', type: 'button', text: 'I deleted it', onclick: () => letGo([x.id]) }))),
         gone.length > 1 ? el('button', { class: 'btn btn-sm', type: 'button', text: `I deleted all ${gone.length}`, onclick: () => letGo(gone.map((x) => x.id)) }) : null].filter(Boolean)));
     }

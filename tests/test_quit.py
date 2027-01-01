@@ -121,6 +121,23 @@ def test_an_update_is_done_before_the_new_version_is_stopped(tmp_path, monkeypat
         assert launcher.stop(srv.port, 60) == (0, "research brain was stopped.") and time.monotonic() > done
 
 
+def test_what_quit_says_when_an_update_takes_longer_than_it_waits(monkeypatch, port, capsys):
+    from research_brain import cli, updates
+    monkeypatch.setattr(updates, "in_progress", lambda: {"to": "9"})
+    assert cli.main(["quit", "--port", str(port), "--wait", "1"]) == 1
+    out = capsys.readouterr()
+    assert "still being updated" in out.err and "starting" not in out.out + out.err
+
+
+def test_ctrl_c_while_quit_waits_is_answered_in_words(monkeypatch, port, capsys):
+    from research_brain import cli, launcher
+
+    def interrupted(*a):
+        raise KeyboardInterrupt
+    monkeypatch.setattr(launcher, "stop", interrupted)
+    assert cli.main(["quit", "--port", str(port)]) == 130 and "No longer waiting" in capsys.readouterr().err
+
+
 @pytest.mark.parametrize("when", ["starting", "started again"])
 def test_a_window_closed_meanwhile_is_quick_and_leaves_none_running_for_good(serve, port, tmp_path, when):
     from research_brain import launcher, macwindow, serving

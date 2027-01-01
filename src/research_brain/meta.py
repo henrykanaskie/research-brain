@@ -93,6 +93,7 @@ class MetaIndex:
         # many notes missing from one scan: held until a later scan confirms it (iCloud Drive, a folder being
         # moved or backed up can make files vanish for a moment; dropping them emptied the whole graph)
         self._missing: tuple[frozenset, float] | None = None
+        self._came: set[str] = set()  # what is new since then
         self._apart: dict | None = None      # what _note_apart last kept
         self._pdfs_held: bool | None = None  # what was last noted of the papers folder (_note_pdfs)
         self.rebuilds = 0
@@ -389,13 +390,14 @@ class MetaIndex:
                     puts.append((n, disk[nid]))
                 if removed or puts:  # the words of private ones stay known; when they can't be kept, the note stays
                     from . import privacy
-                    stay = privacy.files_changed(self.store, [self.notes[i] for i in removed if i in self.notes], [n for n, _ in puts], self.notes, self.stat)
+                    stay = privacy.files_changed(self.store, [self.notes[i] for i in removed if i in self.notes], [n for n, _ in puts], self.notes, self.stat, self._came)
                     removed = [i for i in removed if i not in stay]
                 if self.conn is not None:
                     if puts:
                         self._put_rows(puts)
                     if removed:
                         self._drop_rows(removed)
+                self._came = self._came | {n["id"] for n, _ in puts if n["id"] not in self.notes} if self._missing else set()
                 for n, st in puts:
                     self.notes[n["id"]] = n
                     self.stat[n["id"]] = st
@@ -475,6 +477,10 @@ class MetaIndex:
             self._self_writes[note["id"]] = (time.monotonic(), st)
             self._external.discard(note["id"])
             n = dict(note)
+            if n["id"] not in self.notes:
+                from . import privacy
+                with contextlib.suppress(OSError):  # (then it is not known to be back)
+                    privacy.came_back(self.store, {n["id"]})
             try:
                 self._put_rows([(n, st)])
             except sqlite3.DatabaseError as e:

@@ -2,10 +2,12 @@
 
     GET  /api/privacy                  {settings, kinds, counts: {private, total}, on_hold: why the settings can't be
                                        read just now (everything is private then and nothing is sent), or "",
-                                       lost: [{id, title, at, part}]: private items whose files, or (part) some of their words, are
-                                       gone (privacy.files_changed)}
+                                       lost: [{id, title, at, part}]: private items whose files, or (part) some of the words
+                                       in them, are gone (privacy.files_changed), lost_unknown: that list was lost
+                                       or damaged itself, so there may be more}
     PUT  /api/privacy/settings         {private_by_default?: [types], private_ok_for_local_ai?: bool} -> settings
-    POST /api/privacy/let-go           {ids: [...]}: items in `lost` that you deleted yourself, whose words are held back no more
+    POST /api/privacy/let-go           {ids: [...]}: items in `lost` that you deleted yourself, whose words are held back no more;
+                                       "?": go on without the list that was lost (lost_unknown)
     GET  /api/privacy/log?limit=200    {entries: [...newest first], path}: what was sent to AI (ids, never content)
     POST /api/notes/{id}/privacy       {private: true|false|null} -> the note (null = back to its type's default)
 """
@@ -55,7 +57,7 @@ def _summary() -> dict:
         ids = [n["id"] for n in ctx.store.all()]
     except Exception:
         ids = []
-    return {"settings": privacy.settings(), "kinds": privacy.kinds(), "on_hold": privacy.on_hold(), "lost": privacy.lost_items(),
+    return {"settings": privacy.settings(), "kinds": privacy.kinds(), "on_hold": privacy.on_hold(), "lost": privacy.lost_items(), "lost_unknown": privacy.lost_unknown(),
             "counts": {"private": sum(i in priv for i in ids), "total": len(ids)}}
 
 

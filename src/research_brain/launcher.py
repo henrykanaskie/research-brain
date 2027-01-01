@@ -213,6 +213,7 @@ def stop(port: int, wait: float) -> tuple[int, str]:
                   "research brain is starting. It is stopped as soon as it runs.", flush=True)
         if time.monotonic() - begun > wait:
             return 1, ("research brain was asked to stop, and is still finishing." if asked else
+                       "research brain is still being updated, and nothing was stopped. Try again once that is done." if updating else
                        "research brain is still starting, and was not stopped. Try again in a moment.")
         time.sleep(0.2)
 
