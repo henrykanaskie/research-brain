@@ -18,20 +18,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from test_slide_templates import _as_potx  # noqa: E402
 from test_slides import _template  # noqa: E402
 from test_slides_e2e import ANSWER, _open as _open_deck  # noqa: E402
+from rb_shared import both_engines as browser  # noqa: E402,F401
 
 DARK_BLUE = "rgb(18, 43, 74)"  # the test template's title slide
-
-
-@pytest.fixture(scope="module", params=["chromium", "webkit"])
-def browser(request):
-    from playwright.sync_api import sync_playwright
-    with sync_playwright() as pw:
-        try:
-            b = getattr(pw, request.param).launch()
-        except Exception as e:  # noqa: BLE001
-            pytest.skip(f"no {request.param} for Playwright: {str(e).splitlines()[0]}")
-        yield b
-        b.close()
 
 
 def _settings(ctx, server):

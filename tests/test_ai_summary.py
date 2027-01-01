@@ -17,6 +17,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 from research_brain.agents.base import Backend as _Backend, Detection as _Detection  # noqa: E402
+from rb_shared import sse_events as _sse  # noqa: E402,F401
 
 
 class FakeBackend(_Backend):
@@ -60,20 +61,6 @@ def _use(srv, fb):
     agents.register(fb)
     agents.set_active(fb.id)
     return fb
-
-
-def _sse(text):
-    out = []
-    for frame in text.split("\n\n"):
-        ev, data = None, []
-        for line in frame.split("\n"):
-            if line.startswith("event:"):
-                ev = line[6:].strip()
-            elif line.startswith("data:"):
-                data.append(line[5:].lstrip())
-        if ev:
-            out.append((ev, json.loads("\n".join(data))))
-    return out
 
 
 PAPER_TEXT = ("[[page 1]]\nAbstract. Breathing mode oscillations in Hall thrusters arise from an ionisation "

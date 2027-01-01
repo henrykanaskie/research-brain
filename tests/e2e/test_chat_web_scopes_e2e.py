@@ -7,39 +7,17 @@ web links apart. RB_E2E_SHOTS=<folder> saves pictures of the bar and the answer.
 from __future__ import annotations
 
 import base64
-import json
 import os
 import re
-import urllib.request
 from pathlib import Path
 
 import pytest
 
 pytest.importorskip("playwright.sync_api")
 from playwright.sync_api import expect  # noqa: E402
+from rb_shared import call_server as api, both_engines as browser  # noqa: E402,F401
 
 SHOTS = os.environ.get("RB_E2E_SHOTS")
-
-
-@pytest.fixture(scope="module", params=["chromium", "webkit"])
-def browser(request):
-    from playwright.sync_api import sync_playwright
-    with sync_playwright() as pw:
-        try:
-            b = getattr(pw, request.param).launch()
-        except Exception as e:  # noqa: BLE001
-            pytest.skip(f"no {request.param} for Playwright: {str(e).splitlines()[0]}")
-        b.engine = request.param
-        yield b
-        b.close()
-
-
-def api(server, method, path, body=None):
-    req = urllib.request.Request(server["base"] + path, method=method,
-                                 data=None if body is None else json.dumps(body).encode(),
-                                 headers={"Content-Type": "application/json"})
-    with urllib.request.urlopen(req, timeout=30) as r:
-        return json.load(r)
 
 
 @pytest.fixture(scope="module")

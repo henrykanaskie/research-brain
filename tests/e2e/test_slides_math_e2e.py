@@ -15,11 +15,11 @@ import pytest
 
 pytest.importorskip("playwright")
 pytest.importorskip("pptx")
-from playwright.sync_api import expect, sync_playwright  # noqa: E402
+from playwright.sync_api import expect  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from rb_testserver import run_server  # noqa: E402
 from test_slides_math import MATH_DECK  # noqa: E402
+from rb_shared import both_engines as engine, quiet_server as server  # noqa: E402,F401
 
 SHOTS = os.environ.get("RB_SHOTS")  # a folder: screenshots of each slide, for a person to look at
 
@@ -43,25 +43,6 @@ DRAWN = """() => { const big = document.querySelector('.sl-big .sl-slide'); if (
   if (t) { const r = t.getBoundingClientRect(); if (r.bottom > s.bottom + 1) out.over.push(['table', Math.round(r.bottom), Math.round(s.bottom)]);
     out.cells = t.querySelectorAll('td .sl-math .katex').length; }
   return out; }"""
-
-
-@pytest.fixture(scope="module")
-def server(tmp_path_factory):
-    vault = tmp_path_factory.mktemp("vault")
-    with run_server(vault, env={"RB_WATCH": "0", "RB_CITES_ON_IMPORT": "0", "RB_POWERPOINT": "0"}) as s:
-        yield {"base": s.base}
-
-
-@pytest.fixture(scope="module", params=["chromium", "webkit"])
-def engine(request):
-    with sync_playwright() as pw:
-        try:
-            b = getattr(pw, request.param).launch()
-        except Exception as e:  # noqa: BLE001
-            pytest.skip(f"no {request.param} for Playwright: {str(e).splitlines()[0]}")
-        b.name = request.param
-        yield b
-        b.close()
 
 
 def _open(engine, server, outline):

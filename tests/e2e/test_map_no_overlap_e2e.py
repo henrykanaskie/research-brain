@@ -25,22 +25,11 @@ import time
 import pytest
 
 from test_e2e import api, clear_vault
+from rb_shared import both_engines as browser  # noqa: E402,F401
 
 pytest.importorskip("playwright.sync_api", reason="playwright is not installed")
 
 WAIT = 60_000
-
-
-@pytest.fixture(scope="module", params=["chromium", "webkit"])
-def browser(request):
-    from playwright.sync_api import sync_playwright
-    with sync_playwright() as pw:
-        try:
-            b = getattr(pw, request.param).launch()
-        except Exception as e:  # noqa: BLE001
-            pytest.skip(f"no {request.param} for Playwright: {str(e).splitlines()[0]}")
-        yield b
-        b.close()
 
 
 # every dot as drawn: its place on screen and in the map, the radius it is drawn with at this zoom, its region's disc

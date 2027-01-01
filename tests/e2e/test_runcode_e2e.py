@@ -20,9 +20,10 @@ from pathlib import Path
 import pytest
 
 pytest.importorskip("playwright.sync_api")
-from playwright.sync_api import expect, sync_playwright  # noqa: E402
+from playwright.sync_api import expect  # noqa: E402
 
 from rb_testserver import run_server  # noqa: E402
+from rb_shared import both_engines as engine  # noqa: E402,F401
 
 CACHE = Path(os.environ.get("RB_TEST_PYODIDE_DIR") or Path.home() / ".cache" / "research_brain_tests" / "pyodide")
 WATCH = """
@@ -102,17 +103,6 @@ def srv(tmp_path_factory):
                                      data=json.dumps({"type": "note", "title": "Hall thrusters", "body": "Breathing mode."}).encode())
         urllib.request.urlopen(req, timeout=30).close()  # the chat answers from the library: it needs something in it
         yield s
-
-
-@pytest.fixture(scope="module", params=["chromium", "webkit"])
-def engine(request):
-    with sync_playwright() as pw:
-        try:
-            b = getattr(pw, request.param).launch()
-        except Exception as e:  # noqa: BLE001
-            pytest.skip(f"no {request.param} for Playwright: {str(e).splitlines()[0]}")
-        yield b
-        b.close()
 
 
 @pytest.fixture()

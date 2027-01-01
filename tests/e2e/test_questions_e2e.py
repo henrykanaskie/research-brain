@@ -16,7 +16,6 @@ from __future__ import annotations
 import json
 import os
 import time
-import urllib.request
 from pathlib import Path
 
 import pytest
@@ -24,6 +23,7 @@ import pytest
 from rb_testserver import run_server
 
 from research_brain import fsio
+from rb_shared import call as _call, any_chromium as browser  # noqa: E402,F401
 
 ROOT = Path(__file__).resolve().parents[2]
 FIXTURE = json.loads((ROOT / "tests" / "fixtures" / "questions" / "plasma_corpus.json").read_text(encoding="utf-8"))
@@ -35,34 +35,12 @@ except ImportError:  # pragma: no cover
     pytest.skip("playwright is not installed", allow_module_level=True)
 
 
-def _call(base, method, path, body=None):
-    req = urllib.request.Request(base + path, method=method, data=None if body is None else json.dumps(body).encode(),
-                                 headers={"Content-Type": "application/json"})
-    with urllib.request.urlopen(req, timeout=30) as r:
-        return json.load(r)
-
-
 @pytest.fixture(scope="module")
 def server(tmp_path_factory):
     tmp = tmp_path_factory.mktemp("questions_e2e")
     env = {"RB_WATCH": "0", "RB_CITES_ON_IMPORT": "0", "RB_QUESTIONS_DEBOUNCE": "0.3", "RB_QUESTIONS_POLL": "5"}
     with run_server(tmp / "vault", env=env, log_path=tmp / "server.log") as srv:
         yield {"base": srv.base, "vault": tmp / "vault", "papers": {}}
-
-
-@pytest.fixture(scope="module")
-def browser():
-    with sync_playwright() as pw:
-        try:
-            b = pw.chromium.launch()
-        except PWError as e:
-            exe = next((p for p in (os.environ.get("RB_E2E_CHROME"), "/usr/bin/google-chrome", "/usr/bin/chromium")
-                        if p and Path(p).exists()), None)
-            if not exe:
-                pytest.skip(f"no browser for Playwright ({str(e).splitlines()[0]})")
-            b = pw.chromium.launch(executable_path=exe)
-        yield b
-        b.close()
 
 
 def _add_paper(server, key):

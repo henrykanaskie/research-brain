@@ -22,6 +22,7 @@ from rb_testserver import run_server  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from pdfvision_fixture import make_paper  # noqa: E402
+from rb_shared import wait_until as _wait  # noqa: E402,F401
 
 ENGINES = ["chromium", "webkit"]
 
@@ -56,15 +57,6 @@ def srv(tmp_path_factory):
         _api(s.base, "PUT", "/api/privacy/settings", {"web_search": True})
         s.nid = nid
         yield s
-
-
-def _wait(page, expr, timeout=20000):
-    """Polls (WebKit refuses wait_for_function's eval under the app's CSP)."""
-    for _ in range(timeout // 100):
-        if page.evaluate(expr):
-            return True
-        page.wait_for_timeout(100)
-    return False
 
 
 def _open_general_with_web(pw, engine, srv):

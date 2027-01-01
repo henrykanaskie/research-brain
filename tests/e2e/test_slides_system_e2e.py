@@ -20,8 +20,8 @@ pytest.importorskip("pptx")
 from playwright.sync_api import expect, sync_playwright  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from rb_testserver import run_server  # noqa: E402
 from test_slides_system import CAPTION, DECK, LONG_DECK  # noqa: E402
+from rb_shared import quiet_server as server  # noqa: E402,F401
 
 SHOTS = os.environ.get("RB_SHOTS")
 SVG = ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 400" width="640" height="400"><rect width="640" height="400" fill="#fff"/>'
@@ -34,13 +34,6 @@ OVERFLOW = """() => { const big = document.querySelector('.sl-big .sl-slide'); i
     const last = n.lastElementChild; if (last) h -= (parseFloat(getComputedStyle(last).marginBottom) || 0);
     if (h > r.height + 1.5) out.push(n.textContent.slice(0, 40) + ' ' + h.toFixed(1) + ' > ' + r.height.toFixed(1)); }
   return out; }"""
-
-
-@pytest.fixture(scope="module")
-def server(tmp_path_factory):
-    vault = tmp_path_factory.mktemp("vault")
-    with run_server(vault, env={"RB_WATCH": "0", "RB_CITES_ON_IMPORT": "0", "RB_POWERPOINT": "0"}) as s:
-        yield {"base": s.base}
 
 
 @pytest.fixture(scope="module", params=["chromium", "webkit"])

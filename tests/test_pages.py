@@ -9,19 +9,10 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
-import pytest
 
 sys.path.insert(0, str(Path(__file__).parent))
-from rb_app import load_server  # noqa: E402
 from test_agents import FakeBackend, data_dir  # noqa: E402,F401  (data_dir: the fixture)
-
-
-@pytest.fixture()
-def server(tmp_path, monkeypatch, data_dir):  # noqa: F811
-    srv = load_server(monkeypatch, tmp_path, fake_claude=False, RB_MEMORY_WATCH="0", RB_WATCH="0")
-    from fastapi.testclient import TestClient
-    with TestClient(srv.app) as c:
-        yield srv, c
+from rb_shared import app_and_client as server  # noqa: E402,F401
 
 
 def test_the_frame_has_its_own_sealed_policy(server):

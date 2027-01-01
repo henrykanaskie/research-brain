@@ -11,20 +11,12 @@ from __future__ import annotations
 
 import base64
 import io
-import json
-import urllib.request
 
 import pytest
 
 pytest.importorskip("playwright.sync_api")
 from playwright.sync_api import expect  # noqa: E402
-
-
-def _call(base, method, path, body=None):
-    req = urllib.request.Request(base + path, method=method, data=None if body is None else json.dumps(body).encode(),
-                                 headers={"Content-Type": "application/json"})
-    with urllib.request.urlopen(req, timeout=30) as r:
-        return json.load(r)
+from rb_shared import call as _call  # noqa: E402,F401
 
 
 def _open(ctx, server, body=""):
@@ -222,4 +214,3 @@ def test_the_cursor_stays_when_the_open_note_is_drawn_again(ctx, server):
     page.evaluate("id => window.__rb.openNote(id)", nid)
     page.keyboard.type("and ")
     assert ta.input_value() == "one two and three"
-

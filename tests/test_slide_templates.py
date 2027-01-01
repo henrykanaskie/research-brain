@@ -12,7 +12,7 @@ from pptx import Presentation  # noqa: E402
 
 from test_agents import FakeBackend, data_dir, registry  # noqa: E402,F401  (fixtures)
 from test_slides import OUTLINE, _template  # noqa: E402
-from rb_app import load_server  # noqa: E402
+from rb_shared import app_and_client as server  # noqa: E402,F401
 
 
 def _as_potx(raw: bytes) -> bytes:
@@ -153,14 +153,6 @@ def test_a_names_file_that_cannot_be_opened_is_not_written_over(data_dir, monkey
     assert {t["id"]: t["name"] for t in S.list_templates()["templates"]} == {a["id"]: a["id"], b["id"]: b["id"]}
     monkeypatch.setattr(fsio, "read_text", real)
     assert {t["id"]: t["name"] for t in S.list_templates()["templates"]} == {a["id"]: "Lab 2026", b["id"]: "Group"}
-
-
-@pytest.fixture()
-def server(tmp_path, monkeypatch, data_dir):
-    srv = load_server(monkeypatch, tmp_path, fake_claude=False, RB_MEMORY_WATCH="0", RB_WATCH="0")
-    from fastapi.testclient import TestClient
-    with TestClient(srv.app) as c:
-        yield srv, c
 
 
 def test_endpoints_potx_rename_and_the_template_beats_the_style(server):

@@ -16,10 +16,10 @@ import pytest
 
 pytest.importorskip("playwright.sync_api")
 pytest.importorskip("pptx")
-from playwright.sync_api import expect, sync_playwright  # noqa: E402
+from playwright.sync_api import expect  # noqa: E402
 from pptx import Presentation  # noqa: E402
 
-from rb_testserver import run_server  # noqa: E402
+from rb_shared import both_engines as engine, quiet_server as server  # noqa: E402,F401
 
 CHART = {"title": "Thrust vs power", "data": {"values": [{"p": 1, "t": 52}, {"p": 2, "t": 98}, {"p": 3, "t": 141}]},
          "mark": {"type": "line", "point": True},
@@ -31,25 +31,6 @@ DECK = {"title": "Flow pulsing", "slides": [
     {"layout": "bullets", "title": "Why it matters", "bullets": ["Oscillation limits lifetime", "Pulsing damps it"]},
     {"layout": "closing", "title": "Questions?"}]}
 DECK_ANSWER = f"```slides\n{json.dumps(DECK, indent=2)}\n```\n"
-
-
-@pytest.fixture(scope="module")
-def server(tmp_path_factory):
-    vault = tmp_path_factory.mktemp("vault")
-    with run_server(vault, env={"RB_WATCH": "0", "RB_CITES_ON_IMPORT": "0", "RB_POWERPOINT": "0"}) as s:
-        yield {"base": s.base}
-
-
-@pytest.fixture(scope="module", params=["chromium", "webkit"])
-def engine(request):
-    with sync_playwright() as pw:
-        try:
-            b = getattr(pw, request.param).launch()
-        except Exception as e:  # noqa: BLE001
-            pytest.skip(f"no {request.param} for Playwright: {str(e).splitlines()[0]}")
-        b.name = request.param
-        yield b
-        b.close()
 
 
 def _open(engine, server, answer, question="Plot it"):

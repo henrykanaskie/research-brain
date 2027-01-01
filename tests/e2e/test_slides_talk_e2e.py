@@ -21,18 +21,11 @@ pytest.importorskip("pptx")
 from playwright.sync_api import expect, sync_playwright  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from rb_testserver import run_server  # noqa: E402
 from test_slides_talk import TALK  # noqa: E402
+from rb_shared import quiet_server as server  # noqa: E402,F401
 
 SHOTS = os.environ.get("RB_SHOTS")
 FREE = {k: v for k, v in TALK.items() if k != "skeleton"}
-
-
-@pytest.fixture(scope="module")
-def server(tmp_path_factory):
-    vault = tmp_path_factory.mktemp("vault")
-    with run_server(vault, env={"RB_WATCH": "0", "RB_CITES_ON_IMPORT": "0", "RB_POWERPOINT": "0"}) as s:
-        yield {"base": s.base}
 
 
 @pytest.fixture(scope="module", params=["chromium", "webkit"])

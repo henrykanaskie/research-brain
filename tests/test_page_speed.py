@@ -23,6 +23,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).parent))
 from rb_app import load_server  # noqa: E402
+from rb_shared import sse_events as _sse  # noqa: E402,F401
 
 # a `claude` that notes how each of its processes was started and answers with one short page
 FAKE_CLI = textwrap.dedent('''\
@@ -49,20 +50,6 @@ LOCKDOWN_VALUES = {"--tools": "", "--setting-sources": "", "--permission-mode": 
 DENIED = ("mcp__*", "mcp__claude-in-chrome__*", "mcp__Claude_in_Chrome__*", "mcp__Claude_Browser__*",
           "mcp__computer-use__*", "mcp__ide__*")
 pytestmark = pytest.mark.skipif(os.name != "posix", reason="the fake CLI is started through its #! line")
-
-
-def _sse(text):
-    out = []
-    for frame in text.split("\n\n"):
-        ev, data = None, []
-        for line in frame.split("\n"):
-            if line.startswith("event:"):
-                ev = line[6:].strip()
-            elif line.startswith("data:"):
-                data.append(line[5:].lstrip())
-        if ev:
-            out.append((ev, json.loads("\n".join(data))))
-    return out
 
 
 @pytest.fixture()

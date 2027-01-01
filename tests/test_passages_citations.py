@@ -14,6 +14,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 from rb_app import load_server  # noqa: E402
+from rb_shared import app_client as client  # noqa: E402,F401
 
 FILLER = [
     "Hall effect thrusters accelerate ions through a radial magnetic field and an axial electric field.",
@@ -60,12 +61,6 @@ def make_long_pdf(pages: int = 12, fact_page: int = 9) -> bytes:
 def server(tmp_path, monkeypatch):
     # never touch the network
     return load_server(monkeypatch, tmp_path, offline_scholar=True, RB_CITES_ON_IMPORT="0")
-
-
-@pytest.fixture()
-def client(server):
-    from fastapi.testclient import TestClient
-    return TestClient(server.app)
 
 
 # ---------------------------------------------------------------- passages

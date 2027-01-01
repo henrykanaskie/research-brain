@@ -10,7 +10,6 @@ import json
 import os
 import sys
 import time
-import urllib.request
 from pathlib import Path
 
 import pytest
@@ -23,18 +22,12 @@ from rb_testserver import run_server  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from ocr_fixture import LEFT, RIGHT, TITLE, make_scanned_pdf  # noqa: E402
+from rb_shared import call as _call  # noqa: E402,F401
 
 ENGINES = ["chromium", "webkit"]
 SHOTS = os.environ.get("RB_E2E_SHOTS")
 PAGE1 = TITLE + "\n" + LEFT + "\n" + RIGHT
 PAGE2 = "Section two describes the vacuum chamber and the turbomolecular pumps that keep the base pressure low."
-
-
-def _call(base, method, path, body=None):
-    req = urllib.request.Request(base + path, method=method, data=None if body is None else json.dumps(body).encode(),
-                                 headers={"Content-Type": "application/json"})
-    with urllib.request.urlopen(req, timeout=30) as r:
-        return json.load(r)
 
 
 def _paper(srv, root: Path, name: str, title: str) -> str:

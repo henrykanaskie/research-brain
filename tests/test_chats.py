@@ -7,6 +7,7 @@ Run:  .venv/bin/python -m pytest -q tests/test_chats.py
 import pytest
 
 from rb_app import add_paper as paper, load_server
+from rb_shared import app_client as client  # noqa: E402,F401
 
 
 @pytest.fixture()
@@ -14,12 +15,6 @@ def server(tmp_path, monkeypatch):
     srv = load_server(monkeypatch, tmp_path, RB_CITES_ON_IMPORT="0", RB_RECS_AUTO="0")
     monkeypatch.setattr(srv.scholar, "lookup", lambda q: None)
     return srv
-
-
-@pytest.fixture()
-def client(server):
-    from fastapi.testclient import TestClient
-    return TestClient(server.app)
 
 
 def test_a_conversation_is_remembered_older_turns_condensed_and_past_chats_kept(client, server):

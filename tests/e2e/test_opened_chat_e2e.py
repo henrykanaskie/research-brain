@@ -9,9 +9,10 @@ import urllib.request
 import pytest
 
 playwright_api = pytest.importorskip("playwright.sync_api")
-from playwright.sync_api import TimeoutError as PlaywrightTimeoutError, expect, sync_playwright  # noqa: E402
+from playwright.sync_api import TimeoutError as PlaywrightTimeoutError, expect  # noqa: E402
 
 from rb_testserver import run_server  # noqa: E402
+from rb_shared import both_engines as engine  # noqa: E402,F401
 
 BROKEN = {  # one of every kind of block that is drawn, each with a mistake
     "chart": '{"type": "line", "data": [',
@@ -33,17 +34,6 @@ def srv(tmp_path_factory):
                                      data=json.dumps({"type": "note", "title": "Sheaths", "body": "Line ratios."}).encode())
         urllib.request.urlopen(req, timeout=30).close()
         yield s
-
-
-@pytest.fixture(scope="module", params=["chromium", "webkit"])
-def engine(request):
-    with sync_playwright() as pw:
-        try:
-            b = getattr(pw, request.param).launch()
-        except Exception as e:  # noqa: BLE001
-            pytest.skip(f"no {request.param} for Playwright: {str(e).splitlines()[0]}")
-        yield b
-        b.close()
 
 
 @pytest.fixture()

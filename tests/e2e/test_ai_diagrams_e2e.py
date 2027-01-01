@@ -13,6 +13,7 @@ import urllib.request
 import pytest
 
 from rb_testserver import run_server
+from rb_shared import both_engines as engine  # noqa: E402,F401
 
 try:
     from playwright.sync_api import expect, sync_playwright
@@ -88,17 +89,6 @@ def srv(tmp_path_factory):
     with run_server(vault, env={"RB_WATCH": "0", "RB_CITES_ON_IMPORT": "0", "RB_FAKE_STREAM_DELAY": "0.3"}) as s:
         s.paper = _upload(s.base)
         yield s
-
-
-@pytest.fixture(scope="module", params=["chromium", "webkit"])
-def engine(request):
-    with sync_playwright() as pw:
-        try:
-            b = getattr(pw, request.param).launch()
-        except Exception as e:  # noqa: BLE001
-            pytest.skip(f"no {request.param} for Playwright: {str(e).splitlines()[0]}")
-        yield b
-        b.close()
 
 
 @pytest.fixture()

@@ -18,6 +18,7 @@ sys.path.insert(0, str(ROOT))
 
 from research_brain.agents.base import Backend as _Backend, Detection as _Detection  # noqa: E402
 from rb_app import load_server  # noqa: E402
+from rb_shared import sse_events as _sse  # noqa: E402,F401
 
 IDEA = ("My novel idea is to drive the hollow cathode with a pulsed radio frequency waveform so the plume "
         "oscillation locks to the breathing mode and the anomalous electron transport drops by half")
@@ -453,20 +454,6 @@ def _use(srv, fb):
     agents.register(fb)
     agents.set_active(fb.id)
     return fb
-
-
-def _sse(text):
-    out = []
-    for frame in text.split("\n\n"):
-        ev, data = None, []
-        for line in frame.split("\n"):
-            if line.startswith("event:"):
-                ev = line[6:].strip()
-            elif line.startswith("data:"):
-                data.append(line[5:].lstrip())
-        if ev:
-            out.append((ev, json.loads("\n".join(data))))
-    return out
 
 
 def _library(c):

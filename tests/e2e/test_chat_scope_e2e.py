@@ -6,34 +6,13 @@ web=true (in General here; the other scopes: test_chat_web_scopes_e2e.py); the p
 the box; nothing spills out of the chat at 320 px."""
 from __future__ import annotations
 
-import json
 import re
-import urllib.request
 
 import pytest
 
 pytest.importorskip("playwright.sync_api")
 from playwright.sync_api import expect  # noqa: E402
-
-
-@pytest.fixture(scope="module", params=["chromium", "webkit"])
-def browser(request):
-    from playwright.sync_api import sync_playwright
-    with sync_playwright() as pw:
-        try:
-            b = getattr(pw, request.param).launch()
-        except Exception as e:  # noqa: BLE001
-            pytest.skip(f"no {request.param} for Playwright: {str(e).splitlines()[0]}")
-        yield b
-        b.close()
-
-
-def api(server, method, path, body=None):
-    req = urllib.request.Request(server["base"] + path, method=method,
-                                 data=None if body is None else json.dumps(body).encode(),
-                                 headers={"Content-Type": "application/json"})
-    with urllib.request.urlopen(req, timeout=30) as r:
-        return json.load(r)
+from rb_shared import call_server as api, both_engines as browser  # noqa: E402,F401
 
 
 @pytest.fixture(scope="module")

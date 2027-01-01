@@ -15,6 +15,7 @@ pytest.importorskip("playwright.sync_api")
 from playwright.sync_api import sync_playwright  # noqa: E402
 
 from rb_testserver import run_server  # noqa: E402
+from rb_shared import wait_until as _wait  # noqa: E402,F401
 
 ENGINES = ["chromium", "webkit"]
 
@@ -41,14 +42,6 @@ def srv(tmp_path_factory):
     vault = tmp_path_factory.mktemp("copytext") / "vault"
     with run_server(vault, env={"RB_WATCH": "0", "RB_CITES_ON_IMPORT": "0"}) as s:
         yield s
-
-
-def _wait(page, expr, timeout=20000):
-    for _ in range(timeout // 100):
-        if page.evaluate(expr):
-            return True
-        page.wait_for_timeout(100)
-    return False
 
 
 def _open(pw, engine, srv):

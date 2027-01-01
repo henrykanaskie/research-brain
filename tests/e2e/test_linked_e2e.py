@@ -14,12 +14,12 @@ from __future__ import annotations
 
 import json
 import os
-import urllib.request
 from pathlib import Path
 
 import pytest
 
 from rb_testserver import run_server
+from rb_shared import call_server as api  # noqa: E402,F401
 
 ROOT = Path(__file__).resolve().parents[2]
 FIX = ROOT / "tests" / "fixtures" / "linked"
@@ -239,14 +239,6 @@ def server(tmp_path_factory):
     vault = tmp_path_factory.mktemp("linked-vault")
     with run_server(vault, log_path=vault.parent / "linked-server.log", env={"RB_CITES_ON_IMPORT": "0"}) as srv:
         yield {"base": srv.base, "vault": vault}
-
-
-def api(server, method, path, body=None):
-    req = urllib.request.Request(server["base"] + path, method=method,
-                                 data=None if body is None else json.dumps(body).encode(),
-                                 headers={"Content-Type": "application/json"})
-    with urllib.request.urlopen(req, timeout=30) as r:
-        return json.load(r)
 
 
 def test_linked_paper_panel_and_citations(browser, server):

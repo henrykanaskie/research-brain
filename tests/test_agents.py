@@ -20,7 +20,6 @@ import pytest
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from rb_app import load_server  # noqa: E402
 
 
 @pytest.fixture()
@@ -35,6 +34,7 @@ def data_dir(tmp_path, monkeypatch):
 
 
 from research_brain.agents.base import Backend as _Backend, Detection as _Detection  # noqa: E402
+from rb_shared import app_and_client as server  # noqa: E402,F401
 
 
 class FakeBackend(_Backend):
@@ -457,14 +457,6 @@ def test_local_servers_refuse_non_loopback_and_report_a_server_that_is_down(data
 
 
 # ---------------------------------------------------------------- the server routes through the active backend
-@pytest.fixture()
-def server(tmp_path, monkeypatch, data_dir):
-    srv = load_server(monkeypatch, tmp_path, fake_claude=False, RB_MEMORY_WATCH="0", RB_WATCH="0")
-    from fastapi.testclient import TestClient
-    with TestClient(srv.app) as c:
-        yield srv, c
-
-
 def _sse_events(text):
     out = []
     for frame in text.split("\n\n"):

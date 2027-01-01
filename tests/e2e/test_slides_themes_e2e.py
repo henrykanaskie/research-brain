@@ -14,11 +14,12 @@ import pytest
 
 pytest.importorskip("playwright.sync_api")
 pytest.importorskip("pptx")
-from playwright.sync_api import expect, sync_playwright  # noqa: E402
+from playwright.sync_api import expect  # noqa: E402
 from pptx import Presentation  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from rb_testserver import run_server  # noqa: E402
+from rb_shared import both_engines as engine  # noqa: E402,F401
 
 SVG = ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 120" width="200" height="120">'
        '<rect width="200" height="120" fill="#4a6487"/><circle cx="100" cy="60" r="40" fill="#f7f7f4"/></svg>')
@@ -39,17 +40,6 @@ THEMED = {"title": "Flow pulsing", "slides": [
     {"layout": "figure", "title": "An optimum near 18% duty", "figure": 1, "caption": "Amplitude versus duty", "bullets": ["Rises again at 24%"]},
     {"layout": "table", "title": "By duty", "columns": ["Duty", "Amplitude"], "rows": [["0%", "42"], ["18%", "11"]]},
 ]}
-
-
-@pytest.fixture(scope="module", params=["chromium", "webkit"])
-def engine(request):
-    with sync_playwright() as pw:
-        try:
-            b = getattr(pw, request.param).launch()
-        except Exception as e:  # noqa: BLE001
-            pytest.skip(f"no {request.param} for Playwright: {str(e).splitlines()[0]}")
-        yield b
-        b.close()
 
 
 def test_built_in_themes_preview_is_the_file(engine, server, tmp_path):

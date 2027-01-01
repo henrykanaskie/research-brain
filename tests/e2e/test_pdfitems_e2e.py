@@ -9,10 +9,8 @@ from __future__ import annotations
 
 import csv
 import io
-import json
 import os
 import sys
-import urllib.request
 from pathlib import Path
 
 import pytest
@@ -26,6 +24,7 @@ from rb_testserver import run_server  # noqa: E402
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import pdfitems_fixture as fx  # noqa: E402
 from ocr_fixture import make_scanned_pdf  # noqa: E402
+from rb_shared import call as _call  # noqa: E402,F401
 
 ENGINES = ["chromium", "webkit"]
 SHOTS = os.environ.get("RB_E2E_SHOTS")
@@ -37,13 +36,6 @@ RECORD = """() => {
   const set = DataTransfer.prototype.setData;
   DataTransfer.prototype.setData = function (t, v) { window.__clip[t] = v; return set.call(this, t, v); };
 }"""
-
-
-def _call(base, method, path, body=None):
-    req = urllib.request.Request(base + path, method=method, data=None if body is None else json.dumps(body).encode(),
-                                 headers={"Content-Type": "application/json"})
-    with urllib.request.urlopen(req, timeout=30) as r:
-        return json.load(r)
 
 
 def _paper(srv, pdf: Path, title: str) -> str:

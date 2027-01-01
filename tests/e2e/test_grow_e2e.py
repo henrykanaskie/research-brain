@@ -10,20 +10,9 @@ import time
 import pytest
 
 from test_e2e import api, clear_vault, open_app
+from rb_shared import both_engines as browser  # noqa: E402,F401
 
 pw_api = pytest.importorskip("playwright.sync_api", reason="playwright is not installed")
-
-
-@pytest.fixture(scope="module", params=["chromium", "webkit"])
-def browser(request):
-    with pw_api.sync_playwright() as pw:
-        try:
-            b = getattr(pw, request.param).launch(headless=True)
-        except pw_api.Error as e:
-            pytest.skip(f"no {request.param} for Playwright: {str(e).splitlines()[0]}")
-        yield b
-        b.close()
-
 
 
 def _wait(page, expr, timeout=15000):

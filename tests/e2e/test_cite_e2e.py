@@ -6,9 +6,7 @@ Run:  python -m pytest -q tests/e2e/test_cite_e2e.py   (RB_E2E_SHOTS=<dir> saves
 """
 from __future__ import annotations
 
-import json
 import os
-import urllib.request
 from pathlib import Path
 
 import pytest
@@ -16,6 +14,7 @@ import pytest
 from rb_testserver import note_file, run_server
 
 from research_brain import fsio   # noqa: E402  (its read waits out the moment in which Windows holds a file being swapped in)
+from rb_shared import call as _call, any_chromium as browser  # noqa: E402,F401
 
 try:
     from playwright.sync_api import Error as PWError
@@ -24,13 +23,6 @@ except ImportError:  # pragma: no cover
     pytest.skip("playwright is not installed", allow_module_level=True)
 
 SHOTS = os.environ.get("RB_E2E_SHOTS")
-
-
-def _call(base, method, path, body=None):
-    req = urllib.request.Request(base + path, method=method, data=None if body is None else json.dumps(body).encode(),
-                                 headers={"Content-Type": "application/json"})
-    with urllib.request.urlopen(req, timeout=30) as r:
-        return json.load(r)
 
 
 @pytest.fixture(scope="module")
@@ -52,21 +44,6 @@ def server(tmp_path_factory):
                                                   "body": f"Compare [[{ids[0]}]] with [[Neural operators for plasma turbulence]]."})
         _call(base, "POST", "/api/topics", {"name": "Thrusters", "members": [ids[2], ids[0]]})
         yield {"base": base, "ids": ids, "note": note["id"], "tmp": tmp}
-
-
-@pytest.fixture(scope="module")
-def browser():
-    with sync_playwright() as pw:
-        try:
-            b = pw.chromium.launch()
-        except PWError as e:
-            exe = next((p for p in (os.environ.get("RB_E2E_CHROME"), "/usr/bin/google-chrome", "/usr/bin/chromium")
-                        if p and Path(p).exists()), None)
-            if not exe:
-                pytest.skip(f"no browser for Playwright ({str(e).splitlines()[0]})")
-            b = pw.chromium.launch(executable_path=exe)
-        yield b
-        b.close()
 
 
 @pytest.fixture()

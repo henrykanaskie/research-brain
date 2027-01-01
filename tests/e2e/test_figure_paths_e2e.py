@@ -38,9 +38,9 @@ from pathlib import Path
 import pytest
 
 pytest.importorskip("playwright.sync_api")
-from playwright.sync_api import sync_playwright  # noqa: E402
 
 from rb_testserver import run_server  # noqa: E402
+from rb_shared import both_engines as browser  # noqa: E402,F401
 
 HERE = Path(__file__).parent
 EXPORT = {c["id"]: c for c in json.loads((HERE / "figure_export_cases.json").read_text(encoding="utf-8"))}
@@ -123,18 +123,6 @@ def srv(tmp_path_factory):
     vault = tmp_path_factory.mktemp("figpaths") / "vault"
     with run_server(vault, env={"RB_WATCH": "0", "RB_CITES_ON_IMPORT": "0"}) as s:
         yield s
-
-
-@pytest.fixture(scope="module", params=["chromium", "webkit"])
-def browser(request):
-    with sync_playwright() as pw:
-        try:
-            b = getattr(pw, request.param).launch()
-        except Exception as e:  # noqa: BLE001
-            pytest.skip(f"no {request.param} for Playwright: {str(e).splitlines()[0]}")
-        b.engine = request.param
-        yield b
-        b.close()
 
 
 def _open(browser, srv, *, init=None, bypass=True, width=1400):

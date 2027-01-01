@@ -11,6 +11,7 @@ import json
 import pytest
 
 from test_e2e import api, clear_vault
+from rb_shared import both_engines as browser  # noqa: E402,F401
 
 pw_api = pytest.importorskip("playwright.sync_api", reason="playwright is not installed")
 
@@ -29,17 +30,6 @@ REGPOS = "() => JSON.parse(localStorage.getItem('rb.regionPos') || '{}')"
 SIZE = "() => window.RB.undo.size()"
 TOASTS = "() => [...document.querySelectorAll('#toasts .toast .t-msg')].map((t) => t.textContent)"
 MOD = "ControlOrMeta"
-
-
-@pytest.fixture(scope="module", params=["chromium", "webkit"])
-def browser(request):
-    with pw_api.sync_playwright() as pw:
-        try:
-            b = getattr(pw, request.param).launch()
-        except Exception as e:  # noqa: BLE001
-            pytest.skip(f"no {request.param} for Playwright: {str(e).splitlines()[0]}")
-        yield b
-        b.close()
 
 
 def _far(a, b):

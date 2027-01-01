@@ -11,6 +11,7 @@ import json
 import pytest
 
 from rb_app import add_paper as paper, load_server
+from rb_shared import app_client as client  # noqa: E402,F401
 
 SECRET = "quokka-zebra unpublished resonance trick"          # in private items only
 OWN = "MY OWN IDEA about presheath ion acoustic turbulence"  # your own writing, marked shareable
@@ -23,12 +24,6 @@ def server(tmp_path, monkeypatch):
     srv = load_server(monkeypatch, tmp_path, RB_CITES_ON_IMPORT="0", RB_RECS_AUTO="0", RB_METADATA="0", RB_LIVE_CHAT="0")
     monkeypatch.setattr(srv.scholar, "lookup", lambda q: None)
     return srv
-
-
-@pytest.fixture()
-def client(server):
-    from fastapi.testclient import TestClient
-    return TestClient(server.app)
 
 
 def _sse(text):

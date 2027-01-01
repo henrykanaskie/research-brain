@@ -24,21 +24,14 @@ pypdf = pytest.importorskip("pypdf")
 from playwright.sync_api import expect, sync_playwright  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from rb_testserver import run_server  # noqa: E402
 from test_slides_pdf import DECK  # noqa: E402
+from rb_shared import quiet_server as server  # noqa: E402,F401
 
 SHOTS = os.environ.get("RB_SHOTS")
 CHART = {"kind": "line", "title": "Flux against pressure", "x": {"field": "p", "title": "Pressure (Pa)"}, "y": {"field": "flux", "title": "Ion flux"},
          "data": [{"p": 0.5, "flux": 1.9}, {"p": 1, "flux": 1.6}, {"p": 2, "flux": 1.25}, {"p": 3, "flux": 1.1}, {"p": 5, "flux": 1.0}]}
 ANSWER = f"The figure:\n\n```chart\n{json.dumps(CHART)}\n```\n\nThe slides:\n\n```slides\n{json.dumps(DECK)}\n```\n"
 N = 12  # the deck as planned: ten slides, the backup divider, one backup slide
-
-
-@pytest.fixture(scope="module")
-def server(tmp_path_factory):
-    vault = tmp_path_factory.mktemp("vault")
-    with run_server(vault, env={"RB_WATCH": "0", "RB_CITES_ON_IMPORT": "0", "RB_POWERPOINT": "0"}) as s:
-        yield {"base": s.base}
 
 
 @pytest.fixture(scope="module", params=["chromium", "webkit"])

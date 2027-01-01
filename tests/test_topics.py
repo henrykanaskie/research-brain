@@ -9,6 +9,7 @@ import sys
 import pytest
 
 from rb_app import add_paper, load_server
+from rb_shared import app_client as client  # noqa: E402,F401
 
 
 @pytest.fixture()
@@ -17,12 +18,6 @@ def server(tmp_path, monkeypatch):
     srv = load_server(monkeypatch, tmp_path, offline_scholar=True, RB_CITES_ON_IMPORT="0", RB_RECS_AUTO="0")
     monkeypatch.setattr(srv.citations, "MIN_INTERVAL", 0.0)
     return srv
-
-
-@pytest.fixture()
-def client(server):
-    from fastapi.testclient import TestClient
-    return TestClient(server.app)
 
 
 def paper(client, title, abstract="", s2_id="", **kw):

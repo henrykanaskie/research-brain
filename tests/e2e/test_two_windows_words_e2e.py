@@ -13,17 +13,7 @@ pw_api = pytest.importorskip("playwright.sync_api")
 from playwright.sync_api import expect  # noqa: E402
 
 from test_data_safety_e2e import _body, _call, _page  # noqa: E402
-
-
-@pytest.fixture(scope="module", params=["chromium", "webkit"])
-def browser(request):
-    with pw_api.sync_playwright() as pw:
-        try:
-            b = getattr(pw, request.param).launch()
-        except Exception as e:  # noqa: BLE001
-            pytest.skip(f"no {request.param} for Playwright: {str(e).splitlines()[0]}")
-        yield b
-        b.close()
+from rb_shared import both_engines as browser  # noqa: E402,F401
 
 
 def _two(ctx, server, nid=None):

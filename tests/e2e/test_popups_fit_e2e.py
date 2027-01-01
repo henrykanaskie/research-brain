@@ -29,6 +29,7 @@ pytest.importorskip("playwright.sync_api")
 from playwright.sync_api import expect  # noqa: E402
 
 from rb_testserver import run_server  # noqa: E402
+from rb_shared import both_engines as browser  # noqa: E402,F401
 
 LONG = ("A remarkably long paper title about magnetised plasma sheath formation near biased electrodes in low "
         "temperature discharges, with kinetic simulations and experiments")
@@ -53,18 +54,6 @@ def server(tmp_path_factory):
             x = _call(srv.base, "POST", "/api/notes", {"type": "paper", "title": f"Extra paper {k} on ion acoustic waves", "year": 2019})["id"]
             _call(srv.base, "POST", "/api/topics", {"name": f"Region {k} about ion acoustic waves and probes", "members": [x]})
         yield {"base": srv.base, "ids": ids}
-
-
-@pytest.fixture(scope="module", params=["chromium", "webkit"])
-def browser(request):
-    from playwright.sync_api import sync_playwright
-    with sync_playwright() as pw:
-        try:
-            b = getattr(pw, request.param).launch()
-        except Exception as e:  # noqa: BLE001
-            pytest.skip(f"no {request.param} for Playwright: {str(e).splitlines()[0]}")
-        yield b
-        b.close()
 
 
 def _wait(page, js, timeout=20_000):

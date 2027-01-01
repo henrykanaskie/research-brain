@@ -22,6 +22,7 @@ from rb_testserver import run_server  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from pdfvision_fixture import make_paper  # noqa: E402
+from rb_shared import wait_until as _wait  # noqa: E402,F401
 
 ENGINES = ["chromium", "webkit"]
 CHART = ('{"kind": "bar", "title": "Thrust by power", "x": "power", "y": "thrust", "data": [{"power": "1 kW", "thrust": 60},'
@@ -62,15 +63,6 @@ def srv(tmp_path_factory):
                           files={"file": ("gdi.pdf", make_paper(root / "gdi.pdf").read_bytes(), "application/pdf")}, timeout=60)
         assert r.ok, r.text
         yield s
-
-
-def _wait(page, expr, timeout=20000):
-    """Polls (WebKit refuses wait_for_function's eval under the app's CSP)."""
-    for _ in range(timeout // 100):
-        if page.evaluate(expr):
-            return True
-        page.wait_for_timeout(100)
-    return False
 
 
 def _open(pw, engine, srv):

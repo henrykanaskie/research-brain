@@ -28,6 +28,7 @@ from pathlib import Path
 import pytest
 
 from rb_testserver import note_file
+from rb_shared import call_server as api  # noqa: E402,F401
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -73,14 +74,6 @@ def shot(page, name, **kw):
 
 def blur(page):
     page.evaluate("document.activeElement && document.activeElement.blur()")
-
-
-def api(server, method, path, body=None):
-    req = urllib.request.Request(server["base"] + path, method=method,
-                                 data=None if body is None else json.dumps(body).encode(),
-                                 headers={"Content-Type": "application/json"})
-    with urllib.request.urlopen(req, timeout=30) as r:
-        return json.load(r)
 
 
 def clear_vault(server):

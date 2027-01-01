@@ -16,6 +16,7 @@ from pathlib import Path
 import pytest
 
 from rb_testserver import run_server
+from rb_shared import both_engines as engine  # noqa: E402,F401
 
 try:
     from playwright.sync_api import expect, sync_playwright
@@ -48,17 +49,6 @@ def srv(tmp_path_factory):
             s.note = json.load(r)["id"]
         s.opened = opened
         yield s
-
-
-@pytest.fixture(scope="module", params=["chromium", "webkit"])
-def engine(request):
-    with sync_playwright() as pw:
-        try:
-            b = getattr(pw, request.param).launch()
-        except Exception as e:  # noqa: BLE001
-            pytest.skip(f"no {request.param} for Playwright: {str(e).splitlines()[0]}")
-        yield b
-        b.close()
 
 
 def stranger(engine, **kw):

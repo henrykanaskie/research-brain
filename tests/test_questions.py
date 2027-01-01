@@ -353,6 +353,7 @@ def test_questions_are_not_sources_for_each_other_or_the_passage_index(server):
 
 # ---------------------------------------------------------------- privacy
 from research_brain.agents.base import Backend as _Backend, Detection as _Detection  # noqa: E402
+from rb_shared import sse_events as _sse  # noqa: E402,F401
 
 
 class Recorder(_Backend):
@@ -370,20 +371,6 @@ class Recorder(_Backend):
         self.prompts.append(prompt + "\n" + (system or ""))
         reply = self.replies.pop(0) if self.replies else '{"action": "answer", "text": "An answer."}'
         yield reply
-
-
-def _sse(text):
-    out = []
-    for frame in text.split("\n\n"):
-        ev, data = None, []
-        for line in frame.split("\n"):
-            if line.startswith("event:"):
-                ev = line[6:].strip()
-            elif line.startswith("data:"):
-                data.append(line[5:].lstrip())
-        if ev:
-            out.append((ev, json.loads("\n".join(data))))
-    return out
 
 
 def test_privacy_question_never_reaches_an_agent(server):
@@ -582,7 +569,7 @@ def test_scout_query_and_openalex_and_arxiv_parsing(monkeypatch):
 # ---------------------------------------------------------------- agent search (reach "agent")
 def test_agent_search_proposes_papers_with_reasons(server):
     srv, c = server
-    from research_brain import agents, questions as Q
+    from research_brain import questions as Q
     ids = library(srv, c)
     lib_title = srv.store.get(ids["breathing"])["title"]
     q = add_question(c)

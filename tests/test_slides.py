@@ -17,7 +17,7 @@ from pptx.util import Inches  # noqa: E402
 
 import slidefile  # noqa: E402  (what a .pptx says, read as PowerPoint reads it)
 from test_agents import FakeBackend, data_dir, registry  # noqa: E402,F401  (fixtures)
-from rb_app import load_server  # noqa: E402
+from rb_shared import app_and_client as server  # noqa: E402,F401
 
 OUTLINE = {"title": "Breathing mode", "slides": [
     {"layout": "title", "title": "Breathing mode", "subtitle": "Group meeting"},
@@ -191,14 +191,6 @@ def test_templates_are_kept_and_one_is_the_default(data_dir):
 
 
 # ---------------------------------------------------------------- endpoints, with an agent that isn't Claude
-@pytest.fixture()
-def server(tmp_path, monkeypatch, data_dir):
-    srv = load_server(monkeypatch, tmp_path, fake_claude=False, RB_MEMORY_WATCH="0", RB_WATCH="0")
-    from fastapi.testclient import TestClient
-    with TestClient(srv.app) as c:
-        yield srv, c
-
-
 def test_endpoints_preview_export_templates(server):
     _srv, c = server
     r = c.post("/api/slides/templates", files={"file": ("Group.pptx", _template(), "application/octet-stream")})
@@ -953,7 +945,7 @@ def _contrast(a: str, b: str) -> float:
 
 
 def test_a_citation_on_the_big_number_panel_can_be_read(data_dir):
-    from research_brain import slides as S, slides_design as D
+    from research_brain import slides_design as D
     fields = [k for k, t in D.THEMES.items() if t.get("stat_field")]
     assert fields
     for key in fields:

@@ -31,6 +31,7 @@ from playwright.sync_api import expect  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from rb_testserver import run_server  # noqa: E402
+from rb_shared import both_engines as browser  # noqa: E402,F401
 
 FAKE = Path(__file__).resolve().parents[1] / "fake_claude_cli.py"
 pytestmark = pytest.mark.skipif(os.name != "posix", reason="the fake CLI is started through its #! line")
@@ -67,19 +68,6 @@ def _key(day: dt.date) -> str:
 
 THIS = _key(dt.date.today())
 LAST = _key(dt.date.today() - dt.timedelta(days=7))
-
-
-@pytest.fixture(scope="module", params=["chromium", "webkit"])
-def browser(request):
-    from playwright.sync_api import sync_playwright
-    with sync_playwright() as pw:
-        try:
-            b = getattr(pw, request.param).launch()
-        except Exception as e:  # noqa: BLE001
-            pytest.skip(f"no {request.param} for Playwright: {str(e).splitlines()[0]}")
-        b.engine = request.param
-        yield b
-        b.close()
 
 
 @pytest.fixture(scope="module")

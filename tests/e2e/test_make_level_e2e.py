@@ -23,23 +23,12 @@ import pytest
 
 pytest.importorskip("playwright.sync_api")
 from playwright.sync_api import expect  # noqa: E402
+from rb_shared import both_engines as browser  # noqa: E402,F401
 
 SHOTS = os.environ.get("RB_E2E_SHOTS")
 CHART = "Here is the chart.\n\n```chart\n{\"type\": \"bar\", \"title\": \"Breathing mode\", \"data\": [{\"group\": \"200 V\", \"value\": 15}, {\"group\": \"250 V\", \"value\": 19}, {\"group\": \"300 V\", \"value\": 22}]}\n```"
 PAGE = "Here is the page.\n\n```page\n<!doctype html><html><body><h1>Breathing mode</h1><p>A small page.</p></body></html>\n```"
 _ready: set = set()
-
-
-@pytest.fixture(scope="module", params=["chromium", "webkit"])
-def browser(request):
-    from playwright.sync_api import sync_playwright
-    with sync_playwright() as pw:
-        try:
-            b = getattr(pw, request.param).launch()
-        except Exception as e:  # noqa: BLE001
-            pytest.skip(f"no {request.param} for Playwright: {str(e).splitlines()[0]}")
-        yield b
-        b.close()
 
 
 def _post(server, path, body, method="POST"):

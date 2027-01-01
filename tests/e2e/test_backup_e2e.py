@@ -13,7 +13,6 @@ import datetime as dt
 import json
 import os
 import time
-import urllib.request
 from pathlib import Path
 
 import pytest
@@ -22,6 +21,7 @@ pytest.importorskip("playwright.sync_api")
 from playwright.sync_api import expect  # noqa: E402
 
 from rb_testserver import run_server  # noqa: E402
+from rb_shared import call as _call  # noqa: E402,F401
 
 SHOTS = os.environ.get("RB_E2E_SHOTS")
 PDF = b"%PDF-1.4\n" + b"research brain backup test " * 4000
@@ -33,13 +33,6 @@ def server(tmp_path_factory):
     # RB_BACKUP_ASK: the question is shown to this (driven) browser too. No schedule: the tests say when.
     with run_server(vault, log_path=vault.parent / "server.log", env={"RB_BACKUP_ASK": "1", "RB_BACKUP_SCHEDULER": "0"}) as srv:
         yield {"base": srv.base, "vault": vault, "drive": tmp_path_factory.mktemp("drive"), "tmp": vault.parent}
-
-
-def _call(base, method, path, body=None):
-    req = urllib.request.Request(base + path, method=method, data=None if body is None else json.dumps(body).encode(),
-                                 headers={"Content-Type": "application/json"})
-    with urllib.request.urlopen(req, timeout=30) as r:
-        return json.load(r)
 
 
 def _until(server, ok, timeout=60, page=None):
