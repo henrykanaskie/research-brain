@@ -69,8 +69,10 @@ def not_ours(port: int) -> str:
         return (f"The research brain running on port {port} is not this one: it is another person's on this computer. To use yours, "
                 f"{other}")
     if said:
-        return (f"The research brain running on port {port} is not this one: it is another person's on this computer, or another copy of "
-                f"yours. Open this one on a port of its own:  research-brain open --port {free}")
+        whose = "another copy of yours" if mine else "another person's or another copy of yours"
+        return (f"The research brain running on port {port} is not this one, or its access token was replaced while it ran (the file "
+                f"{localauth.TOKEN_FILE} was deleted). If it is the one you use, quit it and open it again. If it is "
+                f"{whose}, {other}")
     return (f"What answers on port {port} can't show that it is yours. If an older version of research brain is still running there, "
             f"quit it and open it again. If it is another person's, {other}")
 

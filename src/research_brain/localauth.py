@@ -176,7 +176,8 @@ def headers(extra: dict | None = None) -> dict:
 
 def proof(asked: str, port) -> str:
     """What a research brain of this account answers on `port` to a question made up for the purpose (GET /api/status?asked=):
-    the launcher sees whether the one that runs there is its own, and sends nothing that lets anybody in."""
+    the launcher sees whether the one that runs there is its own. The question lets nobody in. The address the launcher opens
+    or prints after it does (make_ticket), so it makes one only for a research brain that is its own (launcher.not_ours)."""
     return hmac.new(token().encode(), f"rb-status|{port}|{asked[:100]}".encode("utf-8", "replace"), hashlib.sha256).hexdigest()
 
 

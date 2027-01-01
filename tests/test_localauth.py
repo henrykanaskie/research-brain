@@ -816,3 +816,16 @@ def test_a_program_of_another_account_is_known_by_its_account(tmp_path, monkeypa
     said = capsys.readouterr()
     assert "another person's" in said.err and "http://" not in said.out
     assert launcher._listener_mine(port) is False
+
+
+def test_a_deleted_access_token_is_named_as_a_reason(tmp_path, monkeypatch, capsys):
+    """SECURITY.md says to delete the file to sign every browser out. While the app still ran, `link` spoke only of another
+    person and another copy, and advised another port: a second research brain on the same library."""
+    from rb_testserver import run_server
+    with run_server(tmp_path / "library") as srv:
+        from research_brain import cli, localauth
+        monkeypatch.setattr(localauth, "token", lambda: "B" * 43)  # what the command finds made anew
+        assert cli.main(["link", "--port", str(srv.port)]) == 1
+        said = capsys.readouterr().err
+        assert "access token was replaced" in said and "quit it and open it again" in said
+        assert said.index("quit it and open it again") < said.index("open --port")
