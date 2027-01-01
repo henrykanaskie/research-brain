@@ -658,3 +658,17 @@ def test_a_long_damaged_list_does_not_hold_up_the_start(server, monkeypatch):  #
     began = time.process_time()
     _forget(srv, monkeypatch)
     assert srv.privacy.lost_unknown() and time.process_time() - began < 1
+
+
+@pytest.mark.parametrize("fields", [{"summary": OTHER, "body": "{}"}, {"summary": "{}", "body": OTHER}])
+def test_a_short_part_counts_when_another_note_has_the_rest(server, monkeypatch, fields):  # noqa: F811
+    srv, c = server
+    monkeypatch.setattr(srv.privacy, "RECHECK_SECONDS", 0.0)
+    short = "the reviewer is secretly professor marmotson"
+    first = _add(c, **{k: v.format(short) for k, v in fields.items()})
+    rest = _add(c, title="The rest", **{k: v.format("ok") for k, v in fields.items()})
+    both = " ".join(v.format(short) for v in fields.values())
+    srv.store.note_path(first).unlink()
+    assert not _sent(srv, c, both) and _lost(c) == [("Quokka drive", False)]
+    c.post(f"/api/notes/{rest}/privacy", json={"private": False})
+    assert not _sent(srv, c, both) and _lost(c) == [("Quokka drive", False)]

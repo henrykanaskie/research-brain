@@ -1300,13 +1300,20 @@ def _words_of(store, n: dict, parent_private: bool, of=_kept_hash) -> set:
 
 
 def _needed(store, n: dict, parent_private: bool, of=_kept_hash) -> set:
-    """The hashes an item must have to hold all that n says: those of each of its parts but the title, and none that runs across two."""
-    parts = [_LINK_SPAN_RE.sub(" ", p) for p in _item_parts(n, parent_private)[1:]]
+    """The hashes an item must have to hold all that n says: those of each of its parts but the title, and none that runs across two. (A part
+    too short to have any goes with the one before or after it.)"""
+    parts: list[list[str]] = [[]]
+    for p in _item_parts(n, parent_private)[1:]:
+        its = _counted(_LINK_SPAN_RE.sub(" ", p))
+        if its and min(len(its), len(parts[-1])) < SHINGLE:
+            parts[-1] = parts[-1] + its
+        elif its:
+            parts.append(its)
     try:
-        parts.append(store.text_path(n["id"]).read_text(encoding="utf-8", errors="ignore"))
+        parts.append(_counted(store.text_path(n["id"]).read_text(encoding="utf-8", errors="ignore")))
     except (KeyError, FileNotFoundError):
         pass
-    return {h for p in parts for h in _shingle_hashes(_counted(p), True, of)}
+    return {h for p in parts for h in _shingle_hashes(p, True, of)}
 
 
 def _words_here(store, n: dict, parent_private: bool) -> frozenset:
