@@ -1578,6 +1578,10 @@ _STARTED = f"{time.time():.3f}"
 _HELD_SINCE: dict[str, float] = {}  # what can't be opened just now, and since when: told again when it happens again
 
 
+def _named(items: list[dict]) -> str:
+    return ", ".join(f"“{x['title']}”" for x in items[:5]) + (f" and {len(items) - 5} more" if len(items) > 5 else "")
+
+
 def _other_copies() -> list[tuple[Path, Path]]:
     """(a second copy, the file it is one of) among the regions and what the app remembers: only names of plain small
     letters are read there, so "reg (conflicted copy).md" beside "reg.md" was never seen."""
@@ -1624,13 +1628,18 @@ def _notices() -> list[dict]:
     if len(copies) > 3:
         lasting.append((" ".join(str(since[str(c)]) for c, _ in copies[3:]), f"{len(copies) - 3} more files have a second copy: "
                         + ", ".join(f"“{c.name}”" for c, _ in copies[3:10])))
-    if lost := privacy.lost_items():
-        one, names = len(lost) == 1, ", ".join(f"“{x['title']}”" for x in lost[:5]) + (f" and {len(lost) - 5} more" if len(lost) > 5 else "")
+    if lost := [x for x in privacy.lost_items() if not x["part"]]:
+        one, names = len(lost) == 1, _named(lost)
         lasting.append((f"lost {lost[0]['at']} {lost[0]['id']}", (
             f"{'A private item is' if one else f'{len(lost)} private items are'} gone from your library: {names}. You or another program moved or "
             f"deleted {'its file, or it was' if one else 'their files, or they were'} lost: research brain can't tell. So {'its' if one else 'their'} words are still "
             f"kept out of what goes to an AI. Put the file{'' if one else 's'} back from a backup or your cloud service, or, if you deleted "
             f"{'it' if one else 'them'} yourself, say so in Settings, Permissions.")))
+    if part := [x for x in privacy.lost_items() if x["part"]]:
+        lasting.append((f"lost in part {part[0]['at']} {part[0]['id']}", (
+            f"Part of what {'this private item' if len(part) == 1 else 'these private items'} said is in your library no more: {_named(part)}. An older or shorter "
+            "copy may have taken the place of a file. The words that are missing are still kept out of what goes to an AI. Put the whole file back from a "
+            "backup or your cloud service, or, if you took them out yourself, say so in Settings, Permissions.")))
     now = [n for n in (privacy.on_hold(), privacy.unread(), _paths.settings_gone() if _paths.settings_lost() else "") if n]
     now += [f"{e} Until then nothing goes to an AI: some of them may be private." if getattr(e, "folder", e.path) in (store.docs, *store.layout.gone)
             else str(e) for e in store.away()]

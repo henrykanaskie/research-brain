@@ -798,9 +798,15 @@ questions and highlights you marked shareable, and what you type.
   - **Deleted in the app:** its words count as private no longer. Only its name and title stay out.
   - **Its file is gone, and it was not deleted in the app** (a sync program, a folder moved, or you deleted it in Finder): the app can't
     tell which, so its words stay out too, those read from a private paper's PDF included. The app says so. This ends when the
-    file is back, also under another name, or when you say in Settings, Permissions that you deleted it. For this the library keeps
-    the item's title and a hash of each run of 8 words (`state/private_lost.json`), not the text. Who has that file can't read
-    the text from it, but can check whether a sentence they already have was in it.
+    file is back, also under another name, or when you say in Settings, Permissions that you deleted it. When an older or shorter
+    copy comes back, with at least half of the words, those that are missing stay out, until the whole file is back or you say so.
+  - **A file renamed in two steps** (the new name is there before the old one goes) is no loss: the words that another private item
+    has are held back by that item's lock, and only the rest of them is kept as above. A shareable note counts for this only when it
+    says just the same and you marked it shareable yourself, not when it quotes the lost one or is shareable by default. A file renamed
+    and edited between two looks of the app counts as an edit: what the edit took out is private no longer.
+  - To hold back the words of what is gone, the library keeps the item's title and a hash of each run of 8 words
+    (`state/private_lost.json`), not the text. Who has that file can't read the text from it, but can check whether a sentence they
+    already have was in it.
   - The words can't be kept when the app's own index (`.index/`) is lost together with the file. Then only the name and title are.
 - A deleted item counts as shareable once an item with its id is in the library again and is shareable: the item restored, or
   added again, and unlocked.

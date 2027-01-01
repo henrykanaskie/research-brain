@@ -177,6 +177,94 @@ def test_a_loss_that_cannot_be_written_down_keeps_the_note_in_the_index(server, 
     assert not _sent(srv, c, IDEA)
 
 
+MORE = "Meanwhile the pelican cathode keeps its emission steady because xenon reaches every pore before barium has left the tungsten matrix"
+
+
+def _by_hand(srv, name: str, text: str):
+    f = srv.store.notes_dir / f"{name}.md"
+    f.write_text(f"{text}\n", encoding="utf-8")
+    srv.store.meta.sync(force=True)
+    return f
+
+
+def _lost(c) -> list[tuple]:
+    return [(x["title"], x["part"]) for x in c.get("/api/privacy").json()["lost"]]
+
+
+@pytest.mark.parametrize("warm", [True, False])
+def test_a_rename_seen_in_two_steps_is_no_loss(server, monkeypatch, warm):  # noqa: F811
+    """The new name is there, and seen, before the old one goes: what some sync programs do."""
+    srv, c = server
+    monkeypatch.setattr(srv.privacy, "RECHECK_SECONDS", 0.0)
+    old = _by_hand(srv, "Wall", OTHER)
+    _by_hand(srv, "Coating", OTHER)
+    assert not _sent(srv, c, OTHER)
+    if not warm:
+        _restart(srv, monkeypatch)
+        srv.privacy._item_cache.clear()
+    old.unlink()
+    assert not _sent(srv, c, OTHER) and _lost(c) == [], "the other one has its words, and its lock"
+    c.post("/api/notes/coating/privacy", json={"private": False})
+    assert _sent(srv, c, OTHER), "you said that it may be sent"
+
+
+@pytest.mark.parametrize("front, body, released", [
+    ("private: false", OTHER, True),                           # the same note, which you marked shareable before the old name went
+    ("private: false", f"{OTHER}\n\n{SECOND}\n\n{MORE}", False),  # a longer text of yours that quotes it
+    ("private: false", OTHER[:90], False),                     # one that quotes a part
+    ("type: paper", OTHER, False),                             # shareable, but nobody said so of this one
+])
+def test_a_shareable_note_ends_it_only_when_you_shared_the_same_text(server, monkeypatch, front, body, released):  # noqa: F811
+    srv, c = server
+    monkeypatch.setattr(srv.privacy, "RECHECK_SECONDS", 0.0)
+    old = _by_hand(srv, "Wall", OTHER)
+    _by_hand(srv, "Coating", f"---\n{front}\n---\n{body}")
+    assert not _sent(srv, c, OTHER)
+    old.unlink()
+    assert _sent(srv, c, OTHER) is released and _lost(c) == ([] if released else [("wall", False)])
+
+
+def test_what_did_not_come_back_with_an_older_copy_stays_out(server, monkeypatch):  # noqa: F811
+    srv, c = server
+    monkeypatch.setattr(srv.privacy, "RECHECK_SECONDS", 0.0)
+    nid = _add(c, body=f"{IDEA}\n\n{OTHER}")
+    f = srv.store.note_path(nid)
+    early = f.read_bytes()
+    c.put(f"/api/notes/{nid}", json={"body": f"{IDEA}\n\n{OTHER}\n\n{SECOND}"})
+    f = srv.store.note_path(nid)
+    full = f.read_bytes()
+    f.unlink()
+    assert not _sent(srv, c, SECOND)
+    f.write_bytes(early)
+    for _ in range(2):
+        assert not _sent(srv, c, SECOND) and not _sent(srv, c, OTHER) and _lost(c) == [("Quokka drive", True)]
+        _restart(srv, monkeypatch)
+    with pytest.raises(srv.privacy.PrivacyError, match="Part of what “Quokka drive” said is in your library no more"):
+        srv.privacy.guard_prompt(SECOND, None)
+    assert any("Part of what this private item said" in n["text"] for n in c.get("/api/status").json()["told"])
+    f.write_bytes(full)
+    srv.store.meta.sync(force=True)
+    assert _lost(c) == [] and not _sent(srv, c, SECOND), "all of it is back"
+    f.unlink()
+    srv.store.meta.sync(force=True)
+    f.write_bytes(early)
+    srv.store.meta.sync(force=True)
+    assert c.post("/api/privacy/let-go", json={"ids": [nid]}).json()["lost"] == []
+    assert _sent(srv, c, SECOND) and not _sent(srv, c, OTHER), "you took it out; the rest has its lock"
+
+
+def test_a_note_that_has_half_of_a_lost_one_holds_only_that_half(server, monkeypatch):  # noqa: F811
+    srv, c = server
+    monkeypatch.setattr(srv.privacy, "RECHECK_SECONDS", 0.0)
+    old = _by_hand(srv, "Wall", f"{OTHER}\n\n{IDEA}\n\n{SECOND}")
+    _by_hand(srv, "Coating", f"{OTHER}\n\n{IDEA}")
+    assert not _sent(srv, c, SECOND)
+    old.unlink()
+    assert not _sent(srv, c, SECOND) and _lost(c) == [("wall", True)]
+    c.post("/api/notes/coating/privacy", json={"private": False})
+    assert _sent(srv, c, OTHER) and not _sent(srv, c, SECOND)
+
+
 def test_many_lost_notes_do_not_slow_the_app(server, monkeypatch):  # noqa: F811
     import random
     import time
