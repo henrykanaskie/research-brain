@@ -67,6 +67,16 @@ def last_known(index_dir: Path) -> list[dict]:
         return []
 
 
+def known_apart(index_dir: Path, ids) -> dict[str, tuple]:
+    """Layout.apart as it was when the library was last open (_note_apart); ids: the notes the index has."""
+    try:
+        with contextlib.closing(sqlite3.connect(Path(index_dir) / "meta.sqlite", timeout=10)) as conn:
+            row = conn.execute("SELECT v FROM info WHERE k='apart'").fetchone()
+        return {p: (tuple(mark), frozenset(ids) - set(may)) for p, (mark, may) in json.loads(row[0]).items()} if row else {}
+    except (sqlite3.Error, ValueError, TypeError, AttributeError):
+        return {}
+
+
 class MetaIndex:
     def __init__(self, store):
         self.store = store
@@ -83,6 +93,7 @@ class MetaIndex:
         # many notes missing from one scan: held until a later scan confirms it (iCloud Drive, a folder being
         # moved or backed up can make files vanish for a moment; dropping them emptied the whole graph)
         self._missing: tuple[frozenset, float] | None = None
+        self._apart: dict | None = None      # what _note_apart last kept
         self._pdfs_held: bool | None = None  # what was last noted of the papers folder (_note_pdfs)
         self.rebuilds = 0
         self._no_room = False                # the disk is full: kept in memory until the next start
@@ -235,7 +246,7 @@ class MetaIndex:
             except sqlite3.Error:
                 pass
         self.conn = None
-        self.notes, self.stat = {}, {}
+        self.notes, self.stat, self._apart = {}, {}, None
 
     def _load(self) -> None:
         notes, stat = {}, {}
@@ -330,6 +341,19 @@ class MetaIndex:
                 pdfs = pdfs | frozenset(nid for nid, p in linked.items() if p.exists())
         return pdfs, names(self.store.text_dir, ".txt")
 
+    def _note_apart(self) -> None:
+        """Keep in the index which of its notes may be in a file that was never opened (Layout.apart), for the next start."""
+        now = {p: [mark, sorted(self.stat.keys() - others)] for p, (mark, others) in self.store.layout.apart.items()}
+        if self.conn is None:
+            return
+        if self._apart is None:
+            row = self.conn.execute("SELECT v FROM info WHERE k='apart'").fetchone()
+            self._apart = json.loads(row[0]) if row else {}
+        now = json.loads(json.dumps(now))
+        if now != self._apart:
+            self.conn.execute("INSERT OR REPLACE INTO info VALUES ('apart', ?)", (json.dumps(now),))
+            self._apart = now
+
     def sync(self, force: bool = False, only: set[str] | None = None) -> list[str]:
         """Bring rows in line with the files. Returns ids that changed (added, edited or removed)."""
         if not self.ok and not force:
@@ -348,11 +372,11 @@ class MetaIndex:
                 changed = [nid for nid, st in disk.items() if known.get(nid) != st and nid not in self.store.layout.held]
                 removed = [nid for nid in known if nid not in disk]
                 # a file that can't be opened just now is of a note that stays as last read, with its lock, until it can
-                # (Store.get says so). When which note that is can't be told, all that are missing stay
+                # (Store.get says so). When which note that is can't be told, all that are missing and may be it stay
                 lay = self.store.layout
                 # and so do those of a folder that is gone, until it is back or a new one is made (Layout.ensure)
-                removed = [i for i in removed if not lay.went(i)]
-                removed = [] if lay.unsure else self._confirm_missing(removed, len(known))
+                removed = [i for i in removed if not lay.went(i) and not lay.may_be_unread(i)]
+                removed = self._confirm_missing(removed, len(known))
                 puts = []
                 for nid in changed:
                     try:
@@ -378,6 +402,7 @@ class MetaIndex:
                 for nid in removed:
                     self.notes.pop(nid, None)
                     self.stat.pop(nid, None)
+                self._note_apart()
                 assets = self._asset_names()
                 assets_changed = assets != self._assets
                 if assets_changed or puts:

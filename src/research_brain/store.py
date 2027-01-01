@@ -265,7 +265,7 @@ def _plain(v):
 class Store:
     def __init__(self, root: Path):
         from .layout import Layout, note_name
-        from .meta import last_known
+        from .meta import known_apart, last_known
         self.root = Path(root)
         self.docs = paths.documents_dir(self.root)  # Papers/, Notes/, Questions/, ... (app/layout.py)
         paths.remember_documents_dir(self.root, self.docs)
@@ -276,6 +276,8 @@ class Store:
         for n in last:  # ("" for a name that two of them have)
             name = f"{names.get(n['parent'])}/{names[n['id']]}" if n["type"] == "fragment" else names[n["id"]]
             self.layout.last_names[name] = "" if name in self.layout.last_names else n["id"]
+        if last:
+            self.layout.apart = known_apart(self.index_dir, names)
         from . import privacy
         from .layout import PDFS_DIR, TOPICS_DIR
         self.layout.ensure(last, [n for n in (TOPICS_DIR, PDFS_DIR) if privacy.folder_had(self.root, n)])

@@ -778,7 +778,7 @@ def _names(strict: bool = False) -> dict:
     strict: a file that can't be opened raises instead of reading as {}, so a save never writes one name over the
     names it merely couldn't read."""
     try:
-        d = json.loads(fsio.read_text(templates_dir() / "names.json"))
+        d = fsio.read_json(templates_dir() / "names.json")
         return d if isinstance(d, dict) else {}
     except (FileNotFoundError, ValueError):
         return {}

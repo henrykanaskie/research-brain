@@ -480,13 +480,12 @@ def _move_chats(a_id: str, b_id: str) -> int:
                 new = f"paper-{a_id}~m{int(time.time() * 1000) % 10**10:x}{n}"
                 dest = d / f"{new}.json"
             try:
-                data = json.loads(p.read_text(encoding="utf-8"))
-                if isinstance(data, dict):
-                    data["key"] = new
-                fsio.write_atomic(dest, json.dumps(data, ensure_ascii=False))
+                if not (data := fsio.load_json(p)):  # (nothing in it, or damaged and set aside)
+                    continue
+                fsio.write_atomic(dest, json.dumps({**data, "key": new}, ensure_ascii=False))
                 p.unlink()
                 n += 1
-            except (OSError, ValueError):
+            except OSError:
                 continue
     return n
 

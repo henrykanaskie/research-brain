@@ -220,6 +220,10 @@ def test_settings_shows_the_state_and_back_up_now_makes_a_snapshot_and_restore_c
     expect(rep).to_contain_text("every one matches the backup’s checksum")
     expect(rep).to_contain_text("Your current library was not changed")
     _shot(page, "backup-4-restore-report")
+    assert "research-brain" not in rep.inner_text()                 # no command to type: a button opens it
+    rep.locator("#bk-open-restored").click()
+    expect(rep.locator(".bk-msg")).to_contain_text("started with a fixed library")   # as this server was: said, and nothing is made
+    expect(rep.locator("#bk-open-restored")).to_be_enabled()
     expect(dlg.locator("#bk-restore-go")).to_be_hidden()            # done: not offered a second time into that folder
     # the restored copy does not go on backing up by itself (it would land in the live library's backups)
     assert set(json.loads((into / "library" / "state" / "backup.json").read_text())) <= {"id"}
@@ -359,8 +363,19 @@ def test_chats_gone_with_their_folder_are_said_and_can_be_let_go(ctx, server):
     backed_up(lambda: _call(server["base"], "POST", "/api/backup/run"))
     chats.rename(server["tmp"] / "chats-away")
     chats.mkdir()
+    trash, real = server["vault"] / ".trash", server["tmp"] / "trash-elsewhere"
+    trash.rename(real)
+    try:
+        trash.symlink_to(real, target_is_directory=True)
+    except OSError:                                                 # Windows without the right to make links
+        real.rename(trash)
     assert backed_up(lambda: _call(server["base"], "POST", "/api/backup/run"))["lost"] == {"state/chats": 1}
     page.evaluate("window.__rbSettings.open('backup')")
+    if trash.is_symlink():
+        expect(page.locator("#ls-backup")).to_contain_text("The trash of your library (.trash) is such a link, so what you deleted is not in the backup")
+        _shot(page, "backup-7-trash-is-a-link")
+        trash.unlink()
+        real.rename(trash)
     sec = page.locator("#ls-backup")
     expect(sec.locator("#bk-lost")).to_contain_text("chats (1 file)")
     sec.locator("#bk-let-go").scroll_into_view_if_needed()

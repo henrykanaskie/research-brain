@@ -128,11 +128,7 @@ class PdfHashes:
             self.lock = PdfHashes._locks.setdefault(str(self.path), threading.Lock())
 
     def _load(self) -> dict:
-        try:
-            d = json.loads(self.path.read_text(encoding="utf-8"))
-            return d if isinstance(d, dict) else {}
-        except (OSError, ValueError):
-            return {}
+        return {nid: rec for nid, rec in fsio.load_made(self.path).items() if rec and len(rec) == 3}
 
     def _save(self, d: dict) -> None:
         # a temporary name of its own: two imports at once (a folder imports two at a time) used one name, and the
@@ -156,10 +152,10 @@ class PdfHashes:
                     continue
                 key = [s.st_size, s.st_mtime_ns]
                 rec = old.get(stem)
-                if isinstance(rec, list) and len(rec) == 3 and rec[:2] == key:
+                if rec and rec[:2] == key:
                     new[stem] = rec
                 elif cloud_only(s):
-                    if isinstance(rec, list) and len(rec) == 3:
+                    if rec:
                         new[stem] = rec  # the hash from when it was on this computer
                 else:
                     try:
@@ -167,7 +163,7 @@ class PdfHashes:
                     except OSError:
                         continue
                     changed = True
-            gone = {k: v for k, v in old.items() if k not in new and isinstance(v, list) and len(v) == 3 and self.store.exists(k)}
+            gone = {k: v for k, v in old.items() if k not in new and self.store.exists(k)}
             if changed or new.keys() | gone.keys() != old.keys():
                 self._save({**gone, **new})
             return {k: v[2] for k, v in new.items()}
@@ -202,8 +198,8 @@ def status(store, nid: str) -> dict:
     with _lock:
         running = nid in _running
     try:
-        rec = json.loads(_status_path(store).read_text(encoding="utf-8")).get(nid) or {}
-    except (OSError, ValueError, AttributeError):
+        rec = fsio.load_json(_status_path(store)).get(nid) or {}
+    except OSError:
         rec = {}
     if running:
         rec = dict(rec, state="running")

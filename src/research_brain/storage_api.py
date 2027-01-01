@@ -243,11 +243,15 @@ def post_profile(body: ProfileIn):
         raise HTTPException(e.status, str(e))
 
 
-@router.post("/api/profiles/switch")
-def switch_profile(body: ProfileIn):
+def not_pinned() -> None:
     if ctx.resolved.pinned:
         raise HTTPException(409, "This server was started with a fixed library (--vault or RB_VAULT), so "
                                  "profiles can't be switched here. Restart it without that setting.")
+
+
+@router.post("/api/profiles/switch")
+def switch_profile(body: ProfileIn):
+    not_pinned()
     try:
         p = profiles.select(body.name.strip().lower())
     except profiles.ProfileError as e:

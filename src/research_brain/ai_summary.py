@@ -85,10 +85,10 @@ def _path(root: Path, nid: str) -> Path:
 def load(root: Path, nid: str) -> dict | None:
     p = _path(root, nid)
     try:
-        d = json.loads(p.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+        d = fsio.load_json(p)
+    except OSError:
         return None
-    return d if isinstance(d, dict) and isinstance(d.get("text"), str) and d["text"].strip() else None
+    return d if (d.get("text") or "").strip() else None
 
 
 def save(root: Path, nid: str, text: str, *, agent: str, paper_chars: int, source: str) -> dict:

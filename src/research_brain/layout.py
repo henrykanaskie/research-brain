@@ -98,6 +98,15 @@ def _wiped(p: Path) -> bool:
     return head.startswith("---") or not head.strip("\ufeff\0 \t\r\n-")
 
 
+def _mark(p: Path) -> tuple | None:
+    """What tells that a file is the one it was, without opening it. None when that can't be asked."""
+    try:
+        s = os.stat(p)
+    except OSError:
+        return None
+    return (s.st_dev, s.st_ino, s.st_mtime_ns, s.st_size) if s.st_ino else None
+
+
 def _same(a: Path, b: Path) -> bool:
     try:
         return os.path.samefile(a, b)
@@ -117,7 +126,9 @@ class Layout:
         self._listing: dict[str, tuple[int, list[str], list[str]]] = {}  # folder -> (mtime, .md files, subfolders)
         self.unread: list[Path] = []  # files, and folders, the last scan could not open
         self.held: set[str] = set()  # the notes whose files are among them
-        self.unsure = False  # whether something in unread may be any note: a folder, or a file of which that can't be told
+        self.unsure = False  # whether something in unread may be any note: a folder, or a file of which nothing is known
+        # {a file that was never opened: (_mark of it, the notes that had a file of their own while it lay there)}: none of those is in it
+        self.apart: dict[str, tuple[tuple, frozenset[str]]] = {}
         self.gone: list[Path] = []  # the type folders that held notes and are not there any more
         self.had: dict[str, set[str]] = {}  # the type folders that hold notes -> the ids of those
         self.last_names: dict[str, str] = {}  # file name (_file_name) -> id of the notes as the index last had them (app/store.py)
@@ -313,10 +324,14 @@ class Layout:
                     continue
                 copies.append((nid, first))
             found[nid] = (*st, p)
-        unsure = bool(unread)
-        for p in by_name:  # not opened since the start: the note of that name, if there was one; else it may be any note
+        unsure, apart = bool(unread), {}
+        own = frozenset(found)
+        for p in by_name:  # not opened since the start: the note of that name, if there was one; else any that had no file beside it
             if (nid := self.last_names.get(self._file_name(p))) and nid not in found:
                 found[nid] = (0, 0, p)
+            elif mark := _mark(p):
+                was, others = self.apart.get(str(p), (None, frozenset()))
+                apart[str(p)] = mark, own | others if was == mark else own
             else:
                 unsure = True
         for p, m, sz in unnamed:  # made outside the app: an id from the file name
@@ -343,7 +358,7 @@ class Layout:
             self._by_id = {nid: v[2] for nid, v in found.items()}
             self._info = info
             self._dirs = dirs
-            self.unsure = unsure
+            self.unsure, self.apart = unsure, apart
             self.unread, self.gone = [*unread, *sorted(shut)], gone
             self.held = {nid for nid, v in found.items() if v[2] in shut} if shut else set()
             self.copies = [(p, found[nid][2]) for nid, p in copies]
@@ -377,6 +392,11 @@ class Layout:
         """Whether note `nid` was in a folder that is gone."""
         with self.lock:
             return any(nid in self.had.get(str(d), ()) for d in self.gone)
+
+    def may_be_unread(self, nid: str) -> bool:
+        """Whether note `nid`, which has no file now, may be in something the last scan could not open."""
+        with self.lock:
+            return self.unsure or any(nid not in others for _, others in self.apart.values())
 
     def known(self, nid: str) -> bool:
         """Whether `nid` is taken, from the map alone (no disk access)."""

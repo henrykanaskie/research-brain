@@ -461,13 +461,13 @@ class ChunkIndex:
         self._kind, self._notes, self._rows, self._m, self._tfidf, self._sig = kind, {}, [], None, None, None
         jf, nf = self._files(kind)
         try:
-            data = json.loads(jf.read_text(encoding="utf-8"))
+            data = fsio.load_made(jf)
             notes, rows = data.get("notes") or {}, [tuple(r) for r in data.get("rows") or []]
             m = np.load(nf) if kind != "tfidf" and nf.exists() else None
             if kind != "tfidf" and (m is None or m.shape[0] != len(rows)):
                 return  # inconsistent cache: rebuild
             self._notes, self._rows, self._m = notes, rows, m
-        except (OSError, ValueError, json.JSONDecodeError):
+        except (OSError, ValueError):
             pass
 
     def _save(self) -> None:

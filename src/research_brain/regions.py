@@ -26,7 +26,7 @@ the next time the map is worked out (unify()), if the topic's papers really are 
 """
 from __future__ import annotations
 
-from . import fsio
+from . import fsio, paths
 
 import json
 import re
@@ -222,7 +222,10 @@ def apply(store, clusters: list[dict], members: dict[int, list[str]], papers: se
         if d["name_source"] == "topic" and t["unreadable"]:
             d["unreadable"] = t["unreadable"]
         out.append(d)
-    remember_made(store, [d["label"] for d in out if d["name_source"] == "auto"])
+    try:
+        remember_made(store, [d["label"] for d in out if d["name_source"] == "auto"])
+    except paths.Odd:  # (until it is put right each name counts as the app's, made_by_app; the map is there all the same)
+        pass
     return out
 
 

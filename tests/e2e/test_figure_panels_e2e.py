@@ -386,7 +386,7 @@ def test_a_caption_is_kept_in_the_block_shown_edited_and_exported_with_its_numbe
         saved = _req(srv.base, "/api/chats/library")
         if any("Alice greets Bob" in (m.get("content") or "") for m in saved["messages"]):
             break
-        time.sleep(0.2)
+        p.wait_for_timeout(200)  # (not time.sleep: the page's own request waits for this test to let it go on)
     assert any("three steps" in (m.get("content") or "") and "Alice greets Bob" in (m.get("content") or "") for m in saved["messages"])
     p.reload()
     p.wait_for_function("window.__rb && window.__rb.S && window.RBFigEdit")

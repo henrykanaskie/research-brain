@@ -230,12 +230,38 @@ def test_profiles_api_and_switch(dirs, monkeypatch):
     assert killed == [1]
 
 
+def test_a_restored_library_opens_by_a_click_under_a_free_name(dirs, monkeypatch):
+    """It took a command, and the same one for a second restore was refused: the name was taken."""
+    c, server = load_server(monkeypatch)
+    c.post("/api/notes", json={"type": "note", "title": "Sheath notes"})
+    assert c.post("/api/backup/open-restored").status_code == 409   # nothing was restored yet
+    from research_brain import backup_api, paths, snapshots
+    assert c.put("/api/backup", json={"destination": str(dirs / "drive")}).status_code == 200
+    snapshots.run(backup_api._lib())
+    sid = c.get("/api/backup/snapshots").json()["snapshots"][0]["id"]
+
+    def restored(into):
+        assert c.post("/api/backup/restore", json={"snapshot": sid, "into": str(into)}).status_code == 202
+        assert _wait(lambda: not c.get("/api/backup").json()["job"]["running"], 30)
+    for name in ("restored", "restored-2"):
+        restored(dirs / name / "x")
+        for _ in range(2):   # pressed again: the same one
+            r = c.post("/api/backup/open-restored").json()
+            assert r["name"] == name and r["restart_required"] and r["path"] == str(dirs / name / "x" / "library")
+        assert paths.load_settings()["active_profile"] == name
+    assert [(p["name"], p["notes"]) for p in c.get("/api/profiles").json()["profiles"]] == [("default", 1), ("restored", 1), ("restored-2", 1)]
+
+
 def test_pinned_vault_cannot_switch_and_settings_and_ui_state(dirs, monkeypatch):
     """A vault pinned by RB_VAULT can't switch profiles (409); settings validate the email and save mode; the UI
     state merges keys (None removes one), is stored in state/ui.json and refuses bad keys and huge values."""
     c, _ = load_server(monkeypatch, vault=dirs / "v")
     assert c.get("/api/library").json()["pinned"]
     assert c.post("/api/profiles/switch", json={"name": "default"}).status_code == 409
+    from research_brain import backup_api, paths
+    monkeypatch.setattr(backup_api.ctx, "job", {"report": {"library": str(dirs / "v")}})
+    r = c.post("/api/backup/open-restored")
+    assert r.status_code == 409 and "fixed library" in r.json()["detail"] and not paths.load_settings().get("profile_paths")
     assert c.get("/api/settings").json() == {"unpaywall_email": "", "auto_open_access": True, "save_mode": "link", "library_proxy": "",
                                              "look": "presentation"}
     assert c.put("/api/settings", json={"unpaywall_email": "not an email"}).status_code == 400
@@ -614,7 +640,7 @@ def test_a_state_file_the_app_cannot_read_stays_out_of_an_imported_library(dirs,
     z = _zip(dirs / "deep.zip", [note, ("state/meta.json", "[" * 100_000), ("text/a.items.json", "[" * 100_000), ("text/b.items.json", "[NaN")])
     assert vaultzip.import_zip(z, dirs / "deep")["skipped"] == ["state/meta.json", "text/a.items.json"]
     lib = dirs / "v"
-    odd = ["[" * 100_000, "5", "[5, null]", '{"a": NaN, "items": 5, "runs": [5], "messages": 5, "days": 5, "pairs": 5, "searches": 5, "seen": 5, "private_by_default": 5, "text": 5, "entries": 5}']
+    odd = ["[" * 100_000, "5", '[{"members": 5, "name": 5}]', '{"a": NaN, "items": 5, "runs": [5], "messages": 5, "days": 5, "pairs": 5, "searches": 5, "seen": 5, "private_by_default": 5, "text": 5, "entries": 5}']
     for i, text in enumerate(odd):
         z = _zip(dirs / f"{i}.zip", [note] + [(f"state/{n}", text) for n in FITS])
         res = vaultzip.import_zip(z, lib if i == 3 else dirs / f"odd{i}")
@@ -837,6 +863,18 @@ def test_serve_supervisor_restarts_into_the_selected_profile(dirs):
         assert r["restarting"]
         lib = _wait(lambda: _try(lambda: (lambda x: x if x["profile"] == "thesis" else None)(_get(base + "/api/library"))), 45)
         assert lib["vault"] == str(dirs / "data" / "profiles" / "thesis")
+        # and into a library that was just restored from a backup
+        from research_brain import snapshots
+        (dirs / "drive").mkdir()
+        sid = snapshots.run(snapshots.library_of(Path(lib["vault"])), dirs / "drive", remember=False)["id"]
+        _call = lambda method, path, data: json.load(urllib.request.urlopen(urllib.request.Request(  # noqa: E731
+            base + path, method=method, data=json.dumps(data).encode(), headers={"Content-Type": "application/json"}), timeout=10))
+        _call("PUT", "/api/backup", {"destination": str(dirs / "drive")})
+        _call("POST", "/api/backup/restore", {"snapshot": sid, "into": str(dirs / "again")})
+        assert _wait(lambda: not _get(base + "/api/backup")["job"]["running"], 30)
+        assert _call("POST", "/api/backup/open-restored", {})["restarting"]
+        lib = _wait(lambda: _try(lambda: (lambda x: x if x["profile"] == "restored" else None)(_get(base + "/api/library"))), 45)
+        assert lib["vault"] == str(dirs / "again" / "library")
     finally:
         proc.terminate()
         try:

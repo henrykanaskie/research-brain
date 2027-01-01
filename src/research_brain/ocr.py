@@ -708,15 +708,16 @@ def load(store, nid: str) -> dict:
     """{"v", "pdf_size", "pages": {"3": {...}}}, or one with no pages when nothing was recognised, the file can't
     be read, or the paper has another PDF now (the recognised pages were the old one's)."""
     empty = {"v": VERSION, "pdf_size": _pdf_size(store, nid), "pages": {}}
+    from . import fsio
     try:
-        d = json.loads(sidecar_path(store, nid).read_text(encoding="utf-8"))
-    except (OSError, ValueError, KeyError):
+        d = fsio.load_made(sidecar_path(store, nid))
+    except KeyError:
         return empty
-    if not isinstance(d, dict) or not isinstance(d.get("pages"), dict):
+    if not d:
         return empty
     if empty["pdf_size"] is not None and d.get("pdf_size") not in (None, empty["pdf_size"]):
         return empty
-    d["pages"] = {str(k): v for k, v in d["pages"].items() if str(k).isdigit() and isinstance(v, dict)}
+    d["pages"] = {str(k): v for k, v in d["pages"].items() if k.isdecimal()}
     return d
 
 

@@ -1085,10 +1085,15 @@ def test_a_note_deleted_by_hand_goes_from_the_list_while_another_can_not_be_open
     assert sorted(n["id"] for n in s.all()) == sorted([ids[0], *ids[2:]]) and not s.exists(ids[1])
     held.add(files[2].name)  # two have this name: after a start which one it is can't be told
     if start:
+        text = files[3].read_bytes()
+        files[3].unlink()
+        s = type(s)(s.root)
+        assert {ids[2], ids[3]} <= {n["id"] for n in s.all()}
+        files[3].write_bytes(text)  # but by the other one, once it has a file beside it
         s = type(s)(s.root)
         s.all()
         files[3].unlink()
-        assert {ids[2], ids[3]} <= {n["id"] for n in s.all()}
+        assert {n["id"] for n in s.all()} == {ids[0], ids[2]}
 
 
 # ---------------------------------------------------------------- private idea cards, and the text of a private paper, that are gone
@@ -1161,6 +1166,25 @@ def test_idea_cards_that_were_deleted_hold_nothing(client, srv, monkeypatch):
     __import__("shutil").rmtree(f.parent)
     ask()
     assert not notices(client)
+
+
+def test_while_papers_whose_files_have_just_gone_are_still_listed_their_idea_cards_are_not_said_to_be_missing(client, srv, monkeypatch):
+    """Many at once stay in the list until a second look (app/meta.py _confirm_missing). Their cards are there, with the lock."""
+    monkeypatch.setattr("research_brain.meta.MetaIndex.MISSING_CONFIRM_S", 600.0)
+    papers = [_private_card(client, srv, monkeypatch, f"Sheaths {i}")[0] for i in range(6)]
+    files = [srv.store.note_path(p) for p in papers]
+    for f in files:
+        f.unlink()
+    assert {n["id"] for n in srv.store.all()} == set(papers)
+    srv.privacy.configure(srv.store)
+    srv.privacy.guard_prompt("What is a plasma?", None)
+    assert "idea cards" not in notices(client)
+    with pytest.raises(srv.privacy.PrivacyError, match="includes private notes"):
+        srv.privacy.guard_prompt(WHOLE, None)
+    (srv.store.root / "cards" / f"{papers[0]}.json").unlink()   # and a file that is gone is said
+    with pytest.raises(srv.privacy.PrivacyError, match="is not there any more"):
+        srv.privacy.guard_prompt("What is a plasma?", None)
+    assert "is not there any more" in notices(client)
 
 
 def test_the_text_of_a_private_paper_that_cannot_be_opened_holds_what_goes_to_the_ai_until_its_words_are_known(client, srv, monkeypatch):

@@ -19,7 +19,7 @@ import json
 import threading
 from pathlib import Path
 
-from . import openalex
+from . import fsio, openalex
 
 TTL_DAYS = {"open": 30, "free": 30, "closed": 7, "unknown": 2}
 _lock = threading.Lock()
@@ -40,15 +40,13 @@ def _path(store) -> Path:
 
 def _load(store) -> dict:
     try:
-        data = json.loads(_path(store).read_text(encoding="utf-8"))
-        return data if isinstance(data, dict) else {}
-    except (OSError, ValueError):
+        return fsio.load_json(_path(store))
+    except OSError:
         return {}
 
 
 def _save(store, key: str, rec: dict) -> None:
     with _lock:
-        from . import fsio
         fsio.update_json(_path(store), lambda data: data.update({key: rec}), indent=1)
 
 
@@ -88,7 +86,7 @@ def of(store, note: dict, refresh: bool = False) -> dict:
     key = "doi:" + doi
     rec = _load(store).get(key)
     now = dt.datetime.now(dt.timezone.utc)
-    if rec and not refresh:
+    if rec and rec.get("state") and not refresh:
         try:
             age = (now - dt.datetime.fromisoformat(rec["checked"])).days
         except (KeyError, ValueError, TypeError):
