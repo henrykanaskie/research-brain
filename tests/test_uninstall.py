@@ -92,8 +92,8 @@ class Installed:
     def yours(self) -> dict[str, bytes]:
         return _files(self.docs, self.library, self.other.parent / "none") | {str(p): p.read_bytes() for p in (self.data / "settings.json", self.other)}
 
-    def uninstall(self, python=sys.executable) -> subprocess.CompletedProcess:
-        run = ("import sys; from research_brain import cli; " + ("sys.platform = 'darwin'; " if self.mac else "")
+    def uninstall(self, python=sys.executable, first="") -> subprocess.CompletedProcess:
+        run = (first + "import sys; from research_brain import cli; " + ("sys.platform = 'darwin'; " if self.mac else "")
                + "sys.exit(cli.main(['uninstall']))")
         r = subprocess.run([str(python), "-c", run], env=self.env, cwd=self.home, capture_output=True, text=True, encoding="utf-8",
                            errors="replace", timeout=120)
@@ -283,7 +283,41 @@ def test_with_sudo_nothing_of_another_account_is_touched(installed, monkeypatch,
     monkeypatch.setattr(uninstall.os, "geteuid", lambda: os.stat(installed.app).st_uid + 1)
     monkeypatch.setattr(uninstall.updates, "how_installed", lambda: "slots")
     monkeypatch.setattr(uninstall.os, "execv", lambda *a: pytest.fail("it went on"))
-    assert uninstall.cmd_uninstall(None) == 1 and "without sudo" in capsys.readouterr().err and _files(installed.home) == before
+    whose = "without sudo" if os.stat(installed.app).st_uid else "was installed with sudo"
+    assert uninstall.cmd_uninstall(None) == 1 and whose in capsys.readouterr().err and _files(installed.home) == before
+
+
+@pytest.mark.skipif(os.name == "nt", reason="sudo")
+@pytest.mark.parametrize("whose", ["of this copy", "of another copy"])
+def test_with_sudo_the_command_and_the_entry_go_from_the_home_of_whoever_typed_it(installed, another, whose):
+    """Installed with sudo -E they are in that home, and plain sudo looked for them in the administrator's."""
+    admin = installed.home.parent / "administrator"
+    admin.mkdir()
+    accounts = f"import pwd; from types import SimpleNamespace; pwd.getpwuid = lambda n: SimpleNamespace(pw_dir={{4321: {str(installed.home)!r}}}[n]); "
+    installed.env.update(HOME=str(admin), SUDO_UID="4321")
+    installed.env.pop("XDG_DATA_HOME")
+    if not installed.mac:
+        installed.entry = _put(installed.home / ".local" / "share" / "applications" / "research-brain.desktop")
+    if whose == "of another copy":
+        _put(installed.command, installed.starts(another))
+    before = installed.yours()
+    r = installed.uninstall(first=accounts)
+    assert r.returncode == 0 and not installed.app.exists() and installed.yours() == before, r.stderr
+    assert installed.command.exists() == os.path.lexists(installed.entry) == (whose == "of another copy") and not list(admin.iterdir())
+
+
+@pytest.mark.skipif(os.name == "nt", reason="sudo")
+def test_a_copy_installed_with_sudo_says_how_to_remove_it(installed, monkeypatch, capsys):
+    """It said to run this as the administrator's account, without sudo."""
+    from research_brain import uninstall
+    for k in ("HOME", "RB_DATA_DIR", "RB_SLOT_INSTALL"):
+        monkeypatch.setenv(k, installed.env[k])
+    monkeypatch.setattr(uninstall.updates, "how_installed", lambda: "slots")
+    monkeypatch.setattr(uninstall.os, "geteuid", lambda: 4321)
+    monkeypatch.setattr(uninstall.slots, "app_dir", lambda: type("Path", (type(installed.app),), {"stat": lambda p, **k: os.stat_result((0o40755, 1, 1, 1, 0, 0, 0, 0, 0, 0))})(installed.app))
+    assert uninstall.cmd_uninstall(None) == 1
+    said = capsys.readouterr().err
+    assert "was installed with sudo" in said and f"sudo {installed.command} uninstall" in said
 
 
 @pytest.mark.skipif(sys.platform != "linux", reason="the timer of systemd")
