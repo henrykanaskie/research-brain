@@ -154,7 +154,9 @@
         if (gives.has(m)) return;
         if (!m.pending && m !== box && dead.has(m.id)) { changed = true; return; }
         if (isKept(m) && !folded.has(m.id) && !dead.has(m.id)) saved.delete(m);
-        all.splice(all.indexOf(thread[i - 1]) + 1, 0, m);
+        let at = all.indexOf(thread[i - 1]) + 1;
+        if (at && m.role === 'user') while (at < all.length && all[at].role === 'assistant') at++;  // (after the answers there, which may have just come)
+        all.splice(at, 0, m);
       });
       const now = all.findIndex((m) => m.pending);
       if (now > 0) all.push(...all.splice(now - 1, 2));  // being answered: last, under its question
@@ -175,7 +177,9 @@
       if (!thread || !open.has(thread) || (key === page.key() && page.busy())) return;  // (it comes with the answer, as that is saved)
       if (unsaved(thread)) { page.save(key); return; }
       const d = await call('GET', path(key));
-      if (threads[key] === thread) take(key, thread, d);
+      if (threads[key] !== thread) return;
+      take(key, thread, d);
+      if (unsaved(thread)) page.save(key);  // (the library has an older copy by now: what it lacks is here)
     }).catch((e) => console.warn('could not read the conversation again', e));
     const all = () => { for (const key of Object.keys(threads)) refresh(key); };
 

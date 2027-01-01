@@ -267,6 +267,39 @@ def test_an_edit_goes_to_its_answer_while_saves_are_slow(ctx, server):
     assert _kept(server)[::2] == ["Asked in another window", "Make slides", "Again"]
 
 
+def test_a_question_asked_as_an_answer_arrives_goes_after_it(ctx, server):
+    """It stood between the other window's question and the answer to that, and was saved so."""
+    asked = [{"role": "user", "content": "Asked there", "id": "w.1"}, {"role": "assistant", "content": "Answered there", "id": "w.2"}]
+    _call(server["base"], "PUT", "/api/chats/library", {"messages": asked[:1], "gone": []})
+    page = _window(ctx, server)
+    _until(lambda: page.evaluate("window.__rb.S.chat.length") == 1, page)
+    page.wait_for_timeout(500)
+    page.evaluate(SLOW, [["GET"], "1200"])
+    _call(server["base"], "PUT", "/api/chats/library", {"messages": asked, "gone": []})   # (the window reads it again)
+    page.wait_for_timeout(400)
+    _ask(page, "Asked here")
+    _ended(page)
+    page.wait_for_timeout(1500)
+    shown = page.evaluate("window.__rb.S.chat.map((m) => m.content)")
+    assert shown[:3] == ["Asked there", "Answered there", "Asked here"] and len(shown) == 4
+    _until(lambda: _kept(server) == shown, page)
+
+
+def test_what_an_older_copy_of_the_conversation_lacks_is_saved_again(ctx, server):
+    """A sync program can bring one. The window had the rest and knew it was not kept, but saved it only the next time you came to it."""
+    _put(server, DECK[:1])
+    page = _window(ctx, server)
+    file = server["vault"] / "state" / "chats" / "library.json"
+    before = file.read_bytes()
+    _ask(page, "And then?")
+    _ended(page)
+    had = _kept(server)
+    assert len(had) == 3
+    file.write_bytes(before)
+    page.evaluate("window.dispatchEvent(new Event('focus'))")
+    _until(lambda: _kept(server) == had, page)
+
+
 WORDS = "last => [...new Set(window.__rb.S.chat.map((m) => m.content || '').filter((t) => t.includes(last)).map((t) => t.split(last)[1].split('\"')[0]))].sort()"
 
 
