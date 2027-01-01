@@ -948,6 +948,24 @@ def test_what_is_behind_a_link_stays_in_the_backup_and_is_named_while_its_target
     assert not r["lost"] and f"library/{name}/{file}" not in _listed(r["store"], r["id"])
 
 
+def test_a_state_folder_whose_link_goes_nowhere_is_said_in_plain_words(lib, tmp_path):
+    first = _run(lib, tmp_path)
+    disk = tmp_path / "other disk"
+    shutil.move(lib.vault / "state", disk)
+    try:
+        (lib.vault / "state").symlink_to(disk, target_is_directory=True)
+    except OSError:
+        pytest.skip("no links here")
+    shutil.move(disk, tmp_path / "off")
+    for dest in (tmp_path / "drive", None):   # (the folder set in Settings is not known either)
+        with pytest.raises(S.BackupError) as e:
+            S.run(lib, dest, now=DAY0 + dt.timedelta(days=1))
+        assert str(lib.vault / "state") in str(e.value) and "connect the drive" in str(e.value) and S.KEPT in str(e.value)
+    shutil.move(tmp_path / "off", disk)   # back again: the same history goes on
+    r = _run(lib, tmp_path, 2)
+    assert r["store"] == first["store"] and len(S.snapshot_ids(Path(r["store"]))) == 2
+
+
 def test_a_link_that_goes_round_in_a_circle_does_not_end_the_backup(lib, tmp_path):
     (lib.vault / "notes.txt").write_text("x")
     try:

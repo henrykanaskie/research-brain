@@ -286,8 +286,12 @@ def _there(lib: Library) -> None:
             with os.scandir(fsio.long(root)):
                 pass
         except OSError as e:
-            raise BackupError(f"{root}, {YOURS.get(name, 'the library folder')}, can't be opened ({e.strerror or e}). If it is on "
-                              f"another drive, connect the drive; if it was moved or renamed, put it back. {KEPT}")
+            raise _away(root, YOURS.get(name, "the library folder"), e.strerror or e)
+
+
+def _away(root, what: str, why) -> BackupError:
+    return BackupError(f"{root}, {what}, can't be opened ({why}). If it is on another drive, connect the drive; if it was moved or "
+                       f"renamed, put it back. {KEPT}")
 
 
 def _emptied(lib: Library, base: dict, prev: dict, here: set, held: set) -> None:
@@ -943,6 +947,9 @@ def run(lib: Library, dest=None, *, now: dt.datetime | None = None, progress=Non
     """Back the library up to `dest` (default: the folder set in Settings). Returns the report, also kept as
     "last" in state/backup.json. Raises Skipped when the folder can't be reached, BackupError when the backup
     could not be made or did not check out (no snapshot is left then)."""
+    state = Path(lib.vault) / "state"
+    if os.path.lexists(state) and not state.is_dir():   # a link whose target is away: where to back up to is in there too
+        raise _away(state, "the folder with the library's settings, chats and questions", "what it links to is not there")
     cfg = load_config(lib.vault)
     dest = dest or cfg.get("destination")
     started = now or _now()
