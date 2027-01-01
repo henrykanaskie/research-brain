@@ -300,6 +300,55 @@ def test_what_an_older_copy_of_the_conversation_lacks_is_saved_again(ctx, server
     _until(lambda: _kept(server) == had, page)
 
 
+def _said_since(page):
+    """The notices shown from now on, also those that are gone again."""
+    page.evaluate("""() => { window.__said = []; new MutationObserver((ms) => ms.forEach((m) => { const t = m.target.closest && m.target.closest('#toast, .toast'); if (t) window.__said.push(t.innerText);
+      m.addedNodes.forEach((n) => n.matches && n.matches('.toast') && window.__said.push(n.innerText)); })).observe(document.body, { childList: true, subtree: true }); }""")
+    return lambda: page.evaluate("window.__said")
+
+
+@pytest.mark.parametrize("how", ["New chat", "Delete"])
+def test_a_conversation_ended_in_another_window_stays_and_goes_on_here(ctx, server, how):
+    """It was gone from this window without a word, and after the next question there "this conversation went on in another window"."""
+    _put(server, DECK)
+    a, b = _window(ctx, server), _window(ctx, server)
+    expect(b.locator("#chat-log .md-visual-slides")).to_have_count(1)
+    said = _said_since(b)
+    if how == "New chat":
+        a.locator("#btn-chat-clear").click()
+    else:
+        a.locator("#btn-chat-history").click()
+        a.locator(".pc-row.now .pc-del").click()
+        a.keyboard.press("Escape")
+    _until(lambda: a.evaluate("window.__rb.S.chat.length") == 0, a)
+    _ask(a, "Something new")
+    _ended(a)
+    b.wait_for_timeout(500)
+    assert b.evaluate("window.__rb.S.chat.map((m) => m.content)") == [m["content"].strip() for m in DECK] and said() == []
+    _ask(b, "And then?")
+    _ended(b)
+    there = lambda: sorted(_kept(server, t["key"])[::2] for t in _call(server["base"], "GET", "/api/chats"))  # noqa: E731
+    _until(lambda: there() == [["Make slides", "And then?"], ["Something new"]], b)
+    assert b.evaluate("window.__rb.S.chat.filter((m) => m.role === 'user').map((m) => m.content)") == ["Make slides", "And then?"]
+    now = _kept(server)[0]
+    assert [x for x in said() if "Past chats" in x] == (["A new conversation was begun in another window. This one is kept in Past chats."] if now == "Something new" else [])
+    _ask(a, "More of it")
+    _ended(a)
+    _until(lambda: there() == [["Make slides", "And then?"], ["Something new", "More of it"]], a)
+
+
+def test_new_chat_in_the_app_leaves_the_paper_s_conversation_beside_its_pdf(ctx, server):
+    pid = _paper(server)
+    app, pdf = _about(_window(ctx, server), pid), _pdf(ctx, server, pid)
+    app.locator("#btn-chat-clear").click()
+    _until(lambda: app.evaluate("window.__rb.S.chat.length") == 0, app)
+    pdf.wait_for_timeout(700)
+    expect(pdf.locator("#askLog .md-visual-slides")).to_have_count(1)
+    _in_slide_beside_the_pdf(pdf)
+    _type(pdf, " goes on")
+    _until(lambda: [_decks(server, t["key"]) for t in _call(server["base"], "GET", "/api/chats") if "paper-" + pid in t["key"]] == [[" goes on"]], pdf)
+
+
 WORDS = "last => [...new Set(window.__rb.S.chat.map((m) => m.content || '').filter((t) => t.includes(last)).map((t) => t.split(last)[1].split('\"')[0]))].sort()"
 
 

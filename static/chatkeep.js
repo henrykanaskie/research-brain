@@ -16,6 +16,7 @@
   const known = new WeakMap();  // a conversation -> the ids of its messages that the library can have
   const open = new WeakSet();   // conversations that were read from the library
   const begun = new WeakSet();  // ... that New chat began
+  const other = new WeakSet();  // ... that are not the current one in the library any more
   const apart = new WeakSet();  // ... that go on in Past chats: another window began a new one
   const deleted = new WeakSet();  // ... that were deleted here: what was still to be saved of them is not
   const told = new WeakSet();   // ... of which it was said that they went on elsewhere
@@ -102,7 +103,7 @@
         if (deleted.has(thread)) return null;
         open.add(thread);
         const messages = keepable(thread), revs = thread.filter(isKept).map((m) => [m, rev(m)]);
-        const d = await call('PUT', path(key), { messages, title, gone: gone(thread), begun: begun.has(thread) && !known.has(thread), by: win, library: Drafts.lib });
+        const d = await call('PUT', path(key), { messages, title, gone: gone(thread), begun: other.has(thread) || (begun.has(thread) && !known.has(thread)), by: win, library: Drafts.lib });
         for (const [id, now] of Object.entries(d.names)) {  // (an earlier save got there without its reply, and came back as a message of its own)
           const twin = thread.findIndex((m) => m.id === now), m = thread.find((x) => x.id === id);
           if (m && twin >= 0) thread.splice(twin, 1);
@@ -120,15 +121,13 @@
      *  you are in a box of, until you leave it. */
     function take(key, thread, d, join = false) {
       const ids = new Set([...d.messages.map((m) => m.id), ...d.gone, ...d.folded]);
-      let had = known.get(thread), more = false, twice = false, changed = false;
+      const had = known.get(thread); let more = false, twice = false, changed = false;
       const shared = join || thread.some((m) => ids.has(m.id)), on = threads[key] === thread && key === page.key();
-      if (!shared && thread.length && (had || d.messages.length)) {  // it is another conversation by now
-        if (!had || apart.has(thread) || unsaved(thread) || thread.some((m) => m.pending)) return;
-        if (on && window.RB.later(page.log, () => refresh(key))) return;
-        if (on && d.messages.length) page.say('Another conversation was begun or opened in another window. The one that was here is in Past chats.');
-        known.delete(thread); had = null;
-        thread.length = 0; changed = true;
+      if (!shared && thread.length) {  // another one is there by now. This one stays here, and goes on when you do something in it
+        if (had && had.size) other.add(thread);
+        return;
       }
+      if (d.key === key) other.delete(thread);
       if (d.key !== key && !apart.has(thread)) { apart.add(thread); page.say('A new conversation was begun in another window. This one is kept in Past chats.'); }
       const out = new Set(had ? gone(thread) : []), box = on && page.part() ? page.of(page.part()) : null, mine = new Map(thread.map((m) => [m.id, m]));
       const all = d.messages.filter((x) => !out.has(x.id)).map((x) => {
