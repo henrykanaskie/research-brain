@@ -292,7 +292,12 @@ def test_an_edit_made_while_the_conversation_is_being_saved_is_kept(engine, serv
     _heading(deck, "Cambria")
     sent = held[0].request.post_data_json["messages"]
     there = [{"role": "user", "content": "Asked in another window"}, {"role": "assistant", "content": "Answered there."}]
-    held[0].fulfill(json={"summary": "", "seen": [], "merged": there + sent})
+    url, token = held[0].request.url, held[0].request.headers
+    other = page.request.put(url, data={"messages": there + sent, "title": ""}, headers={k: v for k, v in token.items() if k.startswith("x-")})
+    assert other.ok, other.text()
+    held[0].fallback()
     expect(page.locator("#chat-log")).to_contain_text("Answered there.")
+    page.wait_for_function(f"() => ({HEADINGS})().join('|') === '|Cambria'")
+    page.wait_for_timeout(1200)  # (the edit itself is saved after that, and its answer changes nothing)
     assert page.evaluate(HEADINGS) == ["", "Cambria"]
     ctx.close()
