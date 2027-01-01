@@ -52,7 +52,7 @@ def not_ours(port: int) -> str:
     still run after an update): such a one counts when the system says that this account runs it, and that is said."""
     conn = http.client.HTTPConnection("127.0.0.1", port, timeout=2)
     try:
-        conn.connect()
+        _connect(conn)
         shown = _shows_it_is_ours(conn)
     except ConnectionRefusedError:  # nothing there
         return ""
@@ -147,10 +147,17 @@ def request(base: str, path: str, body: bytes, ctype: str, timeout: float, patie
 
 
 def _connect(conn: http.client.HTTPConnection) -> None:
+    """Windows tries a port where nobody listens again and again, and refuses after some 2 seconds: wait for that answer,
+    or nobody there would be taken for one that is busy."""
+    patience = conn.timeout
+    conn.timeout = max(patience, 5)
     try:
         conn.connect()
+        conn.sock.settimeout(patience)
     except TimeoutError:
         raise ConnectionAbortedError("it takes no connection") from None
+    finally:
+        conn.timeout = patience
 
 
 def quit_server(base: str, window_closed: bool = False, wait: float = 3) -> str:
