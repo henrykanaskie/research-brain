@@ -289,6 +289,7 @@ def test_what_an_older_copy_of_the_conversation_lacks_is_saved_again(ctx, server
     """A sync program can bring one. The window had the rest and knew it was not kept, but saved it only the next time you came to it."""
     _put(server, DECK[:1])
     page = _window(ctx, server)
+    _until(lambda: page.evaluate("window.__rb.S.chat.length") == 1, page)
     file = server["vault"] / "state" / "chats" / "library.json"
     before = file.read_bytes()
     _ask(page, "And then?")
