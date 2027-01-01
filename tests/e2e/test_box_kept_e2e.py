@@ -131,3 +131,66 @@ def test_the_filter_of_the_ideas_view_keeps_what_is_being_composed(ctx, server):
     _goes_on(ctx, page, box, lambda: _asked(page, "/api/cards?"))
     page.keyboard.press("ControlOrMeta+z")
     assert box.input_value() != "one 你好"  # undo goes on working
+
+
+# ---------------------------------------------------------------- questions
+def _question(server):
+    base = server["base"]
+    q = _call(base, "POST", "/api/notes", {"type": "question", "title": "Does pulsing damp the breathing oscillation?", "body": ""})["id"]
+    for k in range(2):
+        _call(base, "POST", "/api/notes", {"type": "note", "title": f"Pulsing {k}", "body": f"Pulsing the anode damps the breathing oscillation strongly, run {k}."})
+    _call(base, "POST", f"/api/questions/{q}/rescan")
+    return q
+
+
+def _evidence(server, q):
+    return _call(server["base"], "GET", f"/api/questions/{q}/evidence")["items"]
+
+
+def _looking(page, q):
+    """An agent is looking for evidence: the list is asked for again every few seconds."""
+    def running(route):
+        d = route.fetch().json()
+        d["agent"] = {**(d.get("agent") or {}), "running": True}
+        d["question"]["reach"] = "agent"
+        route.fulfill(json=d)
+    page.route(f"**/api/questions/{q}/evidence", running)
+
+
+def test_a_note_on_evidence_can_be_written_while_evidence_comes_in(ctx, server):
+    q = _question(server)
+    page = _page(ctx, server)
+    _looking(page, q)
+    page.evaluate("id => window.__rb.openNote(id)", q)
+    box = page.locator(".oq-note").first
+    expect(box).to_be_visible()
+    _goes_on(ctx, page, box, lambda: page.wait_for_timeout(9000))
+    page.keyboard.press("ControlOrMeta+z")
+    assert box.input_value() != "one 你好"  # undo goes on working
+
+
+def test_a_note_on_evidence_another_window_wrote_is_shown_once_you_leave_and_not_saved_over(ctx, server):
+    q = _question(server)
+    page = _page(ctx, server)
+    _looking(page, q)
+    page.evaluate("id => window.__rb.openNote(id)", q)
+    row = page.locator(".oq-ev").first
+    box = row.locator(".oq-note")
+    eid = row.get_attribute("data-eid")
+    note = lambda: next(i for i in _evidence(server, q) if i["id"] == eid)["user_note"]  # noqa: E731
+    box.click()
+    _call(server["base"], "PUT", f"/api/questions/{q}/evidence/{eid}", {"user_note": "theirs"})
+    page.wait_for_timeout(9000)  # the list is read again
+    expect(box).to_be_focused()
+    page.keyboard.type("mine")  # based on the empty one that is shown
+    expect(row).to_contain_text("theirs")
+    expect(box).to_be_focused()
+    assert note() == "theirs"
+    row.get_by_role("button", name="Keep that").click()
+    expect(box).to_have_value("theirs")
+    box.click()
+    _call(server["base"], "PUT", f"/api/questions/{q}/evidence/{eid}", {"user_note": "theirs again"})
+    page.wait_for_timeout(9000)
+    expect(box).to_have_value("theirs")
+    _leave(page)
+    expect(box).to_have_value("theirs again")

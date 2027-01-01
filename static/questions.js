@@ -254,12 +254,16 @@
   // ---------------------------------------------------------------- evidence list
   async function loadEvidence(qid, { keepFocus = false } = {}) {
     let ev;
+    const sec = S.cur && S.cur.id === qid && $('#oq-evidence'), again = () => loadEvidence(qid, { keepFocus: true });
+    if (RB.later(sec, again)) return;  // (you are writing in a note on a piece of evidence)
     try { ev = await api('GET', `/api/questions/${enc(qid)}/evidence`); }
     catch (e) {
+      if (RB.later(sec, again)) return;
       const body = S.cur && S.cur.id === qid && $('#oq-evidence .oq-ev-body');
       if (body) body.replaceChildren(h('div', { class: 'oq-empty', text: `Couldn’t load the evidence. ${e.message}` }));
       return;
     }
+    if (RB.later(sec, again)) return;
     Q.evidence.set(qid, ev);
     await bringNotesBack(qid, ev);
     if (!S.cur || S.cur.id !== qid) return;
@@ -272,6 +276,7 @@
     const sec = $('#oq-evidence');
     const ev = Q.evidence.get(qid);
     if (!sec || !ev || !S.cur || S.cur.id !== qid) return;
+    if (RB.later(sec, () => loadEvidence(qid, { keepFocus: true }))) return;
     const since = $('#oq-since', sec);
     const nNew = ev.counts.new;
     since.textContent = nNew ? `${nNew} new since you last looked` : (ev.counts.total ? 'Nothing new since you last looked' : '');
@@ -320,18 +325,12 @@
       kids.push(v === 'dismissed' ? h('details', { class: 'oq-grp', 'data-v': v }, h('summary', null, head), rows) : h('div', { class: 'oq-grp', 'data-v': v }, head, rows));
     }
     if (ev.items.length) kids.push(h('div', { class: 'oq-keys', text: 'On a piece of evidence: S supports, A against, R related, D dismiss; ↑ ↓ to move.' }));
-    const wasNote = !focusId && keepFocus && document.activeElement && document.activeElement.classList && document.activeElement.classList.contains('oq-note');
-    const selStart = wasNote ? document.activeElement.selectionStart : null;
-    const selEnd = wasNote ? document.activeElement.selectionEnd : null;
     const prev = keepFocus && document.activeElement && document.activeElement.closest && document.activeElement.closest('.oq-ev');
     const prevId = focusId || (prev && prev.dataset.eid);
     body.replaceChildren(...kids);
     if (prevId) {
       const r = $(`.oq-ev[data-eid="${CSS.escape(prevId)}"]`, body);
-      if (wasNote && r) {
-        const inp = $('.oq-note', r);
-        if (inp) { inp.focus({ preventScroll: false }); if (selStart != null) inp.setSelectionRange(selStart, selEnd); }
-      } else if (r) r.focus({ preventScroll: false });
+      if (r) r.focus({ preventScroll: false });
     }
   }
 
@@ -360,8 +359,9 @@
     const noteVal = mine ? mine.text : (it.user_note || '');
     const note = h('input', { class: 'oq-note', type: 'text', maxlength: 2000, placeholder: it.verdict === 'new' ? 'Why, in a few words' : 'Your note on this', 'aria-label': 'Your note on this evidence', value: noteVal });
     note.value = noteVal;
+    note.was = it.user_note || '';  // the one on file that is shown here: what you type is based on it, whatever was read since
     note.addEventListener('input', () => {
-      if (!Q.notes.has(draftKey)) Q.notes.set(draftKey, { title: S.cur.title, was: evItem(qid, it.id).user_note || '' });
+      if (!Q.notes.has(draftKey)) Q.notes.set(draftKey, { title: S.cur.title, was: note.was });
       const d = Q.notes.get(draftKey);
       d.text = note.value;
       keepNote(draftKey, d);
@@ -388,12 +388,19 @@
       h('div', { class: 'oq-snip', text: it.snippet || '' }),
       ext,
       h('div', { class: 'oq-acts' }, acts, note),
-      mine && mine.there !== undefined ? rb.changedNow(mine.there, h('div', { class: 'dup-acts' },
-        h('button', { class: 'btn btn-sm', type: 'button', text: 'Save mine', onclick: () => { mine.was = mine.there; mine.there = undefined; keepNote(draftKey, mine); saveNote(qid, it.id); drawEvidence(qid, { focusId: it.id }); } }),
-        h('button', { class: 'btn btn-sm', type: 'button', text: 'Keep that', onclick: () => { evItem(qid, it.id).user_note = mine.there; Q.notes.delete(draftKey); keepNote(draftKey, null); drawEvidence(qid, { focusId: it.id }); } }))) : null);
+      whichNote(qid, it.id));
     row.addEventListener('keydown', (e) => onRowKey(e, qid, it, row));
     row.addEventListener('focus', () => { Q.focus = it.id; });
     return row;
+  }
+
+  /** Under a note on evidence that another window changed meanwhile: what it says now, and which to keep. */
+  function whichNote(qid, eid) {
+    const key = `${qid}:${eid}`, mine = Q.notes.get(key);
+    if (!mine || mine.there === undefined) return null;
+    return rb.changedNow(mine.there, h('div', { class: 'dup-acts' },
+      h('button', { class: 'btn btn-sm', type: 'button', text: 'Save mine', onclick: () => { mine.was = mine.there; mine.there = undefined; keepNote(key, mine); saveNote(qid, eid); drawEvidence(qid, { focusId: eid }); } }),
+      h('button', { class: 'btn btn-sm', type: 'button', text: 'Keep that', onclick: () => { evItem(qid, eid).user_note = mine.there; Q.notes.delete(key); keepNote(key, null); drawEvidence(qid, { focusId: eid }); } })));
   }
 
   /** A published paper the scout found: how readable it is, and Add to library (linked to the question). */
@@ -480,9 +487,11 @@
     drawEvidence(qid, { focusId: next || eid });
     try {
       const r = await api('PUT', `/api/questions/${enc(qid)}/evidence/${enc(eid)}`, { verdict });
+      const { user_note: there, ...rest } = r.item, shown = it.user_note || '';
       ev.counts = r.counts;
-      Object.assign(it, r.item);
-      drawEvidence(qid, { keepFocus: true }); // keep whatever row has focus now (the user may have moved on)
+      Object.assign(it, rest);
+      if ((there || '') !== shown && !Q.notes.has(`${qid}:${eid}`)) loadEvidence(qid, { keepFocus: true });  // (your note on it was changed in another window)
+      else drawEvidence(qid, { keepFocus: true }); // keep whatever row has focus now (the user may have moved on)
       refreshBadge(0);
       if (rb.refreshGraph) setTimeout(rb.refreshGraph, 600); // kept evidence draws question links
     } catch (e) {
@@ -492,6 +501,7 @@
     }
   }
 
+  const rowOf = (qid, eid) => (S.cur && S.cur.id === qid ? $(`#oq-evidence .oq-ev[data-eid="${CSS.escape(eid)}"]`) : null);
   const evItem = (qid, eid) => { const ev = Q.evidence.get(qid); return (ev && ev.items.find((x) => x.id === eid)) || {}; };
   /** A note on evidence that is not saved yet is kept in the browser, as the text of a note is (static/drafts.js). */
   const keepNote = (key, d) => rb.Drafts.set(`ev.${key}`, d && { title: d.title, was: d.was, text: d.text });
@@ -522,12 +532,15 @@
         { keepalive: leaving && text.length < 15000 });  // it outlives the page, and carries at most 64 KB
       d.away = false;
       d.was = evItem(qid, eid).user_note = r.item.user_note;
+      const row = rowOf(qid, eid);
+      if (row) $('.oq-note', row).was = d.was;
       if (d.text === text) Q.notes.delete(key);
       keepNote(key, Q.notes.get(key));
     } catch (e) {
       if (e.status === 409 && e.data && e.data.code === 'changed') d.there = e.data.now;
       d.away = !e.status || /^research brain has another library open/.test(e.message);
-      if (d.there !== undefined && S.cur && S.cur.id === qid) drawEvidence(qid, { keepFocus: true }); else toastErr(e, 'Could not save your note');
+      const row = d.there !== undefined && rowOf(qid, eid);
+      if (row) row.append(whichNote(qid, eid)); else toastErr(e, 'Could not save your note');
     }
     d.saving = false;
     if (d.text !== text) saveNote(qid, eid);  // typed since
