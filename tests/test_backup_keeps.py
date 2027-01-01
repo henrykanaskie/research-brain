@@ -918,6 +918,36 @@ def test_the_indexs_own_files_behind_a_link_are_copied_and_kept_while_it_is_away
     assert name in _listed(r["store"], r["id"])
 
 
+@pytest.mark.parametrize("name, file", [(".rb", "templates/t.json"), (".index", "directions.json")])
+@pytest.mark.parametrize("left", ["nothing", "an empty folder"])   # (what an unplugged drive leaves, by system)
+def test_what_is_behind_a_link_stays_in_the_backup_and_is_named_while_its_target_is_away(lib, tmp_path, name, file, left):
+    f = lib.vault / name / file
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_text("{}")
+    (lib.vault / ".rb" / "manim").mkdir(parents=True, exist_ok=True)
+    (lib.vault / ".rb" / "manim" / "a.py").write_text("x")
+    disk, off = tmp_path / "other disk", tmp_path / "off"
+    shutil.move(lib.vault / name, disk)
+    try:
+        (lib.vault / name).symlink_to(disk, target_is_directory=True)
+    except OSError:
+        pytest.skip("no links here")
+    _run(lib, tmp_path)
+    shutil.move(disk, off)
+    if left != "nothing":
+        disk.mkdir()
+    for days in (1, 9, 70):
+        r = _run(lib, tmp_path, days)
+        assert f"library/{name}/{file}" in _listed(r["store"], r["id"])
+        assert r["lost"] == ({".rb": 1, ".rb/manim": 1} if name == ".rb" else {".index": 1})
+    shutil.rmtree(disk, ignore_errors=True)
+    shutil.move(off, disk)   # back again, and one file deleted by you
+    assert not _run(lib, tmp_path, 71)["lost"]
+    f.unlink()
+    r = _run(lib, tmp_path, 72)
+    assert not r["lost"] and f"library/{name}/{file}" not in _listed(r["store"], r["id"])
+
+
 def test_a_link_that_goes_round_in_a_circle_does_not_end_the_backup(lib, tmp_path):
     (lib.vault / "notes.txt").write_text("x")
     try:

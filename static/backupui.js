@@ -62,7 +62,7 @@
     return `${n} bytes`;
   }
   const LOST = { cards: 'idea cards', memory: 'the AI’s memory', text: 'the text of your papers', versions: 'earlier versions of notes', attachments: 'attachments',
-    '.rb/manim': 'videos', slides: 'slides', 'state/chats': 'chats', 'state/questions': 'what was found for your questions', 'state/weeks': 'your weeks',
+    '.rb/manim': 'videos', '.rb': 'the app’s other files (.rb)', '.index': 'research directions and connections an AI found', slides: 'slides', 'state/chats': 'chats', 'state/questions': 'what was found for your questions', 'state/weeks': 'your weeks',
     'state/ai-summaries': 'the AI’s summaries' };
   const count = (n, one, many) => `${Number(n).toLocaleString()} ${n === 1 ? one : many || one + 's'}`;
   function when(iso) {
