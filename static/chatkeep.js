@@ -282,7 +282,11 @@
 
     return {
       /** The conversation is this one from here on: what it does not have was taken out. */
-      replace(key, list) { if (threads[key]) known.set(list, new Set(known.get(threads[key]))); threads[key] = list; },
+      replace(key, list) {  // (what is on its way to the library by now too)
+        const was = threads[key];
+        if (was) known.set(list, new Set([...(known.get(was) || []), ...was.map((m) => m.id).filter(Boolean)]));
+        threads[key] = list;
+      },
       keepable, save, journal, asked, take, unsaved, edited,
       saved: () => chain,
       /** The library's copy, for a conversation that is shown for the first time. Saves wait for what then() does with it. */

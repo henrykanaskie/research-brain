@@ -338,6 +338,18 @@ def test_a_conversation_ended_in_another_window_stays_and_goes_on_here(ctx, serv
     _until(lambda: there() == [["Make slides", "And then?"], ["Something new", "More of it"]], a)
 
 
+def test_what_takes_the_place_of_a_conversation_does_so_while_it_is_saved(ctx, server):
+    page = _window(ctx, server)
+    page.evaluate(SLOW, [["PUT"], "700"])
+    for name in ("First", "Second"):
+        page.evaluate("""(name) => { const S = window.__rb.S; S.chat = [{ role: 'user', content: name }, { role: 'assistant', content: name + ' answer', passages: [] }];
+          window.__rb.renderChat(); window.__rb.persistChat(); }""", name)
+        page.wait_for_timeout(200)
+    _until(lambda: _kept(server) == ["Second", "Second answer"], page)
+    page.wait_for_timeout(900)
+    assert page.evaluate("window.__rb.S.chat.map((m) => m.content)") == ["Second", "Second answer"] == _kept(server)
+
+
 @pytest.mark.parametrize("does", ["Open", "Open, edited", "Delete the other", "Delete this"])
 def test_past_chats_says_which_conversation_this_window_has(ctx, server, does):
     """The one begun in another window was said to be open here: a click on it did nothing, and Delete emptied this screen."""
@@ -356,7 +368,7 @@ def test_past_chats_says_which_conversation_this_window_has(ctx, server, does):
     expect(now).to_contain_text("Make slides")
     expect(other).to_contain_text("Something new")
     here = lambda: a.evaluate("window.__rb.S.chat.filter((m) => m.role === 'user').map((m) => m.content)")  # noqa: E731
-    there = lambda: sorted(_kept(server, t["key"])[0] for t in _call(server["base"], "GET", "/api/chats"))  # noqa: E731
+    there = lambda: sorted(x for t in _call(server["base"], "GET", "/api/chats") for x in _kept(server, t["key"])[:1])  # noqa: E731
     if does.startswith("Open"):
         if "edited" in does:  # (what is not saved yet makes this one the current one first)
             a.evaluate("() => { const m = window.__rb.S.chat[1]; m.content += ' Edited.'; }")
