@@ -269,6 +269,49 @@ def test_a_line_of_the_week_can_be_typed_while_it_loads(ctx, server):
     expect(box).to_be_focused()
 
 
+# ---------------------------------------------------------------- the chat
+def test_the_name_of_a_model_can_be_typed_while_the_status_is_read(ctx, server):
+    page = _page(ctx, server)
+    page.locator("#btn-chat").click()
+    page.locator(".cmp-model-btn").click()
+    box = page.get_by_label("Other model name")
+
+    def again():
+        with page.expect_response("**/api/ai-usage"):
+            page.evaluate("window.dispatchEvent(new CustomEvent('rb:status', { detail: {} }))")
+    _goes_on(ctx, page, box, again)
+
+
+def test_the_searches_of_a_check_can_be_written_while_papers_are_found(ctx, server):
+    page = _page(ctx, server)
+    page.locator("#btn-chat").click()
+    page.evaluate("""() => { const rb = window.__rb; rb.S.chat = [
+      { role: 'user', content: 'Papers?' }, { role: 'assistant', content: 'These.', papers: [{ title: 'Another paper', s2_id: 'x1' }] },
+      { role: 'assistant', content: '', mode: 'novelty', stage: 'preview', idea: 'An idea', depth: 'quick', kind: 'novelty',
+        plan: { parts: [{ name: 'Part 1', text: 'a thing' }], queries: ['first search'], online: true, ai: false, ai_why: 'none' } }]; rb.renderChat(); }""")
+    box = page.get_by_label("Search 1", exact=True)
+    _goes_on(ctx, page, box, lambda: page.evaluate("window.dispatchEvent(new Event('rb:finder-changed'))"))
+    _leave(page)
+    page.wait_for_timeout(600)
+    expect(box).to_have_value("first searchone 你好")
+
+
+def test_a_script_can_be_written_while_manim_is_installed(ctx, server):
+    page = _page(ctx, server)
+    n = {"n": 0}
+
+    def status(route):
+        n["n"] += 1
+        route.fulfill(json={"ready": False, "installing": True, "install_stage": f"Step {n['n']}", "install_log": [], "has_latex": True})
+    page.route("**/api/manim/status", status)
+    page.locator("#btn-chat").click()
+    page.evaluate("""() => { const rb = window.__rb; rb.S.chat = [{ role: 'user', content: 'A video' },
+      { role: 'assistant', content: '```manim\\nclass A(Scene):\\n    pass\\n```\\n', sources: [], passages: [] }]; rb.renderChat(); }""")
+    page.locator(".mn-card").get_by_role("button", name="Edit script").click()
+    box = page.locator(".mn-editor")
+    _goes_on(ctx, page, box, lambda: _asked(page, "/api/manim/status"))
+
+
 def test_nothing_is_drawn_under_a_dialog_opened_from_the_box(ctx, server):
     """The cursor goes back to it."""
     page = _page(ctx, server)

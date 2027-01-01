@@ -129,7 +129,7 @@
       if (bg && bg.answer_depth) depth = bg.answer_depth;
     } finally {
       updateLabel();
-      if (menu && !menu.hidden) fillMenu();
+      if (menu && !menu.hidden && !window.RB.later(menu, fillMenu)) fillMenu();  // (not under the name of a model you are typing)
     }
   }
 

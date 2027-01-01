@@ -9441,8 +9441,15 @@
       }
     };
     const compactAt = window.__rbCompact ? window.__rbCompact.dividerAt() : -1;  // static/compact.js
+    // a message you are typing in (the searches of a check, the words of a slide) stays as it is: drawn once you have left it
+    const box = RB.typingIn(chatLog), typed = box && box.closest('#chat-log > [data-mi]'), of = typed && drawnFor.get(typed);
     S.chat.forEach((m, i) => {
       if (i === compactAt && i > 0) kids.push(window.__rbCompact.divider());
+      if (of && m === of) {
+        typed.dataset.mi = String(i); kids.push(typed);
+        RB.later(typed, renderChat);
+        return;
+      }
       const sig = chatSig(m, i);
       const hit = sig && chatCache.get(m);
       if (hit && hit.sig === sig) {
