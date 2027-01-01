@@ -434,6 +434,28 @@ def test_the_cursor_stays_where_it_was_as_another_window_types_in_the_same_slide
     _until(lambda: "Pulsing now damps it at the end" in _kept(server, f"paper-{pid}")[1], b)
 
 
+@pytest.mark.parametrize("beside", [False, True])
+def test_the_box_you_type_in_stays_in_sight_as_an_answer_comes_from_another_window(ctx, server, beside):
+    """The chat followed its end, and the slide being typed in was far above it."""
+    said = [x for i in range(4) for x in ({"role": "user", "content": f"Question {i}"}, {"role": "assistant", "content": f"Answer {i}. " + "The breathing mode is an oscillation. " * 12})]
+    pid = _paper(server, [*said, *DECK])
+    b = _pdf(ctx, server, pid) if beside else _about(_window(ctx, server), pid)
+    (_in_slide_beside_the_pdf if beside else _in_slide)(b)
+    _type(b, " typed")
+    b.wait_for_timeout(1200)
+    top = lambda: b.evaluate("document.activeElement.getBoundingClientRect().top")  # noqa: E731
+    was, key = top(), f"paper-{pid}"
+    _until(lambda: _decks(server, key) == [" typed"], b)
+    there = _call(server["base"], "GET", f"/api/chats/{key}")["messages"]
+    _call(server["base"], "PUT", f"/api/chats/{key}", {"gone": [], "messages": [*there, {"role": "user", "content": "Asked there", "id": "x.1"},
+                                                        {"role": "assistant", "content": "And so on.\n\n" * 40, "id": "x.2"}]})
+    expect(b.locator("#chat-log, #askLog").get_by_text("Asked there")).to_have_count(1)
+    b.wait_for_timeout(1500)
+    _type(b, " more")
+    b.wait_for_timeout(1000)
+    assert abs(top() - was) < 40, (was, top())
+
+
 WORDS = "last => [...new Set(window.__rb.S.chat.map((m) => m.content || '').filter((t) => t.includes(last)).map((t) => t.split(last)[1].split('\"')[0]))].sort()"
 
 

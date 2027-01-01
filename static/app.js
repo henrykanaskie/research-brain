@@ -8383,7 +8383,7 @@
     const gap = chatLog.scrollHeight - top - chatLog.clientHeight;
     if (chatDrag || performance.now() - chatUserAt < 800) {
       if (chatDrag) chatUser();
-      if (gap < 24 && top >= chatTop) chatFollow = true;
+      if (gap < 24 && top >= chatTop) chatFollow = !RB.typingIn(chatLog);
       else if (top < chatTop - 1) chatFollow = false;
     } else if (top < chatTop - 1 && gap > 24 && Math.abs(top - chatProg) >= 2) {
       // it moved up, the log didn't move it, and it isn't the log getting shorter at the bottom: that was you
@@ -8399,6 +8399,9 @@
       chatPlaceQ = requestAnimationFrame(() => { chatPlaceQ = 0; chatLastPlace = !chatFollow ? chatAnchor() : null; });
     }
   }, { passive: true });
+  // in a text box of an answer (a slide, a caption) the log stays with it, whatever is added at the end meanwhile
+  chatLog.addEventListener('focusin', () => { if (RB.typingIn(chatLog)) { chatFollow = false; chatJumpShow(); } });
+  chatLog.addEventListener('focusout', () => setTimeout(() => { if (!RB.typingIn(chatLog) && chatLog.scrollHeight - chatLog.scrollTop - chatLog.clientHeight < 24) chatFollow = true; }));
   // "Jump to latest": shown whenever you're not following and there is more below; one click follows again
   const chatJump = document.createElement('button');
   chatJump.type = 'button';

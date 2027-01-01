@@ -1833,11 +1833,14 @@ for (const ev of ["touchmove", "pointerdown", "keydown"]) askLog.addEventListene
 askLog.addEventListener("scroll", () => {
   const top = askLog.scrollTop;
   if (performance.now() - askUserAt < 800) {
-    if (askLog.scrollHeight - top - askLog.clientHeight < 24 && top >= askTop) askFollow = true;
+    if (askLog.scrollHeight - top - askLog.clientHeight < 24 && top >= askTop) askFollow = !RB.typingIn(askLog);
     else if (top < askTop - 1) askFollow = false;
   }
   askTop = top;
 }, { passive: true });
+// in a text box of an answer (a slide, a caption) the log stays with it, whatever is added at the end meanwhile
+askLog.addEventListener("focusin", () => { if (RB.typingIn(askLog)) askFollow = false; });
+askLog.addEventListener("focusout", () => setTimeout(() => { if (!RB.typingIn(askLog) && askLog.scrollHeight - askLog.scrollTop - askLog.clientHeight < 24) askFollow = true; }));
 /** The message you're reading and how far it is from the log's top, to put it back there after a redraw. */
 function askAnchor() {
   const top = askLog.getBoundingClientRect().top;
