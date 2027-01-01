@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import sys
 import time
+import zipfile
 from pathlib import Path
 
 import pytest
@@ -318,6 +319,31 @@ def test_a_copy_installed_with_sudo_says_how_to_remove_it(installed, monkeypatch
     assert uninstall.cmd_uninstall(None) == 1
     said = capsys.readouterr().err
     assert "was installed with sudo" in said and f"sudo {installed.command} uninstall" in said
+
+
+@pytest.mark.skipif(os.name == "nt", reason="install.sh")
+def test_the_installer_says_which_copy_the_command_does_not_go_back_to(tmp_path):
+    """install.sh itself, in a home of its own, with a stand-in for the program that it installs."""
+    home, programs = tmp_path / "home", tmp_path / "programs"
+    wheel = tmp_path / "research_brain-9.9.9.whl"
+    with zipfile.ZipFile(wheel, "w") as z:
+        z.writestr("research_brain/__init__.py", "")
+        z.writestr("research_brain/slots.py", "import os, pathlib\n\ndef install(*a):\n    app = pathlib.Path(os.environ['RB_DATA_DIR'], 'app')\n"
+                   "    (app / 'bin').mkdir(parents=True, exist_ok=True)\n    (app / 'current.json').write_text('{}')\n"
+                   "    (app / 'bin' / 'shim.py').write_text('print(9)')\n")
+    _put(programs / "python3.13", f'#!/bin/sh\ncase "$*" in *ensurepip*) exit 0 ;; esac\nexec "{sys.executable}" "$@"\n').chmod(0o755)
+    (home / ".local").mkdir(parents=True)
+
+    def install(name) -> str:
+        r = subprocess.run(["bash", str(SRC.parent / "install.sh")], capture_output=True, text=True, timeout=60, cwd=tmp_path, env={
+            "HOME": str(home), "PATH": f"{programs}:/usr/bin:/bin", "RB_NO_UV": "1", "RB_NO_DESKTOP": "1", "RB_SOURCE": str(wheel),
+            "RB_DATA_DIR": str(tmp_path / name), "TMPDIR": str(tmp_path)})
+        assert r.returncode == 0, r.stderr
+        return r.stdout
+    assert "no longer to your copy" not in install("first") + install("second") + install("second")
+    said = install("third")
+    assert f'RB_DATA_DIR="{tmp_path / "second"}" research-brain open' in said
+    assert f"no longer to your copy in {tmp_path / 'first'}." in said and "no longer to your copy" not in install("third")
 
 
 @pytest.mark.skipif(sys.platform != "linux", reason="the timer of systemd")
