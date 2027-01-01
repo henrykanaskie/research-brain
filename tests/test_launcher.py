@@ -178,6 +178,7 @@ def test_the_window_is_the_native_mac_one_a_chromium_app_or_the_browser(monkeypa
     ran = []
     monkeypatch.setattr(macwindow, "run", lambda url, start: ran.append((url, start)) or 0)
     monkeypatch.setattr(launcher, "open_window", lambda url: pytest.fail("no Chrome window on a Mac"))
+    monkeypatch.setattr(launcher, "_start_server", lambda a, url: True)
     assert launcher.cmd_open(types.SimpleNamespace(port=8799, profile="")) == 0
     assert ran[0][0] == "http://127.0.0.1:8799" and callable(ran[0][1])
 
