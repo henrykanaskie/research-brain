@@ -269,6 +269,25 @@ def test_a_line_of_the_week_can_be_typed_while_it_loads(ctx, server):
     expect(box).to_be_focused()
 
 
+def test_an_arrow_to_another_week_counts_while_this_one_still_loads(ctx, server):
+    """The week put off while you typed was shown after you had gone to the one before, and the arrow seemed to do nothing."""
+    _call(server["base"], "PUT", "/api/weeks/settings", {"on": True})
+    page = _page(ctx, server)
+    page.evaluate("window.RB.commands.run('weeks.open')")
+    expect(page.locator(".mm .wk .wk-add textarea")).to_be_visible()
+    page.wait_for_timeout(500)
+    page.evaluate("window.__rbMemory.close()")
+    page.evaluate("""() => { const f = window.fetch; window.fetch = async (u, o) => { const r = await f(u, o);
+        if (/\\/api\\/weeks/.test(String(u))) await new Promise((x) => setTimeout(x, 500)); return r; }; }""")
+    page.evaluate("window.RB.commands.run('weeks.open')")
+    page.locator(".mm .wk .wk-add textarea").click()
+    page.keyboard.type("Ran the probe", delay=60)
+    page.wait_for_timeout(300)
+    page.locator(".mm .wk .wk-prev").click()
+    page.wait_for_timeout(1800)
+    expect(page.locator(".mm .wk .wk-now")).to_have_count(0)
+
+
 # ---------------------------------------------------------------- the chat
 def test_the_name_of_a_model_can_be_typed_while_the_status_is_read(ctx, server):
     page = _page(ctx, server)

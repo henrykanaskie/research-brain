@@ -188,7 +188,7 @@
       } else if (s.on) w = await api('GET', `/api/weeks/${encodeURIComponent(key)}`);
     } catch (e) { why = (e && e.message) || 'Your weekly memory could not be read.'; }
     await window.RB.pressEnd();
-    if (mine !== asked || window.RB.later(sec, () => load(key))) return;  // (you are writing in it)
+    if (mine !== asked || window.RB.later(sec, () => { if (mine === asked) load(key); })) return;  // (you are writing in it; another week asked for since goes first)
     st = s; wk = w; failed = why;
     if (why) toast(why, 'error');
     paint();
