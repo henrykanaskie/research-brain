@@ -52,6 +52,7 @@ ABOUT_HEAD = ("# About you\n\n"
               "What the AI remembers about you across conversations. Edit or delete lines in the app (Memory) or here; "
               "keep the `- [a-...]` prefixes.\n")
 ABOUT_OFF = "memory/about.md is off"  # in state/meta.json, while it is (privacy.note_folder)
+ABOUT_HELD = "memory/about.md"        # the same, while it holds something: a file that is not there then was lost
 _ABOUT_LINE_RE = re.compile(r"^- \[(a-[0-9a-z]{8,16})\] (\d{4}-\d{2}-\d{2}) (.+)$")
 _ABOUT_ID_RE = re.compile(r"a-[0-9a-z]{8,16}")
 
@@ -287,7 +288,7 @@ class Memory:
         self.watched = None  # (key(), build()): what core.md is made of (app/server.py), for core()
         self._thread = None
         self._stop = threading.Event()
-        self._noted_off: bool | None = None  # as last noted (about)
+        self._noted: dict[str, bool] = {}  # ABOUT_OFF and ABOUT_HELD as last noted (about)
         self.ensure_layout()
 
     # ---- files
@@ -476,16 +477,23 @@ class Memory:
             self._write("findings.md", dump_findings(keep, summary))
 
     # ---- about you (memory across chats)
-    def about_wiped(self, raw: str | None = None) -> str:
-        """What to tell you when about.md is there and holds nothing any more, or the start of its first lines, or "". (The app
-        writes those first lines also when nothing is remembered.)"""
+    def about_lost(self, raw: str | None = None) -> str:
+        """What to tell you when what about.md held is lost, or "": the file is gone, or it is there and holds nothing any more,
+        or the start of its first lines. (The app writes those first lines also when nothing is remembered.)"""
+        from . import privacy
         raw = self.read("about.md") if raw is None else raw
         left = raw.replace("\r\n", "\n").strip("\ufeff\0 \t\r\n")
-        if left == ABOUT_HEAD.strip() or not ABOUT_HEAD.startswith(left) or not (raw or os.path.lexists(self._path("about.md"))):
+        if left == ABOUT_HEAD.strip() or not ABOUT_HEAD.startswith(left):
             return ""
-        return (f"What the AI remembers about you is not in its file any more: {self._path('about.md')} was emptied or cut short, by a full "
-                "disk or a sync program, say. Put back an earlier copy of it, from a backup or your cloud service. To start anew, add "
-                "something under About you in Memory. Until then chats add nothing to it.")
+        path = self._path("about.md")
+        if raw or os.path.lexists(path):
+            how = f"{path} was emptied or cut short, by a full disk or a sync program, say"
+        elif privacy.folder_had(self.root.parent, ABOUT_HELD):
+            how = f"{path} is not there any more"
+        else:
+            return ""
+        return (f"What the AI remembers about you is not in its file any more: {how}. Put back an earlier copy of it, from a backup or your "
+                "cloud service. To start anew, add something under About you in Memory. Until then chats add nothing to it.")
 
     def about(self) -> dict:
         """{"on": bool, "items": [{id, date, text}]} (oldest first)."""
@@ -501,16 +509,19 @@ class Memory:
                 self._about_own.append(line)
         # (a file that is gone or was wiped does not say: then as it was)
         off = "<!-- off -->" in raw or (not items and ABOUT_HEAD.strip() not in raw.replace("\r\n", "\n") and privacy.folder_had(self.root.parent, ABOUT_OFF))
-        if off != self._noted_off:
-            self._noted_off = off
-            privacy.note_folder(self.root.parent, ABOUT_OFF, off)
+        said = self.about_lost(raw)
+        for name, now in ((ABOUT_OFF, off), *([] if said else [(ABOUT_HELD, bool(items or self._about_own))])):
+            if now != self._noted.get(name):
+                self._noted[name] = now
+                privacy.note_folder(self.root.parent, name, now)
         out = {"on": not off, "items": items, "max": ABOUT_MAX, "full": len(items) >= ABOUT_MAX}
-        return {**out, "error": said} if (said := self.about_wiped(raw)) else out
+        return {**out, "error": said} if said else out
 
     def _write_about(self, on: bool, items: list[dict]) -> None:
         body = ABOUT_HEAD + ("" if on else "<!-- off -->\n") + "\n" + "".join(
             f"- [{i['id']}] {i['date']} {i['text']}\n" for i in items) + "".join(f"{line}\n" for line in self._about_own)
         self._write("about.md", body)
+        self.about()  # (notes what it holds now)
 
     def add_about(self, text: str, auto: bool = False) -> dict:
         """Remember a line about you. auto=True: an AI's <remember> line, checked first (about_fact_ok), never a

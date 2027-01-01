@@ -1,8 +1,10 @@
 """HTTP endpoints for privacy (app/privacy.py). Installed by app/server.py.
 
     GET  /api/privacy                  {settings, kinds, counts: {private, total}, on_hold: why the settings can't be
-                                       read just now (everything is private then and nothing is sent), or ""}
+                                       read just now (everything is private then and nothing is sent), or "",
+                                       lost: [{id, title, at}]: private items whose files are gone (privacy.files_changed)}
     PUT  /api/privacy/settings         {private_by_default?: [types], private_ok_for_local_ai?: bool} -> settings
+    POST /api/privacy/let-go           {ids: [...]}: items in `lost` that you deleted yourself, whose words are held back no more
     GET  /api/privacy/log?limit=200    {entries: [...newest first], path}: what was sent to AI (ids, never content)
     POST /api/notes/{id}/privacy       {private: true|false|null} -> the note (null = back to its type's default)
 """
@@ -24,6 +26,10 @@ class PrivacySettingsIn(BaseModel):
     private_ok_for_local_ai: bool | None = None
     web_search: bool | None = None  # let the agent search the web (the globe by a question)
     web_with_attachments: bool | None = None  # confirmed: attached items may go along with web search
+
+
+class LetGoIn(BaseModel):
+    ids: list[str]
 
 
 class NotePrivacyIn(BaseModel):
@@ -48,7 +54,7 @@ def _summary() -> dict:
         ids = [n["id"] for n in ctx.store.all()]
     except Exception:
         ids = []
-    return {"settings": privacy.settings(), "kinds": privacy.kinds(), "on_hold": privacy.on_hold(),
+    return {"settings": privacy.settings(), "kinds": privacy.kinds(), "on_hold": privacy.on_hold(), "lost": privacy.lost_items(),
             "counts": {"private": sum(i in priv for i in ids), "total": len(ids)}}
 
 
@@ -67,6 +73,12 @@ def api_privacy_settings(body: PrivacySettingsIn):
     privacy.refresh()
     if ctx.publish:
         ctx.publish({"type": "notes-changed", "ids": [], "reason": "privacy"})
+    return _summary()
+
+
+@router.post("/api/privacy/let-go")
+def api_privacy_let_go(body: LetGoIn):
+    privacy.let_go(body.ids)
     return _summary()
 
 

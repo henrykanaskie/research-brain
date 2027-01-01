@@ -672,6 +672,7 @@ Three smaller ways are not the library itself, but can carry words of it:
   Capitals don't matter, and any other value than a clear no (`false`, `no`, `off`, `public` …) counts as private.
 - Out of the box what you write as an item of its own is private: **notes** (also those attached to a paper, and those you
   wrote in Zotero), **open questions** and **highlights** (fragments). **Papers** are shareable.
+- A remark you add to a paper without a quote counts as a note and as a highlight: when one of the two is private by default, so is it.
 - **Your summary** and the **Notes** box in a paper's own panel are part of the paper. They go to the AI with it, and are
   private when the paper is. The page says so above the Notes box when an AI is connected, and the line under an answer says
   when they went along. To keep a thought here, lock the paper or write a separate note.
@@ -697,8 +698,8 @@ Three smaller ways are not the library itself, but can carry words of it:
   gone, until it is back or you start anew: with a card added to that paper, or a new folder. A damaged file that you delete
   because there is no earlier copy holds nothing back.
 - While the text read from a private paper's PDF can't be opened, and its words were not read before, nothing goes to an AI.
-- Memory about you that you turned off stays off when `memory/about.md` is gone or was wiped. When it was wiped, the app says so
-  and chats add nothing to it until you put it back or add something yourself.
+- Memory about you that you turned off stays off when `memory/about.md` is gone or was wiped. When what was in it is lost that
+  way, the app says so, and chats add nothing to it until you put it back or add something yourself.
 - While the app's own `settings.json` can't be read, Offline counts as on, and nothing is sent to an AI: which one you chose
   is not known then. When it was damaged, or is gone although there was one, that stays so until you choose your AI again;
   Offline stays on until you turn it off.
@@ -784,6 +785,13 @@ questions and highlights you marked shareable, and what you type.
   (`state/private_seen.json`), also when a file is moved away while the app is closed. So earlier answers, findings and links
   about a deleted item stay out as well. When that list is damaged or lost, what can still be read of it counts, and from then
   on every link to something that is not in the library is taken out of what is sent.
+  - **Deleted in the app:** its words count as private no longer. Only its name and title stay out.
+  - **Its file is gone, and it was not deleted in the app** (a sync program, a folder moved, or you deleted it in Finder): the app can't
+    tell which, so its words stay out too, those read from a private paper's PDF included. The app says so. This ends when the
+    file is back, also under another name, or when you say in Settings, Permissions that you deleted it. For this the library keeps
+    the item's title and a hash of each run of 8 words (`state/private_lost.json`), not the text. Who has that file can't read
+    the text from it, but can check whether a sentence they already have was in it.
+  - The words can't be kept when the app's own index (`.index/`) is lost together with the file. Then only the name and title are.
 - A deleted item counts as shareable once an item with its id is in the library again and is shareable: the item restored, or
   added again, and unlocked.
 
@@ -829,7 +837,7 @@ Context builders filter first, but the guarantee is one check in the agents laye
 - **Stock phrases.** Shingles made of stop words and generic academic words ("in this paper we propose a novel method") are
   not indexed, so shared boilerplate doesn't trip it.
 - **Speed.** Checking a 50,000-character prompt against 2,000 private items took 5 milliseconds when measured, and up to about
-  30 on a busy computer.
+  30 on a busy computer. While the words of an item whose file is gone are kept, about 6 more.
 
 ### Local models
 
@@ -857,7 +865,7 @@ Context builders filter first, but the guarantee is one check in the agents laye
 - **The library export** (Library settings › Export library, `research-brain export`) is a **full backup and includes
   everything, private items too**: keep it as private as the library itself.
 - **BibTeX/RIS/CSL-JSON exports and auto-updating `.bib` files** are for your own writing and still include private papers'
-  bibliographic records.
+  bibliographic records. The file is named after the region or the note it is for, unless that is private or holds something private.
 - **The Ideas view's Export CSV** holds all your idea cards, private ones too, and says beside the button how many of those are
   in it.
 - **Git snapshots**, if you set them up (`scripts/vault_backup.sh`, a nightly job), keep every version of every note in the

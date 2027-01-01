@@ -35,6 +35,7 @@ SHAPES = {
     "ui.json": each(ANY),
     "privacy.json": {"private_by_default": [TEXT]},
     "private_seen.json": each([TEXT]),
+    "private_lost.json": each({"title": TEXT, "at": TEXT, "type": TEXT, "parent": TEXT, "links": [TEXT], "words!!": TEXT}),
     "region_names.json": _NAMES, "region_ai_names.json": _NAMES, "subsections.json": _NAMES,
     "region_made_names.json": [TEXT], "region-names-asked.json": [TEXT],
     "placed.json": {"seen": [TEXT]},

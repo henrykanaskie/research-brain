@@ -354,9 +354,19 @@ def _scope_from_query(request: Request) -> tuple[list[str], dict]:
     return resolve_scope(by_id, ids, qp.get("topic", ""), qp.get("note", ""), all_), by_id
 
 
-def _filename(request: Request, ext: str) -> str:
-    qp = request.query_params
-    base = qp.get("topic") or qp.get("note") or ("library" if qp.get("all") else "references")
+def _filename(request: Request, by_id: dict, ext: str) -> str:
+    """What the file is called. The name of a region or a note says what is in it, and the file may go to others: one that is
+    private, or holds something private, gives the file no name."""
+    from . import privacy, topics as topics_mod
+    qp, private = request.query_params, privacy.private_ids()
+    topic, note = qp.get("topic", ""), qp.get("note", "")
+    if topic:
+        t = topics_mod.get_topic(ctx.store, topic)
+        named = private.isdisjoint([*t["members"], *t["held"]]) and topics_mod.name_for_ai(t, {i: n for i, n in by_id.items() if i not in private})
+        topic = topic if named else "region"
+    elif note in private:
+        note = ""
+    base = topic or note or ("library" if qp.get("all") else "references")
     base = re.sub(r"[^A-Za-z0-9._-]+", "-", base).strip("-") or "references"
     return f"{base}.{ext}"
 
@@ -373,21 +383,21 @@ def api_export_bibtex(request: Request):
         raise HTTPException(400, 'flavor must be "bibtex" or "biblatex"')
     ids, by_id = _scope_from_query(request)
     text = bibexport.to_bibtex(_entries(ids, by_id), flavor)
-    return _download(text, "application/x-bibtex; charset=utf-8", _filename(request, "bib"), request)
+    return _download(text, "application/x-bibtex; charset=utf-8", _filename(request, by_id, "bib"), request)
 
 
 @router.get("/api/export/ris")
 def api_export_ris(request: Request):
     ids, by_id = _scope_from_query(request)
     return _download(bibexport.to_ris(_entries(ids, by_id)), "application/x-research-info-systems; charset=utf-8",
-                     _filename(request, "ris"), request)
+                     _filename(request, by_id, "ris"), request)
 
 
 @router.get("/api/export/csl-json")
 def api_export_csl_json(request: Request):
     ids, by_id = _scope_from_query(request)
     return _download(bibexport.to_csl_json(_entries(ids, by_id)), "application/vnd.citationstyles.csl+json; charset=utf-8",
-                     _filename(request, "json"), request)
+                     _filename(request, by_id, "json"), request)
 
 
 # ---------------------------------------------------------------------------------------------- auto-export

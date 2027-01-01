@@ -558,7 +558,7 @@ def test_a_library_zip_brings_what_you_made_and_nothing_that_points_somewhere(di
     leave out, state/backup.json, had the whole library copied to a folder that the zip chose."""
     from research_brain import snapshots, vaultzip, weeks
     c, server = load_server(monkeypatch, vault=dirs / "v")
-    yours = ["meta.json", "review.json", "engagement.json", "ui.json", "privacy.json", "private_seen.json", "region_names.json",
+    yours = ["meta.json", "review.json", "engagement.json", "ui.json", "privacy.json", "private_seen.json", "private_lost.json", "region_names.json",
              "region_ai_names.json", "region_made_names.json", "region-names-asked.json", "subsections.json", "placed.json",
              "not_duplicates.json", "details-checked.json", "block-repairs.json", "acquire.json", "access.json",
              "ref-explorer-cache.json", "finder.json", "novelty.json", "novelty-ckpt/0123456789ab.json", "ai_log.jsonl",
@@ -584,7 +584,8 @@ FITS = {   # one of each file that is looked into, as the app writes it
     "review.json": {"items": {"a": {"reps": 1, "ease": 2.5, "interval": 1, "due": "2026-01-01", "history": [{"at": "2026-01-01T00:00:00"}]}},
                     "days": {"2026-01-01": {"new": 1, "reviewed": 2}}},
     "engagement.json": {"a": 3}, "ui.json": {"theme": "dark", "x": None}, "privacy.json": {"private_by_default": ["note"], "web_search": True},
-    "private_seen.json": {"gone": ["Gone"]}, "region_names.json": [{"members": ["a"], "name": "R", "at": 1.5}],
+    "private_seen.json": {"gone": ["Gone"]}, "private_lost.json": {"gone": {"title": "Gone", "at": "", "links": ["a"], "words": "AAAAAAAAAAA="}},
+    "region_names.json": [{"members": ["a"], "name": "R", "at": 1.5}],
     "region_ai_names.json": [{"members": ["a"], "name": "R", "at": 0}], "region_made_names.json": ["r"],
     "region-names-asked.json": ["0f"], "subsections.json": [{"id": "s", "name": "N", "members": ["a"], "at": 1}],
     "placed.json": {"seen": ["a"]}, "not_duplicates.json": {"pairs": [["a", "b"]]}, "details-checked.json": {"a": "0f"},

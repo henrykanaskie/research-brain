@@ -1427,9 +1427,9 @@ def test_memory_about_you_that_was_turned_off_stays_off_when_its_file_is_gone_or
     assert on()
 
 
-@pytest.mark.parametrize("left", [b"", b"\0" * 90, b"# About you\n\nWhat the AI rem"])
+@pytest.mark.parametrize("left", [b"", b"\0" * 90, b"# About you\n\nWhat the AI rem", None])
 def test_what_is_remembered_about_you_and_was_wiped_is_not_shown_as_nothing(client, srv, left):
-    """The list was empty, nothing said why, and the next chat added its line to the wiped file."""
+    """The list was empty, nothing said why, and the next chat added its line to the wiped file, or started a new one."""
     from research_brain import memory
     mem, about = srv.memory, lambda: client.get("/api/memory/about").json()  # noqa: E731
     assert "error" not in about() and "remembers" not in notices(client)
@@ -1439,13 +1439,15 @@ def test_what_is_remembered_about_you_and_was_wiped_is_not_shown_as_nothing(clie
     client.post("/api/memory/about", json={"text": "Studies iodine thrusters"})
     f = mem.root / "about.md"
     whole = f.read_bytes()
-    f.write_bytes(left)
+    lose = f.unlink if left is None else lambda: f.write_bytes(left)
+    lose()
+    assert "error" in type(mem)(mem.root).about(), "also after a new start"
     assert str(f) in about()["error"] and "remembers about you is not in its file" in notices(client)
     with pytest.raises(memory.MemoryError):
         mem.add_about("I study nozzles for my thesis", auto=True)
-    assert f.read_bytes() == left
+    assert not f.exists() if left is None else f.read_bytes() == left
     f.write_bytes(whole)
     assert [i["text"] for i in about()["items"]] == ["Studies iodine thrusters"] and "remembers" not in notices(client)
-    f.write_bytes(left)
+    lose()
     client.post("/api/memory/about", json={"text": "Works on nozzles"})  # as it says, to start anew
     assert "error" not in about() and "remembers" not in notices(client)

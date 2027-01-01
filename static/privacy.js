@@ -115,11 +115,12 @@
     const kindsBox = el('div', { class: 'pv-kinds' });
     const local = el('input', { type: 'checkbox' });
     const counts = el('p', { class: 'ls-p' });
+    const lost = el('div', { id: 'pv-lost' });
     const logBox = el('div', { class: 'pv-log-wrap' });
     sec.append(el('div', { class: 'ls-p', text: 'Private by default (an item can still be marked either way):' }), kindsBox,
-      el('p', { class: 'ls-p', id: 'pv-paper-notes', text: 'Your summary and notes in a paper’s own panel belong to the paper. They go to the AI with it, unless the paper is private.' }),
+      el('p', { class: 'ls-p', id: 'pv-paper-notes', text: 'Your summary and notes in a paper’s own panel belong to the paper. They go to the AI with it, unless the paper is private. A remark you add to a paper without a quote counts as a note and as a highlight: it is shareable by default only when both are.' }),
       el('label', { class: 'ls-check' }, local, el('span', { text: 'Let a local model server (Ollama, LM Studio, … on this computer) read private items. Cloud agents never do.' })),
-      counts, el('div', { class: 'ls-h', text: 'What was sent to AI' }),
+      counts, lost, el('div', { class: 'ls-h', text: 'What was sent to AI' }),
       el('p', { class: 'ls-p', text: 'Every request to an AI agent, newest first: when, which agent and model, what for, which items, and how big. The log holds ids only, never content (state/ai_log.jsonl in your library).' }),
       logBox);
     let cur = null;
@@ -140,6 +141,19 @@
       }
       local.checked = !!cur.settings.private_ok_for_local_ai;
       counts.textContent = cur.on_hold || `${cur.counts.private} of ${cur.counts.total} items are private.`;
+      paintLost();
+    }
+    /** Private items whose files went away outside the app: only you know whether you deleted them. */
+    function paintLost() {
+      const gone = cur.lost || [];
+      const letGo = async (ids) => {
+        try { cur = await call('POST', '/api/privacy/let-go', { ids }); paint(); say('Their words are no longer kept out.'); } catch (e) { say(e.message, true); }
+      };
+      lost.replaceChildren(...(!gone.length ? [] : [
+        el('div', { class: 'ls-h', text: 'Private items whose files are gone' }),
+        el('p', { class: 'ls-p', text: 'Deleted or moved outside the app, or lost: research brain can’t tell. Their words are still kept out of what goes to an AI, until the file is back. If you deleted one yourself, say so: then its words count as private no longer, as with an item you delete in the app. Only its title still does.' }),
+        ...gone.map((x) => el('p', { class: 'ls-p' }, `“${x.title}” `, el('button', { class: 'btn btn-text btn-sm', type: 'button', text: 'I deleted it', onclick: () => letGo([x.id]) }))),
+        gone.length > 1 ? el('button', { class: 'btn btn-sm', type: 'button', text: `I deleted all ${gone.length}`, onclick: () => letGo(gone.map((x) => x.id)) }) : null].filter(Boolean)));
     }
     local.addEventListener('change', () => save({ private_ok_for_local_ai: local.checked },
       local.checked ? 'Local model servers may read private items.' : 'No AI agent reads private items.'));

@@ -1624,6 +1624,13 @@ def _notices() -> list[dict]:
     if len(copies) > 3:
         lasting.append((" ".join(str(since[str(c)]) for c, _ in copies[3:]), f"{len(copies) - 3} more files have a second copy: "
                         + ", ".join(f"“{c.name}”" for c, _ in copies[3:10])))
+    if lost := privacy.lost_items():
+        one, names = len(lost) == 1, ", ".join(f"“{x['title']}”" for x in lost[:5]) + (f" and {len(lost) - 5} more" if len(lost) > 5 else "")
+        lasting.append((f"lost {lost[0]['at']} {lost[0]['id']}", (
+            f"{'A private item is' if one else f'{len(lost)} private items are'} gone from your library: {names}. You or another program moved or "
+            f"deleted {'its file, or it was' if one else 'their files, or they were'} lost: research brain can't tell. So {'its' if one else 'their'} words are still "
+            f"kept out of what goes to an AI. Put the file{'' if one else 's'} back from a backup or your cloud service, or, if you deleted "
+            f"{'it' if one else 'them'} yourself, say so in Settings, Permissions.")))
     now = [n for n in (privacy.on_hold(), privacy.unread(), _paths.settings_gone() if _paths.settings_lost() else "") if n]
     now += [f"{e} Until then nothing goes to an AI: some of them may be private." if getattr(e, "folder", e.path) in (store.docs, *store.layout.gone)
             else str(e) for e in store.away()]
@@ -1635,7 +1642,7 @@ def _notices() -> list[dict]:
                         f"or put back an earlier copy of {store.note_path(n['id'])}, from a backup or your cloud service.", n["id"]) for n in store.torn()]
     now += topics_mod.unread(store)
     with contextlib.suppress(OSError):  # (can't be opened just now: Memory says so)
-        now += [said] if (said := memory.about_wiped()) else []
+        now += [said] if (said := memory.about_lost()) else []
     if held := [p for p in store.layout.unread if p.suffix == ".md"]:
         names = ", ".join(f"“{p.name}”" for p in held[:5]) + (f" and {len(held) - 5} more" if len(held) > 5 else "")
         now.append(f"{'A note' if len(held) == 1 else f'{len(held)} notes'} can't be opened just now: {names}. Another program may "

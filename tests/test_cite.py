@@ -392,6 +392,29 @@ def test_note_and_topic_scopes(server):
 
 
 # ---------------------------------------------------------------------------------------------- BibTeX / RIS
+def test_an_export_is_not_named_after_a_region_with_something_private_in_it(server):
+    """The file goes to co-authors or a shared folder, and the region's name can hold words of the private note."""
+    from test_private_later import _named_on_the_map_by_private_titles
+    client, srv = server
+    called = lambda scope, kind="bibtex": re.search(r'filename="(.+)"', client.get(f"/api/export/{kind}?{scope}").headers["Content-Disposition"])[1]  # noqa: E731
+    paper = add(srv, type="paper", title="Attention")["id"]
+    idea = add(srv, type="note", title="Quokka idea", links=[paper])["id"]
+    client.post("/api/topics", json={"name": "Quokka attention", "members": [paper, idea]})
+    assert [called("topic=quokka-attention", k) for k in ("bibtex", "ris", "csl-json")] == ["region.bib", "region.ris", "region.json"]
+    assert called(f"note={idea}") == "references.bib"
+    client.post(f"/api/notes/{idea}/privacy", json={"private": False})
+    assert called("topic=quokka-attention") == "quokka-attention.bib" and called(f"note={idea}") == f"{idea}.bib"
+    # a region whose private note was taken out, and one the app named by private titles
+    client.post(f"/api/notes/{idea}/privacy", json={"private": True})
+    client.delete(f"/api/topics/quokka-attention/notes/{paper}")
+    client.delete(f"/api/topics/quokka-attention/notes/{idea}")
+    client.post("/api/topics", json={"name": "Only shared", "members": [paper]})
+    assert called("topic=quokka-attention") == "region.bib" and called("topic=only-shared") == "only-shared.bib"
+    r, ids = _named_on_the_map_by_private_titles(srv, client)
+    slug = client.post("/api/topics", json={"name": r["label"], "members": ids}).json()["slug"]
+    assert "quokka" in slug and called(f"topic={slug}") == "region.bib"
+
+
 def test_bibtex_ris_and_csl_json_exports():
     """BibTeX and BibLaTeX get the right entry types, braced acronyms, accents (LaTeX or UTF-8), fields, arXiv
     eprints, thesis and report types, and escaped specials with balanced braces; RIS and CSL-JSON carry the

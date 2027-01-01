@@ -623,6 +623,7 @@ def use_everything(lib: Library, rec: Recorder) -> None:
     agents.register(claude_of(rec))
     agents.set_active("claude")
     c.put("/api/privacy/settings", json={"web_search": True, "web_with_attachments": True})
+    post("/api/privacy/let-go", ids=[])
     for body in ({}, {"images": [image]}, {"attach": [P]}):
         post("/api/general/stream", question=ask, web=True, history=hist, **body)
         post("/api/chat/stream", question=ask, web=True, history=hist, thread="library", **body)
