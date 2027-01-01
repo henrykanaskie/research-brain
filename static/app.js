@@ -143,7 +143,12 @@
   // ======================================================================
   // API
   // ======================================================================
+  const NOT_THERE = 'research brain is not answering: it was closed, or it stopped. Open it again; anything you typed stays in this window';
+  // what can make one thing after another fail, as it is said: it has one notice, however much fails (causeToast)
+  const causes = new Set([NOT_THERE]);
   function errText(data, status) {
+    // (the disk is full or gone, a folder can't be opened)
+    if (data && (status === 503 || status === 507) && typeof data.detail === 'string' && data.detail.length > 40) causes.add(data.detail);
     if (data && data.detail !== undefined) {
       const d = data.detail;
       if (typeof d === 'string') return d;
@@ -152,7 +157,6 @@
     }
     return `Request failed (HTTP ${status})`;
   }
-  const NOT_THERE = 'research brain is not answering: it was closed, or it stopped. Open it again; anything you typed stays in this window';
   async function api(method, path, body, more = {}) {
     const opt = { ...more, method, headers: {} };
     if (body !== undefined) { opt.headers['Content-Type'] = 'application/json'; opt.body = JSON.stringify(body); }
@@ -710,12 +714,14 @@
   function toast(msg, kind = 'info', opts = {}) {
     // research brain is stopping to update (static/updates.js covers the page): what fails meanwhile isn't news
     if (kind === 'error' && window.__rbUpdating) return null;
+    const cause = kind === 'error' && !opts.cause ? [...causes].find((c) => String(msg).includes(c)) : '';
+    if (cause) return causeToast(cause, String(msg).replace(cause, ''), opts.ms);
     const box = $('#toasts');
     const el = h('div', { class: `toast ${kind}`, role: kind === 'error' ? 'alert' : 'status' },
       h('span', { class: 't-msg', text: msg }),
-      opts.action ? h('button', { class: 'btn btn-sm', text: opts.action.label, onclick: (e) => { e.stopPropagation(); opts.action.fn(); kill(); } }) : null,
+      opts.action ? h('button', { class: 'btn btn-sm', text: opts.action.label, onclick: (e) => { e.stopPropagation(); if (!opts.action.stays) kill(); opts.action.fn(e.currentTarget); } }) : null,
       opts.also ? h('button', { class: 'btn btn-text btn-sm', text: opts.also.label, onclick: (e) => { e.stopPropagation(); opts.also.fn(); kill(); } }) : null);
-    const kill = () => { el.style.opacity = '0'; el.style.transition = 'opacity .2s'; setTimeout(() => el.remove(), 200); };
+    const kill = () => { if (shownCauses.get(opts.cause) === el) shownCauses.delete(opts.cause); el.style.opacity = '0'; el.style.transition = 'opacity .2s'; setTimeout(() => el.remove(), 200); };
     el.addEventListener('click', kill);
     box.appendChild(el);
     for (const old of $$('.toast:not(.notice)', box).slice(0, -5)) old.remove();
@@ -727,7 +733,39 @@
     el.addEventListener('mouseenter', () => clearTimeout(timer));
     el.addEventListener('mouseleave', arm);
     arm();
+    el.__gone = kill; el.__arm = arm;
     return el;
+  }
+  const shownCauses = new Map();  // cause -> its notice
+  /** One notice for each cause of errors: what fails meanwhile is added to it, and Try again is on it. */
+  function causeToast(cause, what, ms) {
+    const was = shownCauses.get(cause), on = was && was.isConnected ? was : null;
+    what = what.trim().replace(/[\s.]+$/, '');
+    const failed = [...(on ? on.__failed.filter((x) => x !== what) : []), ...(what ? [what] : [])].slice(-3);
+    const text = [...failed, cause].join('. ');
+    const again = cause === NOT_THERE ? askAgainThere : S.saveErr === cause || (chatLeft && chatSaveErr === cause) ? saveAgain : null;
+    if (on && (!again || $('button', on))) { on.__failed = failed; $('.t-msg', on).textContent = text; on.__arm(); return on; }
+    if (on) on.remove();
+    const el = toast(text, 'error', { ms, cause, action: again && { label: 'Try again', stays: true, fn: again } });
+    el.__failed = failed;
+    shownCauses.set(cause, el);
+    return el;
+  }
+  /** Try again when research brain was gone: once it is there, loadStatus loads and saves what it could not. */
+  async function askAgainThere(btn) {
+    btn.disabled = true; btn.textContent = 'Trying';
+    await loadStatus();
+    if (S.online) { toast('research brain is there again.', 'ok'); return; }
+    btn.disabled = false; btn.textContent = 'Try again';
+    const el = shownCauses.get(NOT_THERE);
+    if (el) el.__arm();
+  }
+  /** Try again when something could not be saved: the note that is open, and the conversation. */
+  function saveAgain(btn) {
+    btn.closest('.toast').remove();  // (it is said again if it fails again)
+    if (S.saveErr && !S.gone) doSave();
+    chatSaveErr = '';
+    if (chatLeft) chatLeft();
   }
   /** What you have to know of your library (loadStatus): one card with one message at a time, which stays until you close
    *  it, the newest first. It counts as told once it is the one that shows. */
@@ -1175,6 +1213,7 @@
       if (S.unloaded === 'failed') refreshGraph();
       const back = !S.online || S.notThere;  // (also when it was away too shortly to be missed)
       S.status = st; S.online = true;
+      if (shownCauses.has(NOT_THERE)) shownCauses.get(NOT_THERE).__gone();
       // changed in another window, and this one did not hear that research brain stopped for it
       if (Drafts.lib && st.vault && st.vault !== Drafts.lib && window.__rbOther) window.__rbOther(st.vault);
       if (!Drafts.lib && st.vault) {
@@ -8897,8 +8936,9 @@
         chatLeft = mine.length ? () => { if (thread === S.chat && !S.chatBusy) persistChat(key, thread, title); else if (thread !== S.chat) chatLeft = null; } : null;
         // (research brain is not there: a question that goes unanswered says so in the conversation)
         if (!e.status && (S.chatBusy || (S.chat.length && S.chat[S.chat.length - 1].error))) return;
-        if (chatSaveErr !== e.message) toastErr(e, mine.length ? 'This conversation could not be saved. It stays here until you close the window' : 'The conversation kept here before was not put away');
+        const told = chatSaveErr === e.message;
         chatSaveErr = e.message;
+        if (!told) toastErr(e, mine.length ? 'This conversation could not be saved. It stays here until you close the window' : 'The conversation kept here before was not put away');
       });
   }
   /** Another window went on with this conversation: what was said there is shown here too, each message once. */
