@@ -254,7 +254,9 @@ AI answers are treated as untrusted, since text in a paper can steer them.
   shared folder) is not checked like a zip: its `state/` is used as it stands (a file that is no JSON is set aside, not overwritten), with the folders it names for documents,
   papers, linked PDFs and backups. Open only a folder you trust that way, or ask for a library zip.
 - **PowerPoint files** (a template, a deck given to a chat) are checked before unpacking: at most 150 MB per part, 400 MB in
-  total, 60 MB of XML, 20,000 parts.
+  total, 60 MB of XML, 20,000 parts. What a template shows only by an address outside its file (a linked picture, video,
+  sound, object or workbook) is left out of the decks made from it, so opening a deck fetches nothing
+  (`src/research_brain/slides_links.py`); links to click stay.
 - **The extension's annotate mode** ignores events a page script makes (`isTrusted`), so a page can't save text
   of its choosing as your highlight.
 

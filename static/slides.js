@@ -1368,7 +1368,7 @@
       // and a template whose slides could not be read back from the file: this preview is an approximation, said so
       const tplTheme = (view.theme && view.theme.mode === 'template') ? view.theme : null;
       const fnote = [tplTheme && !tplTheme.rendered && tplTheme.approx ? 'This preview is approximate: the slides could not be drawn from the template file itself. The downloaded .pptx is what counts.' : '',
-        (tplTheme && tplTheme.font_note) || ''].filter(Boolean).join(' ');
+        (tplTheme && tplTheme.font_note) || '', (tplTheme && tplTheme.link_note) || ''].filter(Boolean).join(' ');
       fontNote.textContent = fnote; fontNote.hidden = !fnote;
     }
     let bigAt = -1;  // which planned slide the large view shows
@@ -2087,7 +2087,7 @@
         const d2 = await templates(true);
         const tid = t.id === d2.default ? '' : t.id;  // your default template is what "let the app choose" uses
         await useTemplate(tid);
-        toast(`Added the template “${t.name}”. New slides use your default template (change it under Look).${t.font_note ? ' ' + t.font_note : ''}`, 'ok');
+        toast(`Added the template “${t.name}”. New slides use your default template (change it under Look).${t.font_note ? ' ' + t.font_note : ''}${t.link_note ? ' ' + t.link_note : ''}`, 'ok');
       } catch (e) { say(e.message, true); }
     });
 
@@ -2108,8 +2108,9 @@
       }
       return { figures, missing, charts };
     }
-    /** What the file's charts are, after the name of the file ("2 charts are editable in PowerPoint…"). */
-    const chartNote = (r) => (r && r.chart_note ? ' ' + r.chart_note : '');
+    /** What the file's charts are, after the name of the file ("2 charts are editable in PowerPoint…"), and what its template
+     *  links to that is not in it. */
+    const fileNote = (r) => [r && r.chart_note, r && r.link_note].filter(Boolean).map((x) => ' ' + x).join('');
     // the slides full window: arrow keys, Space, Page Up/Down, Home/End, a number then Enter, B for a black screen,
     // F for full screen, Esc to leave. link: {bus} when a presenter window drives it too (the two stay in step).
     function present(start, opener, link) {
@@ -2345,7 +2346,7 @@
       try {
         const { figures, missing, charts } = await fileFigures();
         const r = await api('POST', '/api/slides/open', { outline, template: outline.template || '', figures, charts });
-        if (r.opened) say(`Opened in PowerPoint (saved as ${r.name} in your Downloads).${missing.length ? ` Figure ${missing.join(', ')} couldn’t be added: add it in PowerPoint.` : ''}${r.font_note ? ' ' + r.font_note : ''}${chartNote(r)}`, !!missing.length || !!r.font_note);
+        if (r.opened) say(`Opened in PowerPoint (saved as ${r.name} in your Downloads).${missing.length ? ` Figure ${missing.join(', ')} couldn’t be added: add it in PowerPoint.` : ''}${r.font_note ? ' ' + r.font_note : ''}${fileNote(r)}`, !!missing.length || !!r.font_note);
         else { say(r.reason || 'Presenting in the browser.'); asPresent(); present(Math.max(0, shown()), openBtn); }
       } catch (e) { say(`Couldn’t open the slides: ${e.message}`, true); }
       finally { openBtn.disabled = false; }
@@ -2358,7 +2359,7 @@
         const r = await api('POST', '/api/slides/export', { outline, template: outline.template || '', figures, charts });
         download(r);
         // a font the deck uses that is not inside the file (app/slides_fonts.py export_note): said here, with its name
-        say((missing.length ? `Downloaded. Figure ${missing.join(', ')} couldn’t be turned into a picture: add it in PowerPoint.` : `Downloaded ${r.name}.`) + (r.font_note ? ' ' + r.font_note : '') + chartNote(r), !!missing.length || !!r.font_note);
+        say((missing.length ? `Downloaded. Figure ${missing.join(', ')} couldn’t be turned into a picture: add it in PowerPoint.` : `Downloaded ${r.name}.`) + (r.font_note ? ' ' + r.font_note : '') + fileNote(r), !!missing.length || !!r.font_note);
       } catch (e) { say(`Couldn’t make the file: ${e.message}`, true); }
       finally { dl.disabled = false; }
     });
@@ -2680,7 +2681,7 @@
         const fd = new FormData(); fd.append('file', f, f.name);
         const t = await api('POST', '/api/slides/templates', fd);
         await api('PUT', '/api/slides/templates/default', { id: t.id });  // added here to be used: it becomes the default
-        say(`Added “${t.name}”: new decks use it.${t.font_note ? ' ' + t.font_note : ''}`);
+        say(`Added “${t.name}”: new decks use it.${t.font_note ? ' ' + t.font_note : ''}${t.link_note ? ' ' + t.link_note : ''}`);
       } catch (e) { say(e.message, true); }
       paint();
     });
