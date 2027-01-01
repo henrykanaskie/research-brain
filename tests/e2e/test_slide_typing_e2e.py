@@ -290,3 +290,18 @@ def test_a_question_about_a_paper_does_not_bring_back_slides_changed_in_the_othe
     b.reload()
     b.wait_for_function("window.__rb && window.__rb.S.loaded && window.RBDrafts.lib")
     assert b.evaluate("id => window.RBDrafts.thread(id).map((m) => m.role)", key[6:]) == ["user", "assistant"] * 2
+
+
+@pytest.mark.parametrize("pause", [0, 150, 300])
+def test_the_last_letters_in_a_slide_are_there_when_the_window_is_closed_at_once(ctx, server, pause):
+    page = _deck(ctx, server)
+    _in_slide(page)
+    _type(page, " the last words")
+    page.wait_for_timeout(pause)
+    page.close()
+    page = _window(ctx, server)
+    expect(page.locator("#chat-log .md-visual-slides")).to_have_count(1)
+    _until(lambda: _decks(server) == [" the last words"], page)
+    assert page.evaluate("window.__rb.S.chat.some((m) => m.content.includes(' the last words'))")
+    page.wait_for_timeout(700)
+    assert page.evaluate("Object.keys(localStorage).filter((k) => k.includes('/answer.'))") == []

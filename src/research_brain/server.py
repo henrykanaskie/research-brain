@@ -3775,7 +3775,7 @@ class ChatAnswerIn(BaseModel):
     question: dict
     answer: dict
     title: str = ""
-    instead: str = ""
+    instead: str | list[str] = ""
     fresh: bool = False
 
 

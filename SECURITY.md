@@ -171,7 +171,8 @@ nothing it could sign in with.
 - Text you typed in a note, in a note on a piece of evidence or on a highlight beside its PDF, in a fragment or an idea card,
   in a line of Memory or of a week that is not saved yet, and a question, a search for papers, a request for writing help
   or an answer in a review that is not sent or graded yet, are also in the browser's (or the app window's) own storage for
-  this address, with the library they belong to (`static/drafts.js`), whether or not they are private. Each is removed when
+  this address, with the library they belong to (`static/drafts.js`), whether or not they are private, and so is an answer in the
+  chat, or an edit of one, that is not saved yet with its question. Each is removed when
   it is saved, sent or discarded (an answer in a review also when you close the review). Text whose note, paper or line was
   deleted meanwhile is offered when the app opens: it can become a new note, always a private one, or be discarded. The conversation about a
   paper, the saved views and filter of the map and what is attached to General are kept there the same way, and stay. When

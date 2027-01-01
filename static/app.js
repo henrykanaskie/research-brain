@@ -8916,7 +8916,8 @@
       ...(m.cut ? { cut: true } : {}), ...(m.stopped ? { stopped: true } : {}), ...((m.notes || []).length ? { notes: m.notes } : {}), ...(m.withheld ? { withheld: m.withheld } : {}), ...(m.sent ? { sent: m.sent } : {}), ...(m.left_out ? { left_out: m.left_out } : {}), ...(m.week ? { week: m.week } : {}), ...(m.weeks ? { weeks: m.weeks } : {}),
       ...((m.images || []).length || m.imagesDropped ? { imagesDropped: (m.images || []).length || m.imagesDropped } : {}) }));
   // answers shown here that are not yet saved with their conversation, kept in this browser until they are (Drafts): the
-  // window can be closed the moment an answer is there. conversation -> [{msg, question, answer, instead, fresh, title}]
+  // window can be closed the moment an answer is there, or a letter is typed in its slides. conversation -> [{msg, question,
+  // answer, instead, fresh, title}]
   const answers = new Map();
   function setAnswers(key, list) {
     if (list.length) answers.set(key, list); else if (!answers.delete(key)) return;
@@ -8931,10 +8932,27 @@
     setAnswers(key, [...list.filter((x) => x !== had), { msg, question, answer, instead, fresh, title: chatTitle() }]);
     if (Drafts.get(Drafts.own('answer.' + key)) && asked.delete(q.content)) keepBox();  // it is kept with its answer now, not in the box
   }
+  // an answer edited here -> what the library can have of it: the text saved last, and those sent since
+  const savedAs = new WeakMap();
+  /** An answer was edited, which said `was` before. */
+  function keepEdit(key, thread, m, was) {
+    const q = thread.slice(0, thread.indexOf(m)).reverse().find((x) => x.role === 'user'), list = answers.get(key) || [], had = list.find((x) => x.msg === m);
+    const [question, answer] = q ? keepable([q, m]) : [];
+    if (!answer) return;
+    if (!savedAs.has(m)) savedAs.set(m, [was, ...(had && had.instead ? [had.instead] : [])]);
+    setAnswers(key, [...list.filter((x) => x !== had), { msg: m, question, answer, instead: savedAs.get(m), fresh: !!(had && had.fresh), title: had ? had.title : thread === S.chat ? chatTitle() : '' }]);
+  }
+  /** The conversation is being sent. */
+  function answersSent(key, sent) {
+    for (const [m, text] of sent) { const t = savedAs.get(m); if (t && !t.includes(text)) savedAs.set(m, [t[0], ...t.slice(1).slice(-2), text]); }
+    const list = answers.get(key) || [];
+    if (list.some((x) => savedAs.has(x.msg))) setAnswers(key, list.map((x) => ({ ...x, instead: savedAs.get(x.msg) || x.instead })));
+  }
   /** What was just saved of a conversation is kept here no longer. */
-  function answersSaved(key, mine) {
+  function answersSaved(key, mine, sent) {
+    for (const [m, text] of sent) if (savedAs.has(m)) savedAs.set(m, [text]);
     const has = (m) => mine.some((x) => x.role === m.role && x.content === m.content);
-    setAnswers(key, (answers.get(key) || []).filter((x) => !has(x.answer)).map((x) => ({ ...x, fresh: x.fresh && !has(x.question) })));
+    setAnswers(key, (answers.get(key) || []).filter((x) => !has(x.answer)).map((x) => ({ ...x, instead: savedAs.get(x.msg) || x.instead, fresh: x.fresh && !has(x.question) })));
   }
   /** Answers that closed windows left of a conversation go into it, each under its question (app/chats.py add_answer).
    *  Whether there were any. */
@@ -8961,6 +8979,7 @@
     let mine = [], sent;
     return chatSaving = chatSaving.then(() => {  // as it is once the save before this one is done: that can bring what another window said
         mine = keepable(thread); sent = new Map(kept(thread).map((m) => [m, m.content]));
+        answersSent(key, sent);
         return api('PUT', `/api/chats/${encodeURIComponent(key)}`, { messages: mine, title, seen: chatSeen[key] || [], library: Drafts.lib });
       })
       .then((d) => {
@@ -8975,7 +8994,7 @@
           if (here && !RB.later(chatLog, catchUp)) persistChat(key, thread, title);
         }
         if (mine.filter((m) => asked.delete(m.content)).length) keepBox();
-        answersSaved(key, mine);
+        answersSaved(key, mine, sent);
         return true;
       })
       .catch((e) => {
@@ -9687,18 +9706,20 @@
       return next !== m.content && !!(m.content = next);
     };
     if (of === undefined) { if (S.chat.filter(put).length) saveEdited(chatKey(), S.chat); return; }
+    const was = (drawnFor.get(of) || of).content;
     // an edit you made changes the answer it was made in only, whichever conversation is open by now
     const gone = of instanceof Node && !of.isConnected, m = drawnFor.get(of) || of;
     const key = S.chat.includes(m) ? chatKey() : (Object.entries(S.chatThreads).find(([k, t]) => t.includes(m) && S.chatThreads['paper-' + k] !== t) || [])[0];  // (a paper's is there under its id too)
     if (key !== undefined && put(m)) {
-      saveEdited(key, S.chat.includes(m) ? S.chat : S.chatThreads[key], m);
+      saveEdited(key, S.chat.includes(m) ? S.chat : S.chatThreads[key], m, was);
       if (gone) renderChat();  // it was drawn again since: what is on the screen has it too
     } else if (gone) toast('That edit wasn’t kept: this answer was changed or taken away meanwhile. Make it again where it is now.', 'info');
   });
-  /** An answer was edited: a paper's conversation is kept in this browser at once (another window may be writing in it), and
-   *  the library's copy at once too, or, when letters follow one another, when the typing pauses. */
+  /** An answer was edited: that is kept in this browser at once (another window may be writing in a paper's conversation, and
+   *  this one may be closed), and the library's copy at once too, or, when letters follow one another, when the typing pauses. */
   const editT = {};
-  function saveEdited(key, thread, m) {
+  function saveEdited(key, thread, m, was) {
+    if (m) keepEdit(key, thread, m, was);
     if (key.startsWith('paper-')) savePaperThread(key.slice(6), thread);
     const title = thread === S.chat ? chatTitle() : '';
     const typing = editT[key];

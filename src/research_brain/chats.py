@@ -493,28 +493,33 @@ def save(store, key: str, messages: list, title: str = "", seen=None) -> dict:
         return d
 
 
-def add_answer(store, key: str, question: dict, answer: dict, title: str = "", instead: str = "", fresh: bool = False) -> bool:
+def add_answer(store, key: str, question: dict, answer: dict, title: str = "", instead: str | list[str] = "",
+               fresh: bool = False) -> bool:
     """An answer that a closed window had shown and not saved goes under its question, if that is still there and has no
-    other answer by now. `instead`: the text of the answer it took the place of (it read on and wrote it again). `fresh`:
-    the question had not been saved either, so it comes along. Whether it was added."""
+    other answer by now. `instead`: the text of the answer it took the place of (it read on and wrote it again), or, of an
+    answer you edited, each text it can have here; if it has none of them it was edited elsewhere too, and both are kept.
+    `fresh`: the question had not been saved either, so it comes along. Whether it was added."""
     key = valid_key(key)
     q, a = _clean(question), _clean(answer)
     if not q or not a or (q["role"], a["role"]) != ("user", "assistant"):
         return False
-    first = (_clean({**answer, "content": instead}) or {}).get("content")
+    edited = isinstance(instead, list)
+    first = [(_clean({**answer, "content": t}) or {}).get("content") for t in (instead if edited else [instead]) if t]
     with _lock:
         cur = load(store, key)
         msgs = cur["messages"]
         for i in [i for i, m in enumerate(msgs) if m["role"] == "user" and m["content"] == q["content"]][::-1]:
-            after = msgs[i + 1] if i + 1 < len(msgs) else None
-            if after is None or after["role"] == "user":
+            end = next((j for j in range(i + 1, len(msgs)) if msgs[j]["role"] == "user"), len(msgs))
+            there = [m["content"] for m in msgs[i + 1:end]]  # (two, when it was edited in two windows)
+            if a["content"] in there:
+                return False
+            at = next((i + 1 + there.index(t) for t in first if t in there), None)
+            if at is not None:
+                msgs[at] = {**a, **{k: msgs[at][k] for k in DONE_TO if k in msgs[at]}}
+                break
+            if not there or edited:
                 msgs.insert(i + 1, a)
                 break
-            if after["content"] == first:
-                msgs[i + 1] = {**a, **{k: after[k] for k in DONE_TO if k in after}}
-                break
-            if after["content"] == a["content"]:
-                return False
         else:
             if not fresh:
                 return False

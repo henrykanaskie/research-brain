@@ -582,6 +582,14 @@ def test_an_answer_of_a_closed_window_goes_under_its_question(client):
     assert kept()[3] == "to two, having read on" and len(kept()) == 6
     assert add(question=q("never saved"), answer=a("nor this"), fresh=True, title="General", key="general")
     assert kept("general") == ["never saved", "nor this"] and client.get("/api/chats/general").json()["title"] == "General"
+    # an edit of an answer takes the place of any text it can have here, and stands beside one that was edited elsewhere too
+    put([q("one"), a("slides, as saved last"), q("two"), a("to two")])
+    assert add(question=q("one"), answer=a("slides, last letters"), instead=["slides", "slides, as saved last"])
+    assert kept() == ["one", "slides, last letters", "two", "to two"]
+    assert not add(question=q("one"), answer=a("slides, last letters"), instead=["slides"])
+    assert add(question=q("one"), answer=a("slides, mine"), instead=["slides"])
+    assert kept() == ["one", "slides, mine", "slides, last letters", "two", "to two"]
+    assert add(question=q("one"), answer=a("slides, typed on"), instead=["slides, last letters"]) and kept()[1:3] == ["slides, mine", "slides, typed on"]
     client.delete("/api/chats/library")
     assert not add(question=q("one"), answer=a("to one")) and kept() == []
     assert client.post("/api/chats/..x/answer", json={"question": q("one"), "answer": a("b")}).status_code == 400
