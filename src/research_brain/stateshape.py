@@ -48,7 +48,7 @@ SHAPES = {
     "privacy.json": {"private_by_default": [TEXT], "web_search": YESNO, "web_with_attachments": YESNO, "private_ok_for_local_ai": YESNO},
     "private_seen.json": each([TEXT]),
     "private_lost.json": each({"title": TEXT, "at": TEXT, "type": TEXT, "parent": TEXT, "links": [TEXT], "part": YESNO, "renamed": TEXT, "words!!": TEXT,
-                               "t": NUMBER, "edge": TEXT, "in": [TEXT], "over": TEXT, "was": TEXT}),
+                               "t": NUMBER, "edge": TEXT, "in": [TEXT], "over": TEXT, "was": TEXT, "back": NUMBER}),
     "region_names.json": _NAMES, "region_ai_names.json": _NAMES, "subsections.json": _NAMES,
     "region_made_names.json": [TEXT], "region-names-asked.json": [TEXT],
     "placed.json": {"seen": [TEXT]},
@@ -86,6 +86,7 @@ _QUANTITY = {"name": TEXT, "value": NUMBER, "uncertainty": NUMBER, "unit": TEXT,
 _CARD = {"id": TEXT, "kind": TEXT, "text": TEXT, "latex": TEXT, "status": TEXT, "origin": TEXT, "created": TEXT, "updated": TEXT,
          "quantity": _QUANTITY, "locator": {"quote": TEXT, "section": TEXT}}
 HERE = {
+    ".index/private_lost.json": SHAPES["private_lost.json"],
     "state/meta.json": {"had": [TEXT]},
     "state/library.json": {"documents": TEXT},
     "state/papers.json": {"folder": TEXT, "online_only": YESNO},
@@ -174,7 +175,7 @@ def shape_at(path):
     if above == "state":
         return SHAPES.get(f"{folder}/")
     if folder == ".index":
-        return IN_INDEX.get(name)
+        return IN_INDEX.get(name) or HERE.get(f".index/{name}")
     return HERE.get(f"{folder}/{name}") or HERE.get(f"{folder}/") or HERE.get(name)
 
 
