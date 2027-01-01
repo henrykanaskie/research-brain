@@ -312,6 +312,32 @@ def test_a_script_can_be_written_while_manim_is_installed(ctx, server):
     _goes_on(ctx, page, box, lambda: _asked(page, "/api/manim/status"))
 
 
+# ---------------------------------------------------------------- beside a PDF
+def test_a_note_on_a_highlight_can_be_typed_while_another_window_highlights(ctx, server):
+    pid = _paper(server)
+    frag = {"type": "fragment", "parent": pid, "page": 1, "locator": "p. 1"}
+    fid = _call(server["base"], "POST", "/api/notes", {**frag, "quote": "Ions enter the sheath"})["id"]
+    other = _call(server["base"], "POST", "/api/notes", {**frag, "quote": "Bohm speed"})["id"]
+    page = ctx.new_page()
+    page.goto(f"{server['base']}/viewer/{pid}")
+    box = page.locator(f'.frag[data-id="{fid}"] textarea')
+    page.wait_for_function("window.RBDrafts.lib")
+    page.locator(f'.frag[data-id="{fid}"]').get_by_role("button", name="Add note").click()
+    page.wait_for_timeout(1500)  # (it listens to what other windows change)
+
+    def again():
+        _call(server["base"], "DELETE", f"/api/fragments/{other}")
+        expect(page.locator("#fragItems .frag")).to_have_count(1)
+    _goes_on(ctx, page, box, again)
+    # and its own highlight is deleted: what is typed is there to copy, and to go on with
+    box = page.locator("#fragItems .edit textarea")
+
+    def gone():
+        _call(server["base"], "DELETE", f"/api/fragments/{fid}")
+        expect(page.locator("#fragItems .gone")).to_be_visible()
+    _goes_on(ctx, page, box, gone)
+
+
 def test_nothing_is_drawn_under_a_dialog_opened_from_the_box(ctx, server):
     """The cursor goes back to it."""
     page = _page(ctx, server)
