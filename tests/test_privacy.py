@@ -709,6 +709,39 @@ OBS = "obsidian://open?vault=v&file="
 
 
 @pytest.mark.parametrize("text, sent", [
+    # another program's address, and this computer's own server
+    ("see vscode://file/home/u/Quokka%20plan.md:12:3, then", "see a private note, then"),
+    ("[Quokka plan](vscode://file/home/u/Quokka%20plan.md:12)", "[[a private note]]"),
+    ("app://obsidian.md/Quokka%20plan", "a private note"),
+    ("zotero://x/Quokka%20plan.md", "a private note"),
+    ("file:///home/u/Notes/Quokka%20plan", "a private note"),
+    ("vscode://file/n/Quokka plan.md", "vscode://file/n/a private note"),
+    ('file:///n/a.png "see vscode://n/Quokka%20plan.md"', 'file:///n/a.png "see a private note"'),
+    ("things:///show?query=Quokka%20plan", "a private note"),
+    ("(http://127.0.0.1:8000/#note=quokka-plan)", "(a private note)"),
+    ("http://localhost/#a=1&note=quokka-plan.", "a private note."),
+    ("http://[::1]:8000/viewer/quokka-plan#page=3", "a private note"),
+    ("http://0.0.0.0/api/notes/quokka-plan/pdf", "a private note"),
+    ("localhost:8765/pdf/quokka-plan/annotated", "a private note"),
+    ("http://localhost/enter?next=%2F%23note%3Dquokka-plan", "a private note"),
+    ("[Quokka plan](http://localhost:8765/Notes/Quokka%20plan.md)", "[[a private note]]"),
+    ("[it](/#note=quokka-plan) [it] (/#note=quokka-plan)", "[[a private note]] [[a private note]]"),
+    *((t, t) for t in (
+        # a web address, and one of this computer that names nothing private
+        "https://a.org/Quokka%20plan.md", "[x](https://a.org/#note=quokka-plan)", "https://localhost.org/viewer/quokka-plan",
+        "http://127.0.0.1.nip.io/viewer/quokka-plan", "http://localhost@a.org/viewer/quokka-plan", "ftp://a.org/Quokka%20plan.md",
+        "https://a.org/localhost:80/viewer/quokka-plan", "[x](mailto:quokka-plan)", "doi:10.1/quokka-plan",
+        "http://localhost:8888/#note=open", "vscode://file/n/Open.md:3", "file:///n/Quokka%20plan.csv", "at localhost: Quokka plan",
+        "http://localhost:8888/Quokka%20plan/x.png", "std::Quokka plan")),
+])
+def test_an_address_of_this_computer_does_not_name_a_private_note_and_the_web_stays(lib, text, sent):
+    s, P = lib
+    s.create({"type": "note", "title": "Quokka plan", "body": "mine"})
+    s.create({"type": "note", "title": "Open", "body": "yours", "private": False})
+    assert P.scrub(text) == sent and P.find_leaks(sent) == []
+
+
+@pytest.mark.parametrize("text, sent", [
     # an address says where it goes, whatever stands around it and however short the name is
     (f"[1]: {OBS}Quokka my plan", "[1]: a private note my plan"),
     (f"[Quokka] ({OBS}Quokka)", HIDDEN),
@@ -769,7 +802,9 @@ def test_each_item_of_a_request_has_its_own_numbered_links(lib, line):
                                   "\\href{a}{" + "{" * 60000, "obsidian://a " * 5000, "[a]:" + " " * 60000, "<a " * 20000 + "href=x.md", "%20" * 20000 + ".md",
                                   "[a] [" * 12000 + "\n[a]: x.md", "](a(" * 15000, "href=x " * 9000,
                                   ("[" * 3000 + "](Quokka%20plan.md)" * 5000) * 3, "<a href='Quokka%20plan.md'>" * 11000, "obsidian://a%20(b)%20c" * 13000,
-                                  "obsidian://open?file=Quokka%20plan," * 8000, "obsidian://" + "." * 300000, "(`" * 150000 + "x.mdword"])
+                                  "obsidian://open?file=Quokka%20plan," * 8000, "obsidian://" + "." * 300000, "(`" * 150000 + "x.mdword",
+                                  "http://localhost/#note=" * 13000, "a://" * 75000, "a.b-" * 75000 + "://x", "127." * 75000,
+                                  "/viewer/" * 37500 + "x", "http://localhost/viewer/" + "/notes/" * 40000, "app://x/Quokka%20plan," * 13000])
 def test_no_text_of_an_ordinary_size_takes_long(lib, text):
     import time
     s, P = lib
