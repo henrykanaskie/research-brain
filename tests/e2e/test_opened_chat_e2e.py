@@ -367,6 +367,27 @@ def test_a_message_that_hung_the_app_waits_for_a_click(page, srv, what):
     expect(held).to_have_count(0)
 
 
+def test_a_long_conversation_writes_each_mark_once(page, srv):
+    """Each answer wrote the marks of all the others again: 200 of them stopped the window for a second or two."""
+    took = page.evaluate("""async (n) => {
+      let writes = 0;
+      for (const f of ['setItem', 'removeItem']) {
+        const was = Storage.prototype[f];
+        Storage.prototype[f] = function (k, ...v) { if (/^rb(mark|now)\\./.test(k)) writes++; return was.call(this, k, ...v); };
+      }
+      window.__rb.S.chat = Array.from({ length: 2 * n }, (_, i) => (i % 2 ? { role: 'assistant', content: `Answer ${i}: ` + 'the wave **damps** in the sheath. '.repeat(20) } : { role: 'user', content: `Question ${i}` }));
+      const t0 = performance.now();
+      window.__rb.renderChat();
+      const ms = Math.round(performance.now() - t0);
+      await new Promise((r) => setTimeout(r, 2500));
+      return { writes, ms };
+    }""", 200)
+    print(took)
+    assert 200 <= took["writes"] <= 200 * 12, took
+    _no_marks(page)
+    assert page.evaluate("Object.keys(localStorage).filter((k) => k.startsWith('rbnow.'))") == []
+
+
 def test_two_windows_drawing_at_once_leave_no_mark_behind(page, srv):
     """The windows kept their marks in one list, each writing back what it had read: a mark the other had just taken
     away came back for good, and what it stood for waited for a click though nothing was wrong with it."""

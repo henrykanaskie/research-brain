@@ -67,22 +67,43 @@
     return ((b >>> 0) * 0x200000 + (a >>> 11)).toString(36);
   };
   const mark = (h, on) => { try { if (on) localStorage.setItem(MARK + h, String(Date.now())); else localStorage.removeItem(MARK + h); } catch { /* storage blocked: everything is drawn */ } };
-  const ageOf = (h) => { try { const at = Number(localStorage.getItem(MARK + h)); return at ? Math.abs(Date.now() - at) : 0; } catch { return 0; } };
-  try {  // (the newest 200 are kept: a mark that is left behind stays until what it stands for is drawn)
-    const old = Object.keys(localStorage).filter((k) => k.startsWith(MARK)).sort((a, b) => localStorage[b] - localStorage[a]).slice(200);
-    for (const k of old) localStorage.removeItem(k);
+  // Of all a window has marked, only what it was at when it stopped is to blame: that is in an entry of the window's own
+  // (rbnow.<window>: when, and which). None: all of them are. So a mark is made once and taken away once, and a
+  // conversation of 200 answers doesn't write those of all the others again for each.
+  const NOW = 'rbnow.', ME = Math.random().toString(36).slice(2);
+  const ageOf = (h) => {
+    try {
+      const [at, by] = (localStorage.getItem(MARK + h) || '').split(' ');
+      if (!Number(at)) return 0;
+      const [then, ...which] = ((by && localStorage.getItem(NOW + by)) || '').split(' ');
+      return which.length && !which.includes(h) ? 0 : Math.abs(Date.now() - Math.max(Number(at), Number(then)));
+    } catch { return 0; }
+  };
+  try {  // (the newest are kept: a mark that is left behind stays until what it stands for is drawn)
+    for (const [kind, n] of [[MARK, 200], [NOW, 20]]) {
+      const old = Object.keys(localStorage).filter((k) => k.startsWith(kind)).sort((a, b) => parseInt(localStorage[b], 10) - parseInt(localStorage[a], 10)).slice(n);
+      for (const k of old) localStorage.removeItem(k);
+    }
   } catch { /* storage blocked */ }
   const keyOf = (lang, src) => hashOf(norm(lang) + '\u0000' + src);
   const inside = [], drawing = new Map(), showing = new Set();  // worked on this very moment; drawn over several tasks (how many of each); done, and not painted yet
   const allowed = new Set();  // those you pressed Draw it for
-  let painting = false, mine = [];  // a frame has begun with some of showing in it; the marks this window has made
-  /** The marks as they should be now: only what is to blame if this moment never ends. That is what is worked on, else
-   *  what is being drawn, and what was put in the page once the browser paints it (or while nothing is being drawn). */
-  function put() {
-    const on = inside.length ? inside.slice(-1) : [...new Set([...drawing.keys(), ...(painting || !drawing.size ? showing : [])])];
-    for (const h of mine) if (!on.includes(h)) mark(h, false);
-    for (const h of on) mark(h, true);
-    mine = on;
+  let painting = false;  // a frame has begun with some of showing in it
+  const mine = new Set();  // the marks this window has made
+  let said = '', saidAt = 0;  // what the entry of this window says, and since when
+  /** The mark of h as it should be now, and what is to blame if this moment never ends: what is worked on, else what is
+   *  being drawn, and what was put in the page once the browser paints it (or while nothing is being drawn). */
+  function put(h) {
+    const on = inside.includes(h) || drawing.has(h) || showing.has(h);
+    const at = inside.length ? inside.slice(-1) : painting ? [] : [...drawing.keys()];
+    try {
+      if (on && !mine.has(h)) { mine.add(h); localStorage.setItem(MARK + h, `${Date.now()} ${ME}`); }
+      if (!on && mine.delete(h)) mark(h, false);
+      const say = at.join(' ');
+      if (say === said && Date.now() - saidAt < 500) return;
+      said = say; saidAt = Date.now();
+      if (say) localStorage.setItem(NOW + ME, `${saidAt} ${say}`); else localStorage.removeItem(NOW + ME);
+    } catch { /* storage blocked */ }
   }
   /** Whether its last drawing never ended. (A mark of the last two seconds is another window's, at it right now.) */
   const held = (h) => !allowed.has(h) && !inside.includes(h) && !drawing.has(h) && !showing.has(h) && ageOf(h) > 2000;
@@ -90,19 +111,19 @@
   function show(h) {
     showing.add(h);
     let over = false;
-    const done = () => { if (over) return; over = true; showing.delete(h); if (!showing.size) painting = false; put(); };
-    requestAnimationFrame(() => { painting = !over; if (painting) put(); requestAnimationFrame(() => setTimeout(done, 0)); });
+    const done = () => { if (over) return; over = true; showing.delete(h); if (!showing.size) painting = false; put(h); };
+    requestAnimationFrame(() => { if (!over) { painting = true; put(h); } requestAnimationFrame(() => setTimeout(done, 0)); });
     setTimeout(done, 1500);
   }
   /** fn(), marked while it runs and until what it made is painted (a page is not: static/pages.js watches it from there). */
   function run(h, fn, paints = true) {
-    inside.push(h); put();
-    try { const r = fn(); if (paints) show(h); return r; } finally { inside.pop(); put(); }
+    inside.push(h); put(h);
+    try { const r = fn(); if (paints) show(h); return r; } finally { inside.pop(); put(h); }
   }
   /** The same for a drawing that takes several tasks: the function this gives back says it is over, and with `true` that
    *  it is in the page and has to be painted. */
   function begin(h) {
-    drawing.set(h, (drawing.get(h) || 0) + 1); put();
+    drawing.set(h, (drawing.get(h) || 0) + 1); put(h);
     let over = false;
     return (shown) => {
       if (over) return;
@@ -110,11 +131,11 @@
       const n = drawing.get(h) - 1;
       if (n > 0) drawing.set(h, n); else drawing.delete(h);
       if (shown) show(h);
-      put();
+      put(h);
     };
   }
   // a window that closes while it draws was not stuck
-  window.addEventListener('pagehide', () => { for (const h of mine) mark(h, false); });
+  window.addEventListener('pagehide', () => { for (const h of mine) mark(h, false); try { localStorage.removeItem(NOW + ME); } catch { /* storage blocked */ } });
   const hang = { hashOf, mark, ageOf, keyOf, held, run, begin, allow: (h) => { allowed.add(h); } };
 
   const asked = new Map();  // lang + source -> Promise<fixed source | ''>
