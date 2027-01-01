@@ -112,8 +112,10 @@ def test_selecting_part_of_an_answer_copies_readable_text(srv, engine):
         assert _wait(page, "!!window.__clip['text/plain']")
         sel = page.evaluate("window.__clip['text/plain']")
         # Settings › Creations › Copying: LaTeX instead
-        page.evaluate("window.RBCopyText.setMode('latex'); window.__clip = {}; document.execCommand('copy')")
-        assert _wait(page, "!!window.__clip['text/plain']")
+        did = page.evaluate("""() => { let events = 0; document.addEventListener('copy', () => { events++; }, true);
+          window.RBCopyText.setMode('latex'); window.__clip = {}; const selected = window.getSelection().toString().length;
+          return { selected, copied: document.execCommand('copy'), events }; }""")
+        assert _wait(page, "!!window.__clip['text/plain']"), did  # (failed once in WebKit on a slow machine, and didn't say why)
         latex = page.evaluate("window.__clip['text/plain']")
         page.evaluate("window.RBCopyText.setMode('readable')")
         b.close()
