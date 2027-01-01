@@ -825,3 +825,15 @@ def test_an_answer_of_a_closed_window_goes_under_its_question(client):
     client.delete(f"/api/chats/{away}")
     assert not add("u1", "a1") and kept() == []
     assert client.post("/api/chats/..x/answer", json={"question": _msgs("u1")[0], "answer": _msgs("a1")[0]}).status_code == 400
+
+
+def test_delete_finds_the_conversation_that_is_meant(server):
+    from research_brain import chats
+    say = lambda i: [{"role": "user", "content": i, "id": i}]  # noqa: E731
+    chats.save(server.store, "library", say("one"), gone=[])
+    away = chats.put_away(server.store, "library", ["one"])["key"]
+    chats.save(server.store, "library", say("two"), gone=[])
+    assert chats.delete(server.store, "library", ["none of them"]) == ""
+    assert chats.delete(server.store, "library", ["one"]) == away
+    assert [t["key"] for t in chats.list_threads(server.store)] == ["library"]
+    assert chats.delete(server.store, away, ["two"]) == "library" and chats.list_threads(server.store) == []

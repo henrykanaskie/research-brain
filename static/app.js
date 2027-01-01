@@ -10068,8 +10068,9 @@
         const del = h('button', { class: 'btn btn-text btn-sm pc-del', type: 'button', text: 'Delete', title: 'Delete this conversation',
           onclick: async (e) => {
             e.stopPropagation();
-            if (!stamp || here) S.chatGen = (S.chatGen || 0) + 1;
-            try { await chats.forget(t.key, here ? base : ''); } catch (err) { toastErr(err, 'Could not delete it'); return; } finally { renderChat(); }
+            const shows = chats.shown(base, rows) === t;
+            if (!stamp || shows) S.chatGen = (S.chatGen || 0) + 1;
+            try { await chats.forget(t, shows ? base : ''); } catch (err) { toastErr(err, 'Could not delete it'); return; } finally { renderChat(); }
             row.remove();
           } });
         const row = h('div', { class: 'pc-row' + (now ? ' now' : ''), role: 'button', tabindex: '0', title: now ? 'The conversation you’re in' : 'Open this conversation',

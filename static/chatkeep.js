@@ -56,6 +56,7 @@
     let chain = Promise.resolve(), loading = Promise.resolve();
     const before = {};           // the conversation that was here last under a key: a letter may still be typed in it
     const waiting = new Map();  // the message you are in a box of -> what another window made of it meanwhile
+    const remove = (t) => call('DELETE', path(t.key, '?' + (t.ids || []).map((id) => 'id=' + encodeURIComponent(id)).join('&')));
     const path = (key, more = '') => `/api/chats/${encodeURIComponent(key)}${more}`;
     const call = page.api;
     const isSaved = (m) => saved.get(stamp(m)) === rev(m);
@@ -106,6 +107,7 @@
         open.add(thread);
         const messages = keepable(thread), revs = thread.filter(isKept).map((m) => [m, rev(m)]);
         const d = await call('PUT', path(key), { messages, title, gone: gone(thread), begun: other.has(thread) || (begun.has(thread) && !known.has(thread)), by: win, library: Drafts.lib });
+        if (deleted.has(thread)) { await remove({ key: d.key, ids: messages.slice(-1).map((m) => d.names[m.id] || m.id) }); return null; }  // (it was on its way as you did)
         for (const [id, now] of Object.entries(d.names)) {  // (an earlier save got there without its reply, and came back as a message of its own)
           const twin = thread.findIndex((m) => m.id === now), m = thread.find((x) => x.id === id);
           if (m && twin >= 0) thread.splice(twin, 1);
@@ -323,12 +325,17 @@
         take(key, threads[key], d);
         journal(key);
       },
-      /** A conversation is deleted, with what was typed in it last. `key`: where this window shows it, if it does. */
-      async forget(at, key) {
-        const thread = key && threads[key];
-        if (thread) { deleted.add(thread); (at === key ? open : begun).add(threads[key] = []); }
-        try { await call('DELETE', path(at)); } catch (e) { if (thread) { deleted.delete(thread); threads[key] = thread; } throw e; }
-        if (thread) journal(key);
+      /** A conversation of Past chats is deleted, with what was typed in it last.
+       *  `key`: where this window shows it, if it does. */
+      async forget(t, key) {
+        const thread = key && threads[key], none = [];
+        if (thread) { deleted.add(thread); threads[key] = none; }
+        let d;
+        try { d = await remove(t); }
+        catch (e) { if (thread) { deleted.delete(thread); if (threads[key] === none) threads[key] = thread; } throw e; }
+        if (!thread) return;
+        (d.key === key ? open : begun).add(none);  // (the current one in the library is another by now: it stays that)
+        journal(key);
       },
       /** A question that nothing follows, or null while that is not known: null, or what is said of it. */
       noAnswer: (key, m) => ({ true: 'It is being answered in another window.', false: 'No answer was saved.' })[Drafts.elsewhere(key, stamp(m).id, async (over) => {

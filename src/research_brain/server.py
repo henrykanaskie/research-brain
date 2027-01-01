@@ -27,7 +27,7 @@ for _ext, _type in ((".mjs", "text/javascript"), (".js", "text/javascript"), (".
     mimetypes.add_type(_type, _ext)
 
 import numpy as np
-from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from starlette.concurrency import run_in_threadpool
@@ -3846,12 +3846,14 @@ def api_chat_reopen(key: str):
 
 
 @app.delete("/api/chats/{key}")
-def api_chat_thread_delete(key: str):
+def api_chat_thread_delete(key: str, id: list[str] = Query(default=[])):
+    """id: messages of the one that is meant, as the list had them (app/chats.py delete)."""
     from . import chat_session
-    chat_session.drop(key)
-    _chat_call(lambda k: chats_mod.delete(store, chats_mod.valid_key(k)), key)
-    _chat_changed(key)
-    return {"ok": True}
+    key = _chat_call(chats_mod.delete, store, key, id)
+    if key:
+        chat_session.drop(key)
+        _chat_changed(key)
+    return {"ok": True, "key": key}
 
 
 # Every chat may draw (diagrams, charts, figures; static/visuals.js draws them) and may remember a lasting fact

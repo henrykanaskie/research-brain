@@ -393,6 +393,39 @@ def test_past_chats_says_which_conversation_this_window_has(ctx, server, does):
         _until(lambda: there() == ["A third", "Something new"], a)
 
 
+def test_delete_in_past_chats_is_of_the_one_in_the_list(ctx, server):
+    """The list was open as another window began a new conversation, and that one was deleted."""
+    _put(server, DECK)
+    a, b = _window(ctx, server), _window(ctx, server)
+    a.locator("#btn-chat-history").click()
+    expect(a.locator(".pc-row.now")).to_have_count(1)
+    b.locator("#btn-chat-clear").click()
+    _until(lambda: b.evaluate("window.__rb.S.chat.length") == 0, b)
+    _ask(b, "Something new")
+    _ended(b)
+    a.bring_to_front()
+    a.locator(".pc-row.now .pc-del").click()
+    there = lambda: [x for t in _call(server["base"], "GET", "/api/chats") for x in _kept(server, t["key"])[:1]]  # noqa: E731
+    _until(lambda: there() == ["Something new"], a)
+    assert a.evaluate("window.__rb.S.chat.length") == 0
+    a.keyboard.press("Escape")
+    _ask(a, "A third")
+    _ended(a)
+    _until(lambda: sorted(there()) == ["A third", "Something new"], a)
+
+
+def test_what_is_deleted_while_it_is_saved_stays_deleted(ctx, server):
+    _put(server, DECK)
+    page = _window(ctx, server)
+    page.evaluate(SLOW, [["PUT"], "2500"])
+    page.evaluate("() => { window.__rb.S.chat.push({ role: 'user', content: 'More' }, { role: 'assistant', content: 'Of it', passages: [] }); window.__rb.persistChat(); }")
+    page.locator("#btn-chat-history").click()
+    page.locator(".pc-row.now .pc-del").click()
+    _until(lambda: _call(server["base"], "GET", "/api/chats") == [], page)
+    page.wait_for_timeout(3500)
+    assert _call(server["base"], "GET", "/api/chats") == [] and page.evaluate("window.__rb.S.chat.length") == 0
+
+
 @pytest.mark.parametrize("how", ["New chat", "Delete"])
 def test_new_chat_says_where_the_last_one_is(ctx, server, how):
     """"The last one is in Past chats" was said of one that was deleted in another window."""
