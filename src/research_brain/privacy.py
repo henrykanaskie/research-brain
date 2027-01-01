@@ -64,6 +64,7 @@ Nothing here imports numpy or the web stack.
 """
 from __future__ import annotations
 
+import array
 import base64
 import bisect
 import datetime as dt
@@ -75,6 +76,7 @@ import itertools
 import json
 import os
 import re
+import sys
 import threading
 import time
 import unicodedata
@@ -141,6 +143,7 @@ _folders_were: list | None = None  # see _look_now()
 _item_cache: dict = {}      # id -> (key, frozenset of shingle hashes)
 _checked_at = 0.0
 _log_lock = threading.Lock()
+_lost_read: tuple = (None, {}, None)  # which private_lost.json was read last, what it holds, and its words (_lost_index)
 _lost_lock = threading.Lock()  # (not _lock: the index calls files_changed while it holds its own)
 
 
@@ -631,9 +634,9 @@ def _counted(text: str) -> list[str]:
     return [w for w in words(text) if not w.isdigit()]
 
 
-def _kept_hash(run: tuple) -> bytes:
+def _kept_hash(run: tuple) -> int:
     """A hash of 8 words that is the same after a restart (hash() is not), and that they can't be read back from."""
-    return hashlib.blake2b(" ".join(run).encode("utf-8", "surrogatepass"), digest_size=8).digest()
+    return int.from_bytes(hashlib.blake2b(" ".join(run).encode("utf-8", "surrogatepass"), digest_size=8).digest(), sys.byteorder)
 
 
 def _shingle_hashes(ws: list[str], index_side: bool, of=hash) -> list:
@@ -659,19 +662,29 @@ def _title_key(s: str) -> str:
 
 
 # An address that only works on this computer: another program's (obsidian:, vscode:, file:, ...), or this computer's own server.
-# Every other one is a web address, and is left alone
+# Every other one is a web address, and is left alone. Nobody can list every scheme there is, so one that is in neither list here
+# goes by what stands after the ://. A name on a network (a domain, git@..., a port) is a web address; "open", "x" or nothing is a
+# program's. In what is still unclear (hdfs://cluster/data, and http://localhost:3000/api/users, which any program may serve) a
+# plain word is no name of a note: see _PLAIN_RE
 _HERE_HOST = r"(?:localhost|127(?:\.\d{1,3}){3}|0\.0\.0\.0|\[::1\])(?::\d+)?(?![\w.@-])"
 _FAR = r"(?:ftps?|sftp|ssh|git|svn|wss?|doi|arxiv|urn|ircs?|news|nntp|gopher|telnet|ldaps?|imaps?|rtsps?|s3|gs|mailto)://"
-_HERE = (rf"(?:obsidian://|(?<![a-z0-9+.-])(?!{_FAR})[a-z][a-z0-9+.-]{{0,20}}(?<!http)(?<!https)(?<!obsidian)://"
+_PROGRAM = (r"(?:obsidian|file|app(?=://obsidian\.md)|vscod[a-z-]{0,12}|cursor|windsurf|zed|typora|zotero|things|logseq|bear|notion|joplin|evernote"
+            r"|craftdocs|ulysses|drafts|x-devonthink-item|ms-[a-z]{1,12})")
+_ON_A_NETWORK = (rf"(?!(?:[^\s/?#@\"'<>]{{0,200}}@)?{_HERE_HOST})(?:[^\s/?#@\"'<>]{{0,200}}@|[\w.-]{{1,200}}:\d"
+                 r"|(?!(?:com|org|net|io)\.)(?:[\w-]{1,63}\.){1,8}(?!md(?![\w-]))[a-z]{2,63}(?![\w.-])|\d{1,3}(?:\.\d{1,3}){3}(?![\w.-]))")   # (obsidian.md is a file's name as well, com.a.notes a program's)
+_HERE = (rf"(?:(?<![a-z0-9+.-])file:/(?!/)|{_PROGRAM}://|(?<![a-z0-9+.-])(?!{_FAR})[a-z][a-z0-9+.-]{{0,20}}(?<!http)(?<!https)(?<!obsidian)://(?!{_ON_A_NETWORK})"
          rf"|(?:https?://|(?<![\w.@/=&-])){_HERE_HOST}(?=[/?#]))")
+_PROGRAM_RE = re.compile(rf"(?i)[a-z0-9+.-]{{0,20}}?{_PROGRAM}:/|obsidian:|[a-z][a-z0-9+.-]{{0,20}}:///")   # ("seevscode://": a space was lost)
+_PLAIN_RE = re.compile(r"[a-z0-9_]+")   # "users", "main", "index"
 _HERE_RE = re.compile(f"(?i){_HERE}")
 # What can hold a link that is not a [[link]]: (target), (<target with spaces> "title") after a [text], a [label]: target line
-# further down, <file.md>, an address on this computer, href or src in HTML, and \\href{target}{text} in LaTeX
+# further down, <file.md>, an address on this computer, href or src in HTML, and \\href{target}{text} and \\input{file} in LaTeX
 _MD_LINK_RE = re.compile(r"(?im)\][ ]?\((?P<in>(?:[ \t]*\n[ \t]*)?[^()\n]*(?:\([^()\n]*\)[^()\n]*)*(?:\n[ \t]*(?:\"[^\"\n]*\"|'[^'\n]*'|\([^()\n]*\))\s*)?)\)|^(?:[ \t>]|[-*+][ \t]|\d{1,3}[.)][ \t]){0,9}\[(?!\^)[^\[\]\n]+(?:\n[^\[\]\n]+)*\]:[ \t]*(?:\n[ \t]*)?(?P<ref><[^<>\n]+>|[^\s<>]+)(?:[ \t]+(?:\"[^\"\n]*\"|'[^'\n]*'|\([^()\n]*\)))?"
                          r"|<(?P<auto>[^<>\n\"'=]+\.md(?:#[^<>\n]*)?)>|\b(?:href|src)[ \t]*=[ \t]*(?P<attr>\"[^\"\n]*\"|'[^'\n]*'|[^\s\"'<>]+)"
                          r"|\\href[ \t]*\{(?P<tex>[^{}\n]*)\}(?:[ \t]*\{(?:[^{}\n]|\{[^{}\n]*\})*\})?"
+                         r"|\\(?:[a-z]{0,20}input|include(?!graphics)|subfile)[a-z]{0,20}\*?[ \t]*(?:\[[^\[\]\n:]*\][ \t]*)?\{(?P<file>[^{}\[\]\n:]*)\}"
                          r"|(?P<here>" + _HERE + r"(?:[^\s<>()\[\]\"']|'(?=\w{0,3}%20))+(?:(?<=%20)\([\w%.-]*\)(?:%20[\w%.-]+)*)*)")
-_MD_HINT_RE = re.compile(r"(?i)\][ ]?[(:]|\.md|://|localhost|127\.|0\.0\.0\.0|\[::1|href|src")
+_MD_HINT_RE = re.compile(r"(?i)\][ ]?[(:]|\.md|://|file:/|\\(?:[a-z]{0,20}input|include|subfile)|localhost|127\.|0\.0\.0\.0|\[::1|href|src")
 _ADDRESS_RE = re.compile(rf"(?i)\.md|%[0-9a-f]{{2}}|obsidian:|[?#&]note=|{_HERE}")   # written like this it is an address, and no word in brackets
 _MD_TITLE_RE = re.compile(r"(?<=\S)\s+(?:\"[^\"\n]*\"|'[^'\n]*'|\([^()\n]*\))\s*$")
 
@@ -714,19 +727,43 @@ def _text_starts(text: str) -> dict[int, int]:
     return out
 
 
+def _names_in(t: str) -> list[str]:
+    """What an address on this computer can name: the file, title, ... it asks for, and what stands after its last /."""
+    known, own = _PROGRAM_RE.match(t), _own_server(t)
+    path, _, query = re.sub(r"(?i)^[a-z][a-z0-9+.-]*:", "", t.split("#", 1)[0]).partition("?")
+    path = path[2:].partition("/")[2] if path.startswith("//") else path
+    names = [v for k, v in parse_qsl(query) if k.lower() in ("file", "filepath", "filename", "path", "name", "query", "title", "page")
+              and not (own and _PLAIN_RE.fullmatch(v))]
+    names += re.findall(r"(?i)\b(?:href|src)=([^&]+)", t) + re.findall(r"(?i)\\href\{([^{}]+)", t)
+    last = path.rsplit("/", 1)[-1]
+    names += [x for x in (last, re.sub(r"(?::\d+){1,2}$", "", last)) if known or not _PLAIN_RE.fullmatch(x)]   # (an editor's address ends with the line)
+    return names + (_own_names(t) if own else [])
+
+
+def _own_names(t: str) -> list[str]:
+    """What an address of this app goes to."""
+    path = r"|/(?:viewer|pdf|notes|questions)/([^/?#]+)" if _own_server(t) else "|(?!)()"
+    return [a or b for x in (t, unquote(t)) for a, b in re.findall(rf"[?#&]note=([\w%-]+){path}", x)]
+
+
+def _own_server(t: str) -> bool:
+    return not re.match(r"(?i)(?!https?:)[a-z][a-z0-9+.-]*:/", t)
+
+
 def _md_targets(m: re.Match) -> list[str]:
     """What a Markdown link (_MD_LINK_RE) goes to, as [[target]]s; a web address goes to nothing here. An address on this computer
-    names it by file, path or another word, or after its last /; one of this app's after note= or /viewer/ too."""
+    names it by file, path or another word, or after its last /; one of this app's after note= or /viewer/ too, on any port: it
+    can have another one at each start, or be reached through a tunnel."""
     t = (m[m.lastgroup] or "").strip()
     t = t.strip("\"'") if m.lastgroup == "attr" else _MD_TITLE_RE.sub("", t).strip("<>")
     here = _HERE_RE.match(t) or t.lower().startswith("obsidian:")
     if not here and re.match(r"(?i)[a-z][a-z0-9+.-]*://|mailto:", t):
         return []
+    if m.lastgroup == "file" and _PLAIN_RE.fullmatch(re.split(r"[/\\]", t)[-1]):   # \\input{sections/results}
+        return []
     out = [] if here else [t]
     if here or t[:1] in "/#":
-        own = not re.match(r"(?i)(?!https?:)[a-z][a-z0-9+.-]*://", t)
-        for x in (t, unquote(t)):
-            out += re.findall(r"[?#&]note=([\w%-]+)", x) + (re.findall(r"/(?:viewer|pdf|notes|questions)/([^/?#]+)", x) if own else [])
+        out += _own_names(t)
     if not here:
         return out
     ways = dict.fromkeys(re.sub(r"[\t\r\n]", "", x) for x in (t, html.unescape(t)))
@@ -734,20 +771,33 @@ def _md_targets(m: re.Match) -> list[str]:
         t = html.unescape(t)
         starts = [x.start() for x in _HERE_RE.finditer(t)]
         for x in (t[i:j] for i, j in zip(starts, [*starts[1:], None])):
-            ways |= dict.fromkeys((x, x.rstrip(_AFTER), re.split(r"[`'\"|(,;]", x)[0]))
-    names = []
-    for t in ways:
-        path, _, query = re.sub(r"(?i)^[a-z][a-z0-9+.-]*:", "", t.split("#", 1)[0]).partition("?")
-        path = path[2:].partition("/")[2] if path.startswith("//") else path
-        names += [v for k, v in parse_qsl(query) if k.lower() in ("file", "filepath", "filename", "path", "name", "query", "title", "page")]
-        names += re.findall(r"(?i)\b(?:href|src)=([^&]+)", t) + re.findall(r"(?i)\\href\{([^{}]+)", t)
-        last = path.rsplit("/", 1)[-1]
-        names += [last, re.sub(r"(?::\d+){1,2}$", "", last)]   # (an editor's address ends with the line)
+            ways |= dict.fromkeys((*_said_as(x), *(x[:k.start()] for k in itertools.islice(_MARK_RE.finditer(x), 8))))
+    names = [n for x in ways for n in _names_in(x)]
     short = m.lastgroup == "here" and not m[0].lower().startswith("obsidian:")   # (a letter or a page is no name in a sentence)
     return out + [x for x in names if x and not (short and re.fullmatch(r"\w{1,3}", x))]
 
 
-_AFTER = ".,:!?*_`~|}"   # what can stand right after an address
+# What can stand right before or after a name or an address: the marks of a sentence, a quotation or Markdown, of any language
+# (every character beyond ASCII that is no letter, digit or accent), and the place where Chinese or Japanese meets Latin letters.
+# The ASCII ones that are often in a name themselves (- . ' & + @ # % $ _) are not among them; an address ends at $ and ^ too
+_BEYOND = "[^\\w\x00-\x7f\u0300-\u036f\u2010\u2011]"
+_AFTER = ".,:!?*_`~|}"
+_MARK_RE = re.compile(rf"(?:[`'\"|(,;\\$^*!{{}}]|{_BEYOND})+|(?<=[!-~])(?=[{_CJK}])")
+_BEFORE_RE = re.compile(rf"(?:[()\[\]{{}}`\"<>,;:!?*~|=]|{_BEYOND})+|(?<=[!-~])(?=[{_CJK}])|(?<=[{_CJK}])(?=[!-~])")
+_BEYOND_RE, _NO_LETTER_RE = re.compile(_BEYOND), re.compile(r"[\W_]*")
+
+
+def _end(x: str) -> int:
+    """Where an address ends, without the marks after it."""
+    n = len(x)
+    while n and (x[n - 1] in _AFTER or _BEYOND_RE.match(x[n - 1])):
+        n -= 1
+    return n
+
+
+def _said_as(x: str) -> tuple:
+    """An address as it stands in a sentence, without what follows it there."""
+    return x, x[:_end(x)], re.split(r"[`'\"|(,;]", x)[0]
 
 
 def _md_private(idx: dict, text: str, m: re.Match, starts) -> str | None:
@@ -769,12 +819,14 @@ def _md_private(idx: dict, text: str, m: re.Match, starts) -> str | None:
     return None if re.fullmatch(r"\w{1,8}", targets[0]) and at and re.match(r"[\w)\]}]", text[at - 1]) else hit
 
 
-def _md_span(text: str, m: re.Match, starts) -> tuple[int, int, str]:
+def _md_span(idx: dict, text: str, m: re.Match, starts) -> tuple[int, int, str]:
     """(start, end, what goes there) of all that says what a link to a private item is called: its text, its title, the HTML element."""
     if m.lastgroup == "in":
         return starts().get(m.start(), m.start()), m.end(), REDACTED
     if m.lastgroup == "tex":
         return m.start(), m.end(), REDACTED
+    if m.lastgroup == "file":
+        return m.start("file"), m.end("file"), "a private note"
     if m.lastgroup == "ref":
         at = m[0].index("[")
         label = m[0][at + 1:m[0].index("]")]
@@ -791,15 +843,24 @@ def _md_span(text: str, m: re.Match, starts) -> tuple[int, int, str]:
             line = text.find("\n", end)
             end = close.end() if close else len(text) if line < 0 else line
         return start, end, REDACTED
+    if m.lastgroup == "here" and len(_HERE_RE.findall(m[0])) == 1:   # "obsidian://open?file=Marmot，然后": what follows is no part of it
+        def hit(x: str) -> bool:
+            return any(_linked_private(idx, n) for n in _names_in(x))
+        at = [] if any(map(hit, _said_as(m[0]))) else [k.start() for k in itertools.islice(_MARK_RE.finditer(m[0]), 8) if hit(m[0][:k.start()])]
+        if at and not re.search(r"(?i)[%/=&?#:\\]|\.md", m[0][at[-1]:]):
+            return m.start(), m.start() + at[-1], "a private note"
     title = _TITLE_AFTER_RE.match(text, m.end()) if m.lastgroup == "here" else None
-    return m.start(), title.end() if title else m.start() + len(m[0].rstrip(_AFTER)), "a private note"
+    return m.start(), title.end() if title else m.start() + _end(m[0]), "a private note"
 
 
 _TITLE_AFTER_RE = re.compile(r"[ \t]+\"[^\"\n]*\"")
 _QUOTED_RE = re.compile(r"\"[^\"]*\"|'[^']*'")
 _URL_RE = re.compile(r"(?i)(?<![a-z0-9+.-])(?!file:)[a-z][a-z0-9+.-]{0,20}://[^\s\"'<>]*")
-_FILE_END_RE = re.compile(r"(?i:\.md\b)|\.md(?!\d|[a-z](?![a-z0-9]))")   # ("plan.mdword" too: a space was lost. Not .mdb, .md5)
-_FILE_CUT_RE = re.compile(r"(?i).*(?:[/\\\"<>\[\]{}=?#|\n]|%(?:25)?2f)", re.S)   # what comes before the file's own name
+_URL_CUT_RE = re.compile(rf"[\[\]{{}}|\\^`]|{_BEYOND}")   # "https://a.org/x，Marmot.md": the address ends there
+_FILE_END_RE = re.compile(r"(?i:\.md(?:own|wn|txt|text)?\b)|\.md(?!\d|[a-z](?![a-z0-9]))")   # ("plan.mdword" too: a space was lost. Not .mdb, .md5)
+_FILE_CUT_RE = re.compile(r"(?i).*(?:[/\"<>\[\]{}=?#|\n]|\\(?! )|%(?:25)?2f)", re.S)   # what comes before the file's own name
+_LETTERS_RE = re.compile(r"[A-Za-z0-9]{1,3}\Z")
+_ENDS_LOOSE = frozenset(" \t\r\n\f\v\\.")   # a name is known without them
 _FILE_WORD_RE = re.compile(r"(?i)(?:[^\s%+]|%(?!(?:25)?20)|\+(?=\+))+")
 
 
@@ -810,17 +871,21 @@ def _files_named(idx: dict, text: str) -> list[tuple[int, int, str]]:
     for m in _FILE_END_RE.finditer(text):
         start, far = max(0, m.start() - 200), max(0, m.start() - 500)
         urls = list(_URL_RE.finditer(text, far, m.end())) if text.find("://", far, m.start()) >= 0 else []
-        if urls and urls[-1].end() >= m.start() and not _HERE_RE.match(urls[-1][0]):
+        if urls and urls[-1].end() >= m.start() and not _HERE_RE.match(urls[-1][0]) and not _URL_CUT_RE.search(text, urls[-1].start(), m.start()):
             continue  # a web address
         # (a path on this computer can have a space in it: "file:///n/Quokka plan.md")
         start = next((u.end() for u in reversed(urls) if start < u.end() < m.start() and (text[u.end()] != " " or not _HERE_RE.match(u[0]))), start)
         cut = _FILE_CUT_RE.match(text, start, m.start())
         start = cut.end() if cut else start
         before = text[start:m.start()]
-        said = [before[w.start():] for w in list(_FILE_WORD_RE.finditer(before))[-16:]]
-        for name in dict.fromkeys(n for s in said for n in (s, s.lstrip("([{'`*_~,;:+ "))):   # "(Quokka plan.md)", "`Quokka plan.md`"
+        end = k[0].lower() if (k := _LETTERS_RE.search(before[-3:])) else before[-1:]
+        if end.isascii() and end not in idx["ends"] and end not in _ENDS_LOOSE and not re.search("[%&+]", before):
+            continue  # (no name of a private item ends like this)
+        words_ = list(_FILE_WORD_RE.finditer(before))[-16:]
+        marks = [w.start() + k.end() for w in words_ for k in (*_BEFORE_RE.finditer(w[0]), _NO_LETTER_RE.match(w[0]))][-16:]   # "(Quokka plan.md)", "“Quokka plan.md”"
+        for name in dict.fromkeys(before[at:].lstrip(" \t+") for at in sorted({*(w.start() for w in words_), *marks})):
             if name not in seen:
-                seen[name] = bool(re.search(r"\w", name) and not re.fullmatch(r"\w{1,3}", name) and _linked_private(idx, name))
+                seen[name] = bool(re.search(r"\w", name) and not re.fullmatch(r"\w{1,3}", name) and _linked_private(idx, name.replace("\\ ", " ")))   # (a shell's "Quokka\\ plan.md")
             if seen[name]:
                 out.append((m.start() - len(name), m.end(), "a private note"))
                 break
@@ -1043,34 +1108,91 @@ def _save_seen(seen: dict) -> None:
 # words of a private one are still looked for in what is sent, until it is back or you say that you deleted it (let_go). Kept of
 # them are hashes, not the text. One deleted in the app is in its trash, and there you said so: its words count no more.
 def _read_lost(root: Path) -> dict[str, dict]:
-    """{id: {title, at, type, parent, links: what it may quote, words: the hashes}}. Raises OSError when it can't be opened."""
+    """{id: {title, at, type, parent, links: what it may quote, words: the hashes, part: some of its words are here}}, not to be
+    changed: it is kept until the file is another one. Raises OSError when that can't be opened."""
+    global _lost_read
     from . import fsio, paths
     p = Path(root) / "state" / LOST_FILE
+    try:
+        s = p.stat()
+        file = (str(p), s.st_ino, s.st_mtime_ns, s.st_size)
+    except OSError:
+        file = None
+    if file and file == _lost_read[0]:
+        return _lost_read[1]
     try:
         data = paths.read_known(p)
     except paths.Unreadable as e:
         if e.held:
             raise
         data = fsio.load_json(p)  # (damaged: set aside, and said)
-    return {i: r for i, r in data.items() if isinstance(r, dict)}
+    _lost_read = (file, {i: r for i, r in data.items() if isinstance(r, dict)}, None)
+    return _lost_read[1]
 
 
-def _lost_words(rec: dict) -> set[bytes]:
+def _lost_words(rec: dict) -> array.array:
     try:
         raw = base64.b64decode(rec.get("words") or "")
     except ValueError:
-        return set()
-    return {raw[i:i + 8] for i in range(0, len(raw), 8)}
+        raw = b""
+    return array.array("Q", raw[:len(raw) // 8 * 8])
 
 
-def _words_of(store, n: dict, parent_private: bool) -> set[bytes]:
+def _ids(had: str | set) -> set:
+    return had if isinstance(had, set) else {had}
+
+
+def _lost_index(lost: dict) -> dict[int, str | set]:
+    """Which lost item has each of the words: its id, or a set of ids. Kept with what was read, as there can be a million."""
+    global _lost_read
+    file, known, index = _lost_read
+    if known is lost and index is not None:
+        return index
+    index = {}
+    for i, r in lost.items():
+        words = _lost_words(r)
+        both = {h: index[h] for h in index.keys() & words}
+        index.update(dict.fromkeys(words, i))
+        for h, had in both.items():
+            index[h] = {*_ids(had), i}
+    if known is lost:
+        _lost_read = (file, lost, index)
+    return index
+
+
+def _words_of(store, n: dict, parent_private: bool, of=_kept_hash) -> set:
     """The hashes of an item's words, and of the text read from it. Raises OSError when that can't be opened."""
     text = [_item_text(n, parent_private)]
     try:
         text.append(store.text_path(n["id"]).read_text(encoding="utf-8", errors="ignore"))
     except (KeyError, FileNotFoundError):
         pass
-    return {h for t in text for h in _shingle_hashes(_counted(t), True, _kept_hash)}
+    return {h for t in text for h in _shingle_hashes(_counted(t), True, of)}
+
+
+def _words_here(store, n: dict, parent_private: bool) -> frozenset:
+    """The hashes (hash()) of the words of an item that is in the library, of a note as the index has them."""
+    text = _item_text(n, parent_private)
+    ck = (hash(text), 0)
+    plain = store is _store and not n.get("has_text") and n.get("type") != "paper"
+    if plain and (hit := _item_cache.get(n["id"])) and hit[0] == ck:
+        return hit[1]
+    words = frozenset(_shingle_hashes(_counted(text), True))
+    if plain:
+        _item_cache[n["id"]] = (ck, words)  # (as _rebuild would)
+    return words
+
+
+def _still_lost(words: set, title: str, n: dict, its: set, own_lock: bool) -> set:
+    """What is left of a lost item's words when the item n, with the words `its`, is there. All, unless n can be that item under
+    whatever name: it has at least half of them. When n has no lock of its own, and only you can have said that it may be sent
+    (own_lock: False), it must say just the same: a text that quotes the lost one is not it."""
+    def few(t: str) -> int:  # the runs of words with the title in them, and as many as all overlap, which make no copy
+        return own_lock * SHINGLE + (len(_counted(t)) if _title_key(title) != _title_key(n.get("title") or "") else 0)
+    rest = words - its
+    if len(rest) * 2 > len(words) or not own_lock and (len(rest) > few(title) or len(its - words) > few(n.get("title") or "")):
+        return words
+    return rest if len(rest) > few(title) else set()
 
 
 def _in_trash(store, nid: str, stat: tuple | None) -> bool:
@@ -1087,10 +1209,12 @@ def _in_trash(store, nid: str, stat: tuple | None) -> bool:
 
 def files_changed(store, gone: list[dict], read: list[dict], notes: dict, stat: dict) -> set[str]:
     """The index found the files of the items in `gone` away, and has read those in `read`, new or changed (notes: all it knew until now, stat: their
-    files' time and size). Keeps the words of the private ones that are gone, and ends that for one that is back, also under
-    another id. Returns the ids whose words could not be kept: the index keeps those."""
+    files' time and size). Keeps the words of the private ones that are gone, but for those that another private item has (a file
+    renamed: the new name may have been seen before the old one went), and ends that for what is back, also under another id.
+    Returns the ids whose words could not be kept: the index keeps those."""
     from . import paths
     state = Path(store.root) / "state"
+    away = {n["id"] for n in gone}
     gone = [n for n in gone if not _in_trash(store, n["id"], stat.get(n["id"]))]
     with _lost_lock:
         if not gone and not (state / LOST_FILE).exists():
@@ -1105,20 +1229,49 @@ def files_changed(store, gone: list[dict], read: list[dict], notes: dict, stat: 
             def private(n: dict) -> bool:
                 return _compute(n, every, kinds_set)
 
-            def its_words(n: dict) -> set[bytes]:
-                return _words_of(store, n, n.get("parent") in every and private(every[n["parent"]]))
+            def parent_private(n: dict) -> bool:
+                return n.get("parent") in every and private(every[n["parent"]])
             now = dict(lost)
-            for n in gone:
-                if (n["id"] in known or private(n)) and (words := its_words(n)):
+            if now:  # what is back
+                index = _lost_index(lost)
+                for n in read:
+                    own_lock = n["id"] in now or private(n)
+                    if n["id"] not in now and (n["id"] in notes or not own_lock and explicit_flag(n) is not False):
+                        continue
+                    its = _words_of(store, n, parent_private(n))
+                    for i in {i for h in its & index.keys() for i in _ids(index[h])} & now.keys():
+                        words = set(_lost_words(now[i]))
+                        left = _still_lost(words, str(now[i].get("title") or ""), n, its, own_lock)
+                        if not left:
+                            del now[i]
+                        elif len(left) < len(words):
+                            now[i] = {**now[i], "part": True, "words": _packed(left)}
+            # what went: the hash() of its words, to compare them with what the index has, and the hash to keep
+            went = {n["id"]: (n, words) for n in gone if (n["id"] in known or private(n))
+                    and (words := dict(_words_of(store, n, parent_private(n), lambda run: (hash(run), _kept_hash(run)))))}
+            left = {i: set(words) for i, (_n, words) in went.items()}
+            holds: dict[int, list[str]] = {}
+            for i, words in left.items():
+                for h in words:
+                    holds.setdefault(h, []).append(i)
+            sizes = [len(_item_text(n, True)) for n, _words in went.values()] or [0]
+            low, high = min(sizes) / 2, max(sizes) * 2
+            for n in {**notes, **{n["id"]: n for n in read}}.values() if went else ():
+                own_lock = private(n)
+                if n["id"] in away or not own_lock and not (explicit_flag(n) is False and low <= len(_item_text(n, True)) <= high):
+                    continue
+                its = _words_here(store, n, parent_private(n))
+                for i in {i for h in holds.keys() & its for i in holds[h]}:
+                    rest = _still_lost(left[i], str(went[i][0].get("title") or ""), n, its, own_lock)
+                    # (a new file in the place of the old one, in one look: renamed and edited, and an edit ends the words it takes out)
+                    left[i] = set() if len(rest) < len(left[i]) and n["id"] not in notes else rest
+            for i, (n, words) in went.items():
+                if left[i]:
                     links = {*(n.get("links") or []), *(n.get("cites") or []), *(m[1].strip().lower() for m in _LINK_RE.finditer(str(n.get("body") or "")))}
-                    key = next(k for i in itertools.count(1) if (k := n["id"] + f" ({i})" * (i > 1)) not in now)  # (another one of that name may be lost)
-                    now[key] = {"title": str(n.get("title") or n["id"]), "at": dt.datetime.now().astimezone().isoformat(timespec="seconds"),
-                                "type": str(n.get("type") or "note"), "parent": str(n.get("parent") or ""),
-                                "links": sorted(links & notes.keys()), "words": base64.b64encode(b"".join(sorted(words))).decode()}
-            for n in read:
-                if now and (n["id"] in now or n["id"] not in notes and private(n)):  # it is back when it has at least half of the words
-                    words = its_words(n)
-                    now = {i: r for i, r in now.items() if len((w := _lost_words(r)) & words) * 2 < len(w)}
+                    key = next(k for j in itertools.count(1) if (k := i + f" ({j})" * (j > 1)) not in now)  # (another one of that name may be lost)
+                    now[key] = {"title": str(n.get("title") or i), "at": dt.datetime.now().astimezone().isoformat(timespec="seconds"),
+                                "type": str(n.get("type") or "note"), "parent": str(n.get("parent") or ""), "links": sorted(links & notes.keys()),
+                                **({"part": True} if len(left[i]) < len(words) else {}), "words": _packed(words[h] for h in left[i])}
             if now != lost:
                 state.mkdir(parents=True, exist_ok=True)
                 paths.write_json_atomic(state / LOST_FILE, now)
@@ -1128,10 +1281,15 @@ def files_changed(store, gone: list[dict], read: list[dict], notes: dict, stat: 
     return set()
 
 
+def _packed(words) -> str:
+    return base64.b64encode(array.array("Q", sorted(words)).tobytes()).decode()
+
+
 def lost_items() -> list[dict]:
-    """The private items whose files went away and whose words are still held back: [{id, title, at}], the newest first."""
+    """The private items whose files went away and whose words are still held back: [{id, title, at, part: some of its words are
+    still in the library, in a private item}], the newest first."""
     lost = _fresh_index().get("lost") or {}
-    return sorted(({"id": i, "title": str(r.get("title") or i), "at": str(r.get("at") or "")} for i, r in lost.items()),
+    return sorted(({"id": i, "title": str(r.get("title") or i), "at": str(r.get("at") or ""), "part": bool(r.get("part"))} for i, r in lost.items()),
                   key=lambda x: (x["at"], x["id"]), reverse=True)
 
 
@@ -1152,6 +1310,7 @@ def _recall(idx: dict, ws: list[str]) -> None:
     for i in range(len(ws) - SHINGLE + 1):
         run = tuple(ws[i:i + SHINGLE])
         if (owners := idx["lost_words"].get(_kept_hash(run))) and (h := hash(run)) not in idx["public"]:
+            owners = _ids(owners)
             had = idx["shingles"].get(h, ())
             had = set(had if isinstance(had, tuple) else (had,))
             if not owners <= had:
@@ -1205,12 +1364,10 @@ def _rebuild(key) -> None:
         lost, failed = {}, True
         if isinstance(e, paths.Odd):
             why = why or f"{e} It says which items were private: until then nothing goes to an AI."
-    saved, lost_words = dict(seen), {}  # lost_words: hash -> the ids
+    saved = dict(seen)
     for i, r in lost.items():
         if i not in by_id:
             seen.setdefault(i, [_title_key(r.get("title") or "")])
-        for h in _lost_words(r):
-            lost_words.setdefault(h, set()).add(i)
     gone = {i: {"id": i, "private": True} for i in seen if i not in by_id}  # what hangs on one of them stays private too
     hangs_on = {**gone, **by_id}
     private = {i for i, n in by_id.items() if held or _compute(n, hangs_on, kinds_set)}
@@ -1327,9 +1484,9 @@ def _rebuild(key) -> None:
                 if name:
                     all_links.setdefault(name, i)
     _index = {"key": key, "cheap": _cheap_key(), "private": frozenset(private), "shingles": shingles,
-              "bare": frozenset(bare), "titles": titles, "links": links, "all_links": all_links, "all_ids": frozenset(by_id), "by_id": by_id,
+              "bare": frozenset(bare), "titles": titles, "links": links, "ends": frozenset(x[-k:] for x in (*private, *links) for k in (1, 2, 3)), "all_links": all_links, "all_ids": frozenset(by_id), "by_id": by_id,
               "cards": {str(c.get("id") or ""): c for c in cards_found}, "documents": {},
-              "types": {str(n.get("type") or "note") for n in by_id.values()}, "lost": lost, "lost_words": lost_words, "public": public,
+              "types": {str(n.get("type") or "note") for n in by_id.values()}, "lost": lost, "lost_words": _lost_index(lost), "public": public,
               "failed": failed, "why": why or unread, "unread": unread, "unknown": unknown, "known": known}
 
 
@@ -1469,8 +1626,10 @@ def guard_prompt(text: str, agent, *, sources=None) -> None:
         titles.append(f"“{t[:60]}”")
     more = f" and {len(leaks) - 3} more" if len(leaks) > 3 else ""
     away = next((i for i in leaks if i in lost), None)
-    gone = (f" The file of “{str(lost[away].get('title') or away)[:60]}” is gone from your library. If you deleted it yourself, say so in "
-            "Settings, Permissions: then its words no longer count as private." if away else "")
+    name = f"“{str(lost[away].get('title') or away)[:60]}”" if away else ""
+    gone = (f" Part of what {name} said is in your library no more. If you took it out yourself, say so in " if away and lost[away].get("part")
+            else f" The file of {name} is gone from your library. If you deleted it yourself, say so in ") + (
+            "Settings, Permissions: then its words no longer count as private.") if away else ""
     raise PrivacyError(
         f"This includes private notes ({', '.join(titles)}{more}), so nothing was sent to {_agent_label(agent)}. "
         "Private notes stay on this computer. Leave them out, or mark them shareable (the lock in the note's "
@@ -1510,7 +1669,7 @@ def scrub(text: str, agent=None) -> str:
     for m in _MD_LINK_RE.finditer(text):
         hit = bool(_md_private(idx, text, m, starts))
         if hit:
-            spans.append(_md_span(text, m, starts))
+            spans.append(_md_span(idx, text, m, starts))
         if m.lastgroup == "ref":
             label = " ".join(m[0][m[0].index("[") + 1:m[0].index("]")].split()).casefold()
             ats, hits = lines.setdefault(label, ([], []))

@@ -778,12 +778,17 @@ This holds until you unlock it. The few cases that can't be told are under *Limi
 
 - a `[[link]]` by id, title, alias (Obsidian's `aliases`) or file name, with a heading, a block or a label;
 - a Markdown link to its file (`[text](note.md)`, also with `%20` in it, as a reference, as `<note.md>`, in an HTML
-  `href` or `src`, in LaTeX's `\href`, or as an `obsidian://` address), and the file's name written by itself (`note.md`).
+  `href` or `src`, in LaTeX's `\href` or `\input`, or as an `obsidian://` address), and the file's name written by itself (`note.md`),
+  whatever marks stand beside it: quotation marks, dashes, brackets and full stops of any language.
 - What is written as an address (`note.md`, `%20`, `obsidian://`) is hidden wherever it stands. A plain word in brackets after a
   space, `[12] (Bohm diffusion)`, or a date or a symbol there, `[Smith] (2026-10-12)`, is taken for a citation, and stays.
-- An address that only works on this computer and names one: another program's (`vscode://`, `app://`, `zotero://`, `file://`), or
-  the app's own (`http://127.0.0.1:…/#note=…`, `localhost`).
-- A web address is left alone. So is the title written as plain words in something that may be sent: the app can't tell a
+- An address that only works on this computer and names one: another program's (`vscode://`, `zotero://`, `file:/`), or
+  the app's own (`http://127.0.0.1:…/#note=…`, `localhost`, on any port, as the app can have another one each time).
+- When it can't be told whether an address leads to this computer (`hdfs://cluster/…`), or which program answers it there
+  (`http://localhost:3000/api/…`), a name in it is hidden too, but for one plain word in small letters, such as `users` or `data`.
+  The same goes for a file that LaTeX's `\input` names without its ending.
+- A web address is left alone, and so is any other with a name on a network in it (`git+ssh://git@github.com/…`: a name with dots, a port
+  or an `@`). So is the title written as plain words in something that may be sent: the app can't tell a
   title such as "Data" from the word. Copied text of the note is still found (see below).
 
 **Sent as before:** the shareable papers that the question needs (with your summary and notes in their panel), the notes,
@@ -808,9 +813,15 @@ questions and highlights you marked shareable, and what you type.
   - **Deleted in the app:** its words count as private no longer. Only its name and title stay out.
   - **Its file is gone, and it was not deleted in the app** (a sync program, a folder moved, or you deleted it in Finder): the app can't
     tell which, so its words stay out too, those read from a private paper's PDF included. The app says so. This ends when the
-    file is back, also under another name, or when you say in Settings, Permissions that you deleted it. For this the library keeps
-    the item's title and a hash of each run of 8 words (`state/private_lost.json`), not the text. Who has that file can't read
-    the text from it, but can check whether a sentence they already have was in it.
+    file is back, also under another name, or when you say in Settings, Permissions that you deleted it. When an older or shorter
+    copy comes back, with at least half of the words, those that are missing stay out, until the whole file is back or you say so.
+  - **A file renamed in two steps** (the new name is there before the old one goes) is no loss: the words that another private item
+    has are held back by that item's lock, and only the rest of them is kept as above. A shareable note counts for this only when it
+    says just the same and you marked it shareable yourself, not when it quotes the lost one or is shareable by default. A file renamed
+    and edited between two looks of the app counts as an edit: what the edit took out is private no longer.
+  - To hold back the words of what is gone, the library keeps the item's title and a hash of each run of 8 words
+    (`state/private_lost.json`), not the text. Who has that file can't read the text from it, but can check whether a sentence they
+    already have was in it.
   - The words can't be kept when the app's own index (`.index/`) is lost together with the file. Then only the name and title are.
 - A deleted item counts as shareable once an item with its id is in the library again and is shareable: the item restored, or
   added again, and unlocked.
@@ -857,7 +868,7 @@ Context builders filter first, but the guarantee is one check in the agents laye
 - **Stock phrases.** Shingles made of stop words and generic academic words ("in this paper we propose a novel method") are
   not indexed, so shared boilerplate doesn't trip it.
 - **Speed.** Checking a 50,000-character prompt against 2,000 private items took 5 milliseconds when measured, and up to about
-  30 on a busy computer. While the words of an item whose file is gone are kept, about 6 more.
+  30 on a busy computer. While the words of items whose files are gone are kept, about 6 more, for one such item or a thousand.
 
 ### Local models
 

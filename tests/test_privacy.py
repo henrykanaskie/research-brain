@@ -782,6 +782,56 @@ def test_what_an_address_goes_to_decides_and_a_plain_word_in_brackets_is_no_link
     assert P.scrub(text) == sent and P.find_leaks(sent) == []
 
 
+@pytest.mark.parametrize("text, sent", [
+    # the marks of a sentence or a quotation in any language, beside a file's name or an address
+    *((f"see {a}Quokka plan.md{b} first", f"see {a}a private note{b} first") for a, b in (
+        "“”", "«»", "„“", "‘’", "‹›", "「」", "（）", "《》", "——", "–…", "…。", "¿？", "•·", "→;", "\u200b\u200b", "=,", "，、", "📄 ")),
+    *((f"see {a}{OBS}Quokka%20plan{b} first", f"see {a}a private note{b} first") for a, b in (
+        "“”", "«»", "‘’", "「」", "—…", "–。", "¿？", "\u200b\u200b")),
+    (f"see {OBS}Quokka%20plan’s first line", "see a private note’s first line"),
+    (f"{OBS}Quokka%20plan—then", "a private note—then"),
+    (f"请看{OBS}Marmot，然后回答。", "请看a private note，然后回答。"),
+    (f"{OBS}Marmot。Marmot.md也", "a private note"),
+    ("看Marmot.md吧，(a,Marmot.md)", "看a private note吧，(a,a private note)"),
+    ("l’Idée.md, d—Idée.md", "l’a private note, d—a private note"),
+    (f"{OBS}Marmot$ and {OBS}Marmot^b2", "a private note$ and a private note^b2"),
+    # a name with such a mark in it is known whole
+    (f"“{OBS}Henry’s%20zebu” “Henry’s zebu.md”", "“a private note” “a private note”"),
+    # other ways to write a file
+    ("file:/home/u/Quokka%20plan and file:/home/u/Marmot.md", "a private note and a private note"),
+    ("\\input{Notes/Quokka plan} \\include{Marmot} \\subfile[x]{../Marmot}", "\\input{a private note} \\include{a private note} \\subfile[x]{a private note}"),
+    ("open /home/u/Quokka\\ plan.md", "open /home/u/a private note"),
+    ("见https://a.org/x，Marmot.md和[https://a.org/x]Marmot.md", "见https://a.org/x，a private note和[https://a.org/x]a private note"),
+    ("Marmot.mdown, Marmot.mdtext", "a private note, a private note"),
+    *((t, t) for t in ("old-Marmot.md", "“Marmot”", "\\includegraphics{Marmot}", "profile:/x/Marmot", "“https://a.org/Marmot.md”")),
+])
+def test_marks_beside_a_name_or_an_address_do_not_let_it_through(lib, text, sent):
+    s, P = lib
+    for title in ("Quokka plan", "Marmot", "Idée", "Henry’s zebu"):
+        s.create({"type": "note", "title": title, "body": "mine"})
+    assert P.scrub(text) == sent and P.find_leaks(sent) == []
+
+
+def test_an_address_on_a_network_or_an_everyday_word_in_one_is_no_private_note(lib):
+    s, P = lib
+    for title in ("main", "data", "users", "index", "Results", "Quokka plan"):
+        s.create({"type": "note", "title": title, "body": "mine"})
+    for text in ("git+ssh://git@github.com/x/main", "git+https://github.com/x/Results", "svn+ssh://build.a.org/Quokka%20plan", "redis://cache:6379/Results",
+                 "postgres://db.a.org/Results", "x://10.0.0.5/Results", "git+ssh://git@github.com/x/Results.md",
+                 # it is not clear where these go, but a plain word in them is no name
+                 "hdfs://cluster/data", "hf://datasets/data", "ipfs://x/data", "r2://bucket/data", "az://c/data", "k8s://data/main",
+                 # any program can answer on this computer
+                 "curl http://localhost:3000/api/users -H 'x: y'", "fetch('http://localhost:8080/index')", "postgres://localhost:5432/main",
+                 "http://127.0.0.1:5000/search?query=data&page=2", "[the users](http://localhost:3000/api/users)", "\\input{sections/data}"):
+        assert P.scrub(text) == text and P.find_leaks(text) == [], text
+    for text in ("hdfs://cluster/Quokka%20plan", "someapp://x/Results", "someapp://com.a.notes/Results", "someapp:///data", "someapp://open?file=data", "zotero://x/data", "vscode://file/n/data", "app://obsidian.md/data",
+                 "seevscode://file/n/data", "file:///n/data", "vscode://git@a.org/Quokka%20plan",
+                 # what this app serves, on any port, and names that say more than an everyday word
+                 "http://localhost:3000/#note=data", "http://localhost:3000/viewer/users", "http://localhost:3000/api/notes/main", "http://localhost:3000/Quokka%20plan",
+                 "http://localhost:8888/lab/tree/data.md", "http://localhost:3000/Results"):
+        assert "a private note" in P.scrub(text) and P.find_leaks(P.scrub(text)) == [], text
+
+
 @pytest.mark.parametrize("line", ["[1]: Quokka%20plan.md", "- [1]: Quokka%20plan.md", "> 2. [1]: <Quokka plan.md>"])
 def test_each_item_of_a_request_has_its_own_numbered_links(lib, line):
     s, P = lib
@@ -804,7 +854,8 @@ def test_each_item_of_a_request_has_its_own_numbered_links(lib, line):
                                   ("[" * 3000 + "](Quokka%20plan.md)" * 5000) * 3, "<a href='Quokka%20plan.md'>" * 11000, "obsidian://a%20(b)%20c" * 13000,
                                   "obsidian://open?file=Quokka%20plan," * 8000, "obsidian://" + "." * 300000, "(`" * 150000 + "x.mdword",
                                   "http://localhost/#note=" * 13000, "a://" * 75000, "a.b-" * 75000 + "://x", "127." * 75000,
-                                  "/viewer/" * 37500 + "x", "http://localhost/viewer/" + "/notes/" * 40000, "app://x/Quokka%20plan," * 13000])
+                                  "/viewer/" * 37500 + "x", "http://localhost/viewer/" + "/notes/" * 40000, "app://x/Quokka%20plan," * 13000,
+                                  "x://" + "vscode" * 50000, ",.md" * 30000, "obsidian://open?file=Quokka%20plan，" * 4000, "\\input" * 40000, "x://a@" * 50000, "x://" + "a." * 150000])
 def test_no_text_of_an_ordinary_size_takes_long(lib, text):
     import time
     s, P = lib
