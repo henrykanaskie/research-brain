@@ -195,11 +195,11 @@ def _doc_folders(lib: Library) -> dict:
 
 
 # and the app's own folders in the library with something of yours, or of the AI's work for you
-APP_FOLDERS = ("cards", "memory", "text", "versions", "attachments", ".rb/manim", "state/chats", "state/questions", "state/weeks", "state/ai-summaries")
+APP_FOLDERS = ("cards", "memory", "text", "versions", "attachments", ".rb/manim", ".rb", ".index", "state/chats", "state/questions", "state/weeks", "state/ai-summaries")
 
 
 # folders of the library that may be links to one elsewhere: the app works in them all the same
-MAY_LINK = {*APP_FOLDERS, "state", ".rb", ".index"}
+MAY_LINK = {*APP_FOLDERS, "state"}
 
 MARK = ".rb-folder"   # in each of them: a number of its own, so that one made anew is not taken for the one you emptied
 
@@ -216,7 +216,7 @@ def _folder_ids(vault: Path, base: dict) -> dict:
             there = f.exists()
             got = f.read_bytes().decode("utf-8", "replace").strip() if there else ""
             if not re.fullmatch(r"[0-9a-f]{16}", got):
-                if not f.parent.is_dir():
+                if not f.parent.is_dir() or n == ".index" and not any((f.parent / x).exists() for x in stateshape.IN_INDEX):
                     continue
                 got = was if there and known else secrets.token_hex(8)
                 fsio.write_atomic(f, got + "\n")
@@ -235,7 +235,8 @@ def _lost(base: dict, prev: dict, let_go: bool, ids: dict, there: dict, unseen) 
     shas = {f["sha256"] for f in there.values()}
     when = {k: f["mtime_ns"] for k, f in there.items()}
     for n in APP_FOLDERS:
-        had = {k: f for k, f in prev.items() if k[0] == "library" and k[1].startswith(f"{n}/") and not k[1].endswith(f"/{MARK}")}
+        inner = tuple(f"{x}/" for x in APP_FOLDERS if x.startswith(f"{n}/"))   # (one in another has its own turn)
+        had = {k: f for k, f in prev.items() if k[0] == "library" and k[1].startswith(f"{n}/") and not k[1].startswith(inner) and not k[1].endswith(f"/{MARK}")}
         was, now, gone = base.get("app_folders", {}).get(n) or "", ids.get(n), []
         known = re.fullmatch(r"[0-9a-f]{16}", was)
         rest = {k: f for k, f in had.items() if not f.get("away")}
@@ -536,8 +537,6 @@ def _walk(root: Path, others: list[Path], counts: dict, unseen: list[str], skip_
                     continue
                 is_dir = e.is_dir(follow_symlinks=linked)
                 is_file = e.is_file(follow_symlinks=False)
-                if linked and not is_dir and sub == ".index":   # (away: APP_FOLDERS that are gone are said to be lost)
-                    unseen.append(sub)
             except OSError:
                 counts["unreadable"] += 1
                 unseen.append(sub)

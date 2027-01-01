@@ -763,6 +763,8 @@ This holds until you unlock it. The few cases that can't be told are under *Limi
 - a `[[link]]` by id, title, alias (Obsidian's `aliases`) or file name, with a heading, a block or a label;
 - a Markdown link to its file (`[text](note.md)`, also with `%20` in it, as a reference, as `<note.md>`, in an HTML
   `href` or `src`, in LaTeX's `\href`, or as an `obsidian://` address), and the file's name written by itself (`note.md`).
+- What is written as an address (`note.md`, `%20`, `obsidian://`) is hidden wherever it stands. A plain word in brackets after a
+  space, `[12] (Bohm diffusion)`, or a date or a symbol there, `[Smith] (2026-10-12)`, is taken for a citation, and stays.
 - A web address is left alone. So is the title written as plain words in something that may be sent: the app can't tell a
   title such as "Data" from the word. Copied text of the note is still found (see below).
 
@@ -886,7 +888,8 @@ Context builders filter first, but the guarantee is one check in the agents laye
     folder holds `RESTORE NOT FINISHED.txt`.
   - It deletes earlier backups only by their age, and stored files only when no backup lists them any more. While
     the documents or papers folder is away no backup is made, and none is deleted. What was in a folder of notes that is gone,
-    in a folder of the app's that is gone (idea cards, chats, questions, weeks, the AI's memory; also when the app made it anew),
+    in a folder of the app's that is gone (idea cards, chats, questions, weeks, the AI's memory, research directions; also when the app made it anew, or when
+    it is a link and the drive it goes to is away),
     a note whose file was wiped or cut short, and a PDF or a file of the app's that was wiped, stay in the new backup as they
     were last copied, until it is back, or you say to go on without it. When the name of a lost file was used again (you went on in the
     same chat), the old one stays beside it as `<name>.before-it-was-lost`. (The first backup after an update from a version that

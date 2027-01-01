@@ -633,16 +633,19 @@ def scan(ctx: Context, qid: str, notes: list[dict] | None = None, settings: dict
 
 # ---------------------------------------------------------------- the scout (questions whose reach is "scout")
 NOW_PRIVATE = "This question is private now, so nothing more was sent."
+NOW_GONE = "This question was deleted while the search ran, so the search stopped there."   # (read once Undo brought it back)
+NOW_NEARER = "This question's reach was changed while the search ran, so nothing more was sent."
 
 
-def _may_search(store, qid: str, reaches: tuple | None = None) -> bool:
-    """Whether the question may be searched outside at this moment: asked before every request, because it can be
+def _held_back(store, qid: str, reaches: tuple | None = None) -> str:
+    """Why the question may not be searched outside at this moment, or "": asked before every request, because it can be
     made private while a search works."""
     from . import scout
     try:
-        return scout.reach(store.get(qid)) in (reaches or scout.SCOUTING)
+        now = scout.reach(store.get(qid))
     except KeyError:
-        return False
+        return NOW_GONE
+    return "" if now in (reaches or scout.SCOUTING) else NOW_PRIVATE if now == "private" else NOW_NEARER
 
 
 def scout_scan(ctx: Context, qid: str, notes: list[dict] | None = None, settings: dict | None = None,
@@ -669,8 +672,8 @@ def scout_scan(ctx: Context, qid: str, notes: list[dict] | None = None, settings
             pass
     found, errors = [], []
     for name, fn in (sources or scout.SOURCES).items():
-        if not _may_search(ctx.store, qid):
-            errors.append(NOW_PRIVATE)
+        if why := _held_back(ctx.store, qid):
+            errors.append(why)
             break
         try:
             found += fn(query, since)
@@ -768,13 +771,19 @@ def agent_scan(ctx: Context, qid: str, backend=None, sources=None, cites=None, s
     avoid = [p["title"] for p in scout.shareable(seen, ctx.store.all())]
     since = dt.date.today() - dt.timedelta(days=scout.LOOKBACK_DAYS)
     stamp = now_iso()
+    held: list[str] = []   # why it was stopped, as it was then
+
+    def still() -> bool:
+        if why := _held_back(ctx.store, qid, ("agent",)):
+            held.append(why)
+        return not why
     try:
         backend = backend or agents.active()
         r = agent_scout.run(backend, {"title": q.get("title"), "body": q.get("body")}, since=since, avoid=avoid,
                             sources=sources, cites=cites,
                             purpose="weekly agent search" if scheduled else "question agent search",
-                            still=lambda: _may_search(ctx.store, qid, ("agent",)))
-        err = NOW_PRIVATE if r["stopped"] == "private" else ""
+                            still=still)
+        err = held[0] if r["stopped"] == "private" else ""
     except Exception as e:  # no agent, signed out, a privacy refusal: say so on the question, retry tomorrow
         r, err = {"proposals": [], "turns": 0, "lookups": 0, "chars_sent": 0, "note": ""}, str(e)[:300] or e.__class__.__name__
     in_lib = scout.library_keys(ctx.store.all())
