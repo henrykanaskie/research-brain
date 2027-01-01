@@ -151,7 +151,7 @@
       };
       lost.replaceChildren(...(!gone.length ? [] : [
         el('div', { class: 'ls-h', text: 'Private items whose files are gone' }),
-        el('p', { class: 'ls-p', text: 'Deleted or moved outside the app, or lost: research brain can’t tell. Their words are still kept out of what goes to an AI, until the file is back. Of some only a part is gone: an older or shorter copy took their place. If you deleted one yourself, say so: then its words count as private no longer, as with an item you delete in the app. Only its title still does.' }),
+        el('p', { class: 'ls-p', text: 'Deleted or moved outside the app, or lost: research brain can’t tell. Their words are still kept out of what goes to an AI, until the file is back, also when another private item says the same. Where it says “a part of it”, the file is there, but not all that it said: an older or shorter copy may have taken its place. If you deleted one yourself, say so: then its words count as private no longer, as with an item you delete in the app. Only its title still does.' }),
         ...gone.map((x) => el('p', { class: 'ls-p' }, `“${x.title}”${x.part ? ' (a part of it)' : ''} `, el('button', { class: 'btn btn-text btn-sm', type: 'button', text: 'I deleted it', onclick: () => letGo([x.id]) }))),
         gone.length > 1 ? el('button', { class: 'btn btn-sm', type: 'button', text: `I deleted all ${gone.length}`, onclick: () => letGo(gone.map((x) => x.id)) }) : null].filter(Boolean)));
     }
