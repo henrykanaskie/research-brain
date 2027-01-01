@@ -6,7 +6,7 @@ library and is named with the others left out; in a library that is there alread
 
 Only what a reader trusts is listed. A field no shape names may hold anything. One that is named may be missing or null;
 with "!" after its name it is never null, with "!!" it is always there as well. A new field of the app needs no line
-here before something depends on it."""
+here before something depends on it. An entry that every reader passes over by itself (some) keeps no file from being read."""
 from __future__ import annotations
 
 import json
@@ -28,10 +28,18 @@ def each(shape) -> Map:
     return Map(every=shape)
 
 
+class Some(tuple):
+    """A list whose readers pass over an entry that is no object, or has nothing under one of `needs`: (shape, needs)."""
+
+
+def some(shape, *needs) -> Some:
+    return Some((shape, needs))
+
+
 _PAPER = {"title": TEXT, "date": TEXT, "authors": [TEXT], "venue": TEXT, "access": TEXT, "doi": TEXT, "arxiv": TEXT,
           "url": TEXT, "abstract": TEXT, "found_via": TEXT}
 _REF = {**_PAPER, "year": NUMBER}
-_NAMES = [{"members": [TEXT], "name": TEXT, "at": NUMBER}]
+_NAMES = some({"members": [TEXT], "name": TEXT, "at": NUMBER}, "members", "name")
 SHAPES = {
     "review.json": {"items!": each({"due!": TEXT, "reps!": NUMBER, "ease!": NUMBER, "interval!": NUMBER, "history": [{"at": TEXT}]}),
                     "days!": each({"new!": NUMBER, "reviewed!": NUMBER})},
@@ -43,31 +51,31 @@ SHAPES = {
     "region_names.json": _NAMES, "region_ai_names.json": _NAMES, "subsections.json": _NAMES,
     "region_made_names.json": [TEXT], "region-names-asked.json": [TEXT],
     "placed.json": {"seen": [TEXT]},
-    "not_duplicates.json": {"pairs!": [[TEXT]]},
+    "not_duplicates.json": {"pairs": [[TEXT]]},
     "details-checked.json": each(ANY), "block-repairs.json": each(TEXT),
-    "acquire.json": each({"state": TEXT}), "access.json": each({"state!!": TEXT, "url": TEXT, "checked": TEXT}),
+    "acquire.json": each({"state": TEXT}), "access.json": each({"state": TEXT, "url": TEXT, "checked": TEXT}),
     "ref-explorer-cache.json": each({"at": NUMBER, "references": [_REF], "citations": [_REF]}),
-    "finder.json": {"searches": [{"id": TEXT, "topic": TEXT, "status!!": TEXT, "chars_sent": NUMBER}],
-                    "items": [{"id": TEXT, "key": TEXT, "search!!": TEXT, "title": TEXT, "status": TEXT, "paper": _PAPER}]},
-    "novelty.json": {"runs": [{"id!!": TEXT, "note_id": TEXT, "title": TEXT, "idea": TEXT, "status!": TEXT, "started_at": TEXT,
-                               "chars_sent": NUMBER, "papers": [_PAPER]}]},
+    "finder.json": {"searches": some({"id": TEXT, "topic": TEXT, "status!!": TEXT, "chars_sent": NUMBER}, "id"),
+                    "items": some({"id": TEXT, "key": TEXT, "search!!": TEXT, "title": TEXT, "status": TEXT, "paper": _PAPER}, "id", "key")},
+    "novelty.json": {"runs": some({"id": TEXT, "note_id": TEXT, "title": TEXT, "idea": TEXT, "status": TEXT, "started_at": TEXT,
+                                   "chars_sent": NUMBER, "papers": [_PAPER]}, "id")},
     "chats/": {"title": TEXT, "summary": TEXT, "updated": NUMBER,
-               "messages": [{"role": TEXT, "content": TEXT, "notes": [TEXT]}],
+               "messages": some({"role": TEXT, "content": TEXT, "notes": [TEXT]}),
                "compaction": {"summary": TEXT, "covered": [TEXT], "pinned": [{"fp": TEXT, "role": TEXT, "content": TEXT}]}},
-    "questions/": {"items": [{"id": TEXT, "key": TEXT, "kind": TEXT, "title": TEXT, "verdict": TEXT, "found_at": TEXT,
-                              "score": NUMBER, "ref": {"doi": TEXT, "arxiv": TEXT}, "paper": _PAPER}],
+    "questions/": {"items": some({"id": TEXT, "key": TEXT, "kind": TEXT, "title": TEXT, "verdict": TEXT, "found_at": TEXT,
+                                  "score": NUMBER, "ref": {"doi": TEXT, "arxiv": TEXT}, "paper": _PAPER}, "id", "key"),
                    "scout": {}, "agent": {}},
     "ai-summaries/": {"text": TEXT},
     "novelty-ckpt/": {},
-    "weeks/": {"entries": [{"id!!": TEXT, "text!!": TEXT}], "removed": [TEXT], "edited": each(TEXT),
-               "lines": [{"id!!": TEXT, "text!!": TEXT, "group!!": TEXT, "kind!!": TEXT}]},
+    "weeks/": {"entries": some({"id": TEXT, "text": TEXT}, "id", "text"), "removed": [TEXT], "edited": each(TEXT),
+               "lines": some({"id": TEXT, "text": TEXT, "group": TEXT, "kind": TEXT}, "id", "text", "group", "kind")},
     "ai_log.jsonl": {"items": [TEXT]}, "ai_log.1.jsonl": {"items": [TEXT]},   # (each line; one that is no JSON is read past)
 }
 # What was made for you and is kept in .index/, among all that the app makes again by itself: research directions and the
 # connections an AI found, with those you took away. A backup and a library zip take these two along.
 IN_INDEX = {
     "directions.json": each([{"at": TEXT, "text": TEXT, "used": NUMBER, "left_out": NUMBER, "focus": TEXT}]),
-    "ai-links.json": each({"v!!": NUMBER, "at": NUMBER, "why": TEXT}),
+    "ai-links.json": each({"v": NUMBER, "at": NUMBER, "why": TEXT}),
 }
 # What a library zip never brings, and is read where it is: by folder and name, or by name alone.
 _REC = {"s2_id": TEXT, "key": TEXT, "title!!": TEXT, "year": NUMBER, "authors": [TEXT], "doi": TEXT, "arxiv": TEXT, "abstract": TEXT,
@@ -86,22 +94,22 @@ HERE = {
                           "last": {"at": TEXT}, "skipped": _SAID, "error": _SAID},
     "state/unfinished.json": each(ANY),
     "cards/": {"cards!!": [_CARD], "extractions": [{}]},
-    "memory/pending.json": [{"id!!": TEXT, "date": TEXT, "text": TEXT, "sources": [{"id!!": TEXT}]}],
+    "memory/pending.json": some({"id": TEXT, "date": TEXT, "text": TEXT, "sources": [{"id!!": TEXT}]}, "id", "text", "sources"),
     "restore.json": {"links": [ANY], "regions": [ANY], "subsections": [ANY], "children": [ANY], "engagement": each(NUMBER), "review": {}},
                      # (of a deleted note, in its folder in the trash; what it names is checked one by one when it comes back)
     "main-regions.json": each(MAYBE),   # (in the trash as well: which region was each paper's first before they were changed)
-    ".index/topic-recs.json": each({"items": [_REC], "at": NUMBER, "tried": NUMBER, "sig": TEXT, "error": TEXT}),
-    ".index/refs-cache.json": each({"at": NUMBER, "refs": [{"title": TEXT}]}),
-    ".index/explanations.json": each({"sig": TEXT, "text!!": TEXT}),
-    ".index/copies-seen.json": each(NUMBER),
 }
-# What the app reads from your papers and makes again by itself (fsio.load_made): by the names of the files.
+# What the app makes again by itself, from your papers or by asking once more (fsio.load_made): by the names of the files.
 _ROWS = [[ANY]]
 MADE_AGAIN = {
     "*.ocr.json": {"total": NUMBER, "pages!!": each({"text": TEXT})},
     "*.items.json": {"pages": NUMBER, "no_text": [NUMBER], "items!!": [{"id!!": TEXT, "rows": _ROWS, "why": [ANY]}], "images": each(TEXT)},
     "*.figs.json": {"pages": NUMBER, "sizes": [(NUMBER, NUMBER)], "images": each(TEXT),
                     "figures!!": [{"n!!": TEXT, "page!!": NUMBER, "box": (NUMBER,) * 4, "caption": TEXT}]},
+    "topic-recs.json": each({"items": [_REC], "at": NUMBER, "tried": NUMBER, "sig": TEXT, "error": TEXT}),
+    "refs-cache.json": each({"at": NUMBER, "refs": [{"title": TEXT}]}),
+    "explanations.json": each({"sig": TEXT, "text!!": TEXT}),
+    "copies-seen.json": each(NUMBER),
     "metadata_cache.json": each({"at": NUMBER, "status": NUMBER}),
     "pdf_hashes.json": each([ANY]),
     "card_links.json": {"sig!!": TEXT, "links!!": [{"a!!": TEXT, "b!!": TEXT, "a_paper!!": TEXT, "b_paper!!": TEXT, "score!!": NUMBER}]},
@@ -124,6 +132,9 @@ def _is(value, shape) -> bool:
         return isinstance(value, bool)
     if isinstance(shape, list):
         return isinstance(value, list) and all(_is(v, shape[0]) for v in value)
+    if isinstance(shape, Some):
+        entry, needs = shape
+        return isinstance(value, list) and all(_is(v, entry) for v in value if isinstance(v, dict) and all(v.get(k) for k in needs))
     if isinstance(shape, tuple):
         return isinstance(value, list) and len(value) == len(shape) and all(map(_is, value, shape))
     if not isinstance(value, dict):
@@ -163,7 +174,7 @@ def shape_at(path):
     if above == "state":
         return SHAPES.get(f"{folder}/")
     if folder == ".index":
-        return IN_INDEX.get(name) or HERE.get(f".index/{name}")
+        return IN_INDEX.get(name)
     return HERE.get(f"{folder}/{name}") or HERE.get(f"{folder}/") or HERE.get(name)
 
 
@@ -171,6 +182,18 @@ def as_ours(path, value) -> bool:
     """Whether what a JSON file of the library holds (value) is what its readers can go through."""
     shape = shape_at(path)
     return shape is None or value in ({}, []) or not _odd(value) and _is(value, shape)
+
+
+def made_again(path) -> bool:
+    return any(fnmatchcase(Path(path).name, made) for made in MADE_AGAIN)
+
+
+def what_fits(path, value) -> dict:
+    """What a reader can use of a file that is made again: of one with an entry for each paper or question, all entries but the odd."""
+    if not isinstance(value, dict) or as_ours(path, value):
+        return value if isinstance(value, dict) else {}
+    shape = shape_at(path)
+    return {k: v for k, v in value.items() if not _odd(v) and _is(v, shape["every"])} if isinstance(shape, Map) else {}
 
 
 def endless(text: str | bytes) -> bool:

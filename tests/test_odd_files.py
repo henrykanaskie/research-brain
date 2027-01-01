@@ -187,6 +187,48 @@ def test_a_deleted_paper_whose_list_of_what_to_restore_is_odd_stays_in_the_trash
     assert c.post("/api/notes/restore", json={"token": token}).status_code == 201
 
 
+PASSED_OVER = {"state/region_names.json": (), "state/region_ai_names.json": (), "state/subsections.json": (), "state/finder.json": ("items",), "state/novelty.json": ("runs",),
+               "state/chats/library.json": ("messages",), "state/questions/a.json": ("items",), "state/weeks/2026-W50.json": ("entries",), "memory/pending.json": ()}
+
+
+@pytest.mark.timeout(300)
+def test_an_entry_that_every_reader_passes_over_holds_no_file(tmp_path, monkeypatch):
+    """One null in a list, and the whole file counted as one that can't be read."""
+    s, c, lib = client(monkeypatch, tmp_path, FILES)
+    from research_brain import fsio
+    asks = {"state/finder.json": ["/api/finder"], "state/novelty.json": ["/api/novelty", "/api/novelty/runs/0f"], "state/chats/library.json": ["/api/chats", "/api/chats/library"],
+            "state/questions/a.json": ["/api/questions", "/api/questions/a/evidence"], "state/weeks/2026-W50.json": ["/api/weeks/2026-W50"], "memory/pending.json": ["/api/memory/pending"]}
+    for name, at in PASSED_OVER.items():
+        for junk in (None, 5, "x", {})[:3 if "chats" in name else 4]:
+            (lib / name).write_text(json.dumps(FILES[name]))
+            was = [c.get(u).json() for u in asks.get(name, ["/api/subsections"])]
+            x = copy.deepcopy(FILES[name])
+            (x[at[0]] if at else x).append(junk)
+            (lib / name).write_text(json.dumps(x))
+            assert fsio.load_json(lib / name, type(x)) == x and not fsio.odd(), (name, junk)
+            assert [c.get(u).json() for u in asks.get(name, ["/api/subsections"])] == was, (name, junk)
+            fsio.write_atomic(lib / name, json.dumps(FILES[name]))
+
+
+def test_an_odd_entry_in_what_is_made_again_goes_and_the_others_stay(tmp_path):
+    """A number for an author's name from a service, and a region had no recommendations any more, whatever you pressed."""
+    from research_brain import fsio, refexplorer
+    made = {".index/topic-recs.json": {"items": [{"title": "T", "authors": [5]}], "at": 1.5}, ".index/refs-cache.json": {"at": "x"}, ".index/explanations.json": {"sig": "0"},
+            ".index/copies-seen.json": None, ".index/metadata_cache.json": 5}
+    for name, odd in made.items():
+        good = FILES.get(name) or {"a": {"at": 1.5, "status": 200}}
+        p = tmp_path / name
+        p.parent.mkdir(exist_ok=True)
+        p.write_text(json.dumps({**good, "odd": odd}))
+        assert fsio.load_json(p) == fsio.load_made(p) == good and not fsio.odd(), name
+        fsio.write_atomic(p, json.dumps(good))
+    (tmp_path / "state").mkdir()
+    store = type("S", (), {"root": tmp_path})
+    good = FILES["state/ref-explorer-cache.json"]
+    (tmp_path / "state" / "ref-explorer-cache.json").write_text(json.dumps({**good, "odd": {"at": 1.5, "references": [{"title": "T", "authors": [5]}]}}))
+    assert refexplorer._load_cache(store) == good
+
+
 def test_a_file_saved_by_hand_in_notepad_is_the_same_file(tmp_path, monkeypatch):
     """Notepad puts a mark before the first character (UTF-8 with BOM): every such file was called damaged and moved aside, and the
     one with your privacy settings stopped the AI."""

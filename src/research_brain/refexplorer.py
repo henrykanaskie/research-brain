@@ -262,10 +262,7 @@ def _cache_path(store) -> Path:
 
 def _load_cache(store) -> dict:
     with _CACHE_LOCK:
-        try:
-            return fsio.load_json(_cache_path(store))
-        except OSError:
-            return {}
+        return fsio.load_made(_cache_path(store))
 
 
 def _save_cache(store, data: dict) -> None:
