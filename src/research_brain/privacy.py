@@ -68,6 +68,7 @@ import array
 import base64
 import bisect
 import collections
+import contextlib
 import datetime as dt
 import errno
 import functools
@@ -1351,7 +1352,7 @@ _TRASHED_RE = re.compile(r"(.+)-\d{8}-\d{6}(?:-\d+)?")
 def _settle(by_id: dict, private: set) -> tuple[dict, set, set]:
     """What the library says of the lost items now: (those that are still lost, the ids of those not to speak of, as a private item
     that is there has all they said, and of those whose own file is there, but without a part of what it said)."""
-    lost = _still_lost(came_back(_store, by_id, lambda n: n.get("parent") in private))
+    lost = _still_lost(came_back(_store, by_id, lambda n: n.get("parent") in private, _is_there))
     # (deleted in the app on another computer, and its trash has come only now)
     trash = {m[1] for p in Path(_store.trash_dir).glob("*") if (m := _TRASHED_RE.fullmatch(p.name))} if lost else ()
     shared = {i for i, r in lost.items() if _base(i) in trash and r.get("file") and _in_trash(
@@ -1389,14 +1390,25 @@ def _end_lost(ids) -> None:
             _write_lost(_store.root, now)
 
 
-def came_back(store, items: dict, under=lambda n: True) -> dict:
+def _is_there(n: dict) -> bool:
+    """Whether the index has this item as it is here. (Its file can have gone since the items were read.)"""
+    meta = getattr(_store, "meta", None)
+    if meta is None or not meta.ok:
+        return True
+    now = meta.notes.get(n["id"])
+    return now is not None and _item_text(now, True) == _item_text(n, True)
+
+
+def came_back(store, items: dict, under=lambda n: True, there=lambda n: True) -> dict:
     """These items ({id: item}) are in the library: what was lost of one that has all of it again is lost no more, and one that you let go counts
-    anew when it goes the next time. (under: whether the item it is part of is private.) Returns the list as it is then."""
+    anew when it goes the next time. (under: whether the item it is part of is private; there: whether it still is as in `items`.)
+    Returns the list as it is then."""
     lost = _read_lost(store.root)
     back = {i: r for i, r in lost.items() if not r.get("back") and (n := items.get(_base(i))) and _against(store, i, r, n, under(n)) == "all"}
     if back:
-        with _lost_lock:
-            lost = {i: {**r, "back": _after(r)} if back.get(i) == r else r for i, r in _read_lost(store.root).items()}
+        meta = getattr(store, "meta", None)
+        with meta.lock if meta is not None else contextlib.nullcontext(), _lost_lock:  # (in this order, as the index has it: Meta.sync)
+            lost = {i: {**r, "back": _after(r)} if back.get(i) == r and there(items[_base(i)]) else r for i, r in _read_lost(store.root).items()}
             _keep_copy(store.root, lost)
     return lost
 

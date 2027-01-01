@@ -519,6 +519,26 @@ def test_what_may_be_a_rename_is_told_once_the_words_are_gone(server, monkeypatc
     assert not _sent(srv, c, OTHER) and _lost(c) == [("wall", False)]
 
 
+def test_a_file_that_goes_while_the_library_is_read_is_not_back(server, monkeypatch):  # noqa: F811
+    """The items were read, the file went, and the list of what is gone was compared with what had been read."""
+    srv, c = server
+    monkeypatch.setattr(srv.privacy, "RECHECK_SECONDS", 0.0)
+    f, read = _by_hand(srv, "Wall", OTHER), srv.store.all
+    assert not _sent(srv, c, OTHER)
+
+    def and_it_goes():
+        notes = read()
+        if f.exists():
+            f.unlink()
+            srv.store.meta.sync(force=True)
+        return notes
+    monkeypatch.setattr(srv.store, "all", and_it_goes)
+    srv.privacy.refresh()
+    assert not f.exists()
+    for _ in range(2):
+        assert not _sent(srv, c, OTHER) and _lost(c) == [("wall", False)]
+
+
 @pytest.mark.parametrize("own_id", [True, False])
 def test_a_new_note_begun_from_the_old_one_is_no_rename_when_it_has_an_id(server, monkeypatch, own_id):  # noqa: F811
     srv, c = server
@@ -538,9 +558,10 @@ def test_many_notes_renamed_at_once_and_then_edited_are_not_lost(server, monkeyp
     for i in range(6):
         (srv.store.notes_dir / f"Old {i}.md").write_text(" ".join(f"{w}{i}" for w in OTHER.split()), encoding="utf-8")
     srv.store.meta.sync(force=True)
-    for i in range(6):
-        os.rename(srv.store.notes_dir / f"Old {i}.md", srv.store.notes_dir / f"New {i}.md")
-    srv.store.meta.sync(force=True)
+    with srv.store.meta.lock:  # (the app's own look at the folder doesn't come in between)
+        for i in range(6):
+            os.rename(srv.store.notes_dir / f"Old {i}.md", srv.store.notes_dir / f"New {i}.md")
+        srv.store.meta.sync(force=True)
     assert {"old-1", "new-1"} <= srv.store.meta.notes.keys(), "looked at again before they count as gone"
     monkeypatch.setattr(srv.store.meta, "MISSING_CONFIRM_S", 0.0)
     srv.store.meta.sync(force=True)
