@@ -63,6 +63,7 @@ def _open(pw, engine, srv):
     assert _wait(page, "!!(window.__rb && window.__rb.S && window.RBCopyText && window.RBTitle && window.__rbMathCopy)", 30000)
     page.evaluate("localStorage.removeItem('rb.copy-math')")
     page.locator("#btn-chat").click()
+    assert _wait(page, "document.activeElement.id === 'chat-input'")  # (the box takes the cursor as the chat opens, and a selection made before is gone then)
     page.evaluate("(a) => { window.__rb.S.chat = [{ role: 'user', content: 'How is the DCS found?' }, { role: 'assistant', content: a }];"
                   " window.__rb.renderChat(); }", ANSWER)
     assert _wait(page, "document.querySelectorAll('#chat-log .msg.assistant .katex').length >= 4")
@@ -114,7 +115,7 @@ def test_selecting_part_of_an_answer_copies_readable_text(srv, engine):
         # Settings › Creations › Copying: LaTeX instead
         did = page.evaluate("""() => { let events = 0; document.addEventListener('copy', () => { events++; }, true);
           window.RBCopyText.setMode('latex'); window.__clip = {}; const selected = window.getSelection().toString().length;
-          return { selected, copied: document.execCommand('copy'), events }; }""")
+          return { selected, copied: document.execCommand('copy'), events, at: document.activeElement.id }; }""")
         assert _wait(page, "!!window.__clip['text/plain']"), did  # (failed once in WebKit on a slow machine, and didn't say why)
         latex = page.evaluate("window.__clip['text/plain']")
         page.evaluate("window.RBCopyText.setMode('readable')")
