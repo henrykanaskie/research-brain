@@ -86,7 +86,7 @@ def of(store, note: dict, refresh: bool = False) -> dict:
     key = "doi:" + doi
     rec = _load(store).get(key)
     now = dt.datetime.now(dt.timezone.utc)
-    if rec and not refresh:
+    if rec and rec.get("state") and not refresh:
         try:
             age = (now - dt.datetime.fromisoformat(rec["checked"])).days
         except (KeyError, ValueError, TypeError):

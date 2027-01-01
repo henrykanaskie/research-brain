@@ -640,7 +640,7 @@ def test_a_state_file_the_app_cannot_read_stays_out_of_an_imported_library(dirs,
     z = _zip(dirs / "deep.zip", [note, ("state/meta.json", "[" * 100_000), ("text/a.items.json", "[" * 100_000), ("text/b.items.json", "[NaN")])
     assert vaultzip.import_zip(z, dirs / "deep")["skipped"] == ["state/meta.json", "text/a.items.json"]
     lib = dirs / "v"
-    odd = ["[" * 100_000, "5", "[5, null]", '{"a": NaN, "items": 5, "runs": [5], "messages": 5, "days": 5, "pairs": 5, "searches": 5, "seen": 5, "private_by_default": 5, "text": 5, "entries": 5}']
+    odd = ["[" * 100_000, "5", '[{"members": 5, "name": 5}]', '{"a": NaN, "items": 5, "runs": [5], "messages": 5, "days": 5, "pairs": 5, "searches": 5, "seen": 5, "private_by_default": 5, "text": 5, "entries": 5}']
     for i, text in enumerate(odd):
         z = _zip(dirs / f"{i}.zip", [note] + [(f"state/{n}", text) for n in FITS])
         res = vaultzip.import_zip(z, lib if i == 3 else dirs / f"odd{i}")

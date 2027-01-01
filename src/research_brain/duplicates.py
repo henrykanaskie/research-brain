@@ -97,7 +97,7 @@ def _pairs(store) -> set[tuple[str, str]]:
         data = fsio.load_json(_path(store))
     except OSError:
         return set()
-    return {tuple(sorted(p)) for p in data.get("pairs", []) if isinstance(p, list) and len(p) == 2}
+    return {tuple(sorted(p)) for p in data.get("pairs") or [] if isinstance(p, list) and len(p) == 2}
 
 
 def not_same(store, a: str, b: str) -> None:

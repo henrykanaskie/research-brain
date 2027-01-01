@@ -445,7 +445,7 @@ class CardStore:
     def load(self, pid: str) -> dict:
         p = self.path(pid)
         try:
-            data = json.loads(fsio.read_text(p))
+            data = fsio.read_json(p)
         except FileNotFoundError:
             return {"paper": pid, "cards": [], "extractions": []}
         except (OSError, ValueError) as e:

@@ -587,7 +587,7 @@ def forget(tid: str) -> None:
 def _choices() -> dict:
     from . import slides as S, fsio
     try:
-        d = json.loads(fsio.read_text(S.templates_dir() / "mimic.json"))
+        d = fsio.read_json(S.templates_dir() / "mimic.json")
         return d if isinstance(d, dict) else {}
     except (OSError, ValueError):
         return {}

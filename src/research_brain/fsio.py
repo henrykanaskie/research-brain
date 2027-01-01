@@ -199,6 +199,11 @@ def strict_json(text: str | bytes):
     return json.loads(text, parse_constant=no, parse_float=number)
 
 
+def read_json(path):
+    """What the JSON file at `path` holds. Windows' Notepad may have put a mark of its own before the first character."""
+    return json.loads(read_text(path).removeprefix("\ufeff"))
+
+
 def whole_characters(value):
     """The same JSON with every half of a character in its texts made a \ufffd."""
     if isinstance(value, str):
@@ -240,10 +245,14 @@ def load_json(path, kind=dict):
     """What a JSON file of the library holds, for a reader whose caller may save it again: `kind()` when the file
     is missing. A damaged one, or one holding something other than a `kind`, is set aside first (set_aside), so that
     save can't replace it. One that can't be opened just now raises OSError, and so does one of the library that is JSON but
-    not of the kind the app keeps there (stateshape.as_ours); write_atomic leaves both as they are until they could be read."""
+    not of the kind the app keeps there (stateshape.as_ours); write_atomic leaves both as they are until they could be read.
+    Of a file the app makes again by itself: load_made."""
+    from . import stateshape
+    if stateshape.made_again(path):
+        return load_made(path)
     key = str(long(path))
     try:
-        text = read_text(path)
+        text = read_text(path).removeprefix("\ufeff")
     except (FileNotFoundError, ValueError):
         text = None
     except OSError:
@@ -258,7 +267,7 @@ def load_json(path, kind=dict):
         pass
     with _ASIDE:  # another thread may have set it aside and saved a good one since: look again
         try:
-            data = json.loads(read_text(path))
+            data = read_json(path)
             if _ours(path, key, data, kind):
                 return data
         except FileNotFoundError:
@@ -272,14 +281,13 @@ def load_json(path, kind=dict):
 
 
 def load_made(path) -> dict:
-    """What a JSON file holds that the app makes again by itself (stateshape.MADE_AGAIN). {}, and it is made anew, when it is
-    missing, can't be read, or holds something else."""
+    """What a JSON file holds that the app makes again by itself (stateshape.MADE_AGAIN), but for what is odd in it. {}, and it
+    is made anew, when it is missing or can't be read."""
     from . import stateshape
     try:
-        data = json.loads(read_text(path))
+        return stateshape.what_fits(path, read_json(path))
     except (OSError, ValueError, RecursionError):
         return {}
-    return data if isinstance(data, dict) and stateshape.as_ours(path, data) else {}
 
 
 def update_json(path, change, indent=None) -> None:

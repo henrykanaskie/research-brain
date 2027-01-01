@@ -261,7 +261,9 @@ AI answers are treated as untrusted, since text in a paper can steer them.
   shared folder): its JSON files are checked, when they are read, by the same rules as those of a zip. One that holds something else
   than the app keeps there is not used: it is left as it is, the window names it, nothing is saved over it, and while it is one that
   says what is private (`state/privacy.json`, `state/private_seen.json`, `cards/`) nothing goes to an AI. What the app makes again by
-  itself (`.index/`, the text, tables and figures read from a PDF) is made anew. A file that is no JSON is set aside, not overwritten. The
+  itself (`.index/`, the text, tables and figures read from a PDF) is made anew, or only the odd entry of it. An entry that the app
+  passes over in any case (a `null` in a list of chat messages) holds no file back, but in the ones that say what is private. A file
+  that is no JSON is set aside, not overwritten. The
   rest is not checked like a zip: the folders it names for documents, papers, linked PDFs and backups are used. Open only a
   folder you trust that way, or ask for a library zip.
 - **PowerPoint files** (a template, a deck given to a chat) are checked before unpacking: at most 150 MB per part, 400 MB in
