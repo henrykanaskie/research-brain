@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import copy
 import json
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -185,6 +186,49 @@ def test_a_deleted_paper_whose_list_of_what_to_restore_is_odd_stays_in_the_trash
         assert r.status_code == 404 and "restore.json is damaged" in r.json()["detail"] and f.read_text() == json.dumps(x), x
     f.write_text(good)
     assert c.post("/api/notes/restore", json={"token": token}).status_code == 201
+
+
+OLD = json.loads((Path(__file__).parent / "fixtures" / "old_libraries.json").read_text(encoding="utf-8"))
+
+
+@pytest.mark.parametrize("release", OLD)
+def test_a_library_of_an_old_release_is_none_of_it_odd(tmp_path, monkeypatch, release):
+    """What these releases themselves wrote when every feature of theirs was used once (lists and long texts cut short)."""
+    lib = tmp_path / "vault"
+    files = json.loads(json.dumps(OLD[release]).replace("/nowhere", tmp_path.as_posix()))   # (where its folders of papers and backups are)
+    for folder in ("vault/PDFs", "my papers", "linked papers/Sub", "backups"):
+        (tmp_path / folder).mkdir(parents=True)
+    for name, x in files.items():
+        (lib / name).parent.mkdir(parents=True, exist_ok=True)
+        (lib / name).write_text(x if isinstance(x, str) else json.dumps(x), encoding="utf-8")
+    s = load_server(monkeypatch, tmp_path, vault=lib, offline_scholar=True, RB_OFFLINE="1")
+    from research_brain import fsio, privacy, stateshape
+    for name, x in files.items():
+        assert not name.endswith(".json") or stateshape.as_ours(lib / name, x), name
+        assert not name.startswith("state/") or stateshape.fits(tuple(name.split("/")[1:]), (lib / name).read_bytes()), name
+    c = TestClient(s.app, raise_server_exceptions=False)
+    notes = s.store.all()
+    pid, qid = (next(n["id"] for n in notes if n["type"] == kind) for kind in ("paper", "question"))
+    topic = c.get("/api/topics").json()[0]["slug"]
+    slow = ("/api/slides/", "/api/plan", "/api/agents", "/api/video", "/api/manim", "/api/programs", "/api/py", "/api/update", "/api/vault", "/viewer", "/pageframe")
+    for u, q in routes(s):
+        if not u.startswith(slow):
+            u = "/".join({P: pid, Q: qid, "r": topic}.get(part, part) for part in u.split("/"))
+            assert c.get(u, params=q).status_code != 500, u
+    privacy.guard_prompt("about the plume", "claude")
+    saves = [("PUT", "/api/privacy/settings", {"private_by_default": ["journal"]}), ("PUT", "/api/ui-state", {"state": {"theme": "dark"}}), ("POST", f"/api/notes/{pid}/opened", {}),
+             ("PUT", "/api/chats/library", {"messages": [{"role": "user", "content": "Hi"}]}), ("POST", f"/api/papers/{pid}/cards", {"kind": "claim", "text": "It swings at 30 kHz"}),
+             ("POST", "/api/topics", {"name": "A region more", "members": [pid]}), ("POST", "/api/subsections", {"name": "Part", "ids": [pid]}), ("POST", "/api/chat/stream", {"question": "Why?", "thread": "library"})]
+    saves += [("PUT", f"/api/questions/{qid}/evidence/{e['id']}", {"verdict": "supports"}) for e in c.get(f"/api/questions/{qid}/evidence").json()["items"][:1]]
+    saves += [("PUT", f"/api/finder/items/{i['id']}", {"status": "dismissed"}) for i in c.get("/api/finder").json()["items"][:1]]
+    saves += [("POST", f"/api/review/{i['id']}/grade", {"grade": 3}) for i in c.get("/api/review/queue").json()["items"][:1]]
+    for way, u, body in saves:
+        assert (r := c.request(way, u, json=body)).status_code < 300, (u, r.text)
+    assert not fsio.odd() and not list(lib.rglob("*corrupt*"))
+    for name, x in files.items():
+        if name.startswith("state/") and name.endswith(".json"):   # (nothing that was in it is gone from it)
+            now = json.loads((lib / name).read_text(encoding="utf-8"))
+            assert type(now) is type(x) and (isinstance(x, list) or name == "state/ui.json" or set(x) <= set(now)), name
 
 
 PASSED_OVER = {"state/region_names.json": (), "state/region_ai_names.json": (), "state/subsections.json": (), "state/finder.json": ("items",), "state/novelty.json": ("runs",),
