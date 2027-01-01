@@ -383,7 +383,8 @@ def test_a_long_conversation_writes_each_mark_once(page, srv):
       return { writes, ms };
     }""", 200)
     print(took)
-    assert 200 <= took["writes"] <= 200 * 12, took
+    # (and what it is at is written again each half second, static/blocks.js put: one more when drawing them takes longer than that)
+    assert 200 <= took["writes"] <= 200 * 12 + took["ms"] // 500, took
     _no_marks(page)
     assert page.evaluate("Object.keys(localStorage).filter((k) => k.startsWith('rbnow.'))") == []
 
