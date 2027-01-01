@@ -260,7 +260,7 @@
     return {
       /** The conversation is this one from here on: what it does not have was taken out. */
       replace(key, list) { if (threads[key]) known.set(list, new Set(known.get(threads[key]))); threads[key] = list; },
-      keepable, save, refresh, journal, asked, take, unsaved, edited,
+      keepable, save, journal, asked, take, unsaved, edited,
       saved: () => chain,
       /** The library's copy, for a conversation that is shown for the first time. Saves wait for what then() does with it. */
       load(key, then) {
