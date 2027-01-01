@@ -662,19 +662,29 @@ def _title_key(s: str) -> str:
 
 
 # An address that only works on this computer: another program's (obsidian:, vscode:, file:, ...), or this computer's own server.
-# Every other one is a web address, and is left alone
+# Every other one is a web address, and is left alone. Nobody can list every scheme there is, so one that is in neither list here
+# goes by what stands after the ://. A name on a network (a domain, git@..., a port) is a web address; "open", "x" or nothing is a
+# program's. In what is still unclear (hdfs://cluster/data, and http://localhost:3000/api/users, which any program may serve) a
+# plain word is no name of a note: see _PLAIN_RE
 _HERE_HOST = r"(?:localhost|127(?:\.\d{1,3}){3}|0\.0\.0\.0|\[::1\])(?::\d+)?(?![\w.@-])"
 _FAR = r"(?:ftps?|sftp|ssh|git|svn|wss?|doi|arxiv|urn|ircs?|news|nntp|gopher|telnet|ldaps?|imaps?|rtsps?|s3|gs|mailto)://"
-_HERE = (rf"(?:obsidian://|(?<![a-z0-9+.-])(?!{_FAR})[a-z][a-z0-9+.-]{{0,20}}(?<!http)(?<!https)(?<!obsidian)://"
+_PROGRAM = (r"(?:obsidian|file|app(?=://obsidian\.md)|vscod[a-z-]{0,12}|cursor|windsurf|zed|typora|zotero|things|logseq|bear|notion|joplin|evernote"
+            r"|craftdocs|ulysses|drafts|x-devonthink-item|ms-[a-z]{1,12})")
+_ON_A_NETWORK = (rf"(?!(?:[^\s/?#@\"'<>]{{0,200}}@)?{_HERE_HOST})(?:[^\s/?#@\"'<>]{{0,200}}@|[\w.-]{{1,200}}:\d"
+                 r"|(?!(?:com|org|net|io)\.)(?:[\w-]{1,63}\.){1,8}(?!md(?![\w-]))[a-z]{2,63}(?![\w.-])|\d{1,3}(?:\.\d{1,3}){3}(?![\w.-]))")   # (obsidian.md is a file's name as well, com.a.notes a program's)
+_HERE = (rf"(?:(?<![a-z0-9+.-])file:/(?!/)|{_PROGRAM}://|(?<![a-z0-9+.-])(?!{_FAR})[a-z][a-z0-9+.-]{{0,20}}(?<!http)(?<!https)(?<!obsidian)://(?!{_ON_A_NETWORK})"
          rf"|(?:https?://|(?<![\w.@/=&-])){_HERE_HOST}(?=[/?#]))")
+_PROGRAM_RE = re.compile(rf"(?i)[a-z0-9+.-]{{0,20}}?{_PROGRAM}:/|obsidian:|[a-z][a-z0-9+.-]{{0,20}}:///")   # ("seevscode://": a space was lost)
+_PLAIN_RE = re.compile(r"[a-z0-9_]+")   # "users", "main", "index"
 _HERE_RE = re.compile(f"(?i){_HERE}")
 # What can hold a link that is not a [[link]]: (target), (<target with spaces> "title") after a [text], a [label]: target line
-# further down, <file.md>, an address on this computer, href or src in HTML, and \\href{target}{text} in LaTeX
+# further down, <file.md>, an address on this computer, href or src in HTML, and \\href{target}{text} and \\input{file} in LaTeX
 _MD_LINK_RE = re.compile(r"(?im)\][ ]?\((?P<in>(?:[ \t]*\n[ \t]*)?[^()\n]*(?:\([^()\n]*\)[^()\n]*)*(?:\n[ \t]*(?:\"[^\"\n]*\"|'[^'\n]*'|\([^()\n]*\))\s*)?)\)|^(?:[ \t>]|[-*+][ \t]|\d{1,3}[.)][ \t]){0,9}\[(?!\^)[^\[\]\n]+(?:\n[^\[\]\n]+)*\]:[ \t]*(?:\n[ \t]*)?(?P<ref><[^<>\n]+>|[^\s<>]+)(?:[ \t]+(?:\"[^\"\n]*\"|'[^'\n]*'|\([^()\n]*\)))?"
                          r"|<(?P<auto>[^<>\n\"'=]+\.md(?:#[^<>\n]*)?)>|\b(?:href|src)[ \t]*=[ \t]*(?P<attr>\"[^\"\n]*\"|'[^'\n]*'|[^\s\"'<>]+)"
                          r"|\\href[ \t]*\{(?P<tex>[^{}\n]*)\}(?:[ \t]*\{(?:[^{}\n]|\{[^{}\n]*\})*\})?"
+                         r"|\\(?:[a-z]{0,20}input|include(?!graphics)|subfile)[a-z]{0,20}\*?[ \t]*(?:\[[^\[\]\n:]*\][ \t]*)?\{(?P<file>[^{}\[\]\n:]*)\}"
                          r"|(?P<here>" + _HERE + r"(?:[^\s<>()\[\]\"']|'(?=\w{0,3}%20))+(?:(?<=%20)\([\w%.-]*\)(?:%20[\w%.-]+)*)*)")
-_MD_HINT_RE = re.compile(r"(?i)\][ ]?[(:]|\.md|://|localhost|127\.|0\.0\.0\.0|\[::1|href|src")
+_MD_HINT_RE = re.compile(r"(?i)\][ ]?[(:]|\.md|://|file:/|\\(?:[a-z]{0,20}input|include|subfile)|localhost|127\.|0\.0\.0\.0|\[::1|href|src")
 _ADDRESS_RE = re.compile(rf"(?i)\.md|%[0-9a-f]{{2}}|obsidian:|[?#&]note=|{_HERE}")   # written like this it is an address, and no word in brackets
 _MD_TITLE_RE = re.compile(r"(?<=\S)\s+(?:\"[^\"\n]*\"|'[^'\n]*'|\([^()\n]*\))\s*$")
 
@@ -717,19 +727,43 @@ def _text_starts(text: str) -> dict[int, int]:
     return out
 
 
+def _names_in(t: str) -> list[str]:
+    """What an address on this computer can name: the file, title, ... it asks for, and what stands after its last /."""
+    known, own = _PROGRAM_RE.match(t), _own_server(t)
+    path, _, query = re.sub(r"(?i)^[a-z][a-z0-9+.-]*:", "", t.split("#", 1)[0]).partition("?")
+    path = path[2:].partition("/")[2] if path.startswith("//") else path
+    names = [v for k, v in parse_qsl(query) if k.lower() in ("file", "filepath", "filename", "path", "name", "query", "title", "page")
+              and not (own and _PLAIN_RE.fullmatch(v))]
+    names += re.findall(r"(?i)\b(?:href|src)=([^&]+)", t) + re.findall(r"(?i)\\href\{([^{}]+)", t)
+    last = path.rsplit("/", 1)[-1]
+    names += [x for x in (last, re.sub(r"(?::\d+){1,2}$", "", last)) if known or not _PLAIN_RE.fullmatch(x)]   # (an editor's address ends with the line)
+    return names + (_own_names(t) if own else [])
+
+
+def _own_names(t: str) -> list[str]:
+    """What an address of this app goes to."""
+    path = r"|/(?:viewer|pdf|notes|questions)/([^/?#]+)" if _own_server(t) else "|(?!)()"
+    return [a or b for x in (t, unquote(t)) for a, b in re.findall(rf"[?#&]note=([\w%-]+){path}", x)]
+
+
+def _own_server(t: str) -> bool:
+    return not re.match(r"(?i)(?!https?:)[a-z][a-z0-9+.-]*:/", t)
+
+
 def _md_targets(m: re.Match) -> list[str]:
     """What a Markdown link (_MD_LINK_RE) goes to, as [[target]]s; a web address goes to nothing here. An address on this computer
-    names it by file, path or another word, or after its last /; one of this app's after note= or /viewer/ too."""
+    names it by file, path or another word, or after its last /; one of this app's after note= or /viewer/ too, on any port: it
+    can have another one at each start, or be reached through a tunnel."""
     t = (m[m.lastgroup] or "").strip()
     t = t.strip("\"'") if m.lastgroup == "attr" else _MD_TITLE_RE.sub("", t).strip("<>")
     here = _HERE_RE.match(t) or t.lower().startswith("obsidian:")
     if not here and re.match(r"(?i)[a-z][a-z0-9+.-]*://|mailto:", t):
         return []
+    if m.lastgroup == "file" and _PLAIN_RE.fullmatch(re.split(r"[/\\]", t)[-1]):   # \\input{sections/results}
+        return []
     out = [] if here else [t]
     if here or t[:1] in "/#":
-        own = not re.match(r"(?i)(?!https?:)[a-z][a-z0-9+.-]*://", t)
-        for x in (t, unquote(t)):
-            out += re.findall(r"[?#&]note=([\w%-]+)", x) + (re.findall(r"/(?:viewer|pdf|notes|questions)/([^/?#]+)", x) if own else [])
+        out += _own_names(t)
     if not here:
         return out
     ways = dict.fromkeys(re.sub(r"[\t\r\n]", "", x) for x in (t, html.unescape(t)))
@@ -737,20 +771,33 @@ def _md_targets(m: re.Match) -> list[str]:
         t = html.unescape(t)
         starts = [x.start() for x in _HERE_RE.finditer(t)]
         for x in (t[i:j] for i, j in zip(starts, [*starts[1:], None])):
-            ways |= dict.fromkeys((x, x.rstrip(_AFTER), re.split(r"[`'\"|(,;]", x)[0]))
-    names = []
-    for t in ways:
-        path, _, query = re.sub(r"(?i)^[a-z][a-z0-9+.-]*:", "", t.split("#", 1)[0]).partition("?")
-        path = path[2:].partition("/")[2] if path.startswith("//") else path
-        names += [v for k, v in parse_qsl(query) if k.lower() in ("file", "filepath", "filename", "path", "name", "query", "title", "page")]
-        names += re.findall(r"(?i)\b(?:href|src)=([^&]+)", t) + re.findall(r"(?i)\\href\{([^{}]+)", t)
-        last = path.rsplit("/", 1)[-1]
-        names += [last, re.sub(r"(?::\d+){1,2}$", "", last)]   # (an editor's address ends with the line)
+            ways |= dict.fromkeys((*_said_as(x), *(x[:k.start()] for k in itertools.islice(_MARK_RE.finditer(x), 8))))
+    names = [n for x in ways for n in _names_in(x)]
     short = m.lastgroup == "here" and not m[0].lower().startswith("obsidian:")   # (a letter or a page is no name in a sentence)
     return out + [x for x in names if x and not (short and re.fullmatch(r"\w{1,3}", x))]
 
 
-_AFTER = ".,:!?*_`~|}"   # what can stand right after an address
+# What can stand right before or after a name or an address: the marks of a sentence, a quotation or Markdown, of any language
+# (every character beyond ASCII that is no letter, digit or accent), and the place where Chinese or Japanese meets Latin letters.
+# The ASCII ones that are often in a name themselves (- . ' & + @ # % $ _) are not among them; an address ends at $ and ^ too
+_BEYOND = "[^\\w\x00-\x7f\u0300-\u036f\u2010\u2011]"
+_AFTER = ".,:!?*_`~|}"
+_MARK_RE = re.compile(rf"(?:[`'\"|(,;\\$^*!{{}}]|{_BEYOND})+|(?<=[!-~])(?=[{_CJK}])")
+_BEFORE_RE = re.compile(rf"(?:[()\[\]{{}}`\"<>,;:!?*~|=]|{_BEYOND})+|(?<=[!-~])(?=[{_CJK}])|(?<=[{_CJK}])(?=[!-~])")
+_BEYOND_RE, _NO_LETTER_RE = re.compile(_BEYOND), re.compile(r"[\W_]*")
+
+
+def _end(x: str) -> int:
+    """Where an address ends, without the marks after it."""
+    n = len(x)
+    while n and (x[n - 1] in _AFTER or _BEYOND_RE.match(x[n - 1])):
+        n -= 1
+    return n
+
+
+def _said_as(x: str) -> tuple:
+    """An address as it stands in a sentence, without what follows it there."""
+    return x, x[:_end(x)], re.split(r"[`'\"|(,;]", x)[0]
 
 
 def _md_private(idx: dict, text: str, m: re.Match, starts) -> str | None:
@@ -772,12 +819,14 @@ def _md_private(idx: dict, text: str, m: re.Match, starts) -> str | None:
     return None if re.fullmatch(r"\w{1,8}", targets[0]) and at and re.match(r"[\w)\]}]", text[at - 1]) else hit
 
 
-def _md_span(text: str, m: re.Match, starts) -> tuple[int, int, str]:
+def _md_span(idx: dict, text: str, m: re.Match, starts) -> tuple[int, int, str]:
     """(start, end, what goes there) of all that says what a link to a private item is called: its text, its title, the HTML element."""
     if m.lastgroup == "in":
         return starts().get(m.start(), m.start()), m.end(), REDACTED
     if m.lastgroup == "tex":
         return m.start(), m.end(), REDACTED
+    if m.lastgroup == "file":
+        return m.start("file"), m.end("file"), "a private note"
     if m.lastgroup == "ref":
         at = m[0].index("[")
         label = m[0][at + 1:m[0].index("]")]
@@ -794,15 +843,24 @@ def _md_span(text: str, m: re.Match, starts) -> tuple[int, int, str]:
             line = text.find("\n", end)
             end = close.end() if close else len(text) if line < 0 else line
         return start, end, REDACTED
+    if m.lastgroup == "here" and len(_HERE_RE.findall(m[0])) == 1:   # "obsidian://open?file=Marmot，然后": what follows is no part of it
+        def hit(x: str) -> bool:
+            return any(_linked_private(idx, n) for n in _names_in(x))
+        at = [] if any(map(hit, _said_as(m[0]))) else [k.start() for k in itertools.islice(_MARK_RE.finditer(m[0]), 8) if hit(m[0][:k.start()])]
+        if at and not re.search(r"(?i)[%/=&?#:\\]|\.md", m[0][at[-1]:]):
+            return m.start(), m.start() + at[-1], "a private note"
     title = _TITLE_AFTER_RE.match(text, m.end()) if m.lastgroup == "here" else None
-    return m.start(), title.end() if title else m.start() + len(m[0].rstrip(_AFTER)), "a private note"
+    return m.start(), title.end() if title else m.start() + _end(m[0]), "a private note"
 
 
 _TITLE_AFTER_RE = re.compile(r"[ \t]+\"[^\"\n]*\"")
 _QUOTED_RE = re.compile(r"\"[^\"]*\"|'[^']*'")
 _URL_RE = re.compile(r"(?i)(?<![a-z0-9+.-])(?!file:)[a-z][a-z0-9+.-]{0,20}://[^\s\"'<>]*")
-_FILE_END_RE = re.compile(r"(?i:\.md\b)|\.md(?!\d|[a-z](?![a-z0-9]))")   # ("plan.mdword" too: a space was lost. Not .mdb, .md5)
-_FILE_CUT_RE = re.compile(r"(?i).*(?:[/\\\"<>\[\]{}=?#|\n]|%(?:25)?2f)", re.S)   # what comes before the file's own name
+_URL_CUT_RE = re.compile(rf"[\[\]{{}}|\\^`]|{_BEYOND}")   # "https://a.org/x，Marmot.md": the address ends there
+_FILE_END_RE = re.compile(r"(?i:\.md(?:own|wn|txt|text)?\b)|\.md(?!\d|[a-z](?![a-z0-9]))")   # ("plan.mdword" too: a space was lost. Not .mdb, .md5)
+_FILE_CUT_RE = re.compile(r"(?i).*(?:[/\"<>\[\]{}=?#|\n]|\\(?! )|%(?:25)?2f)", re.S)   # what comes before the file's own name
+_LETTERS_RE = re.compile(r"[A-Za-z0-9]{1,3}\Z")
+_ENDS_LOOSE = frozenset(" \t\r\n\f\v\\.")   # a name is known without them
 _FILE_WORD_RE = re.compile(r"(?i)(?:[^\s%+]|%(?!(?:25)?20)|\+(?=\+))+")
 
 
@@ -813,17 +871,21 @@ def _files_named(idx: dict, text: str) -> list[tuple[int, int, str]]:
     for m in _FILE_END_RE.finditer(text):
         start, far = max(0, m.start() - 200), max(0, m.start() - 500)
         urls = list(_URL_RE.finditer(text, far, m.end())) if text.find("://", far, m.start()) >= 0 else []
-        if urls and urls[-1].end() >= m.start() and not _HERE_RE.match(urls[-1][0]):
+        if urls and urls[-1].end() >= m.start() and not _HERE_RE.match(urls[-1][0]) and not _URL_CUT_RE.search(text, urls[-1].start(), m.start()):
             continue  # a web address
         # (a path on this computer can have a space in it: "file:///n/Quokka plan.md")
         start = next((u.end() for u in reversed(urls) if start < u.end() < m.start() and (text[u.end()] != " " or not _HERE_RE.match(u[0]))), start)
         cut = _FILE_CUT_RE.match(text, start, m.start())
         start = cut.end() if cut else start
         before = text[start:m.start()]
-        said = [before[w.start():] for w in list(_FILE_WORD_RE.finditer(before))[-16:]]
-        for name in dict.fromkeys(n for s in said for n in (s, s.lstrip("([{'`*_~,;:+ "))):   # "(Quokka plan.md)", "`Quokka plan.md`"
+        end = k[0].lower() if (k := _LETTERS_RE.search(before[-3:])) else before[-1:]
+        if end.isascii() and end not in idx["ends"] and end not in _ENDS_LOOSE and not re.search("[%&+]", before):
+            continue  # (no name of a private item ends like this)
+        words_ = list(_FILE_WORD_RE.finditer(before))[-16:]
+        marks = [w.start() + k.end() for w in words_ for k in (*_BEFORE_RE.finditer(w[0]), _NO_LETTER_RE.match(w[0]))][-16:]   # "(Quokka plan.md)", "“Quokka plan.md”"
+        for name in dict.fromkeys(before[at:].lstrip(" \t+") for at in sorted({*(w.start() for w in words_), *marks})):
             if name not in seen:
-                seen[name] = bool(re.search(r"\w", name) and not re.fullmatch(r"\w{1,3}", name) and _linked_private(idx, name))
+                seen[name] = bool(re.search(r"\w", name) and not re.fullmatch(r"\w{1,3}", name) and _linked_private(idx, name.replace("\\ ", " ")))   # (a shell's "Quokka\\ plan.md")
             if seen[name]:
                 out.append((m.start() - len(name), m.end(), "a private note"))
                 break
@@ -1422,7 +1484,7 @@ def _rebuild(key) -> None:
                 if name:
                     all_links.setdefault(name, i)
     _index = {"key": key, "cheap": _cheap_key(), "private": frozenset(private), "shingles": shingles,
-              "bare": frozenset(bare), "titles": titles, "links": links, "all_links": all_links, "all_ids": frozenset(by_id), "by_id": by_id,
+              "bare": frozenset(bare), "titles": titles, "links": links, "ends": frozenset(x[-k:] for x in (*private, *links) for k in (1, 2, 3)), "all_links": all_links, "all_ids": frozenset(by_id), "by_id": by_id,
               "cards": {str(c.get("id") or ""): c for c in cards_found}, "documents": {},
               "types": {str(n.get("type") or "note") for n in by_id.values()}, "lost": lost, "lost_words": _lost_index(lost), "public": public,
               "failed": failed, "why": why or unread, "unread": unread, "unknown": unknown, "known": known}
@@ -1607,7 +1669,7 @@ def scrub(text: str, agent=None) -> str:
     for m in _MD_LINK_RE.finditer(text):
         hit = bool(_md_private(idx, text, m, starts))
         if hit:
-            spans.append(_md_span(text, m, starts))
+            spans.append(_md_span(idx, text, m, starts))
         if m.lastgroup == "ref":
             label = " ".join(m[0][m[0].index("[") + 1:m[0].index("]")].split()).casefold()
             ats, hits = lines.setdefault(label, ([], []))
