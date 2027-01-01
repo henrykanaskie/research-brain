@@ -19,7 +19,7 @@
   const begun = new WeakSet();  // ... that New chat began
   const other = new WeakSet();  // ... that are not the current one in the library any more
   const apart = new WeakSet();  // ... that go on in Past chats: another window began a new one
-  const deleted = new WeakSet();  // ... that were deleted here: what was still to be saved of them is not
+  const deleted = new WeakMap();  // (-> whether the library did it, once that is known) ... that were deleted here: what was still to be saved of them is not
   const told = new WeakSet();   // ... of which it was said that they went on elsewhere
   const later = (n) => Math.max(Date.now(), (n || 0) + 1);
   const done = (m) => JSON.stringify([m.pin || 0, m.regionEdit || 0]);
@@ -110,11 +110,11 @@
     /** Saves a conversation: one after the other, each as it is by then. One that can't be saved just now is tried again. */
     const save = (key, title = page.title(key), thread = threads[key]) => {
       const p = next(async () => {
-        if (deleted.has(thread)) return null;
+        if (await deleted.get(thread)) return null;  // (not deleted after all: it is saved as ever)
         open.add(thread);
         const messages = keepable(thread), revs = thread.filter(isKept).map((m) => [m, rev(m)]);
         const d = await call('PUT', path(key), { messages, title, gone: gone(thread), begun: other.has(thread) || (begun.has(thread) && !known.has(thread)), by: win, library: Drafts.lib });
-        if (deleted.has(thread)) {  // (it was on its way as you did; when it was used elsewhere since, it stays)
+        if (await deleted.get(thread)) {  // (it was on its way as you did; when it was used elsewhere since, it stays)
           const there = new Set(d.messages.map((m) => m.id));
           if (messages.length && messages.every((m) => there.has(d.names[m.id] || m.id))) await remove(d).catch((e) => console.warn('could not delete it again', e));
           return null;
@@ -340,8 +340,9 @@
        *  `key`: where this window shows it, if it does. */
       async forget(t, key) {
         const thread = key && threads[key], none = [];  // (none: what is here from now on)
-        if (thread) { deleted.add(thread); begun.add(threads[key] = none); }  // (what you ask next, before the answer too, is none of another one there)
-        try { await remove(t); }
+        const gone = remove(t);
+        if (thread) { deleted.set(thread, gone.then(() => true, () => false)); begun.add(threads[key] = none); }  // (what you ask next, before the answer too, is none of another one there)
+        try { await gone; }
         catch (e) { if (thread) { deleted.delete(thread); if (threads[key] === none && !none.length) threads[key] = thread; } throw e; }
         if (!thread) return;
         if (t.key === key) open.add(none);  // (else the current one in the library is another by now, and stays that)
