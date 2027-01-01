@@ -192,6 +192,30 @@ def test_an_edited_idea_card_that_was_kept_is_not_saved_over_a_newer_one(ctx, se
     assert WORDS in page.evaluate("window.__rb.S.cur.body") and not page.evaluate(KEPT, WORDS)
 
 
+def test_what_was_typed_is_shown_also_when_its_window_takes_long_to_close(ctx, server):
+    """A window that is closing counts as open for a while on a slow computer, and the box looked once."""
+    base = server.base
+    _call(base, "PUT", "/api/weeks/settings", {"on": True})
+    wk = _call(base, "GET", "/api/weeks")[1]["current"]
+    _call(base, "POST", f"/api/weeks/{wk}/entries", {"text": "slowly closing"})
+
+    def box(page):
+        page.wait_for_function("window.RBDrafts.lib && window.__rb.S.loaded")
+        page.evaluate("window.RB.commands.run('weeks.open')")
+        page.locator(".wk-entry", has_text="slowly closing").hover()
+        page.locator(".wk-entry", has_text="slowly closing").locator(".wk-edit").click()
+        return page.locator(".wk-entry textarea")
+    a, b = _page(ctx, server), _page(ctx, server)
+    box(a).fill(WORDS)
+    there = box(b)
+    b.wait_for_timeout(3500)
+    expect(there).to_have_value("slowly closing")   # the window is open, so these are its words
+    a.close()
+    expect(there).to_have_value(WORDS)
+    b.locator(".wk-entry", has=b.locator("textarea")).get_by_role("button", name="Cancel").click()
+    assert not b.evaluate(KEPT, WORDS)
+
+
 def test_the_boxes_of_memory_weeks_the_search_and_writing_help_keep_what_is_typed(ctx, server):
     base = server.base
     _call(base, "PUT", "/api/weeks/settings", {"on": True})

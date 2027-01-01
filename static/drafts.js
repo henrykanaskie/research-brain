@@ -73,16 +73,21 @@
         for (const [, el] of els) el.dispatchEvent(new Event(el.type === 'checkbox' || el.tagName === 'SELECT' ? 'change' : 'input', { bubbles: true }));
         keep();
       };
+      const until = Date.now() + 15000;
+      let over = false;
+      const look = () => Drafts.ready.then(() => Drafts.left(what)).then((left) => {
+        if (over || typed()) return;  // (you typed on)
+        const [name, d] = (els.some(([, el]) => el.isConnected) && left.pop()) || [];
+        if (d) {
+          put(d);
+          if (name !== Drafts.own(what)) Drafts.drop(name);
+        } else if (Date.now() < until && Drafts.all().some((n) => n.startsWith(what + '@'))) setTimeout(look, 300);  // (its window is not quite closed yet, or the form is just being drawn)
+      });
       const own = Drafts.get(Drafts.own(what));
       if (own) put(own);  // the form was drawn again
-      else Drafts.ready.then(() => Drafts.left(what)).then((left) => {
-        const [name, d] = left.pop() || [];
-        if (!d || typed() || !els.some(([, el]) => el.isConnected)) return;  // (you typed on, or the form was drawn again: the next time)
-        put(d);
-        if (name !== Drafts.own(what)) Drafts.drop(name);
-      });
+      else look();
       for (const [, el] of els) { el.addEventListener('input', keep); el.addEventListener('change', keep); }
-      return () => Drafts.set(what, null);
+      return () => { over = true; Drafts.set(what, null); };
     },
     /** With each request that changes something: the library this window opened. Another one may be open by now (server.py
      *  _of_this_library). Not with what is the app's own: opening a library, stopping, updating, the voice, the PDF windows. */
