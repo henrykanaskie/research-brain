@@ -1085,10 +1085,15 @@ def test_a_note_deleted_by_hand_goes_from_the_list_while_another_can_not_be_open
     assert sorted(n["id"] for n in s.all()) == sorted([ids[0], *ids[2:]]) and not s.exists(ids[1])
     held.add(files[2].name)  # two have this name: after a start which one it is can't be told
     if start:
+        text = files[3].read_bytes()
+        files[3].unlink()
+        s = type(s)(s.root)
+        assert {ids[2], ids[3]} <= {n["id"] for n in s.all()}
+        files[3].write_bytes(text)  # but by the other one, once it has a file beside it
         s = type(s)(s.root)
         s.all()
         files[3].unlink()
-        assert {ids[2], ids[3]} <= {n["id"] for n in s.all()}
+        assert {n["id"] for n in s.all()} == {ids[0], ids[2]}
 
 
 # ---------------------------------------------------------------- private idea cards, and the text of a private paper, that are gone
