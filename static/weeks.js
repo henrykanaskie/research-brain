@@ -259,7 +259,7 @@
       if (ev.key === 'Enter' && (ev.metaKey || ev.ctrlKey)) { ev.preventDefault(); save(); }
       if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); over(); }
     });
-    setTimeout(() => ta.focus(), 0);
+    rb.cursorTo(ta);
     return h('li', { class: 'wk-entry', 'data-id': e.id }, h('div', { class: 'wk-main' }, ta, h('div', { class: 'wk-edit-row' },
       h('button', { type: 'button', class: 'btn btn-primary btn-sm', text: 'Save', onclick: save }),
       h('button', { type: 'button', class: 'btn btn-text btn-sm', text: 'Cancel', onclick: over }))));
@@ -324,7 +324,8 @@
       if (ev.key === 'Enter') { ev.preventDefault(); save(inp.value); }
       if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); over(); }
     });
-    setTimeout(() => { inp.focus(); inp.select(); }, 0);
+    inp.addEventListener('focus', () => inp.select(), { once: true });
+    rb.cursorTo(inp);
     return h('li', { class: 'wk-line editing', 'data-id': ln.id }, h('div', { class: 'wk-main' }, inp, h('div', { class: 'wk-edit-row' },
       h('button', { type: 'button', class: 'btn btn-primary btn-sm', text: 'Save', onclick: () => save(inp.value) }),
       h('button', { type: 'button', class: 'btn btn-text btn-sm', text: 'Cancel', onclick: over }),

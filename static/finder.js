@@ -129,7 +129,7 @@
       F.body = deck;
       drawDeck();
       refresh();
-      setTimeout(() => { const t = $('#fp-topic', body); if (t) t.focus(); }, 30);
+      rb.cursorTo(() => $('#fp-topic', body), 30);
     } });
   }
 

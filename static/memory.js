@@ -148,7 +148,7 @@
         }
       };
       inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); save(); } if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); over(); } });
-      setTimeout(() => inp.focus(), 0);
+      rb.cursorTo(inp);
       return h('li', { class: 'mm-ab' }, inp, h('button', { type: 'button', class: 'btn btn-primary btn-sm', text: 'Save', onclick: save }),
         h('button', { type: 'button', class: 'btn btn-text btn-sm', text: 'Cancel', onclick: over }));
     };
@@ -231,7 +231,7 @@
       h('button', { type: 'button', class: 'btn btn-primary btn-sm', text: 'Save', onclick: save }),
       h('button', { type: 'button', class: 'btn btn-text btn-sm', text: 'Cancel', onclick: over }), count),
       h('div', { class: 'chips' }, f.sources.map(chip)));
-    setTimeout(() => ta.focus(), 0);
+    rb.cursorTo(ta);
     return box;
   }
   function finding(f) {

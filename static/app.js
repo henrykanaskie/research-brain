@@ -10975,7 +10975,16 @@
     });
   }
   // expose for debugging/tests
-  window.__rb = { S, renderMD, renderAnswerMD, mdBlocks, partialMD, refreshGraph, openNote, linkGeom, relayout, nodeRadius, drawnRadius, kick, get fg() { return fg; }, get cards() { return cards.map((c) => ({ id: c.id, p: c.p, box: c.L && [c.L.x0, c.L.y0, c.L.w, c.L.h] })); },
+  /** The cursor goes to a box that was just opened, in a moment, as it is on the screen by then. Not when you are in another
+   *  one by then: what you typed went into the first one. */
+  function cursorTo(box, ms = 0) {
+    const was = document.activeElement;
+    setTimeout(() => {
+      const now = document.activeElement, el = typeof box === 'function' ? box() : box;
+      if (el && (now === was || !now || !now.matches('input, textarea, select, [contenteditable]'))) el.focus();
+    }, ms);
+  }
+  window.__rb = { S, cursorTo, renderMD, renderAnswerMD, mdBlocks, partialMD, refreshGraph, openNote, linkGeom, relayout, nodeRadius, drawnRadius, kick, get fg() { return fg; }, get cards() { return cards.map((c) => ({ id: c.id, p: c.p, box: c.L && [c.L.x0, c.L.y0, c.L.w, c.L.h] })); },
     // tests: why the map is drawing (it should stop once nothing moves)
     get motionState() { return { level: litLevel(), fade: hold.fade, holding: holding(), seen: hold.seen, since: hold.since, pulses: pulses.length,
       tween: !!motion.tween, floating: floating(), animUntilIn: Math.round(animUntil - performance.now()) }; } };

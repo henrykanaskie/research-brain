@@ -646,7 +646,7 @@
     ov.root.replaceChildren(el('div', { class: 'rbk-sheet' + (opts.wide ? ' wide' : ''), role: 'dialog', 'aria-modal': 'true', 'aria-label': opts.title }, headEl(opts.title), body,
       opts.foot ? el('div', { class: 'rbk-foot' }, opts.foot) : null));
     opts.render(body, { el, capsEl, keysFor: (id) => (cmds.get(id) ? cmds.get(id).seqs : []), close });
-    setTimeout(() => { const b = ov.root.querySelector('.rbk-x'); if (b) b.focus(); }, 0);
+    setTimeout(() => { const b = ov.root.querySelector('.rbk-x'); if (b && !ov.root.contains(document.activeElement)) b.focus(); }, 0);  // (not when you are in a box of it by then)
   }
 
   // keys while the overlay is open: handled here first (window, capture), and kept from the page

@@ -216,6 +216,22 @@ def test_what_was_typed_is_shown_also_when_its_window_takes_long_to_close(ctx, s
     assert not b.evaluate(KEPT, WORDS)
 
 
+def test_the_cursor_does_not_go_back_to_a_box_that_was_just_opened(ctx, server):
+    """What was typed in the next box went into the first one, when that took a moment to open."""
+    page = _page(ctx, server)
+    page.wait_for_function("window.RBDrafts.lib && window.__rb.S.loaded")
+    page.locator("#chat-input, #btn-finder").first.focus()
+    there = page.evaluate("""async () => { document.querySelector('#btn-finder').click();
+      while (!document.querySelector('.fp-form textarea')) await null;
+      document.querySelector('.fp-form textarea').focus();
+      await new Promise((r) => setTimeout(r, 300)); return document.activeElement.tagName; }""")
+    assert there == "TEXTAREA"
+    page.keyboard.press("Escape")
+    expect(page.locator("#fp-topic")).to_have_count(0)
+    page.locator("#btn-finder").click()
+    expect(page.locator("#fp-topic")).to_be_focused()   # it is where you begin
+
+
 def test_the_boxes_of_memory_weeks_the_search_and_writing_help_keep_what_is_typed(ctx, server):
     base = server.base
     _call(base, "PUT", "/api/weeks/settings", {"on": True})
