@@ -329,19 +329,23 @@ def test_an_old_question_is_condensed_once_however_often_the_chat_is_saved(clien
     assert [r["summary"].count(f"Q: message {i}.") for i in range(0, 16, 2)] == [1] * 8, r["summary"]
 
 
-def test_conversation_names_are_checked_and_space_is_capped(client, server, monkeypatch):
-    """Bad conversation keys are refused, and only the newest MAX_THREADS conversations are kept."""
+def test_conversation_names_are_checked(client):
     for key in ("../../etc", "Library", "paper-", "topics-a+b+c+d+e+f+g+h+i+j"):
         assert client.put(f"/api/chats/{key}", json={"messages": []}).status_code in (400, 404), key
     assert client.get("/api/chats/paper-..").status_code in (400, 404)
     assert client.put("/api/chats/general~BAD", json={"messages": [{"role": "user", "content": "q"}]}).status_code == 400
 
+
+def test_no_conversation_goes_without_you(server):
+    """Past 150 conversations, or 3 million characters in all, the oldest were deleted without a word, and one that was longer
+    than that by itself deleted every other and then itself."""
     from research_brain import chats
-    monkeypatch.setattr(chats, "MAX_THREADS", 3)
-    for i in range(5):
-        client.put(f"/api/chats/paper-p{i}", json={"messages": [{"role": "user", "content": f"q{i}"}]})
-    keys = {t["key"] for t in client.get("/api/chats").json()}
-    assert len(keys) == 3 and "paper-p4" in keys and "paper-p0" not in keys
+    for i in range(160):
+        chats.save(server.store, f"paper-p{i}", _msgs("u1", "a1"), gone=[])
+    page = "```page\n" + "x" * 390_000 + "\n```"
+    said = [x for i in range(9) for x in (f"u{i}", (f"a{i}", page))]
+    assert len(chats.save(server.store, "library", _msgs(*said), gone=[])["messages"]) == 18
+    assert {t["key"]: t["count"] for t in chats.list_threads(server.store)} == {**{f"paper-p{i}": 2 for i in range(160)}, "library": 18}
 
 
 def test_asking_about_topics_uses_only_their_papers(client, server):

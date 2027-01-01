@@ -9,7 +9,8 @@ Kept small on purpose:
   part you pinned is never folded: it stays in full, with the question or answer it belongs to;
 - the summary goes to the agent with the recent messages, so a long conversation keeps its thread without
   resending everything (app/budget.py still trims the recent messages);
-- all conversations together stay under TOTAL_CHARS and MAX_THREADS: the least recently used go first.
+No conversation is deleted but by you (Past chats, Delete): the library has the only copy, and the list of a thousand is read in
+a moment.
 Nothing here is sent anywhere; the files stay on this computer with the library.
 """
 from __future__ import annotations
@@ -32,8 +33,6 @@ MSG_CHARS = 40_000  # a long answer is kept whole (the agent rereads it when you
 # shown again it was "This page has an error: a script on the page threw an error as it ran".
 BLOCK_MSG_CHARS = 400_000
 SUMMARY_CHARS = 4000
-TOTAL_CHARS = 3_000_000
-MAX_THREADS = 150
 # a key may end in ~<stamp>: an earlier conversation, kept when you start a new one (Past chats)
 KEY_RE = re.compile(r"(?:library|general|paper-[a-z0-9][a-z0-9-]{0,160}|topics-[a-z0-9][a-z0-9-]{0,80}(\+[a-z0-9][a-z0-9-]{0,80}){0,7})"
                     r"(?:~[a-z0-9]{4,20})?")
@@ -690,7 +689,6 @@ def _keep(store, key: str, cur: dict, msgs: list[dict], title: str = "", gone=()
     if cur.get("compaction"):  # the summary you reviewed for the AI (app/compaction.py) stays with the chat
         d["compaction"] = cur["compaction"]
     _write(store, key, d)
-    _prune(store)
     return d
 
 
@@ -832,26 +830,6 @@ def list_threads(store) -> list[dict]:
                     "count": len(msgs), "summarised": bool(d.get("summary")), "first": _gist(first, 120)})
     out.sort(key=lambda t: t["updated"], reverse=True)
     return out
-
-
-def _prune(store) -> None:
-    """Keep all conversations together under TOTAL_CHARS and MAX_THREADS (least recently used go first)."""
-    files = []
-    for p in _dir(store).glob("*.json"):
-        try:
-            st = p.stat()
-            files.append((st.st_mtime, st.st_size, p))
-        except OSError:
-            continue
-    files.sort(reverse=True)  # newest first
-    total = 0
-    for i, (_, size, p) in enumerate(files):
-        total += size
-        if i >= MAX_THREADS or total > TOTAL_CHARS:
-            try:
-                p.unlink()
-            except OSError:
-                pass
 
 
 # ---------------------------------------------------------------- continue on your phone
