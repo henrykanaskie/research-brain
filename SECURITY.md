@@ -849,7 +849,7 @@ Context builders filter first, but the guarantee is one check in the agents laye
 - **The library export** (Library settings › Export library, `research-brain export`) is a **full backup and includes
   everything, private items too**: keep it as private as the library itself.
 - **BibTeX/RIS/CSL-JSON exports and auto-updating `.bib` files** are for your own writing and still include private papers'
-  bibliographic records.
+  bibliographic records. The file is named after the region or the note it is for, unless that is private or holds something private.
 - **The Ideas view's Export CSV** holds all your idea cards, private ones too, and says beside the button how many of those are
   in it.
 - **Git snapshots**, if you set them up (`scripts/vault_backup.sh`, a nightly job), keep every version of every note in the
