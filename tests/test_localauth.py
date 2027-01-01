@@ -581,6 +581,7 @@ def test_the_command_line_prints_a_one_time_address(tmp_path, monkeypatch, capsy
     said = capsys.readouterr()
     assert "http://" not in said.out and "not running" in said.err and "research-brain open" in said.err
     monkeypatch.setattr(launcher, "_status_ok", lambda url, timeout=1.0: True)
+    monkeypatch.setattr(launcher, "not_ours", lambda port: "")
     assert cli.main(["link", "--port", "8799", "--path", "/viewer/n1"]) == 0
     # the address is the line that starts with http (a background task of the app may print a line of its own)
     out = next((ln for ln in capsys.readouterr().out.splitlines() if ln.startswith("http")), "")

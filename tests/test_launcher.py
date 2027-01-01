@@ -17,8 +17,10 @@ from test_api import client  # noqa: F401  (fixture)
 def _browser_window(monkeypatch):
     """Tests use the browser path unless they ask for the native Mac window (app/macwindow.py): never pop
     up a real window. And there is a screen, also where the tests run without one."""
+    from research_brain import launcher
     monkeypatch.setenv("RB_APP_WINDOW", "browser")
     monkeypatch.setenv("DISPLAY", ":99")
+    monkeypatch.setattr(launcher, "not_ours", lambda port: "")  # (whatever runs on this computer meanwhile; test_localauth.py has it)
 
 
 class _Running:
