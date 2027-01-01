@@ -301,3 +301,33 @@ def test_an_edit_made_while_the_conversation_is_being_saved_is_kept(engine, serv
     page.wait_for_timeout(1200)  # (the edit itself is saved after that, and its answer changes nothing)
     assert page.evaluate(HEADINGS) == ["", "Cambria"]
     ctx.close()
+
+
+def test_what_you_type_in_a_slide_of_a_long_deck_is_kept(engine, server):
+    """A deck of more than some thirty slides was too long for the pattern that looked for it in its answer: what you typed
+    in a slide was on the screen only, and gone when the conversation was opened again."""
+    deck = {**DECK, "slides": DECK["slides"][:2] + [
+        {"layout": "bullets", "title": f"Slide {k}", "bullets": [f"Point {k}.{j} " + "words that fill the line (and more) " * 6 for j in range(6)]}
+        for k in range(45)]}
+    answer = f"Your slides:\n\n```slides\n{json.dumps(deck, indent=2)}\n```\nDone."
+    assert len(answer) > 60_000
+    ctx, page, _ = _open(engine, server, answer, "Make slides for my group meeting")
+    box = page.locator("#chat-log .msg.assistant .md-visual-slides")
+    expect(box.locator(".sl-th").nth(1)).to_be_visible(timeout=20_000)
+    page.wait_for_timeout(1000)
+    for words in (" and my own words", ", twice"):  # (the second edit starts from the first)
+        if not box.locator(".sl-ed").count():  # (a click on the open slide closes it)
+            box.locator(".sl-th").nth(1).click()
+        area = box.locator("textarea:visible").first
+        area.focus()
+        page.keyboard.press("Control+End")
+        page.keyboard.type(words, delay=30)
+        page.wait_for_timeout(1200)  # the conversation is saved a moment after the last letter
+    page.reload()
+    page.wait_for_function("window.__rb && window.__rb.S && window.RBBlocks && window.RBBlocks.get('slides')")
+    page.evaluate("document.querySelector('#btn-chat').click()")
+    expect(page.locator("#chat-log .msg.assistant .md-visual-slides .sl-th").nth(1)).to_be_visible(timeout=20_000)
+    outline = _last_outline(page)
+    assert outline["slides"][1]["bullets"] == ["Oscillation limits lifetime", "Pulsing damps it and my own words, twice"]
+    assert len(outline["slides"]) == 47 and page.evaluate("window.__rb.S.chat.at(-1).content").endswith("```\nDone.")
+    ctx.close()
