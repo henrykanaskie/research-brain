@@ -15,12 +15,15 @@ pytest.importorskip("playwright.sync_api")
 from playwright.sync_api import expect  # noqa: E402
 
 SHOTS = os.environ.get("RB_E2E_SHOTS")
-BODY = "{} marmot colonies hibernate underneath granite boulders throughout Himalayan winters without drinking or eating anything"
+# (each its own text: what another private note says as well is not lost)
+BODIES = {"Quokka plan": "marmot colonies hibernate underneath granite boulders throughout Himalayan winters without drinking or eating anything until spring",
+          "Okapi plan": "pelican cathodes keep their emission steady because xenon reaches every pore before barium has left the tungsten matrix",
+          "Stays": "wolverine carbide coats the channel wall so that sputtering falls below what any magnet topology has reached so far"}
 
 
 def _note(server, title: str) -> str:
     req = urllib.request.Request(server["base"] + "/api/notes", method="POST", headers={"Content-Type": "application/json"},
-                                 data=json.dumps({"type": "note", "title": title, "body": BODY.format(title)}).encode())
+                                 data=json.dumps({"type": "note", "title": title, "body": BODIES[title]}).encode())
     with urllib.request.urlopen(req, timeout=30) as r:
         return json.load(r)["id"]
 
