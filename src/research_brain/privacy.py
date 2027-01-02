@@ -296,8 +296,7 @@ def _read_settings() -> dict:
     data = fsio.load_json(p)
     if not p.exists() and (there or _had(d, SETTINGS_FILE)):  # (or it came, damaged, since the look above)
         there, data = True, dict(CLOSED, defaults=DEFAULTS_VERSION)
-        from .paths import write_json_atomic
-        write_json_atomic(p, data)
+        paths.write_json_atomic(p, data)
         getattr(_store, "notices", []).append(
             f"Your permissions ({SETTINGS_FILE}) were damaged. Until you choose them again in Settings, Permissions, every "
             "kind of item is private by default, and the AI may not search the web.")
@@ -308,20 +307,14 @@ def _read_settings() -> dict:
 
 def _settings_from(data: dict) -> dict:
     """What a privacy.json holds, defaults filled in."""
-    out = {"private_by_default": list(DEFAULTS["private_by_default"]),
-           "private_ok_for_local_ai": bool(DEFAULTS["private_ok_for_local_ai"]),
-           "web_search": bool(DEFAULTS["web_search"])}
-    if isinstance(data.get("web_search"), bool):
-        out["web_search"] = data["web_search"]
-    out["web_with_attachments"] = bool(data.get("web_with_attachments", False))
+    out = {**DEFAULTS, "private_by_default": list(DEFAULT_PRIVATE), "web_with_attachments": bool(data.get("web_with_attachments"))}
+    out.update({k: data[k] for k in ("web_search", "private_ok_for_local_ai") if isinstance(data.get(k), bool)})
     kinds = data.get("private_by_default")
     if isinstance(kinds, list):
         kinds = sorted({str(k).strip().lower() for k in kinds if str(k).strip()})
         # saved with the first defaults and never changed since: those were the defaults, not a choice
         if not (kinds == OLD_DEFAULT_PRIVATE and data.get("defaults") is None):
             out["private_by_default"] = kinds
-    if isinstance(data.get("private_ok_for_local_ai"), bool):
-        out["private_ok_for_local_ai"] = data["private_ok_for_local_ai"]
     return out
 
 
@@ -370,17 +363,13 @@ def save_settings(private_by_default=None, private_ok_for_local_ai=None, web_sea
             if any(not re.fullmatch(r"[a-z][a-z0-9_-]{0,30}", k) for k in kinds):
                 raise ValueError("private_by_default holds type names such as note, question, paper, fragment")
             cur["private_by_default"] = kinds
-        if private_ok_for_local_ai is not None:
-            cur["private_ok_for_local_ai"] = bool(private_ok_for_local_ai)
-        if web_search is not None:
-            cur["web_search"] = bool(web_search)
-        if web_with_attachments is not None:
-            cur["web_with_attachments"] = bool(web_with_attachments)
+        for k, v in (("private_ok_for_local_ai", private_ok_for_local_ai), ("web_search", web_search), ("web_with_attachments", web_with_attachments)):
+            if v is not None:
+                cur[k] = bool(v)
         cur["defaults"] = DEFAULTS_VERSION
         d = _state_dir()
         if d is not None:
-            from .paths import write_json_atomic
-            write_json_atomic(d / SETTINGS_FILE, cur)
+            paths.write_json_atomic(d / SETTINGS_FILE, cur)
             _mark(d, SETTINGS_FILE)
         _settings_cache = _settings_last = cur
         _settings_file, _held_at = _settings_there(), None
@@ -391,11 +380,7 @@ def save_settings(private_by_default=None, private_ok_for_local_ai=None, web_sea
 
 def kinds() -> list[str]:
     """Types the settings page offers: the known ones plus any other type in the library."""
-    seen = list(KNOWN_KINDS)
-    for t in sorted((_fresh_index().get("types") or set())):
-        if t not in seen:
-            seen.append(t)
-    return seen
+    return [*KNOWN_KINDS, *sorted(set(_fresh_index().get("types") or ()).difference(KNOWN_KINDS))]
 
 
 def version() -> tuple:
@@ -417,7 +402,6 @@ def explicit_flag(item: dict) -> bool | None:
     if v is None:
         ex = item.get("_extra")
         if isinstance(ex, dict):
-            v = ex.get("private")
             said = {_yes(x) for k, x in ex.items() if str(k).lower() == "private"} - {None}
             return None if not said else True in said
     return _yes(v)
@@ -543,11 +527,7 @@ def on_this_computer(agent) -> bool:
 
 def allow_ai(item, agent) -> bool:
     """May this item (a note dict, or a note id) go to this agent?"""
-    if isinstance(item, str):
-        priv = is_private_id(item)
-    else:
-        priv = is_private(item)
-    return not priv or local_exception(agent)
+    return not (is_private_id(item) if isinstance(item, str) else is_private(item)) or local_exception(agent)
 
 
 def filter_for_ai(items, agent) -> list:
@@ -643,20 +623,11 @@ def _both_hashes(run: tuple) -> tuple[int, int]:
 
 def _shingle_hashes(ws: list[str], index_side: bool, of=hash) -> list:
     n = SHINGLE
-    if len(ws) < n:
-        return []
-    out = []
-    if index_side:
-        stop = [w in STOP for w in ws]
-        run = sum(stop[:n])
-        for i in range(len(ws) - n + 1):
-            if i:
-                run += stop[i + n - 1] - stop[i - 1]
-            if run <= n - MIN_CONTENT:  # enough specific words in the 8
-                out.append(of(tuple(ws[i:i + n])))
-    else:
-        out = [of(tuple(ws[i:i + n])) for i in range(len(ws) - n + 1)]
-    return out
+    starts = range(len(ws) - n + 1)
+    if index_side:  # only where enough of the 8 are specific words
+        stops = [0, *itertools.accumulate(w in STOP for w in ws)]
+        starts = [i for i in starts if stops[i + n] - stops[i] <= n - MIN_CONTENT]
+    return [of(tuple(ws[i:i + n])) for i in starts]
 
 
 def _title_key(s: str) -> str:
@@ -1102,9 +1073,8 @@ _SEEN_RE = re.compile(r'''("(?:[^"\\]|\\.)*")\s*:\s*(\[(?:[^"\]]|"(?:[^"\\]|\\.)
 
 
 def _save_seen(seen: dict) -> None:
-    from .paths import write_json_atomic
     try:
-        write_json_atomic(_state_dir() / SEEN_FILE, seen)
+        paths.write_json_atomic(_state_dir() / SEEN_FILE, seen)
         _mark(_state_dir(), SEEN_FILE)
     except OSError as e:
         print(f"[research_brain] privacy: couldn't write {SEEN_FILE}: {type(e).__name__}")
@@ -1991,11 +1961,6 @@ def named_ids(text: str) -> set[str]:
 
 
 # ---------------------------------------------------------------- audit log
-def _log_path() -> Path | None:
-    d = _state_dir()
-    return None if d is None else d / LOG_FILE
-
-
 def log_send(agent, purpose: str, item_ids, n_chars: int, library_list=None, typed_chars: int = 0,
              pictures: int = 0) -> dict | None:
     """Append one line to vault/state/ai_log.jsonl (no content). Never raises. `library_list`: the papers named
@@ -2003,10 +1968,9 @@ def log_send(agent, purpose: str, item_ids, n_chars: int, library_list=None, typ
     `typed_chars`: how much of the send is what you typed (your question, a follow-up, text you pasted into the box);
     the rest is context research brain added (papers, notes, the conversation so far). 0 for anything automatic.
     AI usage shows the two apart (app/budget.py usage: input is what you typed, context what was added)."""
-    p = _log_path()
-    if p is None:
+    d = _state_dir()
+    if d is None:
         return None
-    model = ""
     try:
         from . import agents as _agents
         model = _agents.model_for(getattr(agent, "id", "")) if agent is not None else ""
@@ -2025,22 +1989,7 @@ def log_send(agent, purpose: str, item_ids, n_chars: int, library_list=None, typ
     if library_list is not None:
         entry["library_list"] = lib
         entry["private_items"] += [i for i in lib if is_private_id(i)]
-    line = json.dumps(entry, ensure_ascii=False) + "\n"
-    try:
-        with _log_lock:
-            try:
-                if p.stat().st_size + len(line) > LOG_MAX_BYTES:
-                    from . import fsio as _fsio  # Windows: retried while a scanner or sync client holds the file
-                    _fsio.replace(p, p.with_name("ai_log.1.jsonl"))
-            except FileNotFoundError:
-                pass
-            fd = os.open(p, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
-            with os.fdopen(fd, "a", encoding="utf-8", newline="\n") as f:
-                f.write(line)
-    except OSError as e:
-        print(f"[research_brain] couldn't write the AI log: {applog.why(e)}")
-        return None
-    return entry
+    return entry if _append(d / LOG_FILE, entry) else None
 
 
 _last_purpose: dict[str, str] = {}  # agent id -> the purpose of its latest send (what its next answer is for)
@@ -2052,8 +2001,8 @@ def _append(p: Path, entry: dict) -> bool:
         with _log_lock:
             try:
                 if p.stat().st_size + len(line) > LOG_MAX_BYTES:
-                    from . import fsio as _fsio  # Windows: retried while a scanner or sync client holds the file
-                    _fsio.replace(p, p.with_name(p.stem + ".1.jsonl"))
+                    from . import fsio  # Windows: retried while a scanner or sync client holds the file
+                    fsio.replace(p, p.with_name(p.stem + ".1.jsonl"))
             except FileNotFoundError:
                 pass
             fd = os.open(p, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
@@ -2104,26 +2053,8 @@ def read_replies(limit: int = 5000) -> list[dict]:
 
 def read_log(limit: int = 200) -> list[dict]:
     """The most recent entries, newest first (both the current and the rotated file)."""
-    p = _log_path()
-    if p is None:
-        return []
-    limit = max(1, min(int(limit or 200), 5000))
-    out: list[dict] = []
-    for f in (p, p.with_name("ai_log.1.jsonl")):
-        try:
-            lines = f.read_text(encoding="utf-8").splitlines()
-        except OSError:
-            continue
-        for line in reversed(lines):
-            try:
-                e = json.loads(line)
-            except ValueError:
-                continue
-            if isinstance(e, dict):
-                out.append(e)
-                if len(out) >= limit:
-                    return out
-    return out
+    d = _state_dir()
+    return [] if d is None else _read_jsonl(d / LOG_FILE, max(1, min(int(limit or 200), 5000)))
 
 
 # ---------------------------------------------------------------- the agents layer's entry point
