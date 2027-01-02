@@ -25,13 +25,18 @@ bounded (slides, shapes, cells, paragraphs).
 """
 from __future__ import annotations
 
+import copy
 import hashlib
+import io
 import json
 import re
+from collections import Counter
+from itertools import islice
 from pathlib import Path
 from statistics import median
 
-from . import applog
+from . import applog, fsio, paths
+from . import slides_ooxml as X
 
 VERSION = 3
 MAX_SLIDES_READ = 200
@@ -76,10 +81,7 @@ def unit_of(text) -> str | None:
     t = " ".join(str(text or "").split())
     if not t or len(t) > 24:
         return None
-    for name, rx in _UNIT:
-        if rx.match(t):
-            return name
-    return None
+    return next((name for name, rx in _UNIT if rx.match(t)), None)
 
 
 def is_priority(text) -> bool:
@@ -113,17 +115,11 @@ def _cell_fill(tc, colors: dict) -> str | None:
 
 
 def _cell_ink(tc, colors: dict) -> str | None:
-    for rpr in tc.iter(f"{A}rPr"):
-        c = _hex(rpr.find(f"{A}solidFill"), colors)
-        if c:
-            return c
-    return None
+    return next((c for c in (_hex(rpr.find(f"{A}solidFill"), colors) for rpr in tc.iter(f"{A}rPr")) if c), None)
 
 
 def _cell_rule(tc, colors: dict) -> str | None:
-    pr = tc.find(f"{A}tcPr")
-    ln = pr.find(f"{A}lnB") if pr is not None else None
-    return _hex(ln.find(f"{A}solidFill"), colors) if ln is not None else None
+    return _hex(tc.find(f"{A}tcPr/{A}lnB/{A}solidFill"), colors)
 
 
 def _cell_text(tc) -> str:
@@ -150,7 +146,7 @@ def _table(gf, colors: dict) -> dict | None:
         units = [unit_of(c) for c in text[hr][1:]]
         named = [u for u in units if u]
         if len(named) >= 3 and len(named) >= 0.6 * len([c for c in text[hr][1:] if c]):
-            unit = max(set(named), key=named.count)
+            unit = _usual(named)
             out.update(kind="gantt", unit=unit, time_cols=len(named), rows=max(0, len(text) - 1 - hr),
                        headings=[c for c in (text[hr][0],) if c])
             break
@@ -165,7 +161,7 @@ def _table(gf, colors: dict) -> dict | None:
     head = [c for c in head if c]
     style: dict = {}
     if head:
-        style["head_fill"] = max(set(head), key=head.count)
+        style["head_fill"] = _usual(head)
         ink = next((c for c in (_cell_ink(tc, colors) for tc in grid[0]) if c), None)
         if ink:
             style["head_color"] = ink
@@ -174,7 +170,7 @@ def _table(gf, colors: dict) -> dict | None:
         for row in grid[1:]:
             fills = [_cell_fill(tc, colors) for tc in row]
             fills = [c for c in fills if c is not None]
-            bands.append(max(set(fills), key=fills.count) if fills else None)
+            bands.append(_usual(fills) if fills else None)
         odd, even = [b for b in bands[0::2] if b], [b for b in bands[1::2] if b]
         if odd and even and len(set(odd)) == 1 and len(set(even)) == 1:  # the first row under the header, and the next
             style["row1"], style["row2"] = odd[0], even[0]
@@ -188,10 +184,10 @@ def _table(gf, colors: dict) -> dict | None:
         pr = tbl.find(f"{A}tblPr")
         sid = pr.find(f"{A}tableStyleId") if pr is not None else None
         accent = colors.get("accent1")
-        if sid is not None and (sid.text or "").strip().upper() == MEDIUM_STYLE_2 and accent and pr.get("firstRow") in ("1", "true"):
+        if sid is not None and (sid.text or "").strip().upper() == MEDIUM_STYLE_2 and accent and X._on(pr.get("firstRow")):
             style = {"head_fill": accent.upper(), "head_color": "#FFFFFF", "builtin": True}
             if out["kind"] != "gantt":
-                banded = pr.get("bandRow") in ("1", "true")
+                banded = X._on(pr.get("bandRow"))
                 style.update(row1=_mix(accent, "#FFFFFF", 0.4 if banded else 0.2), row2=_mix(accent, "#FFFFFF", 0.2), banded=banded)
     if style:
         out["style"] = style
@@ -213,39 +209,45 @@ def _own_box(el) -> list | None:
 
 
 def _ph_type(el) -> str | None:
-    ph = el.find(f"{P}nvSpPr/{P}nvPr/{P}ph")
-    if ph is None:
-        ph = el.find(f"{P}nvPicPr/{P}nvPr/{P}ph")
-    if ph is None:
-        ph = el.find(f"{P}nvGraphicFramePr/{P}nvPr/{P}ph")
-    if ph is None:
+    ph = X._ph(el)
+    return X._ph_type(ph) if ph is not None else None
+
+
+def _linked(el) -> bool:
+    """Whether a shape points at something outside itself (a picture, a link)."""
+    return any(k.endswith(("}embed", "}link", "}id")) for d in el.iter() for k in d.attrib)
+
+
+def _blob(slide, el) -> bytes | None:
+    """The bytes of a picture on a slide; None for one linked from outside the file (never fetched) or unreadable."""
+    try:
+        blip = el.find(f".//{A}blip")
+        rel = slide.part.rels.get(next((v for k, v in blip.attrib.items() if k.endswith("}embed")), None))
+        return rel.target_part.blob if rel is not None and not rel.is_external else None
+    except Exception:
         return None
-    return ph.get("type") or "obj"
 
 
 def _paras(el) -> list[tuple[int, str]]:
     out = []
-    from itertools import islice
     for p in islice(el.iter(f"{A}p"), MAX_PARAS):
         t = " ".join("".join(x.text or "" for x in p.iter(f"{A}t")).split())
         if not t:
             continue
-        pr = p.find(f"{A}pPr")
-        try:
-            lvl = int(pr.get("lvl") or 0) if pr is not None else 0
-        except ValueError:
-            lvl = 0
-        out.append((lvl, t[:400]))
+        out.append((X._int(p.find(f"{A}pPr"), "lvl"), t[:400]))
     return out
+
+
+def _empty(layout_type: str = "", layout_name: str = "", layout_part: str = "") -> dict:
+    return {"layout_type": layout_type, "layout_name": layout_name, "layout_part": layout_part, "title": "", "sub": "",
+            "bodies": [], "texts": [], "tables": [], "charts": 0, "pics": [], "plain": [], "moved": {}}
 
 
 def _slide_raw(slide, sw: int, sh: int, colors: dict) -> dict:
     """What one old slide holds, before its kind is decided."""
     tree = slide._element.find(f"{P}cSld/{P}spTree")
     lay = slide.slide_layout
-    raw = {"layout_type": lay._element.get("type") or "", "layout_name": (lay.name or "")[:80],
-           "layout_part": str(lay.part.partname), "title": "", "sub": "", "bodies": [], "texts": [], "tables": [],
-           "charts": 0, "pics": [], "plain": [], "moved": {}, "bars": [], "n_shapes": 0}
+    raw = _empty(lay._element.get("type") or "", (lay.name or "")[:80], str(lay.part.partname))
     if tree is None:
         return raw
     z = 0
@@ -254,7 +256,6 @@ def _slide_raw(slide, sw: int, sh: int, colors: dict) -> dict:
         if tag not in ("sp", "pic", "graphicFrame", "grpSp", "cxnSp"):
             continue
         z += 1
-        raw["n_shapes"] += 1
         pt = _ph_type(el)
         box = _own_box(el)
         if tag == "sp":
@@ -277,28 +278,20 @@ def _slide_raw(slide, sw: int, sh: int, colors: dict) -> dict:
             elif box and pt is None:
                 # a plain shape without words: a strip or a mark when it repeats, a bar of a gantt chart when it is wide
                 sp = el.find(f"{P}spPr")
-                linked = any(k.endswith("}embed") or k.endswith("}link") or k.endswith("}id") for d in el.iter() for k in d.attrib)
                 geom = sp.find(f"{A}prstGeom") if sp is not None else None
                 fill = _hex(sp.find(f"{A}solidFill"), colors) if sp is not None else None
                 key = hashlib.sha1(f"{geom.get('prst') if geom is not None else ''}|{fill}".encode()).hexdigest()[:16]
-                if not linked:
+                if not _linked(el):
                     raw["plain"].append({"key": key, "box": box, "z": z})
         elif tag == "pic" and box:
-            sha = ""
-            try:
-                blip = el.find(f".//{A}blip")
-                rid = next((v for k, v in blip.attrib.items() if k.endswith("}embed")), None) if blip is not None else None
-                rel = slide.part.rels.get(rid) if rid else None
-                if rel is not None and not rel.is_external:  # a picture linked from outside the file is never fetched
-                    sha = hashlib.sha1(rel.target_part.blob).hexdigest()[:16]
-            except Exception:
-                sha = ""
+            blob = _blob(slide, el)
+            sha = hashlib.sha1(blob).hexdigest()[:16] if blob is not None else ""
             raw["pics"].append({"key": sha, "box": box, "z": z, "area": (box[2] * box[3]) / float(sw * sh or 1)})
         elif tag == "graphicFrame":
             t = _table(el, colors)
             if t:
                 raw["tables"].append(t)
-            elif el.find(f".//{{http://schemas.openxmlformats.org/drawingml/2006/chart}}chart") is not None:
+            elif el.find(".//{http://schemas.openxmlformats.org/drawingml/2006/chart}chart") is not None:
                 raw["charts"] += 1
     if not raw["bodies"]:  # a deck written in text boxes, not in its layouts' own: the fullest box is the slide's points
         boxes = [t for t in raw["texts"] if len(t["paras"]) >= 2]
@@ -311,6 +304,11 @@ def _slide_raw(slide, sw: int, sh: int, colors: dict) -> dict:
 
 def _spot(box, sw: int, sh: int) -> tuple:
     return tuple(round(v / d, 2) for v, d in zip(box, (sw, sh, sw, sh)))
+
+
+def _group(kind: str) -> str:
+    """The kind of slide a pasted logo is kept for."""
+    return kind if kind in ("title", "section", "closing") else "section" if kind == "backup" else "content"
 
 
 def _find_stamps(raws: list[dict], sw: int, sh: int) -> list[dict]:
@@ -342,10 +340,8 @@ def _find_stamps(raws: list[dict], sw: int, sh: int) -> list[dict]:
 def _bar_gantt(raw: dict, sw: int, sh: int, stamp_keys: set) -> dict | None:
     """A gantt chart drawn with shapes: three or more words that read as months, weeks or quarters side by side,
     and two or more bars under them."""
-    labels = []
-    for t in raw["texts"]:
-        if t["box"] and len(t["paras"]) == 1 and unit_of(t["paras"][0][1]):
-            labels.append((t["box"], unit_of(t["paras"][0][1])))
+    labels = [(t["box"], unit_of(t["paras"][0][1])) for t in raw["texts"]
+              if t["box"] and len(t["paras"]) == 1 and unit_of(t["paras"][0][1])]
     if len(labels) < 3:
         return None
     tops = sorted(b[1] for b, _u in labels)
@@ -360,18 +356,17 @@ def _bar_gantt(raw: dict, sw: int, sh: int, stamp_keys: set) -> dict | None:
         return None
     units = [u for _b, u in row]
     lines = sorted({round(b[1] / (0.02 * sh)) for b in under})
-    return {"kind": "gantt", "unit": max(set(units), key=units.count), "time_cols": len(row), "rows": len(lines), "cols": len(row) + 1,
+    return {"kind": "gantt", "unit": _usual(units), "time_cols": len(row), "rows": len(lines), "cols": len(row) + 1,
             "headings": [], "words": 0}
 
 
 def _kind(raw: dict, i: int, n: int, stamp_keys: set, sw: int, sh: int) -> tuple[str, dict]:
     """(kind, what goes with it) for one old slide."""
-    extra: dict = {}
     lt, lname = raw["layout_type"], raw["layout_name"].lower()
     points = [t for b in raw["bodies"] for lvl, t in b["paras"] if lvl == 0]
     pics = [p for p in raw["pics"] if ("pic", p["key"], _spot(p["box"], sw, sh)) not in stamp_keys and p["area"] >= 0.05]
     if i == 0 and (lt in ("title", "titleOnly") or not points):
-        return "title", extra
+        return "title", {}
     gantt = next((t for t in raw["tables"] if t["kind"] == "gantt"), None) or _bar_gantt(raw, sw, sh, stamp_keys)
     if gantt:
         return "gantt", {"table": gantt}
@@ -381,29 +376,32 @@ def _kind(raw: dict, i: int, n: int, stamp_keys: set, sw: int, sh: int) -> tuple
     if raw["tables"]:
         return "table", {"table": raw["tables"][0]}
     if raw["charts"]:
-        return "chart", extra
+        return "chart", {}
     if _BACKUP.search(raw["title"]) and not points:
-        return "backup", extra
+        return "backup", {}
     if pics:
-        big = max(pics, key=lambda p: p["area"])
-        below = any(t["box"] and t["box"][1] >= big["box"][1] + big["box"][3] - 0.02 * sh
-                    and t["box"][1] <= big["box"][1] + big["box"][3] + 0.15 * sh for t in raw["texts"])
-        above = any(t["box"] and t["box"][1] + t["box"][3] <= big["box"][1] + 0.02 * sh
-                    and t["box"][1] + t["box"][3] >= big["box"][1] - 0.15 * sh for t in raw["texts"])
-        return "figure", {"picture": {"box": [round(v, 4) for v in (big["box"][0] / sw, big["box"][1] / sh, big["box"][2] / sw, big["box"][3] / sh)],
+        x, y, w, h = max(pics, key=lambda p: p["area"])["box"]
+        below = any(t["box"] and y + h - 0.02 * sh <= t["box"][1] <= y + h + 0.15 * sh for t in raw["texts"])
+        above = any(t["box"] and y - 0.15 * sh <= t["box"][1] + t["box"][3] <= y + 0.02 * sh for t in raw["texts"])
+        return "figure", {"picture": {"box": [round(v, 4) for v in (x / sw, y / sh, w / sw, h / sh)],
                                        "caption": "below" if below else "above" if above else "", "n": len(pics)}}
     if lt == "secHead" or (not points and re.search(r"section|divider|chapter", lname)):
-        return "section", extra
+        return "section", {}
     if i == n - 1 and (_CLOSING.search(raw["title"] + " " + raw["sub"]) or sum(_words(t) for t in points) <= 8):
-        return "closing", extra
+        return "closing", {}
     if i <= 3 and _OUTLINE.search(raw["title"]) and points:
-        return "outline", extra
+        return "outline", {}
     if points and points[0][:1] in "“\"«" and len(points) <= 2:
-        return "quote", extra
+        return "quote", {}
     with_text = [b for b in raw["bodies"] if b["paras"]]
     if len(with_text) >= 2 or (lt in ("twoObj", "twoTxTwoObj") and with_text):
-        return "two-column", extra
-    return "bullets", extra
+        return "two-column", {}
+    return "bullets", {}
+
+
+def _usual(vals: list):
+    """The value that is there most often."""
+    return max(set(vals), key=vals.count)
 
 
 def _med(vals: list) -> float:
@@ -427,8 +425,7 @@ def read(path) -> dict:
         try:
             raws.append(_slide_raw(s, sw, sh, colors))
         except Exception:  # one slide the reader trips on is a plain slide, not a failed deck
-            raws.append({"layout_type": "", "layout_name": "", "layout_part": "", "title": "", "sub": "", "bodies": [], "texts": [],
-                         "tables": [], "charts": 0, "pics": [], "plain": [], "moved": {}, "bars": [], "n_shapes": 0})
+            raws.append(_empty())
     n = len(raws)
     stamps = _find_stamps(raws, sw, sh)
     stamp_keys = {(s["type"], s["key"], tuple(s["spot"])) for s in stamps}
@@ -459,16 +456,12 @@ def read(path) -> dict:
     # the deck
     talk = [s for s in out_slides if not s.get("backup") and s["kind"] != "backup"]
     content = [s for s in talk if s["kind"] in ("bullets", "two-column")]
-    per_section, run, started = [], 0, False
+    per_section: list = []
     for s in talk:
         if s["kind"] == "section":
-            if started:
-                per_section.append(run)
-            started, run = True, 0
-        elif started and s["kind"] not in ("closing",):
-            run += 1
-    if started:
-        per_section.append(run)
+            per_section.append(0)
+        elif per_section and s["kind"] != "closing":
+            per_section[-1] += 1
     deck = {"n": n, "talk": len(talk), "order": [s["kind"] for s in out_slides if not s.get("backup")],
             "outline": any(s["kind"] == "outline" for s in talk), "closing": bool(talk) and talk[-1]["kind"] == "closing",
             "backup": sum(1 for s in out_slides if s.get("backup")), "sections": sum(1 for s in talk if s["kind"] == "section"),
@@ -486,36 +479,29 @@ def read(path) -> dict:
     pics = [s["picture"] for s in out_slides if s.get("picture")]
     if pics:
         look["picture"] = {"box": [round(float(median([p["box"][k] for p in pics])), 4) for k in range(4)],
-                           "caption": max({p["caption"] for p in pics}, key=[p["caption"] for p in pics].count)}
+                           "caption": _usual([p["caption"] for p in pics])}
     moved: dict = {}
     by_layout: dict = {}
     for r in raws:
         by_layout.setdefault(r["layout_part"], []).append(r)
+    by_layout.pop("", None)
     for part, rs in by_layout.items():
-        if not part or len(rs) < 2:
-            continue
         for which in ("title", "body"):
             spots = [tuple(r["moved"][which]) for r in rs if which in r["moved"]]
             if not spots:
                 continue
-            best = max(set(spots), key=spots.count)
+            best = _usual(spots)
             near = [s for s in spots if all(abs(a - b) <= 0.01 * d for a, b, d in zip(s, best, (sw, sh, sw, sh)))]
             if len(near) >= 2 and len(near) * 2 >= len(rs):
                 moved.setdefault(part, {})[which] = list(best)
     if moved:
         look["moved"] = moved
     if stamps:
-        groups = {"title": [i for i, s in enumerate(out_slides) if s["kind"] == "title"],
-                  "section": [i for i, s in enumerate(out_slides) if s["kind"] in ("section", "backup")],
-                  "closing": [i for i, s in enumerate(out_slides) if s["kind"] == "closing"],
-                  "content": [i for i, s in enumerate(out_slides) if s["kind"] not in ("title", "section", "backup", "closing")]}
-        keep = []
+        groups = {g: {i for i, s in enumerate(out_slides) if _group(s["kind"]) == g} for g in ("title", "section", "closing", "content")}
         for st in stamps:
             on = set(st.pop("on_slides"))
-            share = len(on) / float(n or 1)
-            st["on"] = {g: (len(on & set(idx)) * 2 >= len(idx) if idx else share >= 0.8) for g, idx in groups.items()}
-            keep.append(st)
-        look["stamps"] = keep
+            st["on"] = {g: (len(on & idx) * 2 >= len(idx) if idx else len(on) / n >= 0.8) for g, idx in groups.items()}
+        look["stamps"] = stamps
     return {"version": VERSION, "slides": out_slides, "deck": deck, "look": look, "size": [sw, sh]}
 
 
@@ -556,7 +542,6 @@ def profile(tid: str) -> dict | None:
         return None
     got["file"] = stamp
     try:
-        from . import paths
         paths.write_json_atomic(pp, got)
     except Exception:
         pass
@@ -585,7 +570,7 @@ def forget(tid: str) -> None:
 
 
 def _choices() -> dict:
-    from . import slides as S, fsio
+    from . import slides as S
     try:
         d = fsio.read_json(S.templates_dir() / "mimic.json")
         return d if isinstance(d, dict) else {}
@@ -594,7 +579,7 @@ def _choices() -> dict:
 
 
 def _save_choices(d: dict) -> None:
-    from . import slides as S, paths
+    from . import slides as S
     paths.write_json_atomic(S.templates_dir() / "mimic.json", d)
 
 
@@ -618,10 +603,7 @@ def summary(tid: str) -> dict | None:
     if prof is None:
         return None
     d = prof["deck"]
-    kinds: dict = {}
-    for k in d["order"]:
-        kinds[k] = kinds.get(k, 0) + 1
-    return {"id": tid, "slides": d["n"], "kinds": kinds, "order": d["order"][:60], "outline": d["outline"], "closing": d["closing"],
+    return {"id": tid, "slides": d["n"], "kinds": dict(Counter(d["order"])), "order": d["order"][:60], "outline": d["outline"], "closing": d["closing"],
             "backup": d["backup"], "logo": bool(prof["look"].get("stamps")), "table_style": bool(prof["look"].get("table")),
             "share": shares_titles(tid)}
 
@@ -630,7 +612,6 @@ def summary(tid: str) -> dict | None:
 _SAY = {"title": "title", "outline": "outline", "section": "section", "bullets": "points", "two-column": "two columns",
         "figure": "figure", "table": "table", "chart": "chart", "gantt": "gantt chart", "priority": "priority table",
         "quote": "quote", "closing": "closing", "backup": "backup divider"}
-_UNIT_SAY = {"monthly": "monthly", "weekly": "weekly", "quarterly": "quarterly", "yearly": "yearly", "dated": "dated"}
 _ASKED_RE = re.compile(r"\b(\d{1,2}|five|six|seven|eight|nine|ten|eleven|twelve|fifteen|twenty)[\s-]*(?:slides?|slide deck|-slide)\b", re.I)
 
 
@@ -642,7 +623,7 @@ def _plural(n, word: str) -> str:
 def _say_slide(s: dict) -> str:
     k, t = s["kind"], s.get("table") or {}
     if k == "gantt":
-        cols = f"{_plural(t.get('time_cols', 0), 'column')} of {_UNIT_SAY.get(t.get('unit'), 'dated')} steps" if t.get("time_cols") else ""
+        cols = f"{_plural(t.get('time_cols', 0), 'column')} of {t.get('unit') or 'dated'} steps" if t.get("time_cols") else ""
         inner = ", ".join(x for x in (_plural(t.get("rows", 0), "row") if t.get("rows") else "", cols) if x)
         return f"gantt chart ({inner})" if inner else "gantt chart"
     if k in ("priority", "table") and t:
@@ -741,11 +722,9 @@ def route(question: str, make: str, mimic: str, extra: dict, tier: str = "rich")
     or named in the question counts as picking Slides. extra["_mimic"] tells the answer which deck its slides
     mimic; extra["mimic"] tells the page."""
     tid = mimic if (mimic and _file(mimic) is not None) else ""
-    if not tid and (make in ("", "slides")):
+    if not tid and make in ("", "slides"):
         tid = named(question)
-    if not tid:
-        return make, ""
-    prof = profile(tid)
+    prof = profile(tid) if tid else None
     if prof is None:
         return make, ""
     from . import slides as S
@@ -794,7 +773,7 @@ def structure(outline: dict | None) -> dict | None:
     prof = for_outline(outline)
     if prof is None:
         return None
-    return {"outline": bool(prof["deck"].get("outline")), "closing": bool(prof["deck"].get("closing"))}
+    return {k: bool(prof["deck"].get(k)) for k in ("outline", "closing")}
 
 
 def same_kind(outline: dict | None, upgrade):
@@ -804,7 +783,7 @@ def same_kind(outline: dict | None, upgrade):
     if prof is None:
         return upgrade
     has = {s.get("kind") for s in prof.get("slides") or []}
-    ok = {k for k, old in (("two-column", ("two-column",)), ("table", ("table", "priority"))) if has & set(old)}
+    ok = {k for k, old in (("two-column", {"two-column"}), ("table", {"table", "priority"})) if has & old}
 
     def up(s: dict) -> dict:
         got = upgrade(s)
@@ -874,7 +853,6 @@ def stamps(prs, prof: dict | None) -> list[dict]:
     want = ((prof or {}).get("look") or {}).get("stamps") or []
     if not want:
         return []
-    import copy
     sw, sh = int(prs.slide_width or 1), int(prs.slide_height or 1)
     out = []
     for st in want:
@@ -887,18 +865,11 @@ def stamps(prs, prof: dict | None) -> list[dict]:
                 if not box or list(_spot(box, sw, sh)) != list(st["spot"]):
                     continue
                 if st["type"] == "pic" and tag == "pic":
-                    try:
-                        blip = el.find(f".//{A}blip")
-                        rid = next((v for k, v in blip.attrib.items() if k.endswith("}embed")), None)
-                        rel = slide.part.rels.get(rid)
-                        blob = rel.target_part.blob if rel is not None and not rel.is_external else None
-                    except Exception:
-                        blob = None
+                    blob = _blob(slide, el)
                     if blob and hashlib.sha1(blob).hexdigest()[:16] == st["key"]:
                         got = {"type": "pic", "blob": blob, "box": box}
-                elif st["type"] == "shape" and tag == "sp" and _ph_type(el) is None and not _paras(el):
-                    if not any(k.endswith("}embed") or k.endswith("}link") or k.endswith("}id") for d in el.iter() for k in d.attrib):
-                        got = {"type": "shape", "el": copy.deepcopy(el), "box": box}
+                elif st["type"] == "shape" and tag == "sp" and _ph_type(el) is None and not _paras(el) and not _linked(el):
+                    got = {"type": "shape", "el": copy.deepcopy(el), "box": box}
                 if got:
                     break
             if got:
@@ -912,13 +883,10 @@ def stamp(slide, taken: list[dict], kind: str) -> None:
     """The old deck's pasted logo or strip on one new slide, where the old deck's slides of that kind had it."""
     if not taken:
         return
-    import copy
-    import io
     from pptx.util import Emu
-    group = kind if kind in ("title", "section", "closing") else "section" if kind == "backup" else "content"
     tree = slide.shapes._spTree
     for st in taken:
-        if not st["on"].get(group, True):
+        if not st["on"].get(_group(kind), True):
             continue
         try:
             if st["type"] == "pic":
