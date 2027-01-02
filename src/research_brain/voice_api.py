@@ -9,8 +9,9 @@ import threading
 from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
+from starlette.concurrency import run_in_threadpool
 
-from . import topics as topics_mod
+from . import pyrun, topics as topics_mod, voice as voice_mod
 
 
 class SayIn(BaseModel):
@@ -33,6 +34,11 @@ _say_proc: list = [None]
 
 def _say_path() -> str:
     return shutil.which("say") or "" if sys.platform == "darwin" else ""
+
+
+def _hush() -> None:
+    if _say_proc[0] is not None and _say_proc[0].poll() is None:
+        _say_proc[0].kill()
 
 
 def install(app: FastAPI, *, store, index) -> None:
@@ -63,17 +69,14 @@ def install(app: FastAPI, *, store, index) -> None:
     # ---- Python in answers (pyrun.py, static/runcode.js)
     @app.get("/api/pyrun")
     def api_pyrun():
-        from . import pyrun
         return pyrun.status()
 
     @app.post("/api/pyrun/install", status_code=202)
     def api_pyrun_install():
-        from . import pyrun
         return pyrun.install()
 
     @app.delete("/api/pyrun")
     def api_pyrun_remove():
-        from . import pyrun
         try:
             pyrun.remove()
         except RuntimeError as e:
@@ -84,7 +87,6 @@ def install(app: FastAPI, *, store, index) -> None:
     def api_pyodide_file(name: str, request: Request):
         """One of Pyodide's files (a package is fetched and checked the first time it's asked for) or one of the
         sandbox's own. Readable from the sandbox's opaque origin: public files, nothing of the user's."""
-        from . import pyrun
         try:
             p = pyrun.file_for(name)
         except RuntimeError as e:
@@ -101,14 +103,12 @@ def install(app: FastAPI, *, store, index) -> None:
     # ---- Voice: answers read aloud and local dictation (voice.py, static/voice.js)
     @app.get("/api/voice")
     def api_voice():
-        from . import voice as voice_mod
         return {"say": bool(_say_path()), "neural": voice_mod.status()}
 
     @app.post("/api/voice/install", status_code=202)
     def api_voice_install(part: str = "voice"):
         """Set up the natural voice (voice.py): one-time, about 330 MB, in the background. part=dictation sets up
         accurate dictation instead (without the voice: Whisper large-v3-turbo on a Mac with Apple silicon, small.en elsewhere)."""
-        from . import voice as voice_mod
         if part not in ("voice", "dictation"):
             raise HTTPException(400, "part is voice or dictation")
         return voice_mod.install(part)
@@ -116,7 +116,6 @@ def install(app: FastAPI, *, store, index) -> None:
     @app.delete("/api/voice")
     def api_voice_remove():
         """Remove the natural voice (about 480 MB); the computer's built-in voices are used again."""
-        from . import voice as voice_mod
         try:
             voice_mod.remove()
         except RuntimeError as e:
@@ -125,7 +124,6 @@ def install(app: FastAPI, *, store, index) -> None:
 
     @app.post("/api/voice/warm")
     def api_voice_warm(purpose: str = "voice"):
-        from . import voice as voice_mod
         if purpose == "dictate":
             voice_mod.warm_dictation()   # the microphone was opened to dictate: its model loads now
         else:
@@ -134,7 +132,6 @@ def install(app: FastAPI, *, store, index) -> None:
 
     @app.put("/api/voice/settings")
     def api_voice_settings(body: VoiceIn):
-        from . import voice as voice_mod
         try:
             voice_mod.set_voice(body.voice)
         except ValueError as e:
@@ -146,8 +143,6 @@ def install(app: FastAPI, *, store, index) -> None:
         """What you said: a short WAV recording from the page, transcribed on this computer. purpose=dictate (the
         chat's mic): dictation's model and careful decoding, prompted with your library's words and `before`, the
         text already in the box that this phrase continues."""
-        from . import voice as voice_mod
-        from starlette.concurrency import run_in_threadpool
         wav = await request.body()
         if len(wav) > 12_000_000:
             raise HTTPException(413, "That recording is too long")
@@ -164,7 +159,6 @@ def install(app: FastAPI, *, store, index) -> None:
     @app.post("/api/voice/tts")
     def api_voice_tts(body: TtsIn):
         """One sentence in the natural voice, as WAV audio (made on this computer)."""
-        from . import voice as voice_mod
         try:
             audio = voice_mod.speak(body.text, body.voice or None, body.speed)
         except RuntimeError as e:
@@ -180,8 +174,7 @@ def install(app: FastAPI, *, store, index) -> None:
         if not text:
             return {"ok": True}
         with _say_lock:
-            if _say_proc[0] is not None and _say_proc[0].poll() is None:
-                _say_proc[0].kill()
+            _hush()
             # the text on stdin, never as an argument: every account on the computer can read a command line (ps)
             p = subprocess.Popen([exe, "-r", "190", "-f", "-"], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
                                  stderr=subprocess.DEVNULL)
@@ -195,6 +188,5 @@ def install(app: FastAPI, *, store, index) -> None:
     @app.post("/api/voice/stop")
     def api_voice_stop():
         with _say_lock:
-            if _say_proc[0] is not None and _say_proc[0].poll() is None:
-                _say_proc[0].kill()
+            _hush()
         return {"ok": True}

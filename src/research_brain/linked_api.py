@@ -140,30 +140,22 @@ def install(app, *, store, import_one, file_in_topic, ask, publish, read_later=N
 
     @app.post("/api/linked-folders/{fid}/check")
     def api_linked_check(fid: str):
-        if not ctx.store.links.folder(fid):
-            raise HTTPException(404, "No such folder")
+        _folder(fid)
         return {"job": start(fid)}
 
     @app.get("/api/linked-folders/jobs/{jid}")
     def api_linked_job(jid: str):
-        j = _jobs.get(jid)
-        if not j:
-            raise HTTPException(404, "No such job")
-        return j
+        return _job(jid)
 
     @app.post("/api/linked-folders/jobs/{jid}/stop")
     def api_linked_stop(jid: str):
-        j = _jobs.get(jid)
-        if not j:
-            raise HTTPException(404, "No such job")
+        j = _job(jid)
         j["stop"] = True
         return j
 
     @app.delete("/api/linked-folders/{fid}")
     def api_linked_remove(fid: str):
-        f = ctx.store.links.folder(fid)
-        if not f:
-            raise HTTPException(404, "No such folder")
+        _folder(fid)
         gone = ctx.store.links.remove_folder(fid)
         for nid in gone:  # their papers stay; they just have no PDF now
             try:
@@ -187,6 +179,17 @@ def install(app, *, store, import_one, file_in_topic, ask, publish, read_later=N
     def _stop_keep_up():
         if _keep["stop"] is not None:
             _keep["stop"].set()
+
+
+def _job(jid: str) -> dict:
+    if not (j := _jobs.get(jid)):
+        raise HTTPException(404, "No such job")
+    return j
+
+
+def _folder(fid: str) -> None:
+    if not ctx.store.links.folder(fid):
+        raise HTTPException(404, "No such folder")
 
 
 def _private_files():

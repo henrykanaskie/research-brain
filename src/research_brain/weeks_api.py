@@ -70,15 +70,36 @@ def _key(key: str) -> str:
         raise HTTPException(404, str(e))
 
 
-def _state() -> dict:
-    s = weeks.settings()
-    a = _agent()
-    return {**s, "current": weeks.week_key(), "hosted": weeks.hosted(a), "agent": str(getattr(a, "name", "") or "")}
+def _week(key: str) -> str:
+    _on()
+    return _key(key)
+
+
+def _line(key: str, body: LineIn) -> str:
+    _on()
+    if not body.id:
+        raise HTTPException(400, "Which line?")
+    return _key(key)
+
+
+def _named(keys) -> list[str]:
+    """The weeks among these that are written as one."""
+    out = []
+    for k in keys:
+        try:
+            out.append(weeks.valid_key(k))
+        except ValueError:
+            continue
+    return out
+
+
+def _state(a) -> dict:
+    return {**weeks.settings(), "current": weeks.week_key(), "hosted": weeks.hosted(a), "agent": str(getattr(a, "name", "") or "")}
 
 
 @router.get("/api/weeks")
 def get_weeks():
-    out = _state()
+    out = _state(_agent())
     if out["on"]:
         out["week"] = weeks.view(out["current"])
     return out
@@ -88,17 +109,12 @@ def get_weeks():
 def preview(w: str = Query("", alias="weeks")):
     """What would be sent for these weeks (comma separated), and whether this agent needs your OK first."""
     _on()
-    keys = []
-    for k in w.split(","):
-        try:
-            keys.append(weeks.valid_key(k.strip()))
-        except ValueError:
-            continue
+    keys = _named(k.strip() for k in w.split(","))
     a = _agent()
     text, info = weeks.for_ai(keys[:weeks.MAX_WEEKS], a)
-    s = weeks.settings()
-    return {"text": text.strip(), **info, "hosted": weeks.hosted(a), "hosted_ok": s["hosted_ok"],
-            "needs_ok": weeks.hosted(a) and not s["hosted_ok"], "agent": str(getattr(a, "name", "") or "")}
+    s = _state(a)
+    return {"text": text.strip(), **info, "hosted": s["hosted"], "hosted_ok": s["hosted_ok"],
+            "needs_ok": s["hosted"] and not s["hosted_ok"], "agent": s["agent"]}
 
 
 @router.put("/api/weeks/settings")
@@ -120,21 +136,18 @@ def post_chat_add(body: AddIn):
 
 @router.get("/api/weeks/{key}")
 def get_week(key: str):
-    _on()
-    return weeks.view(_key(key))
+    return weeks.view(_week(key))
 
 
 @router.get("/api/weeks/{key}/markdown")
 def get_markdown(key: str):
-    _on()
-    return {"markdown": weeks.markdown(_key(key))}
+    return {"markdown": weeks.markdown(_week(key))}
 
 
 @router.post("/api/weeks/{key}/entries")
 def post_entry(key: str, body: EntryIn):
-    _on()
     try:
-        e = weeks.add_entry(_key(key), body.text or "", bool(body.locked))
+        e = weeks.add_entry(_week(key), body.text or "", bool(body.locked))
     except ValueError as err:
         raise HTTPException(400, str(err))
     return {"entry": e, "week": weeks.view(key)}
@@ -142,9 +155,8 @@ def post_entry(key: str, body: EntryIn):
 
 @router.put("/api/weeks/{key}/entries/{eid}")
 def put_entry(key: str, eid: str, body: EntryIn):
-    _on()
     try:
-        e = weeks.edit_entry(_key(key), eid, body.text, body.locked, body.was)
+        e = weeks.edit_entry(_week(key), eid, body.text, body.locked, body.was)
     except ValueError as err:
         raise HTTPException(400, str(err))
     except KeyError:
@@ -154,9 +166,8 @@ def put_entry(key: str, eid: str, body: EntryIn):
 
 @router.delete("/api/weeks/{key}/entries/{eid}")
 def delete_entry(key: str, eid: str):
-    _on()
     try:
-        weeks.delete_entry(_key(key), eid)
+        weeks.delete_entry(_week(key), eid)
     except KeyError:
         raise HTTPException(404, "That entry is not in this week")
     return weeks.view(key)
@@ -164,11 +175,9 @@ def delete_entry(key: str, eid: str):
 
 @router.put("/api/weeks/{key}/lines")
 def put_line(key: str, body: LineIn):
-    _on()
-    if not body.id:
-        raise HTTPException(400, "Which line?")
+    k = _line(key, body)
     try:
-        weeks.edit(_key(key), body.id, body.text, body.was)
+        weeks.edit(k, body.id, body.text, body.was)
     except ValueError as err:
         raise HTTPException(400, str(err))
     return weeks.view(key)
@@ -176,17 +185,13 @@ def put_line(key: str, body: LineIn):
 
 @router.post("/api/weeks/{key}/lines/remove")
 def remove_line(key: str, body: LineIn):
-    _on()
-    if not body.id:
-        raise HTTPException(400, "Which line?")
-    weeks.remove(_key(key), body.id)
+    weeks.remove(_line(key, body), body.id)
     return weeks.view(key)
 
 
 @router.post("/api/weeks/{key}/restore")
 def restore_lines(key: str, body: LineIn):
-    _on()
-    weeks.restore(_key(key), body.id or None)
+    weeks.restore(_week(key), body.id or None)
     return weeks.view(key)
 
 
@@ -252,12 +257,7 @@ def route(question: str, make: str, given, extra: dict, agent) -> str:
     keys, ok = (list(given[0] or []), bool(given[1])) if isinstance(given, (tuple, list)) and len(given) == 2 else ([], False)
     if not weeks.is_on():
         return ""
-    valid = []
-    for k in keys[:weeks.MAX_WEEKS]:
-        try:
-            valid.append(weeks.valid_key(k))
-        except ValueError:
-            continue
+    valid = _named(keys[:weeks.MAX_WEEKS])
     explicit = bool(valid)
     if not explicit:
         from . import intent

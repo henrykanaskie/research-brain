@@ -49,6 +49,13 @@ def languages() -> list[str]:
         return []
 
 
+LIVE = ("queued", "running")
+
+
+def _shown(j: dict) -> dict:
+    return {k: v for k, v in j.items() if k != "stop"}
+
+
 class Recogniser:
     """The background work. start(id), cancel(id), job(id); wait(timeout) for the tests."""
 
@@ -67,29 +74,29 @@ class Recogniser:
     def job(self, nid: str) -> dict | None:
         with self.lock:
             j = self.jobs.get(nid)
-            return {k: v for k, v in j.items() if k != "stop"} if j else None
+            return _shown(j) if j else None
 
     def running(self) -> list[str]:
         with self.lock:
-            return [i for i, j in self.jobs.items() if j["state"] in ("queued", "running")]
+            return [i for i, j in self.jobs.items() if j["state"] in LIVE]
 
     def start(self, nid: str) -> dict:
         with self.lock:
             j = self.jobs.get(nid)
-            if j and j["state"] in ("queued", "running"):
-                return {k: v for k, v in j.items() if k != "stop"}
+            if j and j["state"] in LIVE:
+                return _shown(j)
             j = self.jobs[nid] = {"state": "queued", "done": 0, "total": 0, "page": 0, "error": "", "stop": threading.Event()}
             self.queue.append(nid)
             self.idle.clear()
             if self.thread is None or not self.thread.is_alive():
                 self.thread = threading.Thread(target=self._work, name="rb-ocr", daemon=True)
                 self.thread.start()
-            return {k: v for k, v in j.items() if k != "stop"}
+            return _shown(j)
 
     def cancel(self, nid: str) -> bool:
         with self.lock:
             j = self.jobs.get(nid)
-            if not j or j["state"] not in ("queued", "running"):
+            if not j or j["state"] not in LIVE:
                 return False
             j["stop"].set()
             if j["state"] == "queued":
@@ -318,7 +325,7 @@ def _paper(nid: str) -> dict:
 def _status(nid: str) -> dict:
     s = ocr.state(ctx.store, nid)
     job = ctx.jobs.job(nid)
-    if s.pop("stale") and not (job and job["state"] in ("queued", "running")):
+    if s.pop("stale") and not (job and job["state"] in LIVE):
         # its text was read from the PDF again: the pages recognised before go back in (nothing is recognised twice)
         try:
             if ocr.write_merged(ctx.store, nid):
