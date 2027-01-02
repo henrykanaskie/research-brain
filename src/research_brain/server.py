@@ -950,6 +950,29 @@ class ClipIn(BaseModel):
 
 
 # ---------------------------------------------------------------- clusters ("regions")
+def _settle(label: dict[str, int], adj: dict[str, dict[str, float]], rounds: int) -> None:
+    """Weighted label propagation, in place: each note takes the label its ties in `adj` vote for, until none changes."""
+    for _ in range(rounds):
+        changed = False
+        for i in label:
+            if not adj[i]:
+                continue
+            votes: dict[int, float] = {}
+            for j, w in adj[i].items():
+                votes[label[j]] = votes.get(label[j], 0) + w
+            best = max(sorted(votes), key=lambda k: votes[k])
+            if votes[best] > votes.get(label[i], 0) + 1e-9 and best != label[i]:
+                label[i], changed = best, True
+        if not changed:
+            return
+
+
+def _main_region(by_id: dict, nid: str) -> str | None:
+    """The slug of the region a paper is to be drawn in, if you gave it one."""
+    extra = (by_id.get(nid) or {}).get("_extra")
+    return extra.get("main_region") if isinstance(extra, dict) else None
+
+
 def _clusters(idx: dict, links: list[dict]) -> tuple[dict[str, int], list[dict]]:
     """Group top-level notes into regions by semantic similarity, manual links, mentions, citations and shared
     topics (weighted label propagation), then name each region. Fragments join their parent."""
@@ -967,24 +990,23 @@ def _clusters(idx: dict, links: list[dict]) -> tuple[dict[str, int], list[dict]]
             if j in adj and s >= thr:
                 adj[i][j] = max(adj[i].get(j, 0), s)
                 adj[j][i] = max(adj[j].get(i, 0), s)
+
+    def tie(a: str, b: str, w: float) -> None:
+        if a in adj and b in adj:
+            adj[a][b] = adj[a].get(b, 0) + w
+            adj[b][a] = adj[b].get(a, 0) + w
     for l in links:
-        if l["kind"] == "manual" and l["source"] in adj and l["target"] in adj:
-            adj[l["source"]][l["target"]] = adj[l["source"]].get(l["target"], 0) + 1.0
-            adj[l["target"]][l["source"]] = adj[l["target"]].get(l["source"], 0) + 1.0
+        if l["kind"] == "manual":
+            tie(l["source"], l["target"], 1.0)
     for l in links:  # [[wikilinks]]: a fragment's mention counts for its parent
         if l["kind"] == "mention" and l["source"] in by_id and l["target"] in by_id:
             a, b = _root(by_id[l["source"]]), _root(by_id[l["target"]])
-            if a != b and a in adj and b in adj:
-                adj[a][b] = adj[a].get(b, 0) + 0.8
-                adj[b][a] = adj[b].get(a, 0) + 0.8
-    for l in links:  # connections your AI agent found (app/connect_api.py)
-        if l["kind"] == "ai" and l["source"] in adj and l["target"] in adj:
-            adj[l["source"]][l["target"]] = adj[l["source"]].get(l["target"], 0) + 0.8
-            adj[l["target"]][l["source"]] = adj[l["target"]].get(l["source"], 0) + 0.8
-    for l in links:  # real citations
-        if l["kind"] == "cites" and l["source"] in adj and l["target"] in adj:
-            adj[l["source"]][l["target"]] = adj[l["source"]].get(l["target"], 0) + 0.6
-            adj[l["target"]][l["source"]] = adj[l["target"]].get(l["source"], 0) + 0.6
+            if a != b:
+                tie(a, b, 0.8)
+    for kind, w in (("ai", 0.8), ("cites", 0.6)):  # connections your AI agent found (app/connect_api.py); real citations
+        for l in links:
+            if l["kind"] == kind:
+                tie(l["source"], l["target"], w)
     # topics: papers you put in the same topic belong together on the map, even one with no similar
     # neighbours (a firm tie to up to 40 fellow members, so a big topic stays cheap)
     try:
@@ -1003,29 +1025,14 @@ def _clusters(idx: dict, links: list[dict]) -> tuple[dict[str, int], list[dict]]
         if q not in adj:
             continue
         for p, w in ps:
-            if p in adj:
-                adj[q][p] = adj[q].get(p, 0) + w
-                adj[p][q] = adj[p].get(q, 0) + w
+            tie(q, p, w)
         close = [p for p, w in ps if w >= 0.9 and p in adj][:25]
         for a in close:
             for b in close:
                 if a != b:
                     adj[a][b] = adj[a].get(b, 0) + 0.25
-    label ={i: k for k, i in enumerate(tops)}
-    for _ in range(30):
-        changed = False
-        for i in tops:
-            if not adj[i]:
-                continue
-            votes: dict[int, float] = {}
-            for j, w in adj[i].items():
-                votes[label[j]] = votes.get(label[j], 0) + w
-            best = max(sorted(votes), key=lambda k: votes[k])
-            if votes[best] > votes.get(label[i], 0) + 1e-9 and best != label[i]:
-                label[i] = best
-                changed = True
-        if not changed:
-            break
+    label = {i: k for k, i in enumerate(tops)}
+    _settle(label, adj, 30)
     # Your regions (topics) ARE the map's regions: every region you have is drawn, under its own name, and each of
     # its papers is drawn in it or, where regions share a paper, in one of them (_topic_regions). What's left (papers
     # and notes in no region) groups by similarity as before, as unsaved suggestions.
@@ -1090,9 +1097,7 @@ def _topic_regions(label: dict[str, int], adj: dict, tops_of: list[dict], by_id:
     home: dict[str, int] = {}
     pinned: set[str] = set()
     for p in sorted(of):
-        n = by_id.get(p) or {}
-        extra = n.get("_extra") if isinstance(n.get("_extra"), dict) else {}
-        main = [ti for ti in of[p] if tops_of[ti]["slug"] == extra.get("main_region")]
+        main = [ti for ti in of[p] if tops_of[ti]["slug"] == _main_region(by_id, p)]
         if main:
             home[p] = main[0]
             pinned.add(p)
@@ -1141,10 +1146,8 @@ def _every_region_drawn(label: dict[str, int], adj: dict, tops_of: list[dict], t
     in_sub = {m for s in subs for m in (s.get("members") or [])}
 
     def pinned(p: str) -> bool:
-        n = by_id.get(p) or {}
-        extra = n.get("_extra") if isinstance(n.get("_extra"), dict) else {}
-        return bool(extra.get("main_region")) and any(tops_of[ti]["slug"] == extra.get("main_region") and label.get(p) == k
-                                                     for k, ti in topic_of.items())
+        main = _main_region(by_id, p)
+        return bool(main) and any(tops_of[ti]["slug"] == main and label.get(p) == k for k, ti in topic_of.items())
 
     def aff(p: str, ti: int) -> float:
         others = [q for q in tops_of[ti]["members"] if q != p and q in label]
@@ -1192,13 +1195,11 @@ def _no_strays(label: dict[str, int], tops_of: list[dict], by_id: dict, subs: li
     for i in sorted(label):
         if size[label[i]] >= 2:
             continue
-        n = by_id.get(i) or {}
-        extra = n.get("_extra") if isinstance(n.get("_extra"), dict) else {}
         mine = [t["slug"] for t in tops_of if i in t["members"] and t["slug"] in drawn]
         if not mine:
             continue
-        to = drawn[extra.get("main_region")] if extra.get("main_region") in mine else \
-            max((drawn[s] for s in mine), key=lambda k: (size[k], -k))
+        main = _main_region(by_id, i)
+        to = drawn[main] if main in mine else max((drawn[s] for s in mine), key=lambda k: (size[k], -k))
         size[label[i]] -= 1
         label[i] = to
         size[to] += 1
@@ -1321,19 +1322,16 @@ def _subclusters(ordered: list[list[str]], adj: dict, by_id: dict,
             for m in inside:
                 if m not in taken or len(inside) < taken[m][0]:
                     taken[m] = (len(inside), sid)
-        sizes: dict[int, int] = {}
-        for m, (_, sid) in taken.items():
-            sub_of[m] = sid
-            sizes[sid] = sizes.get(sid, 0) + 1
+        sizes = Counter(sid for _, sid in taken.values())
+        sub_of.update((m, sid) for m, (_, sid) in taken.items())
         for k, (s, inside) in enumerate(homed.get(cid, [])[:400]):
             sid = cid * 1000 + 500 + k
-            if sizes.get(sid):
+            if sizes[sid]:
                 info.append({"sub": sid, "id": s["id"], "name": s["name"], "region": cid, "size": sizes[sid]})
         mem = [m for m in mem if m not in taken]
-        rest = cid * 1000 + 499  # with subsections, the region's other papers are a group of their own
+        if taken:  # with subsections, the region's other papers are a group of their own
+            sub_of.update(dict.fromkeys(mem, cid * 1000 + 499))
         if len(mem) < 6:
-            for m in mem if taken else []:
-                sub_of[m] = rest
             continue
         ms = set(mem)
         sadj: dict[str, dict[str, float]] = {i: {} for i in mem}
@@ -1343,32 +1341,15 @@ def _subclusters(ordered: list[list[str]], adj: dict, by_id: dict,
                 sadj[i][j] = max(sadj[i].get(j, 0), w)
                 sadj[j][i] = max(sadj[j].get(i, 0), w)
         lab = {i: k for k, i in enumerate(sorted(mem))}
-        for _ in range(20):
-            changed = False
-            for i in sorted(mem):
-                if not sadj[i]:
-                    continue
-                votes: dict[int, float] = {}
-                for j, w in sadj[i].items():
-                    votes[lab[j]] = votes.get(lab[j], 0) + w
-                best = max(sorted(votes), key=lambda k: votes[k])
-                if votes[best] > votes.get(lab[i], 0) + 1e-9 and best != lab[i]:
-                    lab[i], changed = best, True
-            if not changed:
-                break
+        _settle(lab, sadj, 20)
         groups: dict[int, list[str]] = {}
         for i in mem:
             groups.setdefault(lab[i], []).append(i)
         if len(groups) < 2:
-            for m in mem if taken else []:
-                sub_of[m] = rest
             continue  # the region is one tight group already
         for k, g in enumerate(sorted((g for g in groups.values() if len(g) >= 2), key=len, reverse=True)):
             for i in g:
                 sub_of[i] = cid * 1000 + k
-        for m in mem if taken else []:
-            if sub_of[m] < 0:
-                sub_of[m] = rest
     for i, n in by_id.items():
         if n["type"] == "fragment" and n["parent"] in sub_of:
             sub_of[i] = sub_of[n["parent"]]
