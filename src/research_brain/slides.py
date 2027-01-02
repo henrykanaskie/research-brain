@@ -61,24 +61,32 @@ import base64
 import io
 import json
 import math
+import os
 import re
-import secrets
+import subprocess
 import sys
 import threading
-import time
 from pathlib import Path
 
 from fastapi import APIRouter, File, HTTPException, Response, UploadFile
 from pydantic import BaseModel
 
-from . import applog, fsio, paths, versions
+from . import applog, fsio, paths, savefile_api, slidetype, versions
+from . import slides_chart as Ch
+from . import slides_design as D
+from . import slides_fonts as Fo
+from . import slides_lint as L
+from . import slides_math as Mx
+from . import slides_mimic as Mi
+from . import slides_ooxml as X
+from . import slides_paperfig as Pf
+from . import slides_skeleton as Sk
 
 router = APIRouter()
 
 KINDS = ("title", "section", "bullets", "two-column", "figure", "quote", "closing")
 # kinds the app draws itself (app/slides_design.py), on every theme and on top of an uploaded template's layouts
 NEW_KINDS = ("stat", "table", "process", "image", "agenda", "references", "timeline", "matrix", "backup")
-ALL_KINDS = KINDS + NEW_KINDS
 SYNONYMS = {
     "title": "title", "title-slide": "title", "cover": "title", "titleslide": "title",
     "section": "section", "section-header": "section", "divider": "section", "header": "section",
@@ -208,11 +216,9 @@ def _text(v, cap: int = MAX_TEXT, lines: bool = False, math: str = "line") -> st
         return _clip("\n".join(x for x in (_text(q, cap, math=math) for q in parts) if x), cap)
     if isinstance(v, (list, tuple)):
         v = " ".join(_text(x, cap, math=math) for x in v)
-    from . import slides_math as Mx
-    from .texplain import plain
     raw = str(v)
     if math == "plain" or not Mx.has(raw):
-        return _clip(re.sub(r"\s+", " ", plain(raw)).strip(), cap)
+        return _clip(re.sub(r"\s+", " ", Mx.T.plain(raw)).strip(), cap)
     out, missed = Mx.canonical(raw, display=(math == "display"))
     seen = getattr(_math_seen, "missed", None)
     if missed and seen is not None:
@@ -223,7 +229,6 @@ def _text(v, cap: int = MAX_TEXT, lines: bool = False, math: str = "line") -> st
 def _own_lines(items: list) -> list:
     """Points with an equation on a line of its own ("$$...$$") taken out of the text around it: the text before it,
     the equation, the text after it, each an item."""
-    from . import slides_math as Mx
     out: list = []
     for it in items:
         if isinstance(it, list):
@@ -275,10 +280,10 @@ def _items(v) -> list:
         return _own_lines([_t(v)]) if _t(v) else []
     for x in v:
         if isinstance(x, dict):
-            t = _t(x.get("text") or x.get("title") or x.get("point"))
+            t = _t(_first(x, "text", "title", "point"))
             if t:
                 out.append(t)
-            sub = [_t(s) for s in (x.get("sub") or x.get("bullets") or x.get("children") or []) if _t(s)]
+            sub = [_t(s) for s in (_first(x, "sub", "bullets", "children") or []) if _t(s)]
             if sub:
                 out.append(sub[:MAX_BULLETS])
         elif isinstance(x, (list, tuple)):
@@ -292,9 +297,24 @@ def _items(v) -> list:
     return _own_lines(out)[:MAX_BULLETS * 2]
 
 
+def _dashed(raw) -> str:
+    """A layout's name as the tables above have it ("Two Column" -> "two-column")."""
+    return re.sub(r"[\s_]+", "-", str(raw or "").strip().lower())
+
+
+def _first(d: dict, *keys):
+    """The first of these keys with something in it: d[a] or d[b] or ... (None, or what the last one holds, when none has)."""
+    v = None
+    for k in keys:
+        v = d.get(k)
+        if v:
+            break
+    return v
+
+
 def _kind(raw, s: dict, i: int) -> tuple[str, str]:
     """(kind, warning)."""
-    name = re.sub(r"[\s_]+", "-", str(raw or "").strip().lower())
+    name = _dashed(raw)
     if name:
         if name in SYNONYMS:
             return SYNONYMS[name], ""
@@ -306,17 +326,17 @@ def _kind(raw, s: dict, i: int) -> tuple[str, str]:
         warn = ""
     if s.get("quote"):
         return "quote", warn
-    if s.get("stat") or s.get("value") or s.get("number"):
+    if _first(s, "stat", "value", "number"):
         return "stat", warn
     if s.get("events"):
         return "timeline", warn
-    if s.get("criteria") or s.get("options"):
+    if _first(s, "criteria", "options"):
         return "matrix", warn
     if s.get("rows"):
         return "table", warn
     if s.get("steps"):
         return "process", warn
-    if s.get("left") or s.get("right"):
+    if _first(s, "left", "right"):
         return "two-column", warn
     if s.get("figure") not in (None, "", 0) or s.get("image"):
         return "figure", warn
@@ -351,7 +371,6 @@ def normalize(src) -> tuple[dict, list[str]]:
     if not isinstance(slides, list) or not slides:
         raise OutlineError("the outline has no \"slides\" list (or it is empty)")
     warnings: list[str] = []
-    from . import slides_lint as L  # the content check: junk points, a sentence as a big number, a table's header
     if len(slides) > MAX_SLIDES:
         warnings.append(f"only the first {MAX_SLIDES} slides are kept")
     out = []
@@ -360,26 +379,26 @@ def normalize(src) -> tuple[dict, list[str]]:
             s = {"title": s}
         if not isinstance(s, dict):
             raise OutlineError(f"slide {i + 1} must be an object like {{\"layout\": \"bullets\", \"title\": \"…\"}}")
-        kind, warn = _kind(s.get("layout") or s.get("kind") or s.get("type"), s, i)
+        kind, warn = _kind(_first(s, "layout", "kind", "type"), s, i)
         if warn:
             warnings.append(warn)
         _math_seen.missed = []
-        slide = {"layout": kind, "title": _text(s.get("title") or s.get("heading"), 200)}
+        slide = {"layout": kind, "title": _text(_first(s, "title", "heading"), 200)}
         if kind == "closing" and len([x for x in _items(s.get("bullets")) if isinstance(x, str)]) >= 2:
             # a "closing" slide holding several points (limitations, next steps) is a content slide; the app adds
             # its own closing slide at the end
             kind = "bullets"
             slide["layout"] = "bullets"
         if kind in ("title", "section", "closing"):
-            sub = s.get("subtitle") or s.get("sub") or s.get("text")
+            sub = _first(s, "subtitle", "sub", "text")
             if not sub and kind != "section" and s.get("bullets"):
                 sub = "\n".join(x for x in _items(s.get("bullets")) if isinstance(x, str))
             slide["subtitle"] = _no_placeholders(_text(sub, 300, lines=True))
         if kind == "bullets":
-            slide["bullets"] = _items(s.get("bullets") if s.get("bullets") is not None else (s.get("points") or s.get("text")))
+            slide["bullets"] = _items(s.get("bullets") if s.get("bullets") is not None else _first(s, "points", "text"))
         if kind == "two-column":
-            slide["left_title"] = _text(s.get("left_title") or s.get("left_heading"), 120)
-            slide["right_title"] = _text(s.get("right_title") or s.get("right_heading"), 120)
+            slide["left_title"] = _text(_first(s, "left_title", "left_heading"), 120)
+            slide["right_title"] = _text(_first(s, "right_title", "right_heading"), 120)
             slide["left"] = _items(s.get("left"))
             slide["right"] = _items(s.get("right"))
             if not slide["left"] and not slide["right"] and s.get("bullets"):
@@ -398,7 +417,6 @@ def normalize(src) -> tuple[dict, list[str]]:
             slide["figure"] = max(0, min(n, 50))
             # a figure of a paper in the library (app/slides_paperfig.py): which paper and figure, the part of the
             # page when the user chose it, the credit when they rewrote it. "Fig. 3 in [[note-id]]" names one too
-            from . import slides_paperfig as Pf
             pf = Pf.clean(s.get("paper_fig")) or (Pf.from_text(slide.get("figure_ref")) if not slide["figure"] else None)
             if pf:
                 slide["paper_fig"] = pf
@@ -412,8 +430,8 @@ def normalize(src) -> tuple[dict, list[str]]:
             if kind == "figure":
                 # how the figure is arranged (app/slides_design.py figure_layout): the outline's own word for it,
                 # or the layout's name ("assertion-evidence", "figure-takeaway"); left out, the app picks
-                how = FIGURE_LAYOUT_NAMES.get(re.sub(r"[\s_]+", "-", str(s.get("figure_layout") or s.get("arrangement") or "").strip().lower())) \
-                    or FIGURE_LAYOUT_NAMES.get(re.sub(r"[\s_]+", "-", str(s.get("layout") or s.get("kind") or s.get("type") or "").strip().lower()))
+                how = FIGURE_LAYOUT_NAMES.get(_dashed(_first(s, "figure_layout", "arrangement"))) \
+                    or FIGURE_LAYOUT_NAMES.get(_dashed(_first(s, "layout", "kind", "type")))
                 if how:
                     slide["figure_layout"] = how
                 for key, cap in (("takeaway", 240), ("assertion", 200), ("alt", 300)):
@@ -421,15 +439,14 @@ def normalize(src) -> tuple[dict, list[str]]:
                         slide[key] = _text(s[key], cap)
         if kind == "stat":
             # read long, so a sentence written as the "number" is seen whole (and becomes a list, below)
-            slide["stat"] = _text(s.get("stat") or s.get("value") or s.get("number") or s.get("subtitle"), 240)
+            slide["stat"] = _text(_first(s, "stat", "value", "number", "subtitle"), 240)
             if L.number_like(slide["stat"]):
                 slide["stat"] = _clip(slide["stat"], 40)
-            slide["label"] = _text(s.get("label") or s.get("caption") or s.get("text") or s.get("description"), 240)
-            slide["bullets"] = _items(s.get("bullets") or s.get("points"))[:4]
+            slide["label"] = _text(_first(s, "label", "caption", "text", "description"), 240)
+            slide["bullets"] = _items(_first(s, "bullets", "points"))[:4]
             if not slide["stat"]:  # a "stat" slide without the number: its first bullet may hold it
-                from .slides_design import _num_split
                 b = [x for x in slide["bullets"] if isinstance(x, str)]
-                got = _num_split(b[0]) if b else None
+                got = D._num_split(b[0]) if b else None
                 if got:
                     slide["stat"], slide["label"] = got[0], slide["label"] or got[1]
                     slide["bullets"] = slide["bullets"][1:]
@@ -440,25 +457,23 @@ def normalize(src) -> tuple[dict, list[str]]:
         if kind == "timeline":
             # events with their dates (app/slides_design.py _timeline places them to scale); steps or points without
             # dates are a process, as "timeline" always was
-            slide["events"] = _events(s.get("events") or s.get("milestones") or s.get("steps") or s.get("items") or s.get("bullets"))
-            from .slides_design import parse_date as _when
+            slide["events"] = _events(_first(s, "events", "milestones", "steps", "items", "bullets"))
             own = isinstance(s.get("events"), list) or isinstance(s.get("milestones"), list)  # written as events: a timeline
-            if not own and sum(1 for e in slide["events"] if _when(e["date"]) is not None) < 2:
+            if not own and sum(1 for e in slide["events"] if D.parse_date(e["date"]) is not None) < 2:
                 s = {**s, "steps": [{"title": e["title"] or e["date"], "text": e["text"] or (e["date"] if e["title"] else "")}
-                                    for e in slide.pop("events")] or s.get("steps") or s.get("bullets")}
+                                    for e in slide.pop("events")] or _first(s, "steps", "bullets")}
                 kind = slide["layout"] = "process"
             else:
                 today = s.get("today") if s.get("today") is not None else s.get("now")
                 if today is True or (isinstance(today, str) and today.strip().lower() in ("true", "yes", "today", "now")):
                     slide["today"] = True
-                elif isinstance(today, str) and _when(today) is not None:
+                elif isinstance(today, str) and D.parse_date(today) is not None:
                     slide["today"] = _text(today, 40, math="plain")
                 slide["caption"] = _text(s.get("caption"), 300)
         if kind == "matrix":
             got = _matrix(s)
-            from .slides_design import mark_of as _mark
             own = isinstance(s.get("options"), list) and isinstance(s.get("criteria"), list)  # written as a matrix
-            if got and (own or any(_mark(c) for r in got["cells"] for c in r)):
+            if got and (own or any(D.mark_of(c) for r in got["cells"] for c in r)):
                 slide.update(got)
                 slide["caption"] = _text(s.get("caption"), 300)
             else:  # a grid without a tick or a cross in it: a table (what "matrix" always was)
@@ -468,13 +483,11 @@ def normalize(src) -> tuple[dict, list[str]]:
                          "rows": [[c, *r] for c, r in zip(got["criteria"], got["cells"])]}
         if kind == "backup":
             slide["title"] = slide["title"] or "Backup"
-            slide["subtitle"] = _text(s.get("subtitle") or s.get("sub") or s.get("text"), 300, lines=True)
+            slide["subtitle"] = _text(_first(s, "subtitle", "sub", "text"), 300, lines=True)
         if kind == "table":
-            cols = s.get("columns") or s.get("header") or s.get("headers") or []
+            cols = _first(s, "columns", "header", "headers") or []
             rows = s.get("rows") or []
-            if isinstance(rows, list) and rows and isinstance(rows[0], dict):  # rows as objects: their keys are the columns
-                cols = cols or list(rows[0].keys())
-                rows = [[r.get(c, "") for c in cols] for r in rows]
+            cols, rows = _cell_rows(cols, rows)
             if isinstance(rows, str):
                 rows = [[c.strip() for c in line.strip().strip("|").split("|")] for line in rows.splitlines() if line.strip()]
             rows = [[_text(c, 120) for c in (r if isinstance(r, (list, tuple)) else [r])] for r in rows if r][:14]
@@ -495,12 +508,12 @@ def normalize(src) -> tuple[dict, list[str]]:
             if not slide["rows"]:
                 warnings.append(f"slide {i + 1}: a table without \"rows\"")
         if kind == "process":
-            steps = s.get("steps") or s.get("bullets") or s.get("items") or []
+            steps = _first(s, "steps", "bullets", "items") or []
             out_steps = []
             for st in (steps if isinstance(steps, list) else _items(steps)):
                 if isinstance(st, dict):
-                    out_steps.append({"title": _text(st.get("title") or st.get("name") or st.get("label") or st.get("step"), 80),
-                                      "text": _text(st.get("text") or st.get("detail") or st.get("description") or st.get("date"), 200)})
+                    out_steps.append({"title": _text(_first(st, "title", "name", "label", "step"), 80),
+                                      "text": _text(_first(st, "text", "detail", "description", "date"), 200)})
                 elif isinstance(st, str) and _text(st):
                     head, _, rest = _text(st).partition(": ")
                     out_steps.append({"title": _clip(head, 80), "text": _clip(rest, 200)} if rest and len(head) <= 40 else {"title": _text(st, 80), "text": ""})
@@ -508,17 +521,16 @@ def normalize(src) -> tuple[dict, list[str]]:
             if not slide["steps"]:
                 warnings.append(f"slide {i + 1}: a process slide without \"steps\"")
         if kind in ("agenda", "references"):
-            slide["bullets"] = [x for x in _items(s.get("bullets") or s.get("items") or s.get("refs") or s.get("points")) if isinstance(x, str)]
+            slide["bullets"] = [x for x in _items(_first(s, "bullets", "items", "refs", "points")) if isinstance(x, str)]
         if kind == "quote":
-            slide["quote"] = _text(s.get("quote") or s.get("text") or s.get("subtitle"), 500)
-            slide["by"] = _text(s.get("by") or s.get("author") or s.get("source"), 160, math="plain")
+            slide["quote"] = _text(_first(s, "quote", "text", "subtitle"), 500)
+            slide["by"] = _text(_first(s, "by", "author", "source"), 160, math="plain")
             if not slide["quote"]:
                 warnings.append(f"slide {i + 1}: a quote slide without a \"quote\"")
-        slide["notes"] = _text(s.get("notes") or s.get("speaker_notes") or s.get("script"), 3000, math="plain")
-        slide["cite"] = _cites(s.get("cite") or s.get("cites") or s.get("citation") or s.get("source")
-                               if kind != "quote" else s.get("cite") or s.get("citation"))
-        from . import slides_skeleton as Sk
-        beat = Sk.beat_named(s.get("beat") or s.get("role"))
+        slide["notes"] = _text(_first(s, "notes", "speaker_notes", "script"), 3000, math="plain")
+        slide["cite"] = _cites(_first(s, "cite", "cites", "citation", "source")
+                               if kind != "quote" else _first(s, "cite", "citation"))
+        beat = Sk.beat_named(_first(s, "beat", "role"))
         if beat:  # which beat of the talk the slide carries (app/slides_skeleton.py), when it says
             slide["beat"] = beat
         if isinstance(s.get("backup"), bool) and kind not in ("title", "closing", "backup"):
@@ -544,7 +556,7 @@ def normalize(src) -> tuple[dict, list[str]]:
         if slide.get("title"):
             slide["title"] = _no_placeholders(slide["title"]) or slide["title"]
     outline = {"title": _text(data.get("title") or (out[0]["title"] if out else ""), 200, math="plain"), "slides": out}
-    kind = data.get("kind") or data.get("for") or data.get("occasion")
+    kind = _first(data, "kind", "for", "occasion")
     if isinstance(kind, str) and kind.strip():  # what the deck is for ("journal club"): it picks the look
         outline["kind"] = _text(kind, 60, math="plain")
     t = data.get("template")
@@ -563,12 +575,10 @@ def normalize(src) -> tuple[dict, list[str]]:
     if data.get("expanded") is True:
         outline["expanded"] = True
     rs = data.get("rbStyle") if isinstance(data.get("rbStyle"), dict) else {}
-    from .slidetype import sanitize as _type_ok
-    typ = _type_ok(data.get("type") if isinstance(data.get("type"), dict) else rs.get("type"))
+    typ = slidetype.sanitize(data.get("type") if isinstance(data.get("type"), dict) else rs.get("type"))
     if typ:  # the fonts and sizes the user asked for (app/slidetype.py): chat, or the deck's Text panel
         outline["type"] = typ
-    from . import slides_skeleton as Sk
-    sk = Sk.named(data.get("skeleton") or data.get("talk"))
+    sk = Sk.named(_first(data, "skeleton", "talk"))
     if sk:  # the talk's skeleton (app/slides_skeleton.py): its budget and beats; "none": none, said on purpose
         outline["skeleton"] = sk
     if Sk.get(Sk.named(data.get("offer"))):  # the skeleton the request's wording suggests (from_question)
@@ -597,12 +607,12 @@ def _events(raw) -> list[dict]:
     out = []
     for e in raw if isinstance(raw, (list, tuple)) else []:
         if isinstance(e, dict):
-            date = _text(e.get("date") or e.get("start") or e.get("from") or e.get("when") or e.get("time") or e.get("day") or e.get("year"), 40, math="plain")
+            date = _text(_first(e, "date", "start", "from", "when", "time", "day", "year"), 40, math="plain")
             # a bar of a gantt chart: when it ends, and the line it is on (app/slides_gantt.py)
-            end = _text(e.get("end") or e.get("until") or e.get("to") or e.get("finish"), 40, math="plain")
-            row = _text(e.get("row") or e.get("lane") or e.get("track") or e.get("group"), 60)
-            title = _text(e.get("title") or e.get("event") or e.get("name") or e.get("label") or e.get("what"), 80)
-            text = _text(e.get("text") or e.get("detail") or e.get("description") or e.get("note"), 160)
+            end = _text(_first(e, "end", "until", "to", "finish"), 40, math="plain")
+            row = _text(_first(e, "row", "lane", "track", "group"), 60)
+            title = _text(_first(e, "title", "event", "name", "label", "what"), 80)
+            text = _text(_first(e, "text", "detail", "description", "note"), 160)
         elif isinstance(e, str) and _text(e):
             line = _text(e, 300)
             parts = [x.strip() for x in line.split("|")] if "|" in line else None
@@ -620,20 +630,25 @@ def _events(raw) -> list[dict]:
     return out
 
 
+def _cell_rows(cols, rows) -> tuple:
+    """(columns, rows of cells): rows written as objects have their keys as the columns; others stay as they are."""
+    if isinstance(rows, list) and rows and isinstance(rows[0], dict):
+        cols = cols or list(rows[0].keys())
+        rows = [[r.get(c, "") for c in cols] for r in rows]
+    return cols, rows
+
+
 def _matrix(s: dict) -> dict | None:
     """A comparison matrix as {"options": the columns, "criteria": the rows, "cells": a row of cells for each
     criterion ("yes", "no", "partial", '' or a few words), "emphasis": the option to bring out (from 1), "corner"}:
     written as options, criteria and cells, as criteria with their own values, or as a table (columns and rows)."""
-    from .slides_design import mark_of
-    opts, crit, cells, corner = s.get("options"), s.get("criteria"), s.get("cells") or s.get("values"), s.get("corner") or ""
-    cols, rows = s.get("columns") or s.get("header") or s.get("headers"), s.get("rows")
+    opts, crit, cells, corner = s.get("options"), s.get("criteria"), _first(s, "cells", "values"), s.get("corner") or ""
+    cols, rows = _first(s, "columns", "header", "headers"), s.get("rows")
     if isinstance(crit, list) and crit and isinstance(crit[0], dict):  # [{"name": "Cost", "values": [...]}]
-        cells = [c.get("values") or c.get("cells") or c.get("row") or [] for c in crit]
-        crit = [c.get("name") or c.get("criterion") or c.get("title") or "" for c in crit]
+        cells = [_first(c, "values", "cells", "row") or [] for c in crit]
+        crit = [_first(c, "name", "criterion", "title") or "" for c in crit]
     if not (isinstance(opts, list) and isinstance(crit, list) and isinstance(cells, list)) and isinstance(rows, list) and rows:
-        if isinstance(rows[0], dict):
-            cols = cols or list(rows[0].keys())
-            rows = [[r.get(c, "") for c in cols] for r in rows]
+        cols, rows = _cell_rows(cols, rows)
         rows = [list(r) for r in rows if isinstance(r, (list, tuple)) and r]
         if not cols and rows:
             cols, rows = rows[0], rows[1:]
@@ -651,7 +666,7 @@ def _matrix(s: dict) -> dict | None:
         for j in range(len(opts)):
             v = row[j] if j < len(row) else ""
             v = "yes" if v is True else "no" if v is False else _text(v, 40)
-            m = mark_of(v)
+            m = D.mark_of(v)
             out.append(m if m is not None else v)
         grid.append(out)
     got = {"options": opts, "criteria": crit, "cells": grid}
@@ -715,7 +730,6 @@ def from_question(outline: dict, question: str) -> dict:
         if m:
             out["kind"] = m.group(0).lower()
     if not out.get("skeleton") and not out.get("offer"):
-        from . import slides_skeleton as Sk
         sk = Sk.offer(q)  # "a 12 minute talk": the editor offers that skeleton (the user picks)
         if sk:
             out["offer"] = sk
@@ -893,10 +907,8 @@ def add_template(name: str, raw: bytes, mimic: bool = False) -> dict:
         paths.save_settings({"slides_template": tid})
     out = {"id": tid, "name": names[tid], "size": len(raw), "layouts": layouts}
     if mimic:
-        from . import slides_mimic as Mi
         out["mimic"] = Mi.summary(tid)
     try:  # its fonts: one missing here is shown in a stand-in, and the page says so
-        from . import slides_ooxml as X
         deck = X.Deck(prs)
         for m in prs.slide_masters:
             th = deck.theme(m)
@@ -929,7 +941,6 @@ def remove_template(tid: str) -> None:
     names = _names(strict=True)
     names.pop(tid, None)
     _save_names(names)
-    from . import slides_mimic as Mi
     Mi.forget(tid)
     if paths.load_settings().get("slides_template") == tid:
         paths.save_settings({"slides_template": ""})
@@ -987,8 +998,7 @@ def load_style() -> dict:
            "body": d.get("body") if d.get("body") in STYLE_FONTS else "",
            "footer": str(d.get("footer") or "")[:140], "default": bool(d.get("default")),
            "v": int(d.get("v") or 0) if str(d.get("v") or "0").isdigit() else 0}
-    from .slidetype import sanitize as _type_ok
-    out["type"] = _type_ok(d.get("type"))  # fonts and sizes for every deck (a deck's own Text settings win)
+    out["type"] = slidetype.sanitize(d.get("type"))  # fonts and sizes for every deck (a deck's own Text settings win)
     out["logo"] = _logo_path().is_file()
     out["set"] = bool(out["accent"] or out["accent2"] or out["head"] or out["body"] or out["footer"] or out["logo"])
     return out
@@ -1018,8 +1028,7 @@ def save_style(patch: dict, footer_was: str | None = None) -> dict:
         elif k == "default":
             cur[k] = bool(v)
     if isinstance(patch.get("type"), dict):
-        from .slidetype import sanitize as _type_ok
-        cur["type"] = _type_ok(patch["type"])
+        cur["type"] = slidetype.sanitize(patch["type"])
     cur["v"] = int(cur.get("v") or 0) + 1
     paths.write_json_atomic(style_dir() / "style.json", {k: cur.get(k) for k in (*STYLE_KEYS, "type", "v")})
     return load_style()
@@ -1053,9 +1062,13 @@ def remove_logo() -> dict:
     return save_style({})
 
 
+def _data_url(raw: bytes, mime: str = "image/png") -> str:
+    return f"data:{mime};base64," + base64.b64encode(raw).decode()
+
+
 def _logo_data_url() -> str:
     try:
-        return "data:image/png;base64," + base64.b64encode(_logo_path().read_bytes()).decode()
+        return _data_url(_logo_path().read_bytes())
     except OSError:
         return ""
 
@@ -1085,7 +1098,6 @@ def _mix(a: str, b: str, f: float) -> str:
 
 def branded_theme(key: str, style: dict | None = None) -> dict:
     """A built-in theme with your accent colours and fonts on it (app/slides_design.py draws it like any theme)."""
-    from . import slides_design as D
     st = style if style is not None else load_style()
     t = dict(D.THEMES.get(key) or D.THEMES[D.DEFAULT_THEME])
     acc, acc2 = st.get("accent"), st.get("accent2")
@@ -1107,7 +1119,6 @@ def branded_theme(key: str, style: dict | None = None) -> dict:
 def _brand_prims(planned: list[dict], decks: list, t: dict, style: dict, logo: dict | None) -> None:
     """Your logo and footer line on each slide: the logo large on title and closing slides and small at the bottom
     of the others, the footer line (name, affiliation) at the bottom left where no citation needs the room."""
-    from . import slides_design as D
     M = D.M
     for s, prims in zip(planned, decks):
         if prims is None:
@@ -1122,19 +1133,12 @@ def _brand_prims(planned: list[dict], decks: list, t: dict, style: dict, logo: d
         has_cite = any(p.get("role") == "cite" for p in prims)
         if logo:
             a = logo["aspect"] or 1.0
-            if big:
-                h = 0.12
-                w = min(0.22, h * a * 9 / 16)
-                h = w / a * 16 / 9
-                prims.append({"type": "pic", "figure": "logo", "url": logo["url"], "x": 1 - M - w, "y": 0.07, "w": w,
-                              "h": h, "role": "logo"})
-            else:
-                h = 0.05
-                w = min(0.12, h * a * 9 / 16)
-                h = w / a * 16 / 9
-                # left of the slide number (which sits at the bottom right)
-                prims.append({"type": "pic", "figure": "logo", "url": logo["url"], "x": D.G.col(12) - 0.012 - w,
-                              "y": D.G.FOOT_Y + D.G.FOOT_H - h, "w": w, "h": h, "role": "logo"})
+            tallest, widest = (0.12, 0.22) if big else (0.05, 0.12)
+            w = min(widest, tallest * a * 9 / 16)
+            h = w / a * 16 / 9
+            # at the top right, or left of the slide number (which sits at the bottom right)
+            x, y = (1 - M - w, 0.07) if big else (D.G.col(12) - 0.012 - w, D.G.FOOT_Y + D.G.FOOT_H - h)
+            prims.append({"type": "pic", "figure": "logo", "url": logo["url"], "x": x, "y": y, "w": w, "h": h, "role": "logo"})
         if style.get("footer") and not has_cite:
             size = D.G.LABEL if big else D.G.FOOT
             y = 0.87 if big else D.G.FOOT_Y
@@ -1160,12 +1164,10 @@ def _builtin():
     prs = _open()
     old_w, new_w = prs.slide_width, Emu(int(13.333 * EMU_PER_INCH))
     k = new_w / old_w
-    ns = "{http://schemas.openxmlformats.org/drawingml/2006/main}"
-    parts = [prs.slide_master] + list(prs.slide_layouts)
-    for part in parts:
-        for off in part.element.iter(f"{ns}off"):
+    for part in [prs.slide_master, *prs.slide_layouts]:
+        for off in part.element.iter(f"{A}off"):
             off.set("x", str(int(int(off.get("x", "0")) * k)))
-        for ext in part.element.iter(f"{ns}ext"):
+        for ext in part.element.iter(f"{A}ext"):
             if ext.get("cx") is not None:
                 ext.set("cx", str(int(int(ext.get("cx")) * k)))
     prs.slide_width = new_w
@@ -1176,7 +1178,7 @@ def _builtin():
 def _no_size_type(prs) -> None:
     """python-pptx's default deck says type="screen4x3" on its slide size; widened to 16:9 it must not (PowerPoint's
     own widescreen decks carry no type)."""
-    el = prs.part._element.find("{http://schemas.openxmlformats.org/presentationml/2006/main}sldSz")
+    el = prs.part._element.find(f"{PNS}sldSz")
     if el is not None and el.get("type") is not None:
         del el.attrib["type"]
 
@@ -1293,7 +1295,6 @@ def drawn_kinds(prs, master=None) -> tuple:
     fonts): always the new kinds (big number, table, process, full picture), plus a comparison when the template has
     no layout with two text areas, and a figure with points beside it (a figure with callouts), since template
     picture layouts hold a caption at most."""
-    from . import slides_design as D
     out = list(D.NEW_DRAWN)
     infos = [_layout_info(l) for l in (master or prs.slide_master).slide_layouts]
     if not any(len(i["body"]) >= 2 for i in infos):
@@ -1372,13 +1373,9 @@ def _thumb(blob: bytes, max_w: int = 640) -> str | None:
         buf = io.BytesIO()
         if alpha:
             im.convert("RGBA").save(buf, "PNG", optimize=True)
-            mime = "image/png"
         else:
             im.convert("RGB").save(buf, "JPEG", quality=78)
-            mime = "image/jpeg"
-        if buf.tell() > 400_000:
-            return None
-        return f"data:{mime};base64," + base64.b64encode(buf.getvalue()).decode()
+        return _data_url(buf.getvalue(), "image/png" if alpha else "image/jpeg") if buf.tell() <= 400_000 else None
     except Exception:
         return None
 
@@ -1440,10 +1437,9 @@ def _box(ph, sw: int, sh: int) -> dict | None:
 def _text_style(master, which: str, colors: dict, fonts: dict) -> dict:
     """The master's own title or body text style (first level): colour, bold, font. The preview uses it, so a
     title that the file shows in black, plain, in the theme's font isn't previewed in another colour or bold."""
-    P = "{http://schemas.openxmlformats.org/presentationml/2006/main}"
     out: dict = {}
     try:
-        st = master.element.find(f".//{P}{which}")
+        st = master.element.find(f".//{PNS}{which}")
         d = st.find(f"{A}lvl1pPr/{A}defRPr") if st is not None else None
     except Exception:
         d = None
@@ -1533,12 +1529,10 @@ def _autofit(tf) -> None:
 def _type_runs(tf, spec: dict, theme_size: float) -> None:
     """A text frame in the user's font and size (app/slidetype.py); a size asked for is never shrunk by PowerPoint."""
     from pptx.util import Pt
-    from pptx.dml.color import RGBColor
     from pptx.enum.text import MSO_AUTO_SIZE
-    from .slidetype import wanted
     if tf is None or not spec:
         return
-    size = wanted({"k": spec}, "k", theme_size)
+    size = slidetype.wanted({"k": spec}, "k", theme_size)
     for p in tf.paragraphs:
         runs = p.runs
         for r in runs:
@@ -1549,7 +1543,7 @@ def _type_runs(tf, spec: dict, theme_size: float) -> None:
             if "bold" in spec:
                 r.font.bold = spec["bold"]
             if spec.get("color"):
-                r.font.color.rgb = RGBColor.from_string(spec["color"].lstrip("#"))
+                r.font.color.rgb = _rgb(spec["color"])
     if size:
         try:
             tf.auto_size = MSO_AUTO_SIZE.NONE
@@ -1561,11 +1555,10 @@ def _type_template_slide(slide, kind: str, title_ph, sub_ph, bodies: list, foot_
                          sizes: dict | None = None) -> None:
     """The user's type on a template slide's own placeholders: its title, subtitle, text boxes and footer. Only
     what was asked for changes; "bigger" scales the template's own size (sizes: {shape id: the size it inherits})."""
-    from .slidetype import ALL, DEFAULT_PT
     sizes = sizes or {}
     def spec(k):
-        return {**(typ.get(ALL) or {}), **(typ.get(k) or {})}
-    base = lambda ph, k: sizes.get(ph.shape_id) or DEFAULT_PT[k]
+        return {**(typ.get(slidetype.ALL) or {}), **(typ.get(k) or {})}
+    base = lambda ph, k: sizes.get(ph.shape_id) or slidetype.DEFAULT_PT[k]
     big = kind in ("title", "section", "closing")
     if title_ph is not None and title_ph.has_text_frame:
         k = "title" if big else "heading"
@@ -1582,9 +1575,9 @@ def _type_template_slide(slide, kind: str, title_ph, sub_ph, bodies: list, foot_
                 and not sh.is_placeholder and sh.text_frame.text.strip():
             cap = (s.get("caption") or "").strip()
             if cap and sh.text_frame.text.strip() == cap:
-                _type_runs(sh.text_frame, spec("caption"), DEFAULT_PT["caption"])
+                _type_runs(sh.text_frame, spec("caption"), slidetype.DEFAULT_PT["caption"])
     if foot_tf is not None:
-        _type_runs(foot_tf, spec("footer"), DEFAULT_PT["footer"])
+        _type_runs(foot_tf, spec("footer"), slidetype.DEFAULT_PT["footer"])
 
 
 def _remove(shape) -> None:
@@ -1594,13 +1587,7 @@ def _remove(shape) -> None:
 
 def _fit_picture(slide, blob: bytes, box: tuple[int, int, int, int]):
     """A picture fitted inside box (left, top, width, height), centred, keeping its proportions."""
-    from PIL import Image
-    im = Image.open(io.BytesIO(blob))
-    iw, ih = im.size
-    left, top, w, h = box
-    k = min(w / iw, h / ih)
-    pw, ph = int(iw * k), int(ih * k)
-    return slide.shapes.add_picture(io.BytesIO(blob), left + (w - pw) // 2, top + (h - ph) // 2, pw, ph)
+    return slide.shapes.add_picture(io.BytesIO(blob), *_contain(blob, box))
 
 
 def _decode_figure(data: str) -> bytes | None:
@@ -1628,7 +1615,6 @@ def resolve(tid: str = "", outline: dict | None = None) -> tuple[str, str]:
     """("theme", "lab") for a built-in theme, ("template", id) for an uploaded template. "" is the default (your
     default template, else the theme that suits the deck: slides_design.theme_for, Lab when nothing says);
     "__none__" (the built-in look, from before the themes) is Lab."""
-    from . import slides_design as D
     k = D.theme_key(tid)
     if k:
         return "theme", k
@@ -1696,6 +1682,29 @@ def _more_stops(sp, colours: list[str]) -> None:
         last.addprevious(gs)
 
 
+def _solid(sp, pr: dict) -> None:
+    """The primitive's fill on its shape: one colour, translucent with "alpha" (the preview's opacity), or none."""
+    if not pr.get("fill"):
+        sp.fill.background()
+        return
+    from pptx.oxml.ns import qn
+    sp.fill.solid()
+    sp.fill.fore_color.rgb = _rgb(pr["fill"])
+    if pr.get("alpha") is not None:
+        clr = sp._element.spPr.find(qn("a:solidFill")).find(qn("a:srgbClr"))
+        clr.append(clr.makeelement(qn("a:alpha"), {"val": str(int(round(float(pr["alpha"]) * 100000)))}))
+
+
+def _edge(sp, pr: dict, width) -> None:
+    """The primitive's outline on its shape (or none), and never the theme's shadow."""
+    if pr.get("line"):
+        sp.line.color.rgb = _rgb(pr["line"])
+        sp.line.width = width
+    else:
+        sp.line.fill.background()
+    sp.shadow.inherit = False
+
+
 def _round_caps(sp) -> None:
     """Round ends and joins on a drawn stroke (icons and chalk lines look drawn, not cut)."""
     from pptx.oxml.ns import qn
@@ -1707,12 +1716,15 @@ def _round_caps(sp) -> None:
         ln.append(ln.makeelement(qn("a:round"), {}))
 
 
+_NUMBER_FIELD = {"id": "{B6F15528-21DE-4FAA-801E-634DDDAF4B2B}", "type": "slidenum"}
+
+
 def _as_slide_number(run) -> None:
     """A run of text as PowerPoint's slide-number field, in the run's own font, size and colour: the number follows
     the slide when the deck is reordered (the text it holds is the number at the time of saving)."""
     from pptx.oxml.ns import qn
     r = run._r
-    fld = r.makeelement(qn("a:fld"), {"id": "{B6F15528-21DE-4FAA-801E-634DDDAF4B2B}", "type": "slidenum"})
+    fld = r.makeelement(qn("a:fld"), _NUMBER_FIELD)
     for child in list(r):  # a:rPr then a:t, the order a field wants too
         fld.append(child)
     r.getparent().replace(r, fld)
@@ -1720,13 +1732,11 @@ def _as_slide_number(run) -> None:
 
 def _notes_text(notes: str) -> str:
     """Speaker notes are plain text: an equation in them (a point moved there whole) as readable characters."""
-    from . import slides_math as Mx
     return Mx.plain_text(notes)
 
 
 def _single_spacing(font: str, bold: bool = False) -> float:
     """A font's single line spacing as a multiple of its size (1.2 when the font can't be read here)."""
-    from . import slides_fonts as Fo
     try:
         return Fo.line_height(font, bold) or 1.2
     except Exception:
@@ -1737,11 +1747,9 @@ def _draw(slide, prims: list[dict], sw: int, sh: int, figs: dict) -> list:
     """Drawing primitives (app/slides_design.py) as PowerPoint shapes, text, pictures and tables. Returns
     [(primitive, the element it became on the slide)] for those that became one."""
     from pptx.enum.shapes import MSO_CONNECTOR, MSO_SHAPE
-    from pptx.enum.text import MSO_ANCHOR, PP_ALIGN, MSO_AUTO_SIZE
+    from pptx.enum.text import MSO_ANCHOR, PP_ALIGN
     from pptx.enum.dml import MSO_LINE_DASH_STYLE
     from pptx.util import Emu, Pt
-    from . import slides_fonts as Fo
-    from . import slides_math as Mx
     kz = (sw / 12700) / 960  # sizes are points on a 960 pt wide slide: a 4:3 template's slide is narrower
     kz = 1.0 if abs(kz - 1) < 0.002 else kz  # 13.333 in is 960 pt
     Pz = lambda v: Pt(round(v * kz, 2))
@@ -1776,21 +1784,9 @@ def _draw(slide, prims: list[dict], sw: int, sh: int, figs: dict) -> list:
                 more = [c for c in (pr["grad"].get("stops") or [])][1:-1]
                 if more:  # three or more colours, evenly spaced (Gradient's violet, blue, teal)
                     _more_stops(sp, more)
-            elif pr.get("fill"):
-                sp.fill.solid()
-                sp.fill.fore_color.rgb = _rgb(pr["fill"])
-                if pr.get("alpha") is not None:  # a translucent shape: <a:alpha> on its colour (the preview's opacity)
-                    from pptx.oxml.ns import qn
-                    clr = sp._element.spPr.find(qn("a:solidFill")).find(qn("a:srgbClr"))
-                    clr.append(clr.makeelement(qn("a:alpha"), {"val": str(int(round(float(pr["alpha"]) * 100000)))}))
             else:
-                sp.fill.background()
-            if pr.get("line"):
-                sp.line.color.rgb = _rgb(pr["line"])
-                sp.line.width = Pz(pr.get("lw") or 0.75)
-            else:
-                sp.line.fill.background()
-            sp.shadow.inherit = False
+                _solid(sp, pr)
+            _edge(sp, pr, Pz(pr.get("lw") or 0.75))
             if sp.has_text_frame:
                 sp.text_frame.text = ""
         elif t == "poly":  # icons and hand-drawn strokes (app/slides_design.py _poly): a freeform shape
@@ -1800,22 +1796,10 @@ def _draw(slide, prims: list[dict], sw: int, sh: int, figs: dict) -> list:
             fb = slide.shapes.build_freeform(X(pts[0][0]), Y(pts[0][1]), scale=1.0)
             fb.add_line_segments([(X(px), Y(py)) for px, py in pts[1:]], close=bool(pr.get("closed")))
             sp = fb.convert_to_shape()
-            if pr.get("fill"):
-                sp.fill.solid()
-                sp.fill.fore_color.rgb = _rgb(pr["fill"])
-                if pr.get("alpha") is not None:
-                    from pptx.oxml.ns import qn
-                    clr = sp._element.spPr.find(qn("a:solidFill")).find(qn("a:srgbClr"))
-                    clr.append(clr.makeelement(qn("a:alpha"), {"val": str(int(round(float(pr["alpha"]) * 100000)))}))
-            else:
-                sp.fill.background()
+            _solid(sp, pr)
+            _edge(sp, pr, Pz(pr.get("lw") or 1))
             if pr.get("line"):
-                sp.line.color.rgb = _rgb(pr["line"])
-                sp.line.width = Pz(pr.get("lw") or 1)
                 _round_caps(sp)
-            else:
-                sp.line.fill.background()
-            sp.shadow.inherit = False
         elif t == "line":
             ln = slide.shapes.add_connector(MSO_CONNECTOR.STRAIGHT, X(pr["x1"]), Y(pr["y1"]), X(pr["x2"]), Y(pr["y2"]))
             ln.line.color.rgb = _rgb(pr["color"])
@@ -1877,17 +1861,13 @@ def _draw(slide, prims: list[dict], sw: int, sh: int, figs: dict) -> list:
                 if para.get("field") == "slidenum" and r is not None:
                     _as_slide_number(r)
             if pr.get("fit"):  # the text was too long even at the smallest size: let PowerPoint shrink it
-                try:
-                    tf.auto_size = MSO_AUTO_SIZE.TEXT_TO_FIT_SHAPE
-                except Exception:
-                    pass
+                _autofit(tf)
             _math_shape(tb._element, maths)
         elif t == "pic":
             blob = _decode_figure(figs.get(str(pr.get("figure")), ""))  # "logo": your style's logo
             model = _chart_model(figs, pr.get("figure"), pr.get("chart_as")) if blob is not None else None
             if model is not None:
                 # a chart PowerPoint has of its own (app/slides_chart.py): a real chart, where its picture would be
-                from . import slides_chart as Ch
                 try:
                     Ch.add(slide, model, _contain(blob, (X(pr["x"]), Y(pr["y"]), X(pr["w"]), Y(pr["h"]))),
                            figs.get(CHART_LOOK), name=f"Figure {pr['figure']}", alt=pr.get("alt") or "")
@@ -1996,7 +1976,6 @@ def _chart_made(figs: dict, n) -> None:
 def chart_models(charts: dict | None) -> tuple[dict, dict]:
     """({figure number: the chart for PowerPoint}, {figure number: why it stays a picture}) from the chart blocks
     the page sent ({"1": the block's text})."""
-    from . import slides_chart as Ch
     models, why = {}, {}
     for k, src in list((charts or {}).items())[:30]:
         if not isinstance(src, str) or len(src) > MAX_FIGURE:
@@ -2023,7 +2002,6 @@ def _add_math(p_el, latex: str, display: bool, face: str, look: dict) -> tuple:
     _math_shape() needs to write the same paragraph for a reader without it."""
     from lxml import etree
     from pptx.oxml.ns import qn
-    from . import slides_math as Mx
     # not bold even in a bold title: the preview's renderer sets maths in its own weight, and so does LaTeX
     el = etree.fromstring(Mx.omml(latex, look["size"], look["color"], display, False, look.get("align", "c")))
     end = p_el.find(qn("a:endParaRPr"))
@@ -2048,8 +2026,6 @@ def _math_shape(shape_el, maths: list, table: bool = False) -> None:
     import copy
     from lxml import etree
     from pptx.oxml.ns import qn
-    from . import slides_fonts as Fo
-    from . import slides_math as Mx
     parent = shape_el.getparent()
     if parent is None:
         return
@@ -2079,7 +2055,6 @@ def _math_shape(shape_el, maths: list, table: bool = False) -> None:
 def _math_flat(outline: dict) -> dict:
     """The outline with every equation as readable characters: a deck made from an uploaded template sets its text
     in the template's own placeholders, as plain text (each slide that had maths says so on its score)."""
-    from . import slides_math as Mx
     def flat(v, hit):
         if isinstance(v, str):
             if Mx.has(v) and Mx.has_math(v):
@@ -2137,7 +2112,6 @@ def _theme_deck(outline: dict, key: str, figs: dict, label, brand: bool = False)
     """A deck in a built-in theme (in your style when brand). The theme is made into a template first (a slide
     master and a slide layout for each kind of slide, app/slides_master.py); every slide then stands on its layout,
     its title, text and figure in the layout's placeholders, and what else app/slides_design.py draws on it."""
-    from . import slides_design as D
     from . import slides_master as Mt
     planned = D.plan(outline, label, auto_structure=not outline.get("as_is"))
     have = lambda n: _decode_figure(figs.get(str(n), "")) is not None
@@ -2175,6 +2149,15 @@ def _theme_deck(outline: dict, key: str, figs: dict, label, brand: bool = False)
     return prs
 
 
+def _file_name(title) -> str:
+    return savefile_api.tidy_name(str(title or "Slides"), "Slides", 80)
+
+
+def _file_link(name: str, mime: str, raw: bytes) -> str:
+    """The shared one-time download link (app/savefile_api.py), saved the same way in every window."""
+    return savefile_api.save_file(savefile_api.SaveIn(name=name, mime=mime, data=base64.b64encode(raw).decode()))["url"]
+
+
 _last_export = threading.local()  # what export() has to say about the file it just made (this request's thread)
 
 
@@ -2188,7 +2171,6 @@ def _embed_fonts(prs, key: str, brand: bool = False) -> str:
     """The app's own fonts in a built-in theme's deck: named in the theme's font scheme (what text typed in
     PowerPoint gets), described on every run (PANOSE and pitch, so a computer without them picks a close font) and
     embedded in the file. Returns the note for the page: "" when every font the deck names is in the file."""
-    from . import slides_design as D, slides_fonts as Fo
     try:
         t = branded_theme(key) if brand else (D.THEMES.get(key) or D.THEMES[D.DEFAULT_THEME])
         head, body = getattr(prs, "_rb_scheme", None) or (t["head"][0], t["body"][0])
@@ -2243,7 +2225,7 @@ def export(outline: dict, tid: str = "", figures: dict | None = None, cite_label
     outline, papers = with_paper_figures(outline)
     figs.update(_paper_pictures(papers))
     why: dict = {}
-    _last_export.chart_note = _last_export.link_note = ""
+    _last_export.chart_note = _last_export.link_note = _last_export.font_note = ""
     if charts:
         figs[CHARTS], why = chart_models(charts)
         figs[CHARTS_AS] = outline.get("charts") or "editable"
@@ -2254,21 +2236,14 @@ def export(outline: dict, tid: str = "", figures: dict | None = None, cite_label
     if mode == "theme":
         prs = _theme_deck(outline, which, figs, label, brand)
         _last_export.font_note = _embed_fonts(prs, which, brand)
-        _last_export.chart_note = _chart_note(figs, why, outline) if charts else ""
-        buf = io.BytesIO()
-        prs.save(buf)
-        from .savefile_api import tidy_name
-        name = tidy_name(outline.get("title") or "Slides", "Slides", 80)
-        return buf.getvalue(), f"{name}.pptx"
-    _last_export.font_note = ""  # a template keeps its own fonts (its note is on the page: font_info)
-    prs, _planned = template_deck(outline, which, figs, label)
-    _last_export.chart_note = _chart_note(figs, why, outline) if charts else ""
-    _last_export.link_note = link_note(which)
+    else:  # a template keeps its own fonts (its note is on the page: font_info)
+        prs, _planned = template_deck(outline, which, figs, label)
+        _last_export.link_note = link_note(which)
+    if charts:
+        _last_export.chart_note = _chart_note(figs, why, outline)
     buf = io.BytesIO()
     prs.save(buf)
-    from .savefile_api import tidy_name
-    name = tidy_name(outline.get("title") or "Slides", "Slides", 80)
-    return buf.getvalue(), f"{name}.pptx"
+    return buf.getvalue(), f"{_file_name(outline.get('title'))}.pptx"
 
 
 # ---------------------------------------------------------------- a deck from the template's own masters and layouts
@@ -2276,7 +2251,6 @@ HF_TYPES = ("dt", "ftr", "sldNum")
 
 
 def _ph_el_type(el) -> str | None:
-    from . import slides_ooxml as X
     ph = X._ph(el)
     return None if ph is None else (ph.get("type") or "obj")
 
@@ -2370,7 +2344,6 @@ def _hf_wanted(master, layout, kind: str, hints: dict) -> set:
 
 def _fill_fields(tx, number: int) -> None:
     """Slide-number and date fields with this slide's number and today's date (PowerPoint refreshes them too)."""
-    from . import slides_ooxml as X
     for fld in tx.iter(f"{A}fld"):
         t = fld.get("type") or ""
         tt = fld.find(f"{A}t")
@@ -2429,7 +2402,7 @@ def _add_hf(slide, layout, want: set, hints: dict, number: int) -> list:
             for r in list(p):
                 if r.tag in (f"{A}r", f"{A}fld"):
                     p.remove(r)
-            fld = p.makeelement(f"{A}fld", {"id": "{B6F15528-21DE-4FAA-801E-634DDDAF4B2B}", "type": "slidenum"})
+            fld = p.makeelement(f"{A}fld", _NUMBER_FIELD)
             fld.append(fld.makeelement(f"{A}t", {}))
             end = p.find(f"{A}endParaRPr")
             if end is not None:
@@ -2446,13 +2419,11 @@ def _add_hf(slide, layout, want: set, hints: dict, number: int) -> list:
 
 def _layout_ph(slide, ph):
     """The layout placeholder a slide placeholder inherits from (its element), else the placeholder's own."""
-    from . import slides_ooxml as X
     el = X._match_ph(slide.slide_layout.element, X._ph(ph._element))
     return el if el is not None else ph._element
 
 
 def _inherited(prs, slide, ph, deck, lvl: int = 0) -> dict:
-    from . import slides_ooxml as X
     try:
         return X.text_style(prs, slide.slide_layout, _layout_ph(slide, ph), lvl, deck)
     except Exception:
@@ -2469,8 +2440,6 @@ def _fit_template_text(prs, slide, ph, items, deck) -> float:
     """Shrink a placeholder's text the way PowerPoint's "Shrink text on overflow" does, from the template's own sizes:
     the largest of PowerPoint's steps at which the text fits, written as normAutofit fontScale (PowerPoint and the
     preview both read it). The sizes themselves stay the template's."""
-    from . import slides_design as D
-    from . import slides_fonts as Fo
     if ph is None or ph.width is None or ph.height is None:
         return 1.0
     st0 = _inherited(prs, slide, ph, deck, 0)
@@ -2528,22 +2497,21 @@ def _name_figure(shape, n, alt: str = "") -> None:
     """The picture is the answer's figure n: named so (the preview draws the page's own figure in its place: a
     picture named "Figure n" on a slide, app/slides_ooxml.py), with its alternative text: what a screen reader
     says for it (its caption, else the slide's title)."""
+    _alt(shape, (alt or f"Figure {n}").strip(), f"Figure {n}")
+
+
+def _alt(shape, text: str, name: str = "") -> None:
     try:
         nv = shape._element.xpath("./p:nvPicPr/p:cNvPr")[0]
-        nv.set("name", f"Figure {n}")
-        nv.set("descr", (alt or f"Figure {n}").strip())
-    except Exception:
-        pass
-
-
-def _alt(shape, text: str) -> None:
-    try:
-        shape._element.xpath("./p:nvPicPr/p:cNvPr")[0].set("descr", text)
+        if name:
+            nv.set("name", name)
+        nv.set("descr", text)
     except Exception:
         pass
 
 
 def _contain(blob: bytes, box) -> tuple[int, int, int, int]:
+    """(left, top, width, height) of the picture inside box: whole, centred, in its own proportions."""
     from PIL import Image
     iw, ih = Image.open(io.BytesIO(blob)).size
     left, top, w, h = box
@@ -2560,7 +2528,7 @@ def _stand_in_png(aspect: float | None) -> str:
     h = max(8, int(w / a))
     buf = io.BytesIO()
     Image.new("RGB", (w, h), (235, 235, 235)).save(buf, "PNG")
-    return "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode()
+    return _data_url(buf.getvalue())
 
 
 def _typed(tf) -> bool:
@@ -2633,13 +2601,10 @@ def template_deck(outline: dict, which: str, figs: dict, label, typ: dict | None
     own steps when it doesn't fit), your fonts and sizes on top, figures in its picture placeholders."""
     from pptx.util import Pt, Emu
     from pptx.oxml.ns import qn
-    from . import slides_design as D
-    from . import slides_ooxml as X
     outline = _math_flat(outline)
     prs, _used = _load(which)
     hints = sample_hints(prs)
     # a deck that mimics this old deck (app/slides_mimic.py): its pasted logo, moved boxes, table style, picture place
-    from . import slides_mimic as Mi
     mim = Mi.for_outline(outline) if outline.get("mimic") == which else None
     pasted = Mi.stamps(prs, mim)
     _clear_slides(prs)
@@ -2777,15 +2742,13 @@ def template_deck(outline: dict, which: str, figs: dict, label, typ: dict | None
             if model is not None:
                 # PowerPoint's own chart (app/slides_chart.py) where the picture would be: in the picture
                 # placeholder's box (the placeholder itself is left out), else in the content area
-                from . import slides_chart as Ch
                 cap_h = int(sh * 0.06) if s.get("caption") else 0
                 box = (pic_ph.left, pic_ph.top, pic_ph.width, pic_ph.height) if pic_ph is not None \
                     else (area[0], area[1], area[2], area[3] - cap_h)
-                from .slides_design import alt_text
                 try:
                     if CHART_LOOK not in figs:
-                        figs[CHART_LOOK] = {**Ch.default_look(), "font": fonts.get("minor") or fonts.get("body") or "Arial"}
-                    Ch.add(slide, model, _contain(blob, box), figs[CHART_LOOK], name=f"Figure {n_fig}", alt=alt_text(s))
+                        figs[CHART_LOOK] = {**Ch.default_look(), "font": _first(fonts, "minor", "body") or "Arial"}
+                    Ch.add(slide, model, _contain(blob, box), figs[CHART_LOOK], name=f"Figure {n_fig}", alt=D.alt_text(s))
                     _chart_made(figs, n_fig)
                     blob = None
                 except Exception as e:  # noqa: BLE001 (the picture instead)
@@ -2807,8 +2770,7 @@ def template_deck(outline: dict, which: str, figs: dict, label, typ: dict | None
                 if placed is None:
                     cap_h = int(sh * 0.06) if s.get("caption") else 0
                     placed = _fit_picture(slide, blob, (area[0], area[1], area[2], area[3] - cap_h))
-                from .slides_design import alt_text
-                _name_figure(placed, n_fig, alt_text(s))
+                _name_figure(placed, n_fig, D.alt_text(s))
             if s.get("caption"):
                 if pic_ph is not None and bodies and not s.get("bullets"):  # the layout's own caption box
                     bodies[0].text_frame.text = s["caption"]
@@ -2955,7 +2917,6 @@ def with_paper_figures(outline: dict) -> tuple[dict, dict]:
     app/slides_paperfig.py resolve(). The outline itself is not changed; without a library, or without a paper
     figure, it comes back as it is."""
     try:
-        from . import slides_paperfig as Pf
         return Pf.resolve(library(), outline)
     except Exception as e:  # noqa: BLE001 (the deck is still made: the slide keeps its "Insert" frame)
         print(f"[research_brain] slides: paper figures were not placed: {applog.why(e)}")
@@ -2964,7 +2925,6 @@ def with_paper_figures(outline: dict) -> tuple[dict, dict]:
 
 def _paper_pictures(info: dict) -> dict:
     """{figure number: its crop as a data: URL} for the paper figures a deck shows."""
-    from . import slides_paperfig as Pf
     out, store = {}, library()
     for k, f in info.items():
         if f.get("status") != "ok" or store is None:
@@ -2975,15 +2935,13 @@ def _paper_pictures(info: dict) -> dict:
             print(f"[research_brain] slides: the figure of {f.get('note')} was not drawn: {applog.why(e)}")
             png = None
         if png:
-            out[str(k)] = "data:image/png;base64," + base64.b64encode(png).decode("ascii")
+            out[str(k)] = _data_url(png)
     return out
 
 
 ctx = _Ctx()
 
 PPTX_MIME = "application/vnd.openxmlformats-officedocument.presentationml.presentation"
-_files: dict[str, tuple[float, str, bytes]] = {}  # used only when app/savefile_api.py isn't there
-_lock = threading.Lock()
 
 
 class PreviewIn(BaseModel):
@@ -3054,7 +3012,6 @@ class ShareIn(BaseModel):
 @router.get("/api/slides/templates/{tid}/profile")
 def api_profile(tid: str):
     """What the app read from an old deck to mimic it (app/slides_mimic.py): counts and kinds, no text of it."""
-    from . import slides_mimic as Mi
     got = Mi.summary(tid) if _path(tid) else None
     if got is None:
         raise HTTPException(404, "That deck isn't here any more")
@@ -3064,7 +3021,6 @@ def api_profile(tid: str):
 @router.put("/api/slides/templates/{tid}/share")
 def api_share(tid: str, body: ShareIn):
     """Your choice for one old deck: also share its slide titles and table headings with the AI (off by default)."""
-    from . import slides_mimic as Mi
     try:
         return {"id": tid, "share": Mi.set_share(tid, body.on)}
     except KeyError:
@@ -3074,7 +3030,6 @@ def api_share(tid: str, body: ShareIn):
 @router.get("/api/slides/asset/{key}")
 def api_asset(key: str):
     """A picture or font from a template, for the preview (app/slides_ooxml.py keeps them while the app runs)."""
-    from . import slides_ooxml as X
     hit = X.asset(key) if re.fullmatch(r"[0-9a-f]{24}\.(png|jpeg|gif|ttf)", key) else None
     if hit is None:
         raise HTTPException(404, "Not here any more: the slides are drawn again")
@@ -3117,7 +3072,6 @@ def api_remove(tid: str):
 
 
 def theme_choices() -> list[dict]:
-    from . import slides_design as D
     return [{"id": "@" + k, "name": v["name"], "about": v["about"]} for k, v in D.THEMES.items()]
 
 
@@ -3134,24 +3088,22 @@ def _aspect_from(seq):
 
 def _type_fonts(th: dict) -> list[str]:
     """The fonts the deck's Text panel offers: the template's or theme's own first, then the usual ones."""
-    from .slidetype import FONTS
     own = []
     f = th.get("fonts") or {}
     tf = (th.get("theme") or {}).get("fonts") or {}
     for v in (f.get("major"), f.get("minor"), tf.get("head"), tf.get("body")):
         if isinstance(v, str) and v and v not in own:
             own.append(v)
-    return own + [x for x in FONTS if x not in own]
+    return own + [x for x in slidetype.FONTS if x not in own]
 
 
 def deck_type(outline: dict) -> dict:
     """The fonts and sizes a deck is drawn with: your style's (every deck) under the deck's own (app/slidetype.py)."""
-    from .slidetype import merged
     try:
         base = load_style().get("type") or {}
     except Exception:
         base = {}
-    return merged(base, outline.get("type") or {})
+    return slidetype.merged(base, outline.get("type") or {})
 
 
 def preview(outline: dict, tid: str = "", figures: int = 0, aspects: list | None = None, question: str = "") -> dict:
@@ -3159,7 +3111,6 @@ def preview(outline: dict, tid: str = "", figures: int = 0, aspects: list | None
     drawing primitives (app/slides_design.py), the same the .pptx is made from. On an uploaded template the
     template's own kinds of slide are drawn by the page from its layouts (theme()) and only the kinds the app draws
     itself come with primitives."""
-    from . import slides_design as D
     label = ctx.cite_label or (lambda c: c)
     want = tid or outline.get("template", "")
     base, brand = _brand_for(want)
@@ -3220,7 +3171,6 @@ def preview(outline: dict, tid: str = "", figures: int = 0, aspects: list | None
         lite = _formats.tier_for(_agents.active()) == "lite"
     except Exception:
         lite = False
-    from . import slides_skeleton as Sk
     # the deck as a talk (app/slides_skeleton.py): its skeleton, the budget used and each beat as met or missing
     talk = Sk.report(planned, outline, Sk.offer(" ".join(x for x in (question, str(outline.get("kind") or "")) if x)))
     paper_figs = {k: {x: f.get(x) for x in ("status", "note", "n", "page", "box", "aspect", "alt", "credit", "label", "url",
@@ -3235,7 +3185,6 @@ def preview(outline: dict, tid: str = "", figures: int = 0, aspects: list | None
 
 def render_template_deck(outline: dict, which: str, figs: dict, label, typ: dict | None = None) -> tuple[list, set]:
     """(each slide's primitives, the fonts its text uses): the deck made from the template, read back slide by slide."""
-    from . import slides_ooxml as X
     prs, _planned = template_deck(outline, which, figs, label, typ)
     deck = X.Deck(prs)
     out = [X.render_slide(prs, sl, deck.first_number + i, deck) for i, sl in enumerate(prs.slides)]
@@ -3247,7 +3196,6 @@ _faces_cache: dict[str, tuple[float, list, list]] = {}
 
 def _embedded_faces(tid: str) -> tuple[list, list]:
     """([{family, weight, style, url}] the page loads, [families embedded but unreadable here]) for a template."""
-    from . import slides_fonts as Fo, slides_ooxml as X
     p = _path(tid) if tid else None
     if p is None:
         return [], []
@@ -3275,7 +3223,6 @@ def _local_faces(names) -> list:
     """[{family, weight, style, url}] for the fonts among names that are on this computer only inside Microsoft
     Office (Calibri, Aptos, Century Gothic ... on a Mac): the system doesn't list them, so the page loads the files
     themselves and the preview is set in the font PowerPoint uses, not in a look-alike."""
-    from . import slides_fonts as Fo, slides_ooxml as X
     out = []
     for n in names:
         try:
@@ -3319,7 +3266,6 @@ def font_info(tid: str, used) -> dict:
     """{faces, font_report, font_note, link_note}: the fonts the page loads to show the deck as PowerPoint does (the ones
     embedded in the template, and the ones only Microsoft Office has on this computer), and which of the
     template's fonts are missing here and what the preview shows instead."""
-    from . import slides_fonts as Fo
     faces, unread = _embedded_faces(tid)
     rep = Fo.report(used, [f["family"] for f in faces])
     have = {str(f["family"]).lower() for f in faces}
@@ -3385,7 +3331,6 @@ def theme_cached(tid: str) -> dict:
 def gallery(outline: dict, planned: list[dict], current_key: str, label) -> list[dict]:
     """Every look for this deck, each with its own title slide as the page draws it: the built-in themes (the one
     the app would choose says why), each in your style once you have one, and your templates."""
-    from . import slides_design as D
     title = next((p for p in planned if p.get("layout") == "title"), None) or \
         {"layout": "title", "title": outline.get("title") or "Slides", "subtitle": ""}
     title = {**title, "notes": ""}
@@ -3497,8 +3442,7 @@ class TypeIn(BaseModel):
 def api_type(body: TypeIn):
     """"titles in Georgia 36 pt": the deck's new fonts and sizes (app/slidetype.py), read with no AI; {} when the
     message asks for something else."""
-    from .slidetype import request
-    return request(body.text[:400], body.current) or {}
+    return slidetype.request(body.text[:400], body.current) or {}
 
 
 @router.post("/api/slides/preview")
@@ -3509,7 +3453,6 @@ def api_preview(body: PreviewIn):
     except Exception as e:  # a template that python-pptx can't read: preview in the default theme
         out = preview(outline, "@lab", body.figures, question=body.question)
         warnings.append(f"the template couldn't be read ({type(e).__name__}); showing the Lab theme")
-    from . import slides_lint as L
     for w in warnings:  # what the content check repaired in the outline, on that slide's score (the editor shows it)
         m = re.match(r"slide (\d+)[: ]\s*(.+)$", w)
         if not m or "no title" in w:  # (a missing title is already on the score)
@@ -3540,8 +3483,6 @@ def powerpoint_launch(path: str, platform: str | None = None, exists=None, reg=N
     """How to open path in PowerPoint on this computer: ("exec", argv), ("startfile", path) when Windows opens
     .pptx files with PowerPoint anyway, or None (no PowerPoint: Linux, or not installed). Never the system's
     default app for .pptx, which on a Mac is often Keynote. platform, exists, reg and env are for the tests."""
-    import os
-    import sys
     if platform is None and os.environ.get("RB_POWERPOINT") == "0":  # tests and servers: never start PowerPoint
         return None
     platform = platform or sys.platform
@@ -3591,6 +3532,20 @@ def _save_for_opening(raw: bytes, name: str) -> Path:
     return p
 
 
+def _made(body: ExportIn) -> tuple[dict, bytes, str, dict]:
+    """(the outline, its .pptx, the file's name, what the page says about the file)."""
+    outline, _w = _outline(body.src, body.outline)
+    figures = {k: v for k, v in list((body.figures or {}).items())[:30] if isinstance(v, str)}
+    try:
+        raw, name = export(outline, body.template or outline.get("template", ""), figures, ctx.cite_label,
+                           charts=body.charts)
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(500, f"The slides couldn't be made: {type(e).__name__}: {e}")
+    return outline, raw, name, {"font_note": export_font_note(), "chart_note": export_chart_note(), "link_note": export_link_note()}
+
+
 @router.post("/api/slides/open")
 def api_open(body: ExportIn):
     """Make the deck and open it in PowerPoint. Only a file the app has just made is opened: the page sends the
@@ -3598,55 +3553,23 @@ def api_open(body: ExportIn):
     how = powerpoint_launch("")
     if how is None:
         return {"opened": False, "reason": "PowerPoint isn't installed on this computer: presenting in the browser"}
-    outline, _w = _outline(body.src, body.outline)
-    figures = {k: v for k, v in list((body.figures or {}).items())[:30] if isinstance(v, str)}
-    try:
-        raw, name = export(outline, body.template or outline.get("template", ""), figures, ctx.cite_label,
-                           charts=body.charts)
-    except HTTPException:
-        raise
-    except Exception as e:
-        raise HTTPException(500, f"The slides couldn't be made: {type(e).__name__}: {e}")
-    font_note, chart_note = export_font_note(), export_chart_note()
+    _o, raw, name, notes = _made(body)
     p = _save_for_opening(raw, name)
     kind, arg = powerpoint_launch(str(p))
     try:
         if kind == "exec":
-            import subprocess
             subprocess.Popen(arg, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL)
         else:
-            import os
             os.startfile(arg)  # noqa: S606 (a .pptx the app just made, opened by PowerPoint)
     except OSError as e:
         return {"opened": False, "path": str(p), "reason": f"PowerPoint didn't start ({e}): presenting in the browser"}
-    return {"opened": True, "app": "PowerPoint", "path": str(p), "name": p.name, "font_note": font_note, "chart_note": chart_note, "link_note": export_link_note()}
+    return {"opened": True, "app": "PowerPoint", "path": str(p), "name": p.name, **notes}
 
 
 @router.post("/api/slides/export")
 def api_export(body: ExportIn):
-    outline, _w = _outline(body.src, body.outline)
-    figures = {k: v for k, v in list((body.figures or {}).items())[:30] if isinstance(v, str)}
-    try:
-        raw, name = export(outline, body.template or outline.get("template", ""), figures, ctx.cite_label,
-                           charts=body.charts)
-    except HTTPException:
-        raise
-    except Exception as e:
-        raise HTTPException(500, f"The slides couldn't be made: {type(e).__name__}: {e}")
-    font_note, chart_note = export_font_note(), export_chart_note()
-    try:  # the shared one-time download link (app/savefile_api.py), saved the same way in every window
-        from . import savefile_api
-        url = savefile_api.save_file(savefile_api.SaveIn(name=name, mime=PPTX_MIME, data=base64.b64encode(raw).decode()))["url"]
-    except ImportError:
-        token = secrets.token_urlsafe(18)
-        with _lock:
-            now = time.monotonic()
-            for k in [k for k, v in _files.items() if v[0] < now]:
-                _files.pop(k, None)
-            _files[token] = (now + 600, name, raw)
-        url = f"/api/slides/file/{token}"
-    return {"url": url, "name": name, "slides": len(outline["slides"]), "bytes": len(raw), "font_note": font_note, "chart_note": chart_note,
-            "link_note": export_link_note()}
+    outline, raw, name, notes = _made(body)
+    return {"url": _file_link(name, PPTX_MIME, raw), "name": name, "slides": len(outline["slides"]), "bytes": len(raw), **notes}
 
 
 class PdfIn(BaseModel):
@@ -3699,14 +3622,13 @@ def _paper_note(nid: str) -> dict:
 def api_paperfig_papers(q: str = "", limit: int = 30):
     """The papers a figure can be taken from: those with a PDF on this computer, matching `q` (words of the title,
     an author, the year), the most recently changed first."""
-    from . import slides_paperfig as Pf
     store = library()
     if store is None:
         return {"papers": []}
     words = [w for w in re.split(r"\s+", q.lower().strip()) if w][:8]
     out = []
     notes = [n for n in store.all() if n.get("type") == "paper"]
-    notes.sort(key=lambda n: str(n.get("updated") or n.get("created") or ""), reverse=True)
+    notes.sort(key=lambda n: str(_first(n, "updated", "created") or ""), reverse=True)
     for n in notes:
         hay = " ".join([str(n.get("title") or ""), " ".join(str(a) for a in n.get("authors") or []), str(n.get("year") or ""),
                         str(n.get("id") or "")]).lower()
@@ -3728,7 +3650,7 @@ def api_paperfig(nid: str):
     """The figures found in a paper's PDF, each with the address of its picture, and what a credit says of the
     paper: {"state": "ready" | "no_pdf", "figures": [{"n", "page", "box", "conf", "caption", "thumb", "aspect"}],
     "pages", "sizes", "credit", "reference", "key", "label", "title", "permission"}."""
-    from . import pdftext, slides_paperfig as Pf
+    from . import pdftext
     note = _paper_note(nid)
     parts = Pf.cite_parts(note)
     base = {"id": nid, "title": str(note.get("title") or "")[:200], "label": " ".join(x for x in (parts["who"], parts["year"]) if x),
@@ -3756,7 +3678,7 @@ def api_paperfig(nid: str):
 def api_paperfig_image(nid: str, page: int = 1, box: str = "", side: int = 1600):
     """A PNG of a page of the paper, or of the part of it in `box` ("left,bottom,right,top" in PDF points), at
     most `side` pixels on its long side."""
-    from . import pdftext, slides_paperfig as Pf
+    from . import pdftext
     _paper_note(nid)
     b = None
     if box:
@@ -3798,38 +3720,17 @@ def api_pdf(body: PdfIn):
                 per = 3
             paper = P.paper_for(str(h.get("paper") or ""), body.locale)
             raw, notes = P.handout_pdf(view, figures, per, bool(h.get("notes")), paper, title)
-            name = f"{savefile_name(title)} handout.pdf"
+            name = f"{_file_name(title)} handout.pdf"
         else:
             paper = ""
             raw, notes = P.deck_pdf(view, figures, title)
-            name = f"{savefile_name(title)}.pdf"
+            name = f"{_file_name(title)}.pdf"
     except HTTPException:
         raise
     except Exception as e:
         raise HTTPException(500, f"The PDF couldn't be made: {type(e).__name__}: {e}")
-    from . import savefile_api
-    url = savefile_api.save_file(savefile_api.SaveIn(name=name, mime="application/pdf", data=base64.b64encode(raw).decode()))["url"]
-    return {"url": url, "name": name, "slides": len(view.get("planned") or []), "bytes": len(raw), "paper": paper,
+    return {"url": _file_link(name, "application/pdf", raw), "name": name, "slides": len(view.get("planned") or []), "bytes": len(raw), "paper": paper,
             "note": " ".join(notes)}
-
-
-def savefile_name(title: str) -> str:
-    from . import savefile_api
-    return savefile_api.tidy_name(title, "Slides", 80)
-
-
-@router.get("/api/slides/file/{token}")
-def api_file(token: str):
-    with _lock:
-        item = _files.pop(token, None)
-    if item is None:
-        raise HTTPException(404, "That file is no longer here: download it again")
-    _, name, raw = item
-    from urllib.parse import quote
-    ascii_name = name.encode("ascii", "replace").decode().replace("?", "_")
-    return Response(raw, media_type=PPTX_MIME, headers={
-        "Content-Disposition": f"attachment; filename=\"{ascii_name}\"; filename*=UTF-8''{quote(name)}",
-        "Cache-Control": "no-store"})
 
 
 REVISE_INSTRUCTION = (
