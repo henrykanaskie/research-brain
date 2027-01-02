@@ -62,20 +62,25 @@ def _pdf_page_count(pdf_bytes: bytes | None) -> int:
         return 0
 
 
+def _keep(name: str, unnamed: str, kind: str, text: str, pages: int, pdf: bytes | None, figures: list[dict]) -> dict:
+    """Remember a file under a new id, forgetting the oldest past KEEP: {id, kind, name, pages, chars}."""
+    name = re.sub(r"[\x00-\x1f]+", " ", name or "").strip()[:160] or unnamed
+    fid = secrets.token_hex(8)
+    with _lock:
+        _files[fid] = {"name": name, "kind": kind, "text": text, "pages": pages, "pdf": pdf, "renders": {}, "figures": figures}
+        while len(_files) > KEEP:
+            _files.pop(next(iter(_files)))
+    return {"id": fid, "kind": kind, "name": name, "pages": pages, "chars": len(re.sub(r"\[\[page \d+\]\]", "", text).strip())}
+
+
 def add(name: str, text: str, pdf_bytes: bytes | None = None) -> dict:
     """Remember a file's text (and PDF bytes for visual page rendering); returns what the composer's chip shows
     ({id, name, pages, chars, scanned})."""
-    name = re.sub(r"[\x00-\x1f]+", " ", name or "").strip()[:160] or "Attached PDF"
     text = text or ""
     kept_pdf = pdf_bytes if (pdf_bytes and len(pdf_bytes) <= MAX_PDF_BYTES) else None
     pages = len(re.findall(r"\[\[page \d+\]\]", text)) or _pdf_page_count(kept_pdf)
-    fid = secrets.token_hex(8)
-    with _lock:
-        _files[fid] = {"name": name, "kind": "pdf", "text": text, "pages": pages, "pdf": kept_pdf, "renders": {}, "figures": []}
-        while len(_files) > KEEP:
-            _files.pop(next(iter(_files)))
-    body = re.sub(r"\[\[page \d+\]\]", "", text).strip()
-    return {"id": fid, "kind": "pdf", "name": name, "pages": pages, "chars": len(body), "scanned": len(body) < MIN_TEXT}
+    out = _keep(name, "Attached PDF", "pdf", text, pages, kept_pdf, [])
+    return {**out, "scanned": out["chars"] < MIN_TEXT}
 
 
 def _iter_shapes(shapes, depth: int = 0):
@@ -203,17 +208,27 @@ def extract_pptx(path: Path) -> tuple[str, int, list[dict]]:
 
 def add_pptx(name: str, text: str, slides_count: int, figures: list[dict]) -> dict:
     """Remember a PowerPoint deck's slides, speaker notes, and extracted figures for this chat."""
-    name = re.sub(r"[\x00-\x1f]+", " ", name or "").strip()[:160] or "Attached slides.pptx"
-    text = text or ""
-    fid = secrets.token_hex(8)
-    with _lock:
-        _files[fid] = {"name": name, "kind": "pptx", "text": text, "pages": slides_count,
-                       "pdf": None, "renders": {}, "figures": list(figures or [])}
-        while len(_files) > KEEP:
-            _files.pop(next(iter(_files)))
-    body = re.sub(r"\[\[page \d+\]\]", "", text).strip()
-    return {"id": fid, "kind": "pptx", "name": name, "pages": slides_count, "figures": len(figures or []),
-            "chars": len(body), "scanned": False}
+    out = _keep(name, "Attached slides.pptx", "pptx", text or "", slides_count, None, list(figures or []))
+    return {**out, "figures": len(figures or []), "scanned": False}
+
+
+def _named_pages(question: str, total: int, limit: int) -> list[int]:
+    """The pages or slides (from 1, of `total`) the question names, at most limit + 1 of each range."""
+    named: list[int] = []
+    for m in _PAGE_REF_RE.finditer(str(question or "")[:4000]):
+        a = int(m.group(1))
+        lo, hi = sorted((a, int(m.group(2) or a)))
+        named += [n for n in range(lo, min(hi, lo + limit) + 1) if 1 <= n <= total and n not in named]
+    return named
+
+
+def _spread(total: int, limit: int) -> list[int]:
+    """Up to `limit` of `total` positions, evenly spaced, with the first and the last."""
+    if total <= limit:
+        return list(range(total))
+    if limit == 1:
+        return [0]
+    return list(dict.fromkeys(round(k * (total - 1) / (limit - 1)) for k in range(limit)))
 
 
 def _pick_pages(total: int, question: str, limit: int) -> list[int]:
@@ -221,28 +236,7 @@ def _pick_pages(total: int, question: str, limit: int) -> list[int]:
     `limit` (or evenly spaced across the PDF including the first and last page)."""
     if total <= 0 or limit <= 0:
         return []
-    picked: list[int] = []
-    for m in _PAGE_REF_RE.finditer(str(question or "")[:4000]):
-        a = int(m.group(1))
-        b = int(m.group(2)) if m.group(2) else a
-        lo, hi = (a, b) if a <= b else (b, a)
-        for n in range(lo, min(hi, lo + limit) + 1):
-            if 1 <= n <= total and (n - 1) not in picked:
-                picked.append(n - 1)
-                if len(picked) >= limit:
-                    return picked
-    if picked:
-        return picked
-    if total <= limit:
-        return list(range(total))
-    if limit == 1:
-        return [0]
-    out: list[int] = []
-    for k in range(limit):
-        idx = round(k * (total - 1) / (limit - 1))
-        if idx not in out:
-            out.append(idx)
-    return out
+    return [n - 1 for n in _named_pages(question, total, limit)[:limit]] or _spread(total, limit)
 
 
 def _render_page(f: dict, idx: int) -> bytes | None:
@@ -293,27 +287,8 @@ def render_images(files: list[dict], question: str, first: int = 1, room: int = 
             figs = f["figures"]
             total_slides = f.get("pages") or max(x["slide"] for x in figs)
             # If the question names specific slides, prefer figures from those slides
-            named_slides: list[int] = []
-            for m in _PAGE_REF_RE.finditer(str(question or "")[:4000]):
-                a = int(m.group(1))
-                b = int(m.group(2)) if m.group(2) else a
-                lo, hi = (a, b) if a <= b else (b, a)
-                for n in range(lo, min(hi, lo + budget_here) + 1):
-                    if 1 <= n <= total_slides and n not in named_slides:
-                        named_slides.append(n)
-            chosen = [x for x in figs if x["slide"] in named_slides] if named_slides else []
-            if not chosen:
-                if len(figs) <= budget_here:
-                    chosen = list(figs)
-                elif budget_here == 1:
-                    chosen = [figs[0]]
-                else:
-                    idxs = []
-                    for k in range(budget_here):
-                        idx = round(k * (len(figs) - 1) / (budget_here - 1))
-                        if idx not in idxs:
-                            idxs.append(idx)
-                    chosen = [figs[i] for i in idxs]
+            named_slides = _named_pages(question, total_slides, budget_here)
+            chosen = [x for x in figs if x["slide"] in named_slides] or [figs[i] for i in _spread(len(figs), budget_here)]
             shown = 0
             for fig in chosen[:budget_here]:
                 if len(out["images"]) >= room:
