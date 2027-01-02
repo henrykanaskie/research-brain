@@ -19,15 +19,17 @@ idempotent, so a run interrupted halfway (power loss) can simply run again.
 """
 from __future__ import annotations
 
+import contextlib
 import datetime as dt
 import errno
+import filecmp
 import os
+import re
 import zipfile
 from pathlib import Path
 from typing import Callable
 
-from . import __version__
-from . import paths
+from . import __version__, fsio, paths
 
 SCHEMA_VERSION = 2
 META = "meta.json"
@@ -59,10 +61,9 @@ def read_meta(vault: Path) -> dict | None:
     if not p.exists():
         return None
     try:
-        data = paths.read_known(p)
+        return paths.read_known(p)
     except paths.Unreadable as e:
         raise SchemaError(e.at_start()) from e
-    return data
 
 
 def _has_content(vault: Path) -> bool:
@@ -84,8 +85,7 @@ def _m1_state_files(vault: Path) -> None:
     for name in ("review.json", "engagement.json"):
         old, new = vault / ".index" / name, state / name
         if old.exists() and not new.exists():
-            from . import fsio as _fsio  # Windows: retried while a scanner or sync client holds the file
-            _fsio.replace(old, new)
+            fsio.replace(old, new)
 
 
 def _front(raw: str) -> dict:
@@ -108,7 +108,6 @@ def _with_id(raw: str, nid: str) -> str:
     """The file's text with `id: <nid>` as the first property; everything else exactly as it was."""
     nl = "\r\n" if raw.startswith("---\r\n") else "\n"
     if raw.startswith("---" + nl) and raw.find(nl + "---", 3) != -1:
-        import re
         head = raw[:raw.find(nl + "---", 3)]
         if re.search(r"^id:", head, re.M):
             return raw if _id_in(raw) == nid else re.sub(r"^id:.*$", f"id: {nid}", raw, count=1, flags=re.M)
@@ -117,7 +116,6 @@ def _with_id(raw: str, nid: str) -> str:
 
 
 def _id_in(raw: str) -> str | None:
-    import re
     m = re.search(r"^id:[ \t]*['\"]?([a-z0-9][a-z0-9-]*)", raw.replace("\r\n", "\n").split("\n---", 2)[0], re.M)
     return m.group(1) if m else None
 
@@ -125,9 +123,6 @@ def _id_in(raw: str) -> str | None:
 def _move_tree(src: Path, dst: Path) -> None:
     """Move every file under src into dst (same relative paths), never overwriting: a name already taken
     by different bytes gets " (2)"; the same bytes there already just drops the source copy."""
-    import filecmp
-
-    from . import fsio
     if not src.is_dir():
         return
     for p in sorted(src.rglob("*")):
@@ -146,15 +141,9 @@ def _move_tree(src: Path, dst: Path) -> None:
                 t = t.with_name(f"{p.stem} ({i}){p.suffix}")
                 i += 1
         fsio.move(p, t)
-    for d in sorted((d for d in src.rglob("*") if d.is_dir()), key=lambda d: len(d.parts), reverse=True):
-        try:
+    for d in [*sorted((d for d in src.rglob("*") if d.is_dir()), key=lambda d: len(d.parts), reverse=True), src]:
+        with contextlib.suppress(OSError):
             d.rmdir()
-        except OSError:
-            pass
-    try:
-        src.rmdir()
-    except OSError:
-        pass
 
 
 def _m2_readable_layout(vault: Path) -> None:
@@ -174,8 +163,7 @@ def _m2_readable_layout(vault: Path) -> None:
     for name, aside in moves:
         src, dst = vault / name, vault / aside
         if src.is_dir() and not dst.exists() and not _is_new_folder(vault, name):
-            from . import fsio as _fsio  # Windows: retried while a scanner or sync client holds the file
-            _fsio.replace(src, dst)
+            fsio.replace(src, dst)
     docs = paths.documents_dir(vault)
     paths.remember_documents_dir(vault, docs)
     lay = Layout(docs)
@@ -206,16 +194,13 @@ def _m2_readable_layout(vault: Path) -> None:
                     "parent": str(meta.get("parent") or ""), "quote": str(meta.get("quote") or "")}
             target = done or lay.target(note)
             target.parent.mkdir(parents=True, exist_ok=True)
-            from . import fsio
             fsio.write_atomic(target, text)  # on the disk before the original is removed below
             if target.read_text(encoding="utf-8") != text:
                 raise RuntimeError(f"Copying {f} to {target} didn't give the same text; stopped, nothing removed.")
             lay.remember(nid, target)
             f.unlink()
-        try:
+        with contextlib.suppress(OSError):
             old.rmdir()  # anything else left in notes/ stays where it is
-        except OSError:
-            pass
     _move_tree(vault / ".v1-topics", docs / TOPICS_DIR)
     if not chosen:  # the default papers folder moves with the documents; a folder you chose stays
         _move_tree(vault / ".v1-pdfs", docs / PDFS_DIR)
@@ -248,28 +233,20 @@ def backup(vault: Path, label: str) -> Path:
     stamp = dt.datetime.now().strftime("%Y%m%d-%H%M%S")
     dest = dest_dir / f"{label}-{stamp}.zip"
     tmp = dest.with_suffix(".zip.tmp")
+    folders = [(vault, Path())]
+    docs = paths.documents_dir(vault)  # the documents folder, when it is elsewhere (app/layout.py)
+    if docs.is_dir() and docs.resolve() != vault.resolve():
+        folders.append((docs, Path("documents")))
     with zipfile.ZipFile(tmp, "w", compression=zipfile.ZIP_DEFLATED, strict_timestamps=False) as z:
-        for root, dirs, files in os.walk(vault):
-            rel_root = Path(root).relative_to(vault)
-            if rel_root == Path("."):
-                dirs[:] = [d for d in dirs if d not in BACKUP_SKIP]
-            for f in files:
-                p = Path(root) / f
-                if p.is_symlink() or f.endswith(".tmp"):
-                    continue
-                z.write(p, str(rel_root / f) if rel_root != Path(".") else f)
-        docs = paths.documents_dir(vault)  # the documents folder, when it is elsewhere (app/layout.py)
-        if docs.is_dir() and docs.resolve() != vault.resolve():
-            for root, dirs, files in os.walk(docs):
-                rel_root = Path(root).relative_to(docs)
-                if rel_root == Path("."):
+        for top, inside in folders:
+            for root, dirs, files in os.walk(top):
+                if Path(root) == top:
                     dirs[:] = [d for d in dirs if d not in BACKUP_SKIP]
                 for f in files:
                     p = Path(root) / f
                     if not p.is_symlink() and not f.endswith(".tmp"):
-                        z.write(p, str(Path("documents") / rel_root / f))
-    from . import fsio as _fsio  # Windows: retried while a scanner or sync client holds the file
-    _fsio.replace(tmp, dest)
+                        z.write(p, str(inside / p.relative_to(top)))
+    fsio.replace(tmp, dest)
     return dest
 
 
