@@ -4,6 +4,7 @@ Run:  .venv/bin/python -m pytest -q tests/test_pdf_threads.py
 """
 from __future__ import annotations
 
+import re
 import os
 import subprocess
 import sys
@@ -62,6 +63,7 @@ def test_pdfs_are_read_by_several_threads_at_once(tmp_path):
 
 def test_everything_that_opens_a_pdf_here_waits_its_turn():
     """A new place that opens one in the app's own process has to be @alone (or run in a child process)."""
-    known = {"pdfvision.py", "annotate_pdf.py", "chatfiles.py", "noteimport.py", "pdftext.py", "ocr.py", "pdflayout.py"}
-    found = {p.name for p in (SRC / "research_brain").glob("*.py") if "PdfDocument" in p.read_text(encoding="utf-8")}
+    known = {"pdfvision.py", "annotate_pdf.py", "chatfiles.py", "noteimport.py", "pdftext.py", "ocr.py", "pdflayout.py",
+             "pdfitems.py", "slides_paperfig.py"}  # (the last two through pdflayout.open_pdf)
+    found = {p.name for p in (SRC / "research_brain").glob("*.py") if re.search(r"PdfDocument|\bopen_pdf\b", p.read_text(encoding="utf-8"))}
     assert found == known, "opens a PDF: see app/pdfone.py"

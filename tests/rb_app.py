@@ -23,9 +23,7 @@ def close_app(server=None) -> None:
     the test run: some 600 by the end of the serial run, and a test process that took 40 s to 9 minutes to end.
     The app can still be used afterwards (what it needs starts again when asked)."""
     server = server if server is not None else sys.modules.get("research_brain.server")
-    app = getattr(server, "app", None)
-    router = getattr(app, "router", None)
-    for stop in list(getattr(router, "on_shutdown", None) or []):
+    for stop in reversed(server._on_shutdown if hasattr(server, "app") else []):  # (as the app's _lifespan does)
         try:
             done = stop()
             if inspect.iscoroutine(done):

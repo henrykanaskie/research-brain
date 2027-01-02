@@ -725,7 +725,10 @@ def test_every_way_claude_is_started_has_the_whole_lockdown(tmp_path, monkeypatc
         scopes = [("", tree)] + [(n.name + ".", n) for n in tree.body if isinstance(n, ast.ClassDef)]
         for prefix, scope in scopes:
             for f in scope.body:
-                if isinstance(f, ast.FunctionDef) and any(isinstance(n, ast.Constant) and n.value == "-p" for n in ast.walk(f)):
+                # (messages_command writes the line for several of them: each one that calls it is a start)
+                if isinstance(f, ast.FunctionDef) and f.name != "messages_command" and any(
+                        isinstance(n, ast.Constant) and n.value == "-p" or "messages_command" in (getattr(n, "id", ""), getattr(n, "attr", ""))
+                        for n in ast.walk(f)):
                     found.add(f"{name}.{prefix}{f.name}")
     assert found == set(CLAUDE_STARTS), "a way to start Claude Code that this test doesn't check"
 
