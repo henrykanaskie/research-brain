@@ -27,7 +27,8 @@ import time
 import urllib.request
 from pathlib import Path
 
-from . import paths
+from . import fsio, netgate, paths
+from .updates import sha256_of
 
 VERSION = "314.0.8"  # Pyodide, Python 3.14.2
 BASE = f"https://cdn.jsdelivr.net/pyodide/v{VERSION}/full/"
@@ -85,7 +86,6 @@ def _fetch(url: str, dest: Path, sha256: str, size: int | None = None, on_bytes=
     # two app instances) wrote into one .part and spoiled each other's download
     part = dest.with_name(f"{dest.name}.{os.getpid()}.{threading.get_ident()}.part")
     last: Exception | None = None
-    from . import netgate
     netgate.check("the Python download")
     for attempt in range(TRIES):
         try:
@@ -109,8 +109,7 @@ def _fetch(url: str, dest: Path, sha256: str, size: int | None = None, on_bytes=
                 raise ValueError(f"{dest.name}: got {n} bytes, expected {size}")
             if h.hexdigest() != sha256:
                 raise ValueError(f"{dest.name} didn't download correctly (its checksum doesn't match)")
-            from . import fsio as _fsio  # Windows: retried while a scanner or sync client holds the file
-            _fsio.replace(part, dest)
+            fsio.replace(part, dest)
             return
         except Exception as e:  # network trouble or a bad file: try again, then give up with the reason
             last = e
@@ -137,7 +136,7 @@ def _install() -> None:
         done = 0
         for name, (sha, size) in CORE.items():
             p = d / name
-            if p.is_file() and p.stat().st_size == size and _sha(p) == sha:
+            if p.is_file() and p.stat().st_size == size and sha256_of(p) == sha:
                 done += size
                 continue
 
@@ -149,14 +148,6 @@ def _install() -> None:
         _state.update(state="ready", progress=1.0, error="", step="")
     except Exception as e:
         _state.update(state="error", error=str(e)[:300] or e.__class__.__name__, step="")
-
-
-def _sha(p: Path) -> str:
-    h = hashlib.sha256()
-    with open(p, "rb") as f:
-        for chunk in iter(lambda: f.read(1 << 20), b""):
-            h.update(chunk)
-    return h.hexdigest()
 
 
 def remove() -> None:
