@@ -72,18 +72,13 @@ class SubsectionIn(BaseModel):
 def install(app: FastAPI, *, store, index, embedder, graph_data, get_note, with_extras,
             import_meta, topic_call):
     """Mount topics/reorganize, regions, queue, park, and subsections routes on `app`; returns the one that a start calls too."""
-    def _set_main_region(nid: str, slug: str | None) -> dict:
-        with store.lock:
-            n = get_note(nid)
-            extra = dict(n.get("_extra") or {})
-            if slug:
-                extra["main_region"] = slug
-            else:
-                extra.pop("main_region", None)
-            if extra == (n.get("_extra") or {}):
-                return n
-            n["_extra"] = extra
-            return store.save(n, touch=False)
+    def sub_call(fn, *a):
+        try:
+            return fn(store, *a)
+        except KeyError:
+            raise HTTPException(404, "That subsection no longer exists")
+        except subsections_mod.SubsectionError as e:
+            raise HTTPException(400, str(e))
 
     @app.post("/api/topics/reorganize")
     def api_topics_reorganize(body: ReorgApplyIn):
@@ -237,26 +232,26 @@ def install(app: FastAPI, *, store, index, embedder, graph_data, get_note, with_
                 if nid in s["members"] and sum(m in here for m in others) * 2 <= len(others):
                     subsections_mod.remove(store, s["id"], [nid])
         left = topics_mod.topics_for(store, nid)
-        main = (get_note(nid).get("_extra") or {}).get("main_region")
+        main = region_edit._main_of(store, nid)
         if to and len(left) > 1:
-            _set_main_region(nid, to)
+            region_edit._set_main(store, nid, to)
         elif main and (len(left) <= 1 or main not in {t["slug"] for t in left}):
-            _set_main_region(nid, None)
-        return {"id": nid, "topics": left, "main_region": (get_note(nid).get("_extra") or {}).get("main_region") or None}
+            region_edit._set_main(store, nid, None)
+        return {"id": nid, "topics": left, "main_region": region_edit._main_of(store, nid)}
 
     @app.get("/api/notes/{nid}/regions")
     def api_note_regions(nid: str):
-        n = get_note(nid)
-        return {"id": nid, "topics": topics_mod.topics_for(store, nid),
-                "main_region": (n.get("_extra") or {}).get("main_region") or None}
+        get_note(nid)
+        return {"id": nid, "topics": topics_mod.topics_for(store, nid), "main_region": region_edit._main_of(store, nid)}
 
     @app.put("/api/notes/{nid}/main-region")
     def api_note_main_region(nid: str, body: MainRegionIn):
         slug = (body.slug or "").strip() or None
         if slug and slug not in {t["slug"] for t in topics_mod.topics_for(store, nid)}:
             raise HTTPException(400, "It isn't in that region: put it there first")
-        n = _set_main_region(nid, slug)
-        return {"id": nid, "main_region": (n.get("_extra") or {}).get("main_region") or None}
+        get_note(nid)
+        region_edit._set_main(store, nid, slug)
+        return {"id": nid, "main_region": region_edit._main_of(store, nid)}
 
     @app.post("/api/regions/place-new")
     def api_regions_place_new():
@@ -340,40 +335,23 @@ def install(app: FastAPI, *, store, index, embedder, graph_data, get_note, with_
 
     @app.post("/api/subsections")
     def api_subsection_create(body: SubsectionIn):
-        try:
-            return subsections_mod.create(store, body.name, body.ids)
-        except subsections_mod.SubsectionError as e:
-            raise HTTPException(400, str(e))
+        return sub_call(subsections_mod.create, body.name, body.ids)
 
     @app.patch("/api/subsections/{sid}")
     def api_subsection_rename(sid: str, body: SubsectionIn):
-        try:
-            return subsections_mod.rename(store, sid, body.name, body.was)
-        except KeyError:
-            raise HTTPException(404, "That subsection no longer exists")
-        except subsections_mod.SubsectionError as e:
-            raise HTTPException(400, str(e))
+        return sub_call(subsections_mod.rename, sid, body.name, body.was)
 
     @app.delete("/api/subsections/{sid}")
     def api_subsection_delete(sid: str):
-        try:
-            subsections_mod.delete(store, sid)
-        except KeyError:
-            raise HTTPException(404, "That subsection no longer exists")
+        sub_call(subsections_mod.delete, sid)
         return {"ok": True}
 
     @app.post("/api/subsections/{sid}/notes")
     def api_subsection_add(sid: str, body: SubsectionIn):
-        try:
-            return subsections_mod.add(store, sid, body.ids)
-        except KeyError:
-            raise HTTPException(404, "That subsection no longer exists")
+        return sub_call(subsections_mod.add, sid, body.ids)
 
     @app.post("/api/subsections/{sid}/remove")
     def api_subsection_remove(sid: str, body: SubsectionIn):
-        try:
-            return subsections_mod.remove(store, sid, body.ids)
-        except KeyError:
-            raise HTTPException(404, "That subsection no longer exists")
+        return sub_call(subsections_mod.remove, sid, body.ids)
 
     return move_region

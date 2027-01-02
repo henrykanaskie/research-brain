@@ -19,7 +19,7 @@ from types import SimpleNamespace
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
-from . import lookup, finder, metadata
+from . import finder, lookup, metadata
 
 router = APIRouter()
 ctx = SimpleNamespace(store=None, publish=None, match_question=None)

@@ -289,25 +289,13 @@ def _check_sub(store, c: dict, r: dict, regions: list[dict], subs: list[dict]) -
             r["problem"] = "no new name"
 
 
-def _live(store, ids) -> list[str]:
-    """Those of `ids` that are papers or notes in the library still, in order."""
-    out = []
-    for i in ids:
-        try:
-            if store.get(i).get("type") != "fragment" and i not in out:
-                out.append(i)
-        except (KeyError, ValueError):
-            pass
-    return out
-
-
 def _members(store, tops: dict, regions: list[dict], name: str) -> list[str] | None:
     """The papers of the region called `name`: a kept region's own, else those the map draws in it. None: no such."""
     t = tops.get(name.casefold())
     if t:
-        return _live(store, T.get_topic(store, t["slug"])["members"])
+        return SUB._valid(store, T.get_topic(store, t["slug"])["members"])
     reg = _region_named(regions, name)
-    return _live(store, reg.get("members", [])) if reg else None
+    return SUB._valid(store, reg.get("members", [])) if reg else None
 
 
 def _check_nest(store, c: dict, r: dict, tops: dict, regions: list[dict], subs: list[dict]) -> None:
@@ -340,7 +328,7 @@ def _check_nest(store, c: dict, r: dict, tops: dict, regions: list[dict], subs: 
     if not found:
         r["problem"] = f"there is no subsection called “{nm}”" if nm else "no subsection named"
         return
-    ids = _live(store, found["members"])
+    ids = SUB._valid(store, found["members"])
     home = next((g for g in regions if any(x["id"] == found["id"] for x in g.get("subs", []))), None)
     r.update(sid=found["id"], ids=ids, papers=_papers(store, ids), new=True,
              region=(home or {}).get("name") or region)
@@ -369,10 +357,6 @@ def remember_names(store, text: str, agent) -> None:
 def _apply_nest(store, r: dict, made: dict[str, str]) -> None:
     """One region into another, or a subsection out as a region. Called with T._lock held."""
     tops, ids = _topics(store), r["ids"]
-
-    def settle(slug: str) -> None:  # still in another region: drawn where it was sent
-        for i in ids:
-            _set_main(store, i, slug if len(T.topics_for(store, i)) > 1 else None)
     if r["op"] == "nest":
         there = tops.get(r["to"].casefold())  # a region the map found is kept first, with its papers
         to = there["slug"] if there else T.create_topic(store, r["to"], members=r.get("keeps") or [])["slug"]
@@ -380,7 +364,7 @@ def _apply_nest(store, r: dict, made: dict[str, str]) -> None:
         old = tops.get(r["region"].casefold())
         if old:
             T.delete_topic(store, old["slug"])
-        settle(to)
+        _draw_in(store, ids, to)
         _apply_sub(store, {"op": "subadd", "to": r["region"][:SUB.MAX_NAME], "ids": ids, "sid": r.get("sid"),
                            "automatic": old["automatic"] if old else regions_mod.made_by_app(store, r["region"])}, made)
         return
@@ -389,7 +373,7 @@ def _apply_nest(store, r: dict, made: dict[str, str]) -> None:
     home = tops.get((r.get("region") or "").casefold())
     if home:
         T.remove_notes(store, home["slug"], ids)
-    settle(slug)
+    _draw_in(store, ids, slug)
     _apply_sub(store, {"op": "subdelete", "sid": r["sid"]}, made)
 
 
@@ -409,12 +393,11 @@ def check(store, changes: list[dict], regions: list[dict] | None = None) -> list
             r["problem"] = f"unknown change “{op}”"
             out.append(r)
             continue
-        if op in SUB_OPS:
-            _check_sub(store, c, r, regions, subs)
-            out.append(r)
-            continue
-        if op in NEST_OPS:
-            _check_nest(store, c, r, tops, regions, subs)
+        if op in SUB_OPS + NEST_OPS:
+            if op in SUB_OPS:
+                _check_sub(store, c, r, regions, subs)
+            else:
+                _check_nest(store, c, r, tops, regions, subs)
             out.append(r)
             continue
         if op == "rename":
@@ -430,7 +413,7 @@ def check(store, changes: list[dict], regions: list[dict] | None = None) -> list
             continue
         ids, bad = _ids(store, c.get("ids"))
         r["ids"] = ids
-        r["papers"] = [{"id": i, "title": store.get(i).get("title") or i} for i in ids]
+        r["papers"] = _papers(store, ids)
         if not ids:
             r["problem"] = "none of those papers are in your library" if bad else "no papers named"
         to = _name(c.get("to")) if op in ("move", "add") else ""
@@ -500,6 +483,12 @@ def _set_main(store, nid: str, slug: str | None) -> None:
             store.save(n, touch=False)
 
 
+def _draw_in(store, ids: list[str], slug: str) -> None:
+    """Papers sent to a region: one that is still in another region too is drawn where it was sent."""
+    for i in ids:
+        _set_main(store, i, slug if len(T.topics_for(store, i)) > 1 else None)
+
+
 def _apply_sub(store, r: dict, made: dict[str, str]) -> None:
     """One subsection change. made: name (casefolded) -> id of the subsections this Apply made, so a later change can
     add to one made by an earlier one."""
@@ -545,29 +534,17 @@ def apply(store, changes: list[dict]) -> dict:
     with T._lock, changing(store, {i: _main_of(store, i) for i in touched}) as token:
         done, made = [], {}
         for r in todo:
-            if r["op"] in SUB_OPS:
-                _apply_sub(store, r, made)
-                done.append(r)
-                continue
-            if r["op"] in NEST_OPS:
-                _apply_nest(store, r, made)
-                done.append(r)
+            done.append(r)
+            if r["op"] in SUB_OPS + NEST_OPS:
+                (_apply_sub if r["op"] in SUB_OPS else _apply_nest)(store, r, made)
                 continue
             tops = _topics(store)
-
-            def slug_for(name: str) -> str:
-                t = tops.get(name.casefold())
-                if t:
-                    return t["slug"]
-                made = T.create_topic(store, name)
-                tops[name.casefold()] = made
-                return made["slug"]
             op, ids = r["op"], r.get("ids", [])
             if op == "rename":
                 T.update_topic(store, tops[r["region"].casefold()]["slug"], name=r["to"],
                                automatic=regions_mod.made_by_app(store, r["to"]))
             elif op in ("move", "add"):
-                to = slug_for(r["to"])
+                to = (tops.get(r["to"].casefold()) or T.create_topic(store, r["to"]))["slug"]
                 T.add_notes(store, to, ids)
                 if op == "move":
                     if r.get("from"):
@@ -576,9 +553,7 @@ def apply(store, changes: list[dict]) -> dict:
                         for t in T.list_topics(store, {}):
                             if t["slug"] != to:
                                 T.remove_notes(store, t["slug"], ids)
-                    for i in ids:  # still in another region: it's drawn where it was sent
-                        left = T.topics_for(store, i)
-                        _set_main(store, i, to if len(left) > 1 else None)
+                    _draw_in(store, ids, to)
             elif op == "remove":
                 slug = tops[r["from"].casefold()]["slug"]
                 T.remove_notes(store, slug, ids)
@@ -590,7 +565,6 @@ def apply(store, changes: list[dict]) -> dict:
                 for i in ids:
                     if any(t["slug"] == slug for t in T.topics_for(store, i)):
                         _set_main(store, i, slug)
-            done.append(r)
     return {"token": token, "done": done, "skipped": [r for r in rows if r["problem"]]}
 
 

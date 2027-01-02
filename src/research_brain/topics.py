@@ -233,6 +233,15 @@ def _all_slugs(store) -> list[str]:
     return slugs
 
 
+def _readable(store):
+    """Each region, as _read gives it, but for those that can't be read just now."""
+    for slug in _all_slugs(store):
+        try:
+            yield _read(store, slug)
+        except (KeyError, OSError):
+            continue
+
+
 def _taken(store, name: str, but: str = "") -> bool:
     """Whether a region other than `but` has this name. Raises OSError when one that can't be opened just now may have it."""
     for slug in _all_slugs(store):
@@ -270,13 +279,9 @@ def _counts(members: list[str], by_id: dict) -> dict[str, int]:
 def list_topics(store, by_id: dict | None = None) -> list[dict]:
     by_id = by_id if by_id is not None else _notes_by_id(store)
     out = []
-    for slug in _all_slugs(store):
-        try:
-            t = _read(store, slug)
-        except (KeyError, OSError):
-            continue
+    for t in _readable(store):
         live = [m for m in t["members"] if m in by_id]
-        out.append({"slug": slug, "name": t["name"], "description": t["description"], "created": t["created"],
+        out.append({"slug": t["slug"], "name": t["name"], "description": t["description"], "created": t["created"],
                     "automatic": t["automatic"], "count": len(live), "counts": _counts(live, by_id), "members": live,
                     **({"torn": True} if t["torn"] else {})})
     out.sort(key=lambda t: t["name"].casefold())
@@ -387,11 +392,7 @@ def add_notes(store, slug: str, ids: list[str]) -> dict:
 
 
 def remove_note(store, slug: str, nid: str) -> dict:
-    with _lock:
-        t = _read(store, slug)
-        t["members"] = [m for m in t["members"] if m != nid]
-        _write(store, t)
-        return _read(store, slug)
+    return remove_notes(store, slug, [nid])
 
 
 def remove_notes(store, slug: str, ids) -> dict:
@@ -405,16 +406,8 @@ def remove_notes(store, slug: str, ids) -> dict:
 
 
 def topics_for(store, nid: str) -> list[dict]:
-    out = []
-    for slug in _all_slugs(store):
-        try:
-            t = _read(store, slug)
-        except (KeyError, OSError):
-            continue
-        if nid in t["members"]:
-            out.append({"slug": slug, "name": t["name"]})
-    out.sort(key=lambda t: t["name"].casefold())
-    return out
+    out = [{"slug": t["slug"], "name": t["name"]} for t in _readable(store) if nid in t["members"]]
+    return sorted(out, key=lambda t: t["name"].casefold())
 
 
 def topic_detail(store, slug: str) -> dict:
@@ -426,7 +419,6 @@ def topic_detail(store, slug: str) -> dict:
     for s in STATUS_ORDER:
         items = [_brief(by_id[m]) for m in live if (by_id[m].get("status") or "") == s]
         groups.append({"status": s, "label": STATUS_LABEL[s], "count": len(items), "items": items})
-    from . import privacy
     seen = {i: n for i, n in by_id.items() if not privacy.is_private_id(i)}
     broken = {"unreadable": t["unreadable"], "torn": t["torn"], "file": str(_path(store, slug))} if t["unreadable"] else {"unreadable": ""}
     hidden = not broken["unreadable"] and has_visible(t, seen) and not name_for_ai(t, seen)  # not told to a hosted AI until you say it may be
@@ -514,13 +506,13 @@ def local_queue(store, idx: dict, slug: str, by_id: dict | None = None, t: dict 
     todo = [m for m in live if by_id[m].get("status") == "to-read" and f"note:{m}" not in snoozed]
     if not todo:
         return []
-    anchors = [a for a in _anchors(t, by_id) if a not in todo] or []
+    anchors = [a for a in _anchors(t, by_id) if a not in todo]
     cited = {m: sum(1 for o in live if o != m and m in (by_id[o].get("cites") or [])) for m in todo}
     av = _vectors(idx, anchors)
     centroid = _unit(av.mean(axis=0)) if av is not None and len(av) else None
     pos = {i: k for k, i in enumerate(idx.get("ids") or [])}
     out = []
-    for k, m in enumerate(todo):
+    for m in todo:
         sim, near = 0.0, ""
         if centroid is not None and m in pos and idx.get("m") is not None:
             v = idx["m"][pos[m]]
@@ -536,12 +528,9 @@ def local_queue(store, idx: dict, slug: str, by_id: dict | None = None, t: dict 
         else:
             reason = "In this region, not read yet"
         item = _brief(by_id[m])
-        item.update(kind="library", key=f"note:{m}", reason=reason, score=round(score, 4), _order=k)
+        item.update(kind="library", key=f"note:{m}", reason=reason, score=round(score, 4))
         out.append(item)
-    out.sort(key=lambda x: (-x["score"], x["_order"]))
-    for x in out:
-        x.pop("_order", None)
-    return out
+    return sorted(out, key=lambda x: -x["score"])
 
 
 # ---------------------------------------------------------------- recommendations (background, cached)
@@ -564,7 +553,6 @@ def _drop_recs(store, slug: str) -> None:
 def _positives_negatives(t: dict, by_id: dict) -> tuple[list[str], list[str]]:
     from .citations import s2_key
     try:  # a paper marked private (app/privacy.py) isn't sent to Semantic Scholar as a recommendation seed
-        from . import privacy
         priv = privacy.private_ids()
     except Exception:  # can't tell which are private: none is sent
         priv = frozenset(t["members"])
@@ -800,6 +788,11 @@ def find_rec(store, slug: str, s2_id: str) -> dict | None:
     return None
 
 
+def _page(items: list[dict], offset: int, limit: int) -> dict:
+    limit, offset = max(1, min(int(limit or PAGE), 50)), max(0, int(offset or 0))
+    return {"items": items[offset:offset + limit], "total": len(items), "offset": offset, "limit": limit}
+
+
 def queue(store, idx: dict, embedder, slug: str, idx_fn=None, offset: int = 0, limit: int = PAGE,
           auto: bool = True) -> dict:
     """The topic's reading queue: its to-read papers (ranked) first, then cached recommendations.
@@ -815,8 +808,6 @@ def queue(store, idx: dict, embedder, slug: str, idx_fn=None, offset: int = 0, l
             and os.environ.get("RB_RECS_AUTO", "1") != "0":
         refreshing = kick_refresh(store, idx_fn, embedder, slug)
     items = local + recs
-    limit = max(1, min(int(limit or PAGE), 50))
-    offset = max(0, int(offset or 0))
     note = ""
     if not pos:
         state = "none"
@@ -833,8 +824,7 @@ def queue(store, idx: dict, embedder, slug: str, idx_fn=None, offset: int = 0, l
         note = "Looking for recommendations."
     else:
         state = "fresh" if entry.get("at") else "none"
-    return {"slug": slug, "name": t["name"], "items": items[offset:offset + limit], "total": len(items),
-            "offset": offset, "limit": limit, "to_read": len(local), "recommended": len(recs),
+    return {"slug": slug, "name": t["name"], **_page(items, offset, limit), "to_read": len(local), "recommended": len(recs),
             "recs_state": state, "refreshing": refreshing, "note": note,
             "recs_at": entry.get("at")}
 
@@ -843,24 +833,22 @@ def global_queue(store, idx: dict, embedder, idx_fn=None, offset: int = 0, limit
     """Next to read across every topic: round-robin over the topics' own queues (so no one topic
     crowds out the others), de-duplicated. With no topics, the library's to-read papers, newest first."""
     by_id = idx.get("by_id") or _notes_by_id(store)
-    slugs = [t["slug"] for t in list_topics(store, by_id)]
-    per: list[tuple[dict, list[dict]]] = []
+    per: list[dict] = []
     notes = []
-    for slug in slugs:
+    for t in list_topics(store, by_id):
         try:
-            q = queue(store, idx, embedder, slug, idx_fn=idx_fn, offset=0, limit=50)
+            q = queue(store, idx, embedder, t["slug"], idx_fn=idx_fn, offset=0, limit=50)
         except KeyError:
             continue
-        per.append((q, q["items"]))
+        per.append(q)
         if q["note"] and q["recs_state"] == "offline":
             notes.append(q["note"])
     items, seen = [], set()
     if per:
-        depth = max(len(lst) for _, lst in per)
-        for r in range(depth):
-            for q, lst in per:
-                if r < len(lst):
-                    it = lst[r]
+        for r in range(max(len(q["items"]) for q in per)):
+            for q in per:
+                if r < len(q["items"]):
+                    it = q["items"][r]
                     k = it.get("id") or it.get("s2_id") or norm_title(it["title"])
                     if k in seen:
                         continue
@@ -874,10 +862,7 @@ def global_queue(store, idx: dict, embedder, idx_fn=None, offset: int = 0, limit
             it.update(kind="library", key=f"note:{n['id']}", reason="Added to your library, not read yet", score=0.0,
                       topic=None)
             items.append(it)
-    limit = max(1, min(int(limit or PAGE), 50))
-    offset = max(0, int(offset or 0))
-    return {"items": items[offset:offset + limit], "total": len(items), "offset": offset, "limit": limit,
-            "topics": len(per), "note": "Offline. Some recommendations are from earlier." if notes else ""}
+    return {**_page(items, offset, limit), "topics": len(per), "note": "Offline. Some recommendations are from earlier." if notes else ""}
 
 
 def _ago(ts: float) -> str:
@@ -895,12 +880,7 @@ def _ago(ts: float) -> str:
 def suggest_from_regions(store, regions: list[dict]) -> list[dict]:
     """regions: [{"id", "label", "members": [note ids]}] (auto-detected graph regions). Returns those
     not already covered by a topic (Jaccard overlap < 0.6), with the label as a suggested name."""
-    existing = []
-    for slug in _all_slugs(store):
-        try:
-            existing.append(set(_read(store, slug)["members"]))
-        except (KeyError, OSError):
-            continue
+    existing = [set(t["members"]) for t in _readable(store)]
     out = []
     for r in regions:
         mem = set(r["members"])

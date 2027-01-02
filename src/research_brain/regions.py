@@ -89,24 +89,16 @@ def signature(store) -> tuple:
             own.append(f.stat().st_mtime_ns if f.exists() else 0)
         except OSError:
             own.append(0)
-    own = tuple(own)
     try:
         tops = [(p.name, p.stat().st_mtime_ns) for p in T.topics_dir(store).glob("*.md")]
     except OSError:
         tops = []
-    return (own, tuple(sorted(tops)))
+    return (tuple(own), tuple(sorted(tops)))
 
 
 def _topics(store) -> list[dict]:
     from . import topics as T
-    out = []
-    for slug in T._all_slugs(store):
-        try:
-            t = T._read(store, slug)
-        except (KeyError, OSError, UnicodeDecodeError):
-            continue
-        out.append({"slug": slug, "name": t["name"], "automatic": t["automatic"], "unreadable": t["unreadable"], "members": set(t["members"])})
-    return out
+    return [{**{k: t[k] for k in ("slug", "name", "automatic", "unreadable")}, "members": set(t["members"])} for t in T._readable(store)]
 
 
 def _best(groups: dict[int, set], cands: list[set], measure=_jaccard) -> dict[int, int]:
