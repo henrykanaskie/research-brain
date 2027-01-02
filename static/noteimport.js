@@ -7,6 +7,7 @@
  */
 (() => {
   'use strict';
+  const { addCSS, call } = window.RBDom;
 
   const CSS = `
   .ni-modal { position: fixed; inset: 0; z-index: 72; display: flex; align-items: center; justify-content: center; padding: 16px;
@@ -58,9 +59,7 @@
   }
 
   function build() {
-    const style = document.createElement('style');
-    style.textContent = CSS;
-    document.head.appendChild(style);
+    addCSS(CSS);
     root = document.createElement('div');
     root.className = 'ni-modal';
     root.hidden = true;
@@ -155,13 +154,8 @@
   }
 
   async function post(path, form) {
-    let r;
-    try { r = await fetch(path, { method: 'POST', body: form }); }
-    catch (e) { throw new Error("Couldn't reach research brain. Is it still running?"); }
-    let data = null;
-    try { data = await r.json(); } catch (e) { /* not JSON */ }
-    if (!r.ok) throw new Error(rb().errText ? rb().errText(data, r.status) : ((data && data.detail) || `The server answered ${r.status}.`));
-    return data;
+    try { return await call('POST', path, form); }
+    catch (e) { throw e.status ? e : new Error("Couldn't reach research brain. Is it still running?"); }
   }
 
   async function importNotes(files) {
@@ -211,10 +205,7 @@
       if (ocr) {
         renderBusy(`${agentName()} is reading your handwriting… (about half a minute a page)`);
         try {
-          const r = await fetch(`/api/notes/${encodeURIComponent(note.id)}/transcribe`, {
-            method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ send_private: true }) });
-          const d = await r.json().catch(() => ({}));
-          if (!r.ok) throw new Error(rb().errText ? rb().errText(d, r.status) : (d.detail || 'failed'));
+          await call('POST', `/api/notes/${encodeURIComponent(note.id)}/transcribe`, { send_private: true });
           extra = 'Written out as text under the pages, which are kept as they are.';
         } catch (e) {
           extra = `The pages are kept, but writing them out didn't work: ${e.message} You can try again from the note.`;
@@ -224,17 +215,8 @@
     } catch (e) { idle(); renderChoices(e.message); }
   }
 
-  function closeAddMenu() {
-    const m = document.getElementById('add-menu');
-    if (m && !m.hidden) {
-      m.hidden = true;
-      const b = document.getElementById('btn-add-menu');
-      if (b) b.setAttribute('aria-expanded', 'false');
-    }
-  }
-
   function open() {
-    closeAddMenu();
+    rb().closeMenus();
     if (!root) build();
     lastFocus = document.activeElement;
     root.hidden = false;

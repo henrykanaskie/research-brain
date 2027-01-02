@@ -12,6 +12,7 @@
  */
 (() => {
   'use strict';
+  const { el, addCSS } = window.RBDom;
   if (window.__rbUsageGate) return;
   const real = window.fetch.bind(window);
   const CSS = `
@@ -30,18 +31,7 @@
 `;
   function injectCSS() {
     if (document.getElementById('ug-css')) return;
-    const s = document.createElement('style');
-    s.id = 'ug-css'; s.textContent = CSS;
-    (document.head || document.documentElement).appendChild(s);
-  }
-  function el(tag, attrs, ...kids) {
-    const e = document.createElement(tag);
-    for (const [k, v] of Object.entries(attrs || {})) {
-      if (v == null) continue;
-      if (k === 'text') e.textContent = v; else if (k === 'class') e.className = v; else e.setAttribute(k, v);
-    }
-    for (const c of kids) if (c != null) e.append(c);
-    return e;
+    addCSS(CSS, 'ug-css');
   }
   const when = (ts) => {
     if (!ts) return '';

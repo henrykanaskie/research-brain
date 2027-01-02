@@ -18,6 +18,7 @@
  */
 (() => {
   'use strict';
+  const { addCSS } = window.RBDom;
   const rb = () => window.__rb || null;
   const state = { mode: 'secure', web: false, studio: false, pagenet: false };
   const own = () => state.mode === 'normal';
@@ -62,8 +63,7 @@
     + 'Private items never go along, and your own writing goes along with web search only after you confirm it once.\n\n'
     + 'You can switch it off at any time in Settings, Permissions.';
 
-  const css = document.createElement('style');
-  css.textContent = `
+  addCSS(`
   .ai-mode { margin-top: 14px; }
   .ai-mode .ls-check { align-items: flex-start; }
   .ai-mode .am-name { font-weight: 600; color: var(--ink); }
@@ -72,25 +72,10 @@
     background: color-mix(in srgb, var(--ink) 2.5%, var(--sheet)); }
   .ai-mode .am-perms-h { font: 600 10.5px/1.2 var(--sans); text-transform: uppercase; letter-spacing: .04em; color: var(--ink-3); margin: 0 0 4px; }
   .ai-mode .am-perms label.off { opacity: .55; }
-  .ai-mode-row { display: flex; padding: 0 0 3px; }
-  .ai-mode-row[hidden] { display: none; }
-  .ai-mode-chip { display: inline-flex; align-items: center; height: 18px; padding: 0 7px; border-radius: 999px;
-    font: 500 11px/1 var(--sans); white-space: nowrap; cursor: default; flex: none;
-    color: var(--machine, #2f5d8a); border: 1px solid color-mix(in srgb, var(--machine, #2f5d8a) 45%, transparent);
-    background: color-mix(in srgb, var(--machine, #2f5d8a) 8%, transparent); }
-  .ai-mode-chip.idle { color: var(--ink-2); border-color: var(--rule); background: none; }
-  `;
-  document.head.append(css);
+  `);
 
-  async function call(method, path, body) {
-    const app = rb();
-    if (app && app.api) return app.api(method, path, body);
-    const res = await fetch(path, body ? { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : { method });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(data.detail || `The request failed (${res.status})`);
-    return data;
-  }
-  const said = () => { paintChip(); for (const fn of painters) fn(); };
+  const call = (...a) => window.__rb.api(...a);
+  const said = () => { paintGlobe(); for (const fn of painters) fn(); };
   const painters = new Set();   // open Settings panels, repainted when a switch changes anywhere
 
   function take(d) {
@@ -137,14 +122,10 @@
     return state.web;
   }
 
-  // ---------------------------------------------------------------- the chip by the globe
-  // In a row of its own just above the globe, not in the bar: the bar folds its buttons away when it runs out of
-  // room (static/chatui.js fitBar), and a chip in it would cost the globe its place in a narrow chat.
-  let chip = null, row = null;
-  function paintChip() {
+  // ---------------------------------------------------------------- the globe by a question
+  function paintGlobe() {
     const globe = document.getElementById('btn-chat-web');
     if (!globe) return;
-    if (row) row.hidden = true;
     const on = globe.classList.contains('on') || globe.getAttribute('aria-pressed') === 'true';
     if (state.mode === 'normal') {
       globe.title = on
@@ -155,13 +136,8 @@
   function watchGlobe() {
     const globe = document.getElementById('btn-chat-web');
     if (!globe) return false;
-    new MutationObserver(paintChip).observe(globe, { attributes: true, attributeFilter: ['hidden', 'class', 'aria-pressed'] });
-    const bar = globe.closest('.cmp-bar');
-    if (bar) {
-      new MutationObserver(paintChip).observe(bar, { attributes: true, attributeFilter: ['class'] });
-      if (window.ResizeObserver) new ResizeObserver(paintChip).observe(bar);
-    }
-    paintChip();
+    new MutationObserver(paintGlobe).observe(globe, { attributes: true, attributeFilter: ['class', 'aria-pressed'] });
+    paintGlobe();
     return true;
   }
   if (!watchGlobe()) {  // the chat box is built by another file (static/chatscope.js): wait for its globe

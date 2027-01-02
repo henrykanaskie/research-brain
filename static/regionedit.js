@@ -7,6 +7,7 @@
  */
 (() => {
   'use strict';
+  const { addCSS } = window.RBDom;
   const rb = window.__rb;
   if (!rb) return;
   const { h, api, toast, toastErr } = rb;
@@ -25,9 +26,7 @@
   .re-card .re-acts { display: flex; gap: 8px; align-items: center; margin-top: 10px; }
   .re-card .re-done { color: var(--ink-2); font-size: 12.5px; }
   `;
-  const style = document.createElement('style');
-  style.textContent = CSS;
-  document.head.appendChild(style);
+  addCSS(CSS);
 
   const BLOCK = /```rb-regions[^\n]*\n([\s\S]*?)```/i;
   /** The answer without its rb-regions block (and without a half-written one while it streams). */

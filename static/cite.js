@@ -8,6 +8,7 @@
  */
 (() => {
   'use strict';
+  const { el, addCSS, call, toast } = window.RBDom;
   const rb = () => window.__rb || null;
   const CMD = window.RB && window.RB.commands;
 
@@ -49,41 +50,14 @@
   .ls-cite-list .e { color: var(--red); font-size: 11.5px; }
   .ls-row select { height: 30px; border: 1px solid var(--rule); border-radius: var(--r); background: var(--sheet); color: var(--ink); font: 13px var(--sans); max-width: 100%; }
   `;
-  const style = document.createElement('style');
-  style.textContent = CSS;
-  document.head.appendChild(style);
+  addCSS(CSS);
 
   // ---------------------------------------------------------------- helpers
-  function el(tag, attrs, ...kids) {
-    const e = document.createElement(tag);
-    for (const [k, v] of Object.entries(attrs || {})) {
-      if (k === 'text') e.textContent = v;
-      else if (k.startsWith('on')) e.addEventListener(k.slice(2), v);
-      else if (v === true) e.setAttribute(k, '');
-      else if (v !== false && v != null) e.setAttribute(k, v);
-    }
-    for (const c of kids) if (c != null) e.append(c);
-    return e;
-  }
-  function toast(msg, kind = 'info') {
-    const t = rb() && rb().toast;
-    if (t) return t(msg, kind);
-    const box = document.getElementById('toasts');
-    if (box) { const n = el('div', { class: `toast ${kind}` }, el('span', { class: 't-msg', text: msg })); box.appendChild(n); setTimeout(() => n.remove(), 5000); }
-  }
-  async function api(path, opts = {}) {
-    const r = await fetch(path, opts);
-    let data = null; try { data = await r.json(); } catch { /* not JSON */ }
-    if (!r.ok) { const R = rb() || {}; const e = new Error(R.errText ? R.errText(data, r.status) : ((data && data.detail) || `HTTP ${r.status}`)); e.status = r.status; throw e; }
-    return data;
-  }
-  const post = (path, body) => api(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-  const put = (path, body) => api(path, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
   let STY = null; // {styles, default, copy}
   async function styles(fresh) {
-    if (!STY || fresh) STY = await api('/api/cite/styles');
+    if (!STY || fresh) STY = await call('GET', '/api/cite/styles');
     return STY;
   }
   const styleTitle = (id) => { const s = STY && STY.styles.find((x) => x.id === id); return s ? (s.short || s.title) : id; };
@@ -128,7 +102,7 @@
     if (scope.topic) q.set('topic', scope.topic);
     if (scope.note) q.set('note', scope.note);
     if (scope.all) q.set('all', '1');
-    q.set('flavor', flavor);
+    if (flavor) q.set('flavor', flavor);
     return q;
   }
   async function render(what, scope, styleId) {
@@ -141,12 +115,12 @@
       return { text: text + '\n', html: `<pre>${esc(text)}</pre>`, label: `${n} BibTeX entr${n === 1 ? 'y' : 'ies'}` };
     }
     if (what === 'latex') {
-      const r = await post('/api/cite/keys', scope);
+      const r = await call('POST', '/api/cite/keys', scope);
       if (!r.latex) throw new Error('Nothing to cite here.');
       return { text: r.latex, html: '', label: r.latex };
     }
     const s = styleId || (await styles()).default;
-    const r = await post('/api/cite/format', Object.assign({ style: s, mode: what, format: 'html' }, scope));
+    const r = await call('POST', '/api/cite/format', Object.assign({ style: s, mode: what, format: 'html' }, scope));
     if (!r.text) throw new Error(what === 'bibliography' ? 'No papers to put in a bibliography.' : 'Nothing to cite here.');
     return { text: r.text, html: r.html, label: what === 'citation' ? r.text : `${r.entries.length} ${r.entries.length === 1 ? 'reference' : 'references'} (${styleTitle(s)})` };
   }
@@ -157,13 +131,7 @@
     }).catch((e) => { toast(`Couldn’t copy. ${e.message}`, 'error'); throw e; });
   }
   function download(scope, flavor = 'bibtex', fmt = 'bibtex') {
-    const q = new URLSearchParams();
-    if (scope.ids) q.set('ids', scope.ids.join(','));
-    if (scope.topic) q.set('topic', scope.topic);
-    if (scope.note) q.set('note', scope.note);
-    if (scope.all) q.set('all', '1');
-    if (fmt === 'bibtex') q.set('flavor', flavor);
-    const a = el('a', { href: `/api/export/${fmt}?${q}`, download: '' });
+    const a = el('a', { href: `/api/export/${fmt}?${exportQuery(scope, fmt === 'bibtex' ? flavor : '')}`, download: '' });
     document.body.appendChild(a); a.click(); a.remove();
   }
 
@@ -187,7 +155,7 @@
   /** Look a paper up again by its identifiers (the paper panel's Refresh metadata: Crossref, arXiv, PubMed…; nothing
    *  is sent while Offline is on). Resolves to whether a registry had it. */
   async function lookUp(id, title) {
-    const r = await api(`/api/notes/${encodeURIComponent(id)}/refresh-metadata`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+    const r = await call('POST', `/api/notes/${encodeURIComponent(id)}/refresh-metadata`, {});
     const found = !!(r.metadata && r.metadata.found);
     toast(found ? `“${title}” was found: its details are confirmed.` : `No registry has “${title}”. Its details stay as they are.`, found ? 'ok' : 'info');
     return found;
@@ -205,7 +173,7 @@
     let hits = [], idx = 0, seq = 0, onlyUnc = false;
     const unc = el('button', { class: 'btn btn-sm ct-unc', type: 'button', 'aria-pressed': 'false', title: 'List only the papers whose details no registry confirmed: read from the PDF or the article’s page, or typed' },
       el('span', { text: 'Unconfirmed' }), el('span', { class: 'n', text: '' }));
-    const uncCount = () => api('/api/cite/provenance').then((c) => { unc.querySelector('.n').textContent = String(c.unconfirmed_total); unc.setAttribute('aria-label', `Unconfirmed only: ${c.unconfirmed_total} of ${c.papers} papers`); }).catch(() => {});
+    const uncCount = () => call('GET', '/api/cite/provenance').then((c) => { unc.querySelector('.n').textContent = String(c.unconfirmed_total); unc.setAttribute('aria-label', `Unconfirmed only: ${c.unconfirmed_total} of ${c.papers} papers`); }).catch(() => {});
     unc.addEventListener('click', () => { onlyUnc = !onlyUnc; unc.setAttribute('aria-pressed', String(onlyUnc)); search(); input.focus(); });
     const input = el('input', { class: 'ct-search', type: 'search', placeholder: 'Search papers by title, author or year', spellcheck: 'false', 'aria-label': 'Search papers to cite', autocomplete: 'off' });
     const list = el('ul', { class: 'ct-list', role: 'listbox', 'aria-multiselectable': 'true', 'aria-label': 'Papers' });
@@ -225,7 +193,7 @@
     bCit.addEventListener('click', () => { if (need()) copy('citation', scope(), styleSel.value).then(closePicker, () => {}); });
     bBib.addEventListener('click', () => { if (need()) copy('bibliography', scope(), styleSel.value).then(closePicker, () => {}); });
     bTex.addEventListener('click', () => { if (need()) copy('bibtex', scope()).then(closePicker, () => {}); });
-    styleSel.addEventListener('change', () => { preview(); put('/api/cite/settings', { style: styleSel.value }).then(() => { if (STY) STY.default = styleSel.value; }).catch(() => {}); });
+    styleSel.addEventListener('change', () => { preview(); call('PUT', '/api/cite/settings', { style: styleSel.value }).then(() => { if (STY) STY.default = styleSel.value; }).catch(() => {}); });
 
     function sub(h) {
       const a = (h.authors || []).join(', ') + (h.more_authors ? ' et al.' : '');
@@ -249,7 +217,7 @@
             try { await lookUp(h.id, h.title); } catch (er) { toast(er.message, 'error'); }
             uncCount(); await search();
             // a selected paper stays in the list whatever the search: show its details as they are now
-            if (sel.has(h.id)) { try { const r = await api('/api/cite/search?' + new URLSearchParams({ q: h.title, limit: '50' })); const now = r.find((x) => x.id === h.id); if (now) { sel.set(h.id, now); draw(); preview(); } } catch { /* the list keeps what it had */ } }
+            if (sel.has(h.id)) { try { const r = await call('GET', '/api/cite/search?' + new URLSearchParams({ q: h.title, limit: '50' })); const now = r.find((x) => x.id === h.id); if (now) { sel.set(h.id, now); draw(); preview(); } } catch { /* the list keeps what it had */ } }
           });
           li.append(look);
         }
@@ -265,7 +233,7 @@
       clearTimeout(pt);
       if (!sel.size) { prev.textContent = ''; return; }
       pt = setTimeout(async () => {
-        try { const r = await post('/api/cite/format', { ids: Array.from(sel.keys()), style: styleSel.value, mode: 'bibliography', format: 'html' }); prev.innerHTML = r.html; }
+        try { const r = await call('POST', '/api/cite/format', { ids: Array.from(sel.keys()), style: styleSel.value, mode: 'bibliography', format: 'html' }); prev.innerHTML = r.html; }
         catch (e) { prev.textContent = e.message; }
       }, 120);
     }
@@ -274,7 +242,7 @@
     async function runSearch() {
       const my = ++seq;
       try {
-        const r = await api('/api/cite/search?' + new URLSearchParams(onlyUnc ? { q: input.value.trim(), limit: '200', unconfirmed: '1' } : { q: input.value.trim(), limit: '30' }));
+        const r = await call('GET', '/api/cite/search?' + new URLSearchParams(onlyUnc ? { q: input.value.trim(), limit: '200', unconfirmed: '1' } : { q: input.value.trim(), limit: '30' }));
         if (my !== seq) return;
         hits = r; idx = 0; draw();
       } catch (e) { if (my === seq) list.replaceChildren(el('li', { class: 'ct-empty', text: `Search failed. ${e.message}` })); }
@@ -339,14 +307,14 @@
       const saveKey = async () => {
         const v = key.value.trim();
         if (!v || v === key.dataset.was) { key.value = key.dataset.was || ''; return; }
-        try { const r = await put(`/api/cite/keys/${encodeURIComponent(n.id)}`, { citekey: v }); key.value = key.dataset.was = r.citekey; toast(`Citation key set to ${r.citekey}`); }
+        try { const r = await call('PUT', `/api/cite/keys/${encodeURIComponent(n.id)}`, { citekey: v }); key.value = key.dataset.was = r.citekey; toast(`Citation key set to ${r.citekey}`); }
         catch (e) { key.value = key.dataset.was || ''; toast(e.message, 'error'); }
       };
       key.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); saveKey(); } });
       key.addEventListener('blur', saveKey);
       key.addEventListener('input', () => { key.dataset.typed = '1'; });
       // the saved key arrives after the menu opens: never write it over what the user already started typing
-      post('/api/cite/keys', scope).then((r) => {
+      call('POST', '/api/cite/keys', scope).then((r) => {
         const k = r.keys[n.id] || '';
         key.dataset.was = k;
         if (!key.dataset.typed) key.value = k;
@@ -404,16 +372,16 @@
     return sec;
   }
   async function fill(body, say) {
-    const [st, ax, topics] = await Promise.all([styles(true), api('/api/cite/auto-exports'), api('/api/topics').catch(() => [])]);
+    const [st, ax, topics] = await Promise.all([styles(true), call('GET', '/api/cite/auto-exports'), call('GET', '/api/topics').catch(() => [])]);
     const styleSel = el('select', { 'aria-label': 'Default citation style' }, ...st.styles.map((s) => el('option', { value: s.id, text: (s.kind === 'user' ? 'Yours: ' : '') + s.title + (s.error ? ' (can’t be used)' : ''), disabled: !!s.error })));
     styleSel.value = st.default;
     styleSel.addEventListener('change', async () => {
-      try { await put('/api/cite/settings', { style: styleSel.value }); STY.default = styleSel.value; say(`Default style: ${styleTitle(styleSel.value)}.`); } catch (e) { say(e.message, true); }
+      try { await call('PUT', '/api/cite/settings', { style: styleSel.value }); STY.default = styleSel.value; say(`Default style: ${styleTitle(styleSel.value)}.`); } catch (e) { say(e.message, true); }
     });
     const copyRow = el('div');
     for (const [val, label] of [['formatted', 'Formatted citation and bibliography (for Word, Google Docs)'], ['citekey', '\\cite{key} (for LaTeX and Overleaf)']]) {
       const r = el('input', { type: 'radio', name: 'ls-cite-copy', value: val }); r.checked = st.copy === val;
-      r.addEventListener('change', async () => { if (!r.checked) return; try { await put('/api/cite/settings', { copy: val }); STY.copy = val; say(val === 'citekey' ? 'Cite copies \\cite{key} first.' : 'Cite copies formatted text first.'); } catch (e) { say(e.message, true); } });
+      r.addEventListener('change', async () => { if (!r.checked) return; try { await call('PUT', '/api/cite/settings', { copy: val }); STY.copy = val; say(val === 'citekey' ? 'Cite copies \\cite{key} first.' : 'Cite copies formatted text first.'); } catch (e) { say(e.message, true); } });
       copyRow.append(el('label', { class: 'ls-check' }, r, el('span', { text: label })));
     }
     // your own styles
@@ -424,12 +392,12 @@
       const f = file.files && file.files[0]; file.value = '';
       if (!f) return;
       if (f.size > 1024 * 1024) { say('That file is larger than 1 MB; it isn’t a CSL style.', true); return; }
-      try { const s = await post('/api/cite/styles', { filename: f.name, content: await f.text() }); say(`Added “${s.title}”.`); fill(body, say); }
+      try { const s = await call('POST', '/api/cite/styles', { filename: f.name, content: await f.text() }); say(`Added “${s.title}”.`); fill(body, say); }
       catch (e) { say(e.message, true); }
     });
     const mine = st.styles.filter((s) => s.kind === 'user');
     const mineList = el('ul', { class: 'ls-cite-list' }, ...mine.map((s) => el('li', null, el('span', { class: 'p', text: s.title }), s.error ? el('span', { class: 'e', text: s.error }) : null,
-      el('button', { class: 'btn btn-text btn-sm', type: 'button', text: 'Remove', onclick: async () => { try { await api(`/api/cite/styles/${encodeURIComponent(s.id)}`, { method: 'DELETE' }); fill(body, say); } catch (e) { say(e.message, true); } } }))));
+      el('button', { class: 'btn btn-text btn-sm', type: 'button', text: 'Remove', onclick: async () => { try { await call('DELETE', `/api/cite/styles/${encodeURIComponent(s.id)}`); fill(body, say); } catch (e) { say(e.message, true); } } }))));
     // auto-exports
     const list = el('ul', { class: 'ls-cite-list', id: 'ls-auto-exports' });
     const when = (iso) => { if (!iso) return 'not written yet'; const a = rb() && rb().ago; return 'written ' + (a ? a(iso) : new Date(iso).toLocaleString()); };
@@ -437,7 +405,7 @@
       list.append(el('li', null, el('span', { class: 'p', text: e.path }),
         el('span', { class: 'w', text: `${e.scope === 'all' ? 'whole library' : 'region ' + e.scope.slice(6)} · ${e.flavor === 'bibtex' ? 'BibTeX' : 'BibLaTeX'} · ${when(e.written)}` }),
         e.error ? el('span', { class: 'e', text: e.error }) : null,
-        el('button', { class: 'btn btn-text btn-sm', type: 'button', text: 'Remove', title: 'Stop updating this file (the file itself stays)', onclick: async () => { try { await api(`/api/cite/auto-exports/${encodeURIComponent(e.id)}`, { method: 'DELETE' }); say('Stopped. The .bib file was left where it is.'); fill(body, say); } catch (er) { say(er.message, true); } } })));
+        el('button', { class: 'btn btn-text btn-sm', type: 'button', text: 'Remove', title: 'Stop updating this file (the file itself stays)', onclick: async () => { try { await call('DELETE', `/api/cite/auto-exports/${encodeURIComponent(e.id)}`); say('Stopped. The .bib file was left where it is.'); fill(body, say); } catch (er) { say(er.message, true); } } })));
     }
     if (!ax.exports.length) list.append(el('li', null, el('span', { class: 'w', text: 'None yet.' })));
     const path = el('input', { type: 'text', placeholder: '/Users/you/thesis/references.bib', spellcheck: 'false', 'aria-label': 'Path of the .bib file' });
@@ -447,7 +415,7 @@
     add.addEventListener('click', async () => {
       if (!path.value.trim()) { path.focus(); return; }
       try {
-        const r = await post('/api/cite/auto-exports', { path: path.value.trim(), scope: scopeSel.value, flavor: flavorSel.value });
+        const r = await call('POST', '/api/cite/auto-exports', { path: path.value.trim(), scope: scopeSel.value, flavor: flavorSel.value });
         say(r.error ? `Saved, but: ${r.error}` : `Wrote ${r.entries} ${r.entries === 1 ? 'entry' : 'entries'} to ${r.path}. It updates whenever the papers change.`, !!r.error);
         fill(body, say);
       } catch (e) { say(e.message, true); }

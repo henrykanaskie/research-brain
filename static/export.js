@@ -4,6 +4,7 @@
  */
 (() => {
   'use strict';
+  const { el, addCSS, toast } = window.RBDom;
   const btn = document.getElementById('btn-export');
   if (!btn) return;
   const rb = () => window.__rb || null;
@@ -19,36 +20,9 @@
   .ex-path { font: 11.5px/1.5 var(--mono); color: var(--ink); overflow-wrap: anywhere; background: var(--ground);
     padding: 8px 10px; margin-top: 12px; border-radius: 3px; user-select: all; }
   `;
-  const style = document.createElement('style');
-  style.textContent = CSS;
-  document.head.appendChild(style);
+  addCSS(CSS);
 
-  function el(tag, attrs, ...kids) {
-    const e = document.createElement(tag);
-    for (const [k, v] of Object.entries(attrs || {})) {
-      if (k === 'text') e.textContent = v;
-      else if (k.startsWith('on')) e.addEventListener(k.slice(2), v);
-      else if (v === true) e.setAttribute(k, '');
-      else if (v !== false && v != null) e.setAttribute(k, v);
-    }
-    for (const c of kids) if (c != null) e.append(c);
-    return e;
-  }
 
-  function toast(msg, kind = 'info', ms) {
-    const box = document.getElementById('toasts');
-    if (!box) return;
-    const t = el('div', { class: `toast ${kind}`, role: kind === 'error' ? 'alert' : 'status' }, el('span', { class: 't-msg', text: msg }));
-    const kill = () => t.remove();
-    t.addEventListener('click', kill);
-    box.appendChild(t);
-    setTimeout(kill, ms || (kind === 'error' ? 9000 : 4200));
-  }
-
-  function closeViewMenu() {
-    const m = document.getElementById('view-menu');
-    if (m && !m.hidden) { m.hidden = true; document.getElementById('btn-view-menu').setAttribute('aria-expanded', 'false'); }
-  }
 
   /** What to export: the search matches when a search is active, else everything. */
   function selection() {
@@ -126,7 +100,7 @@
   }
 
   async function run() {
-    closeViewMenu();
+    rb().closeMenus();
     const sel = selection();
     if (sel.search && !sel.ids.length) { toast(rb.nothingFound(', so there is nothing to export')); return; }
     if (!sel.search && !sel.count) { toast(rb.nothing('Your library is empty. Add a paper or note first.')); return; }
@@ -147,5 +121,4 @@
   }
 
   btn.addEventListener('click', (e) => { e.stopPropagation(); run(); });
-  window.__rbExport = { run, selection };
 })();

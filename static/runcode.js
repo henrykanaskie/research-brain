@@ -12,6 +12,7 @@
  */
 (() => {
   'use strict';
+  const { el: h, call: api } = window.RBDom;
   const LIMITS = { run: 120000, load: 600000 };  // ms: the code itself; getting Python and its libraries ready
   // Getting ready is not running: Python is started and the libraries the code imports are loaded first (SciPy is
   // tens of megabytes, compiled by the browser). That time was counted against the run, so on a slow computer the
@@ -19,18 +20,6 @@
   // says Running; getting ready has its own, longer one.
   const FRAME_URL = '/api/pyodide/files/sandbox.html';
   const isPython = (code) => !!code && /(?:^|\s)language-(python|py|python3)(?:\s|$)/i.test(code.className);
-  const h = (tag, attrs = {}, ...kids) => {
-    const e = document.createElement(tag);
-    for (const [k, v] of Object.entries(attrs)) {
-      if (v == null || v === false) continue;
-      if (k === 'text') e.textContent = v;
-      else if (k === 'class') e.className = v;
-      else if (k.startsWith('on')) e.addEventListener(k.slice(2), v);
-      else e.setAttribute(k, v === true ? '' : v);
-    }
-    for (const c of kids.flat()) if (c != null) e.append(c);
-    return e;
-  };
 
   // ---------------------------------------------------------------- the sandbox frame
   let frame = null, frameReady = null, current = null;  // current: {id, block, out, timer}
@@ -59,12 +48,6 @@
   });
 
   // ---------------------------------------------------------------- setting Python up the first time
-  async function api(method, path) {
-    const r = await fetch(path, { method, headers: { 'Content-Type': 'application/json' } });
-    const d = await r.json().catch(() => ({}));
-    if (!r.ok) throw new Error(d.detail || `Request failed (${r.status})`);
-    return d;
-  }
   async function ensurePython(run) {
     let st = await api('GET', '/api/pyrun');
     if (st.state === 'ready') return;

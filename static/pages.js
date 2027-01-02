@@ -24,6 +24,7 @@
  */
 (() => {
   'use strict';
+  const { el, addCSS } = window.RBDom;
   if (!window.RBBlocks) return;
 
   const CSS = `
@@ -60,22 +61,8 @@
   function injectCSS() {
     if (cssDone) return;
     cssDone = true;
-    const s = document.createElement('style');
-    s.textContent = CSS;
-    document.head.appendChild(s);
+    addCSS(CSS);
   }
-  function el(tag, attrs, ...kids) {
-    const n = document.createElement(tag);
-    for (const [k, v] of Object.entries(attrs || {})) {
-      if (v == null || v === false) continue;
-      if (k === 'text') n.textContent = v;
-      else if (k.startsWith('on') && typeof v === 'function') n.addEventListener(k.slice(2), v);
-      else n.setAttribute(k, v === true ? '' : v);
-    }
-    for (const c of kids) if (c != null) n.append(c);
-    return n;
-  }
-  const say = (msg, kind) => { const rb = window.__rb; if (rb && rb.toast) rb.toast(msg, kind || 'info'); };
 
   // ---------- checking what the AI wrote: a mistake it can fix gets a clear message (and is sent back to it)
   const REMOTE = /<(script|link|img|iframe|audio|video|source)\b[^>]*\b(src|href)\s*=\s*["']?\s*(https?:)?\/\//i;

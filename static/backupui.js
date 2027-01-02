@@ -11,10 +11,10 @@
  */
 (() => {
   'use strict';
+  const { el, addCSS, call } = window.RBDom;
   const rb = () => window.__rb || null;
 
-  const style = document.createElement('style');
-  style.textContent = `
+  addCSS(`
   .bk-card { width: min(560px, 100%); }
   .bk-path { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 4px 0 2px; }
   .bk-path input { flex: 1; min-width: 200px; height: 32px; padding: 0 9px; box-sizing: border-box; font: 13px var(--sans); color: var(--ink); background: var(--sheet); border: 1px solid var(--rule); border-radius: 0; }
@@ -35,26 +35,8 @@
   .bk-report { border: 1px solid var(--rule); padding: 10px 12px; margin-top: 12px; font: 12.5px/1.55 var(--sans); color: var(--ink); overflow-wrap: anywhere; }
   .bk-report b { font-weight: 600; }
   .bk-report ul { margin: 6px 0 0; padding-left: 18px; color: var(--red); max-height: 20vh; overflow: auto; }
-  `;
-  document.head.appendChild(style);
+  `);
 
-  function el(tag, attrs, ...kids) {
-    const e = document.createElement(tag);
-    for (const [k, v] of Object.entries(attrs || {})) {
-      if (k === 'text') e.textContent = v;
-      else if (k.startsWith('on')) e.addEventListener(k.slice(2), v);
-      else if (v === true) e.setAttribute(k, '');
-      else if (v !== false && v != null) e.setAttribute(k, v);
-    }
-    for (const c of kids.flat(Infinity)) if (c != null) e.append(c);
-    return e;
-  }
-  async function call(method, path, body) {
-    const res = await fetch(path, { method, headers: body ? { 'Content-Type': 'application/json' } : {}, body: body ? JSON.stringify(body) : undefined });
-    const data = await res.json().catch(() => null);
-    if (!res.ok) throw new Error((data && typeof data.detail === 'string' && data.detail) || `Request failed (HTTP ${res.status})`);
-    return data;
-  }
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
   function size(n) {
@@ -156,7 +138,7 @@
     if (v === 'later') call('PUT', '/api/backup', { choice: 'later' }).catch(() => {});
     return v;
   }
-  const busyElsewhere = () => !!document.querySelector('.rbk-ov:not([hidden]), .modal:not([hidden]), .ns-back, .ls-back:not([hidden]), .rbk-tour:not([hidden])');
+  const busyElsewhere = () => !!document.querySelector('.rbk-ov:not([hidden]), .modal:not([hidden]), .ns-back');
   let tries = 0;
   async function maybeAsk() {
     let st;

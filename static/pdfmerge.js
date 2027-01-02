@@ -10,6 +10,7 @@
  */
 (() => {
   'use strict';
+  const { addCSS } = window.RBDom;
   const rb = () => window.__rb || null;
   const CMD = window.RB && window.RB.commands;
 
@@ -25,9 +26,7 @@
   .pm-empty { color: var(--ink-3); font: 12.5px var(--sans); padding: 14px 4px; cursor: default !important; }
   .pm-bar { display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; }
   `;
-  const style = document.createElement('style');
-  style.textContent = CSS;
-  document.head.appendChild(style);
+  addCSS(CSS);
 
   const enc = encodeURIComponent;
   const clip = (s, n) => { s = String(s || '').replace(/\s+/g, ' ').trim(); return s.length > n ? s.slice(0, n - 1) + '…' : s; };

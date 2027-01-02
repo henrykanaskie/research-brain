@@ -13,6 +13,7 @@
  */
 (function () {
   'use strict';
+  const { el, addCSS } = window.RBDom;
 
   const CSS = `
 .md-visual{margin:6px 0 12px;border:1px solid var(--rule,#D5D7D1);border-radius:var(--r,3px);background:var(--sheet,#F7F7F4);padding:10px 10px 4px;max-width:100%;box-sizing:border-box}
@@ -52,24 +53,9 @@
 `;
   function injectCSS() {
     if (document.getElementById('rb-visuals-style')) return;
-    const st = document.createElement('style');
-    st.id = 'rb-visuals-style';
-    st.textContent = CSS;
-    (document.head || document.documentElement).appendChild(st);
+    addCSS(CSS, 'rb-visuals-style');
   }
 
-  function el(tag, attrs, ...kids) {
-    const e = document.createElement(tag);
-    for (const [k, v] of Object.entries(attrs || {})) {
-      if (v == null || v === false) continue;
-      if (k === 'text') e.textContent = v;
-      else if (k === 'onclick') e.addEventListener('click', v);
-      else if (k === 'hidden') e.hidden = true;
-      else e.setAttribute(k, v === true ? '' : v);
-    }
-    for (const c of kids) if (c) e.appendChild(c);
-    return e;
-  }
 
   const darkTheme = () => document.documentElement.dataset.theme === 'dark'
     || (document.documentElement.dataset.theme !== 'light' && matchMedia('(prefers-color-scheme: dark)').matches);
@@ -101,8 +87,6 @@
     const v = (n, light, darkv) => (paper ? (n === '--sheet' ? '#FFFFFF' : light) : cs.getPropertyValue(n).trim() || (dark ? darkv : light));
     const ink = v('--ink', '#15181B', '#E5E6E1'), ink2 = v('--ink-2', '#61676C', '#969CA0'), sheet = v('--sheet', '#F7F7F4', '#171B1F');
     const ground = v('--ground', '#EEEFEB', '#121518'), rule = v('--rule', '#D5D7D1', '#2A2F34'), machine = v('--machine', '#4A6487', '#8DA3C4');
-    const red = v('--red', '#BD3A2C', '#EC6A58'), ochre = v('--ochre', '#A8761E', '#D2A24C'), moss = v('--moss', '#5E7A3A', '#94B36B'),
-      violet = v('--violet', '#6E5A9A', '#A895D2');
     const font = 'Helvetica, Arial, sans-serif';
     // htmlLabels off for every kind (flowchart already had it): an HTML label (in a foreignObject) was measured narrower
     // than it shows (a class diagram's "+float thrust" cut to "+float thrus"), and files and editors can't draw HTML

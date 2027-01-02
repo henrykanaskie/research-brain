@@ -9,6 +9,7 @@
  */
 (() => {
   'use strict';
+  const { addCSS } = window.RBDom;
   const rb = window.__rb;
   if (!rb || !rb.onPanelRender) return;
   const { S, h, api, toast, toastErr, truncate } = rb;
@@ -105,19 +106,14 @@
   .g-row .g-x { all: unset; cursor: pointer; color: var(--ink-2); padding: 0 4px; opacity: 0; }
   .g-row:hover .g-x, .g-row .g-x:focus-visible { opacity: 1; }
   .g-row .g-x:hover { color: var(--red); }
-  .sg-row { display: flex; gap: 6px; align-items: center; padding: 4px 0; }
-  .sg-row input { flex: 1; min-width: 0; height: 30px; }
-  .sg-row .n { font-size: 12px; color: var(--ink-2); font-variant-numeric: tabular-nums; white-space: nowrap; }
   .td-danger { margin-top: 40px; }
   body.review-open .td { display: none; }
   @media (max-width: 760px) { .td { width: 100vw; } body.topics-open .gv, body.topics-open .legend { left: 16px; } }
   `;
-  const style = document.createElement('style');
-  style.textContent = CSS;
-  document.head.appendChild(style);
+  addCSS(CSS);
 
   // ====================================================================== shared state
-  const T = { list: null, sets: new Map(), view: null, open: false, regionDrafts: null };
+  const T = { list: null, sets: new Map(), view: null, open: false };
   rb.topicSets = T.sets; // slug -> Set(note ids), read by views.js for "Show on graph"
 
   async function loadTopics() {

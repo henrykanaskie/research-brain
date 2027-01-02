@@ -12,10 +12,10 @@
  */
 (() => {
   'use strict';
+  const { el, addCSS, call } = window.RBDom;
   const rb = () => window.__rb || null;
 
-  const style = document.createElement('style');
-  style.textContent = `
+  addCSS(`
   .ocr-line { display: flex; gap: 4px 10px; align-items: center; flex-wrap: wrap; margin: 8px 0 2px; font: 12.5px/1.5 var(--sans); color: var(--ink-2); }
   .ocr-line[hidden] { display: none; }
   .ocr-line b { color: var(--ink); font-weight: 600; }
@@ -28,26 +28,8 @@
   .ocr-langs .ocr-hint { font: 12.5px/1.5 var(--sans); color: var(--ink-2); }
   .ocr-langs[hidden] { display: none; }
   .ocr-langs input:focus-visible { outline: 2px solid color-mix(in srgb, var(--ink) 35%, transparent); outline-offset: 1px; }
-  `;
-  document.head.appendChild(style);
+  `);
 
-  function el(tag, attrs, ...kids) {
-    const e = document.createElement(tag);
-    for (const [k, v] of Object.entries(attrs || {})) {
-      if (k === 'text') e.textContent = v;
-      else if (k.startsWith('on')) e.addEventListener(k.slice(2), v);
-      else if (v === true) e.setAttribute(k, '');
-      else if (v !== false && v != null) e.setAttribute(k, v);
-    }
-    for (const c of kids.flat(Infinity)) if (c != null) e.append(c);
-    return e;
-  }
-  async function call(method, path, body) {
-    const res = await fetch(path, { method, headers: body ? { 'Content-Type': 'application/json' } : {}, body: body ? JSON.stringify(body) : undefined });
-    const data = await res.json().catch(() => null);
-    if (!res.ok) throw new Error((data && typeof data.detail === 'string' && data.detail) || `Request failed (HTTP ${res.status})`);
-    return data;
-  }
   const url = (id) => `/api/ocr/paper/${encodeURIComponent(id)}`;
   const busy = (st) => !!(st.job && (st.job.state === 'queued' || st.job.state === 'running'));
 

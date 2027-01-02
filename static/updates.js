@@ -12,6 +12,7 @@
  */
 (() => {
   'use strict';
+  const { el, addCSS, call } = window.RBDom;
   const rb = () => window.__rb || null;
 
   const CSS = `
@@ -60,36 +61,14 @@
   @media (max-width: 1280px) { .up-pill.err .t { display: none; } .up-pill.err { padding: 0 8px; } }
   @media (max-width: 1420px) { html:is(.win-window, .mac-window) .up-pill.err .t { display: none; } html:is(.win-window, .mac-window) .up-pill.err { padding: 0 8px; } }
   `;
-  const style = document.createElement('style');
-  style.textContent = CSS;
-  document.head.appendChild(style);
+  addCSS(CSS);
 
-  function el(tag, attrs, ...kids) {
-    const e = document.createElement(tag);
-    for (const [k, v] of Object.entries(attrs || {})) {
-      if (k === 'text') e.textContent = v;
-      else if (k.startsWith('on')) e.addEventListener(k.slice(2), v);
-      else if (v === true) e.setAttribute(k, '');
-      else if (v !== false && v != null) e.setAttribute(k, v);
-    }
-    for (const c of kids) if (c != null) e.append(c);
-    return e;
-  }
   const toast = (msg, kind = 'info', opts, tries = 0) => {
     const t = rb() && rb().toast;
     if (t) t(msg, kind, opts);
     else if (tries < 40) setTimeout(() => toast(msg, kind, opts, tries + 1), 100);  // the page is still starting
   };
-  async function api(path, opts = {}) {
-    const r = await fetch(path, { cache: 'no-store', ...opts });
-    let data = null; try { data = await r.json(); } catch { /* not JSON */ }
-    if (!r.ok) {
-      const R = rb() || {};
-      throw new Error(R.errText ? R.errText(data, r.status) : ((data && data.detail) || `HTTP ${r.status}`));
-    }
-    return data;
-  }
-  const post = (path) => api(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+  const api = (method, path, body) => call(method, path, body, { cache: 'no-store' });
   const store = {
     get(k) { try { return localStorage.getItem('rb.' + k); } catch { return null; } },
     set(k, v) { try { localStorage.setItem('rb.' + k, v); } catch { /* storage blocked */ } },
@@ -159,7 +138,7 @@
         el('p', { class: 'up-err', text: failed.error || 'Something went wrong.' }));
       if (failed.log) pop.append(el('pre', { class: 'up-log', text: failed.log }));
       const again = el('button', { class: 'btn btn-primary', type: 'button', text: 'Try again', onclick: () => install() });
-      const dismiss = el('button', { class: 'btn', type: 'button', text: 'Dismiss', onclick: () => { failed = null; post('/api/update/ack').catch(() => {}); changed(); } });
+      const dismiss = el('button', { class: 'btn', type: 'button', text: 'Dismiss', onclick: () => { failed = null; api('POST', '/api/update/ack', {}).catch(() => {}); changed(); } });
       again.hidden = !(i.newer && i.can_install);
       pop.append(el('div', { class: 'up-row' }, dismiss, again));
       return;
@@ -219,7 +198,7 @@
       if (cancelled) return;
       cancelled = true;
       showCover(`Updating to ${to}…`, 'Cancelling…', 'download');
-      post('/api/update/cancel').catch(() => {});
+      api('POST', '/api/update/cancel', {}).catch(() => {});
     };
     const say = (text) => { if (watching && !cancelled) showCover(`Updating to ${to}…`, text, 'download', cancel); };
     say(`Downloading ${to} and trying it out. research brain keeps running meanwhile.`);
@@ -239,7 +218,7 @@
     window.__rbUpdating = true;  // static/live.js: research brain stopping now is expected, keep this window
     let started;
     try {
-      started = await post('/api/update/install');
+      started = await api('POST', '/api/update/install', {});
       watching = false;
     } catch (e) {
       watching = false;
@@ -310,7 +289,7 @@
     if (!r || installing) return;
     if (r.ok) { failed = null; toast(`Updated to ${r.version}.`, 'ok', { ms: 6000 }); store.set('update.later', ''); }
     else failed = { error: r.error, log: r.log };
-    post('/api/update/ack').catch(() => {});
+    api('POST', '/api/update/ack', {}).catch(() => {});
     changed();
   }
   async function shown() {
@@ -322,7 +301,7 @@
   let retry = 0;
   async function check(force, opened) {
     clearTimeout(retry);
-    try { INFO = await api('/api/update' + (force ? '?force=true' : opened ? '?opened=true' : '')); } catch { return INFO; }
+    try { INFO = await api('GET', '/api/update' + (force ? '?force=true' : opened ? '?opened=true' : '')); } catch { return INFO; }
     if (INFO.enabled && INFO.failed) retry = setTimeout(() => check(false), 5 * 60000);
     const r = INFO.result;
     INFO.result = null;

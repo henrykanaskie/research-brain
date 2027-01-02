@@ -8,6 +8,7 @@
  */
 (() => {
   'use strict';
+  const { addCSS, call } = window.RBDom;
   const rb = () => window.__rb || null;
   const CSS = `
   .place-card { cursor: default; flex-direction: column; align-items: stretch; gap: 8px; max-width: 380px; }
@@ -15,13 +16,8 @@
   .place-row { display: flex; flex-wrap: wrap; gap: 6px; }
   .place-row select { font: inherit; font-size: 12px; max-width: 100%; }
   `;
-  const style = document.createElement('style'); style.textContent = CSS; document.head.appendChild(style);
+  addCSS(CSS);
 
-  async function call(method, path, body) {
-    const r = await fetch(path, { method, headers: body ? { 'Content-Type': 'application/json' } : {}, body: body ? JSON.stringify(body) : undefined });
-    if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || r.statusText);
-    return r.json();
-  }
   const changed = () => { const r = rb(); if (r) r.refreshGraph(); window.dispatchEvent(new CustomEvent('rb:topics-changed')); };
   const short = (t) => (t.length > 70 ? t.slice(0, 68).trimEnd() + '…' : t) || 'This paper';
   const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); kids.flat().forEach((k) => k && e.append(k)); return e; };
@@ -97,5 +93,4 @@
   window.addEventListener('rb:papers-added', () => later(1500));
   setTimeout(look, 4000);
   setInterval(look, 3 * 60000);
-  window.__rbPlacing = { look };
 })();

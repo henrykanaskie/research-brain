@@ -10,6 +10,7 @@
  */
 (() => {
   'use strict';
+  const { el } = window.RBDom;
   const pill = document.getElementById('status');
   if (!pill) return;
   const LEVEL = { light: 'Light', balanced: 'Balanced', thorough: 'Thorough' };
@@ -25,18 +26,6 @@
     'find papers': 'Find papers', dictate: 'Dictation' };
   const purposeName = (p) => PURPOSE[p] || (p ? p.charAt(0).toUpperCase() + p.slice(1) : 'Other');
   const fmt = (n) => { n = Math.max(0, Math.round(n || 0)); return n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1000 ? `${(n / 1000).toFixed(n >= 10000 ? 0 : 1)}k` : String(n); };
-  function el(tag, attrs, ...kids) {
-    const e = document.createElement(tag);
-    for (const [k, v] of Object.entries(attrs || {})) {
-      if (v == null || v === false) continue;
-      if (k === 'text') e.textContent = v;
-      else if (k === 'class') e.className = v;
-      else if (k.startsWith('on')) e.addEventListener(k.slice(2), v);
-      else e.setAttribute(k, v === true ? '' : v);
-    }
-    for (const c of kids.flat()) if (c != null && c !== false) e.append(c instanceof Node ? c : document.createTextNode(String(c)));
-    return e;
-  }
 
   const btn = el('button', { type: 'button', id: 'btn-usage', class: 'btn btn-icon tb-usage', 'aria-haspopup': 'dialog', 'aria-expanded': 'false',
     'aria-controls': 'usage-pop', 'aria-label': 'AI usage', title: 'AI usage: what was sent to your agent and what it wrote back' });

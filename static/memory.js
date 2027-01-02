@@ -12,6 +12,7 @@
  */
 (() => {
   'use strict';
+  const { addCSS } = window.RBDom;
   const rb = window.__rb;
   if (!rb) return;
   const { h, api, toast, toastErr, renderMD, ago } = rb;
@@ -71,9 +72,7 @@
   .mm-ab .d { font-size: 12px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
   .mm-ab-in { flex: 1; width: 100%; min-width: 120px; box-sizing: border-box; height: 32px; padding: 0 10px; border: 1px solid var(--rule); border-radius: var(--r, 3px); background: var(--sheet); color: var(--ink); font: 14px var(--sans); }
   `;
-  const style = document.createElement('style');
-  style.textContent = CSS;
-  document.head.appendChild(style);
+  addCSS(CSS);
 
   let view = null, data = null;
   // id -> the row with the box you are writing in: the same one each time the view is drawn again (as in static/weeks.js)

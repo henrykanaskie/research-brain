@@ -8,6 +8,7 @@
  */
 (() => {
   'use strict';
+  const { addCSS } = window.RBDom;
   const rb = window.__rb;
   if (!rb || !rb.setNodeFilter) return;
   const { S, h } = rb;
@@ -54,9 +55,7 @@
   .gv-pill .btn { height: 24px; border-radius: 12px; }
   body.review-open .gv { display: none; }
   `;
-  const style = document.createElement('style');
-  style.textContent = CSS;
-  document.head.appendChild(style);
+  addCSS(CSS);
 
   // ====================================================================== filter state
   const TYPES = [['paper', 'Papers'], ['note', 'Notes'], ['fragment', 'Fragments']];

@@ -16,22 +16,11 @@
  */
 (() => {
   'use strict';
+  const { el } = window.RBDom;
   const rb = window.__rb;
   if (!rb) return;
   const { S, api, toast } = rb;
   const $ = (sel, root = document) => root.querySelector(sel);
-  const el = (tag, attrs = {}, ...kids) => {
-    const n = document.createElement(tag);
-    for (const [k, v] of Object.entries(attrs || {})) {
-      if (v == null || v === false) continue;
-      if (k === 'text') n.textContent = v;
-      else if (k === 'class') n.className = v;
-      else if (k.startsWith('on') && typeof v === 'function') n.addEventListener(k.slice(2), v);
-      else n.setAttribute(k, v === true ? '' : v);
-    }
-    for (const c of kids.flat()) if (c != null && c !== false) n.append(c.nodeType ? c : document.createTextNode(String(c)));
-    return n;
-  };
   const kTok = (n) => (n >= 10000 ? `${Math.round(n / 1000)}k` : n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n));
   const LS = {
     get(k) { try { return JSON.parse(localStorage.getItem(k) || 'null'); } catch { return null; } },
@@ -41,7 +30,7 @@
 
   // ---------------------------------------------------------------- where the summary starts (the divider)
   // state for the open conversation: how many leading messages (of what the agent is sent) are summarised
-  let st = { key: '', len: -1, upto: 0, pinned: [], canUndo: false, canCompact: false }, locating = null;
+  let st = { key: '', len: -1, upto: 0, pinned: [], canUndo: false, canCompact: false };
   function locate(force) {
     const key = rb.chatKey(), history = rb.chatHistory();
     if (!force && st.key === key && st.len === history.length) return;
@@ -49,7 +38,7 @@
     if (!history.length) { st.canCompact = false; meter(null); if (st.upto) { st.upto = 0; rb.renderChat(); } return; }
     if (history.length < 8 && st.upto) { st.upto = 0; rb.renderChat(); }  // too short to have been compacted
     const want = key;
-    locating = api('POST', `/api/chats/${encodeURIComponent(key)}/compact/locate`, { history })
+    api('POST', `/api/chats/${encodeURIComponent(key)}/compact/locate`, { history })
       .then((d) => {
         if (rb.chatKey() !== want) return;
         const upto = history.length < 8 ? 0 : d.compacted || 0;

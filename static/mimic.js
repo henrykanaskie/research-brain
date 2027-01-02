@@ -11,6 +11,7 @@
  */
 (() => {
   'use strict';
+  const { el } = window.RBDom;
   const rb = window.__rb;
   if (!rb) return;
   const { toast, api } = rb;
@@ -18,14 +19,6 @@
   const form = $('#chat-form'), ta = $('#chat-input');
   if (!form || !ta) return;
   const box = $('.composer', form) || form;
-  const el = (tag, attrs = {}, ...kids) => {
-    const n = document.createElement(tag);
-    for (const [k, v] of Object.entries(attrs)) {
-      if (k === 'text') n.textContent = v; else if (k === 'class') n.className = v; else n.setAttribute(k, v);
-    }
-    n.append(...kids.filter(Boolean));
-    return n;
-  };
 
   let deck = null;  // { id, name, info (what was read: counts), share, file } or { pending: true, name }
   let seq = 0;
@@ -113,15 +106,22 @@
   /** A PowerPoint file given with the next question: added to your templates (not as the default) and read. */
   async function give(file) {
     if (!isDeck(file)) { toast('An old deck to mimic has to be a PowerPoint file (.pptx or .potx).', 'error'); return; }
-    const mine = ++seq;
-    deck = { pending: true, name: (file.name || 'the deck').replace(/\.(pptx|potx)$/i, '') };
-    paint();
-    try {
+    await take((file.name || 'the deck').replace(/\.(pptx|potx)$/i, ''), 'That deck could not be read', async () => {
       const fd = new FormData(); fd.append('file', file, file.name);
       const res = await fetch('/api/slides/templates?mimic=1', { method: 'POST', body: fd });
-      let t = null;
-      try { t = await res.json(); } catch { t = null; }
-      if (!res.ok || !t) throw new Error((t && typeof t.detail === 'string' && t.detail) || 'That deck could not be read');
+      const t = await res.json().catch(() => null);
+      if (!res.ok) throw new Error(t && typeof t.detail === 'string' ? t.detail : '');
+      return t;
+    }, file);
+  }
+  /** The deck that `read` gives, shown by its name meanwhile; `file`: what was dropped, when it was a file. */
+  async function take(name, failed, read, file, ms) {
+    const mine = ++seq;
+    deck = { pending: true, name };
+    paint();
+    try {
+      const t = await read(() => mine === seq);
+      if (!t || !t.id) throw new Error(failed);
       if (mine !== seq) return;  // removed, or another deck given, while this one was read
       deck = { id: t.id, name: t.name, info: t.mimic || null, share: !!(t.mimic && t.mimic.share), file };
       if (window.__rbMake && window.__rbMake.set) window.__rbMake.set('slides');  // giving a deck counts as picking Slides
@@ -129,7 +129,7 @@
     } catch (e) {
       if (mine !== seq) return;
       deck = null;
-      toast(e.message || 'That deck could not be read', 'error');
+      toast(e.message || failed, 'error', { ms });
     }
     paint();
     ta.focus();
@@ -154,25 +154,10 @@
       toast('A deck in OneDrive can be fetched from its link only in the research brain app. Here, download it from OneDrive and drop the file.', 'info', { ms: 9000 });
       return;
     }
-    const mine = ++seq;
     let named = '';
     try { const u = new URL(url); named = (u.searchParams.get('file') || decodeURIComponent(u.pathname).split('/').pop() || ''); } catch { named = ''; }
-    deck = { pending: true, name: /\.(pptx|potx)$/i.test(named) ? named.replace(/\.(pptx|potx)$/i, '') : 'the deck from OneDrive' };
-    paint();
-    try {
-      const t = await live.cloudFetch(url, () => { if (mine === seq) toast('Sign in to OneDrive in the window that opened.', 'info', { ms: 9000 }); }, 'deck');
-      if (!t || !t.id) throw new Error('That deck could not be downloaded from OneDrive');
-      if (mine !== seq) return;
-      deck = { id: t.id, name: t.name, info: t.mimic || null, share: !!(t.mimic && t.mimic.share) };
-      if (window.__rbMake && window.__rbMake.set) window.__rbMake.set('slides');
-      toast(`“${t.name}” will be mimicked by the next slides you ask for.`, 'ok');
-    } catch (e) {
-      if (mine !== seq) return;
-      deck = null;
-      toast(e.message || 'That deck could not be downloaded from OneDrive', 'error', { ms: 9000 });
-    }
-    paint();
-    ta.focus();
+    await take(/\.(pptx|potx)$/i.test(named) ? named.replace(/\.(pptx|potx)$/i, '') : 'the deck from OneDrive', 'That deck could not be downloaded from OneDrive',
+      (wanted) => live.cloudFetch(url, () => { if (wanted()) toast('Sign in to OneDrive in the window that opened.', 'info', { ms: 9000 }); }, 'deck'), undefined, 9000);
   }
 
   /** A deck already in your templates (by id), as the one to mimic. */

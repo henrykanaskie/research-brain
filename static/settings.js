@@ -8,6 +8,7 @@
  */
 (() => {
   'use strict';
+  const { el, addCSS, call, toast } = window.RBDom;
   const rb = () => window.__rb || null;
 
   const CSS = `
@@ -91,7 +92,6 @@
   .rb-profile-tag { margin-left: 8px; font: 500 11.5px/1 var(--sans); color: var(--ink-2); border: 1px solid var(--rule);
     border-radius: 3px; padding: 3px 6px; cursor: pointer; background: transparent; }
   .rb-profile-tag:hover { color: var(--ink); }
-  .ls-notes pre { white-space: pre-wrap; font: 12.5px/1.5 var(--sans); color: var(--ink-2); margin: 6px 0 0; max-height: 160px; overflow: auto; }
   .ls-h2 { font: 600 12.5px var(--sans); color: var(--ink); margin: 14px 0 2px; }
   .ls-adv > summary { font: 12.5px var(--sans); color: var(--ink-2); cursor: pointer; }
   .ls-adv[open] > summary { margin-bottom: 4px; }
@@ -102,7 +102,6 @@
   .ls-check:has(> input[type=radio]):hover { color: var(--ink); background: color-mix(in srgb, var(--ink) 4%, transparent); }
   .ls-check:has(> input[type=radio]:checked) { color: var(--ink); font-weight: 500; border-color: var(--ink); background: color-mix(in srgb, var(--ink) 6%, transparent); }
   .ls-check:has(> input[type=radio]) + .ls-check:has(> input[type=radio]) { margin-top: 2px; }
-  .ls-notes summary { font: 12.5px var(--sans); color: var(--ink-2); cursor: pointer; }
   .ls-agents { list-style: none; margin: 6px 0 0; padding: 0; }
   .ls-agents li { padding: 8px 0; border-bottom: 1px solid var(--rule); font: 13px/1.45 var(--sans); }
   .ls-agents li:last-child { border-bottom: 0; }
@@ -134,34 +133,8 @@
     background: var(--sheet); color: var(--ink); font: 12.5px var(--sans); min-width: 140px; }
   .ls-agents li.off .nm { color: var(--ink-2); }
   `;
-  const style = document.createElement('style');
-  style.textContent = CSS;
-  document.head.appendChild(style);
+  addCSS(CSS);
 
-  function el(tag, attrs, ...kids) {
-    const e = document.createElement(tag);
-    for (const [k, v] of Object.entries(attrs || {})) {
-      if (k === 'text') e.textContent = v;
-      else if (k.startsWith('on')) e.addEventListener(k.slice(2), v);
-      else if (v === true) e.setAttribute(k, '');
-      else if (v !== false && v != null) e.setAttribute(k, v);
-    }
-    for (const c of kids) if (c != null) e.append(c);
-    return e;
-  }
-  function toast(msg, kind = 'info', opts) {
-    const t = rb() && rb().toast;
-    if (t) return t(msg, kind, opts);
-    const box = document.getElementById('toasts');
-    if (box) { const n = el('div', { class: `toast ${kind}` }, el('span', { class: 't-msg', text: msg })); box.appendChild(n); setTimeout(() => n.remove(), 5000); }
-  }
-  async function api(path, opts = {}) {
-    const r = await fetch(path, opts);
-    let data = null; try { data = await r.json(); } catch { /* not JSON */ }
-    if (!r.ok) { const R = rb() || {}; const e = new Error(R.errText ? R.errText(data, r.status) : ((data && data.detail) || `HTTP ${r.status}`)); e.status = r.status; throw e; }
-    return data;
-  }
-  const json = (method, body) => ({ method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
 
   let LIB = null;
 
@@ -199,7 +172,7 @@
     close();
     let lib, prof, set;
     try {
-      [lib, prof, set] = await Promise.all([api('/api/library'), api('/api/profiles'), api('/api/settings')]);
+      [lib, prof, set] = await Promise.all([call('GET', '/api/library'), call('GET', '/api/profiles'), call('GET', '/api/settings')]);
     } catch (e) { toast(`Couldn’t load settings. ${e.message}`, 'error'); return; }
     LIB = lib; renderTag();
     const msg = el('div', { class: 'ls-msg', role: 'status' });
@@ -218,7 +191,7 @@
       mv.disabled = !!lib.move_legacy_pending;
       mv.addEventListener('click', async () => {
         try {
-          const r = await api('/api/library/move-legacy', { method: 'POST' });
+          const r = await call('POST', '/api/library/move-legacy');
           mv.disabled = true;
           if (r.restarting) { say('Moving your library and restarting…'); waitForRestart(msg); }
           else say(`Scheduled. Restart research_brain to move it, or stop it and run: ${r.command}`);
@@ -244,12 +217,12 @@
     create.addEventListener('click', async () => {
       const name = newName.value.trim().toLowerCase();
       if (!name) { newName.focus(); return; }
-      try { await api('/api/profiles', json('POST', { name })); say(`Created “${name}”.`); openSettings('profiles'); }
+      try { await call('POST', '/api/profiles', { name }); say(`Created “${name}”.`); openSettings('profiles'); }
       catch (e) { say(e.message, true); }
     });
     async function switchTo(name) {
       try {
-        const r = await api('/api/profiles/switch', json('POST', { name }));
+        const r = await call('POST', '/api/profiles/switch', { name });
         if (r.restarting) { say(`Opening “${name}”…`); waitForRestart(msg); }
         else if (r.restart_required) say(`“${name}” opens the next time research_brain starts. Restart it now to switch.`);
       } catch (e) { say(e.message, true); }
@@ -264,13 +237,13 @@
     // Open-access PDFs
     const auto = el('input', { type: 'checkbox' }); auto.checked = !!set.auto_open_access;
     auto.addEventListener('change', async () => {
-      try { await api('/api/settings', json('PUT', { auto_open_access: auto.checked })); say(auto.checked ? 'Free PDFs will be downloaded when you add papers.' : 'Free PDFs won’t be downloaded automatically.'); }
+      try { await call('PUT', '/api/settings', { auto_open_access: auto.checked }); say(auto.checked ? 'Free PDFs will be downloaded when you add papers.' : 'Free PDFs won’t be downloaded automatically.'); }
       catch (e) { say(e.message, true); }
     });
     const email = el('input', { type: 'email', value: set.unpaywall_email || '', placeholder: 'you@university.edu', spellcheck: 'false', 'aria-label': 'Contact email for Unpaywall' });
     const saveOA = el('button', { class: 'btn', type: 'button', text: 'Save' });
     saveOA.addEventListener('click', async () => {
-      try { await api('/api/settings', json('PUT', { unpaywall_email: email.value.trim() })); say(email.value.trim() ? 'Saved. Unpaywall will be searched by DOI.' : 'Saved. Unpaywall won’t be searched.'); }
+      try { await call('PUT', '/api/settings', { unpaywall_email: email.value.trim() }); say(email.value.trim() ? 'Saved. Unpaywall will be searched by DOI.' : 'Saved. Unpaywall won’t be searched.'); }
       catch (e) { say(e.message, true); }
     });
     const oaSec = el('section', { class: 'ls-sec' },
@@ -284,7 +257,7 @@
     const saveProxy = el('button', { class: 'btn', type: 'button', text: 'Save' });
     saveProxy.addEventListener('click', async () => {
       try {
-        const r = await api('/api/settings', json('PUT', { library_proxy: proxy.value.trim() }));
+        const r = await call('PUT', '/api/settings', { library_proxy: proxy.value.trim() });
         window.dispatchEvent(new CustomEvent('rb:settings-changed', { detail: r }));
         say(proxy.value.trim() ? 'Saved. Papers without a PDF have “Through your library”.' : 'Saved. No library link.');
       } catch (e) { say(e.message, true); }
@@ -323,7 +296,7 @@
       r.checked = (set.save_mode || 'link') === val;
       r.addEventListener('change', async () => {
         if (!r.checked) return;
-        try { await api('/api/settings', json('PUT', { save_mode: val })); say(val === 'pdf' ? 'The extension will save the PDF too.' : 'The extension will save the link and text, not the PDF.'); }
+        try { await call('PUT', '/api/settings', { save_mode: val }); say(val === 'pdf' ? 'The extension will save the PDF too.' : 'The extension will save the link and text, not the PDF.'); }
         catch (e) { say(e.message, true); }
       });
       modeSec.append(el('label', { class: 'ls-check' }, r, el('span', { text: label })));
@@ -334,8 +307,8 @@
     // the folder the app keeps the extension in (app/extension_sync.py): shown, and opened in Finder or Explorer
     const extPath = el('code', { id: 'ls-ext-folder', style: 'overflow-wrap:anywhere;user-select:text;-webkit-user-select:text', text: '…' });
     const extShow = el('button', { type: 'button', class: 'btn btn-text btn-sm', id: 'ls-ext-show', text: 'Show folder' });
-    extShow.addEventListener('click', async () => { try { await api('/api/extension/reveal', { method: 'POST' }); } catch (e) { say(e.message, true); } });
-    api('/api/status').then((s) => { if (s && s.extension) extPath.textContent = s.extension.folder; }).catch(() => {});
+    extShow.addEventListener('click', async () => { try { await call('POST', '/api/extension/reveal'); } catch (e) { say(e.message, true); } });
+    call('GET', '/api/status').then((s) => { if (s && s.extension) extPath.textContent = s.extension.folder; }).catch(() => {});
     const extSec = el('section', { class: 'ls-sec', id: 'ls-extension' },
       el('div', { class: 'ls-h', text: 'Connect the Chrome extension' }),
       el('ol', { class: 'ls-p', style: 'margin:4px 0 10px;padding-left:18px;display:flex;flex-direction:column;gap:4px' },
@@ -348,7 +321,7 @@
     extBtn.addEventListener('click', async () => {
       extBtn.disabled = true;
       try {
-        const d = await api('/api/extension/code', { method: 'POST' });
+        const d = await call('POST', '/api/extension/code');
         const codeEl = el('code', { class: 'ls-path', text: d.code, style: 'font-weight:600;letter-spacing:.08em;padding:4px 10px' });
         extCodeBox.hidden = false;
         extCodeBox.replaceChildren(
@@ -365,12 +338,12 @@
     const extList = el('ul', { class: 'ls-profiles', id: 'ls-ext-keys' });
     const loadExt = async () => {
       let d;
-      try { d = await api('/api/extension/keys'); } catch (e) { extList.replaceChildren(el('li', { class: 'n', text: e.message })); return; }
+      try { d = await call('GET', '/api/extension/keys'); } catch (e) { extList.replaceChildren(el('li', { class: 'n', text: e.message })); return; }
       extList.replaceChildren(...d.keys.map((x) => el('li', {},
         el('span', { class: 'nm', text: x.name }), el('span', { class: 'n', text: x.last_seen ? `last used ${window.__rb.ago(x.last_seen)}` : '' }), el('span', { class: 'grow' }),
         el('button', { type: 'button', class: 'btn btn-danger btn-sm', text: 'Revoke', onclick: async () => {
           if (!await window.__rb.confirmDialog('Revoke this browser?', 'Its extension stops reaching your library at once. You can connect it again with a new code.', 'Revoke')) return;
-          try { await api(`/api/extension/keys/${encodeURIComponent(x.id)}`, { method: 'DELETE' }); say('That browser can no longer reach your library.'); loadExt(); }
+          try { await call('DELETE', `/api/extension/keys/${encodeURIComponent(x.id)}`); say('That browser can no longer reach your library.'); loadExt(); }
           catch (e) { say(e.message, true); }
         } }))));
     };
@@ -534,12 +507,12 @@
       box);
     async function draw() {
       let r;
-      try { r = await api('/api/linked-folders'); } catch { return; }
+      try { r = await call('GET', '/api/linked-folders'); } catch { return; }
       const rows = r.folders.map((x) => {
         const check = el('button', { class: 'btn btn-sm', type: 'button', text: 'Check now', title: 'Add new PDFs, follow moved ones' });
         check.addEventListener('click', async () => {
           check.disabled = true;
-          try { await api(`/api/linked-folders/${x.id}/check`, json('POST', {})); say(`Checking ${x.name} for new and moved PDFs.`); setTimeout(draw, 2500); }
+          try { await call('POST', `/api/linked-folders/${x.id}/check`, {}); say(`Checking ${x.name} for new and moved PDFs.`); setTimeout(draw, 2500); }
           catch (e) { say(e.message, true); } finally { check.disabled = false; }
         });
         const drop = el('button', { class: 'btn btn-sm btn-text', type: 'button', text: 'Stop following' });
@@ -547,7 +520,7 @@
           const R = rb() || {};
           const ok = R.confirmDialog ? await R.confirmDialog(`Stop following “${x.name}”?`, `Its ${x.papers} paper${x.papers === 1 ? '' : 's'} stay in your library with your notes and highlights, but without their PDFs. Nothing in the folder is touched.`, 'Stop following') : true;
           if (!ok) return;
-          try { await api(`/api/linked-folders/${x.id}`, json('DELETE')); say(`Stopped following ${x.name}.`); draw(); if (R.refreshGraph) R.refreshGraph(); }
+          try { await call('DELETE', `/api/linked-folders/${x.id}`); say(`Stopped following ${x.name}.`); draw(); if (R.refreshGraph) R.refreshGraph(); }
           catch (e) { say(e.message, true); }
         });
         const job = x.job && x.job.state === 'running' ? ` · adding ${x.job.done} of ${x.job.total || '…'}` : '';
@@ -576,10 +549,10 @@
 
   async function renderSaveTo(sec, say) {
     let d, f;
-    try { [d, f] = await Promise.all([api('/api/documents-folder'), api('/api/papers-folder')]); } catch { return; }
+    try { [d, f] = await Promise.all([call('GET', '/api/documents-folder'), call('GET', '/api/papers-folder')]); } catch { return; }
     const n = (k, one, many) => `${d[k]} ${d[k] === 1 ? one : many}`;
     const openDocs = el('button', { class: 'btn', type: 'button', id: 'ls-documents-open', text: 'Open folder',
-      onclick: () => api('/api/documents-folder/reveal', json('POST', {})).catch((e) => say(e.message, true)) });
+      onclick: () => call('POST', '/api/documents-folder/reveal', {}).catch((e) => say(e.message, true)) });
     const pdfWhere = el('div');
     const change = el('button', { class: 'btn', type: 'button', id: 'ls-papers-change', text: 'Save PDFs somewhere else…' });
     const cloudBox = el('div', { id: 'ls-papers-cloud' });
@@ -593,7 +566,7 @@
           : el('div', null, el('div', { class: 'ls-path', id: 'ls-papers-path', text: f.folder }),
             el('p', { class: 'ls-p', text: `${count}, one file per paper, named after it; the same file is never stored twice.` })),
         el('div', { class: 'ls-row' }, inside ? null : el('button', { class: 'btn', type: 'button', text: 'Open folder',
-          onclick: () => api('/api/papers-folder/reveal', json('POST', {})).catch((e) => say(e.message, true)) }), change),
+          onclick: () => call('POST', '/api/papers-folder/reveal', {}).catch((e) => say(e.message, true)) }), change),
         el('p', { class: 'ls-p ls-hint', text: 'PDFs in the folders from step 1 are not copied: they stay where they are.' }));
       change.textContent = inside ? 'Save PDFs somewhere else…' : 'Change…';
       cloudBox.replaceChildren(...cloudParts(f));
@@ -603,13 +576,13 @@
       try {
         let to = null;
         try {
-          const r = await api('/api/pick-folder', json('POST', { prompt: 'Choose where research brain should save PDFs' }));
+          const r = await call('POST', '/api/pick-folder', { prompt: 'Choose where research brain should save PDFs' });
           to = r && r.path;
         } catch { to = await rb().promptDialog('Paste the folder where research brain should save PDFs:', { value: f.folder, okLabel: 'Use this folder' }); }
         to = (to || '').trim();
         if (!to) return;
         // first say what will happen, then do it only on your say-so (app/papers.py plan_move)
-        const p = await api('/api/papers-folder/plan', json('POST', { folder: to }));
+        const p = await call('POST', '/api/papers-folder/plan', { folder: to });
         if (p.same) { say('PDFs are already saved there.'); return; }
         if (p.clash.length) { say(`${p.to} already has different files named like yours (e.g. ${p.clash[0]}). Pick an empty folder.`, true); return; }
         if (!p.room) { say(`Not enough room on that disk for the ${p.moves} PDFs (${fmtMB(p.bytes)}). Free some space, or pick a folder on this disk.`, true); return; }
@@ -626,7 +599,7 @@
           const ok = R.confirmDialog ? await R.confirmDialog('Save PDFs in a new folder?', lines.join('\n\n'), `Move ${p.moves} PDF${p.moves === 1 ? '' : 's'}`) : false;
           if (ok !== true) return;
         }
-        const r = await api('/api/papers-folder', json('PUT', { folder: to }));
+        const r = await call('PUT', '/api/papers-folder', { folder: to });
         f = r; drawPdfs();
         say(r.moved ? `Moved ${r.moved} PDF${r.moved === 1 ? '' : 's'} to ${r.folder}. New PDFs go there too.` : `New PDFs will be saved in ${r.folder}.`);
       } catch (e) { say(e.message, true); } finally { change.disabled = false; }
@@ -647,7 +620,7 @@
       box.addEventListener('change', async () => {
         box.disabled = true;
         try {
-          const r = await api('/api/papers-folder/online-only', json('PUT', { on: box.checked }));
+          const r = await call('PUT', '/api/papers-folder/online-only', { on: box.checked });
           f = r;
           say(r.online_only ? `New PDFs stay online only: ${x.cloud} frees each one once it has uploaded it.` : 'New PDFs are kept on this computer.');
         } catch (e) { box.checked = !box.checked; say(e.message, true); } finally { box.disabled = false; }
@@ -667,7 +640,7 @@
   // ---------------------------------------------------------------- advanced: check a folder for papers you already have
   async function renderScan(box, say) {
     let f;
-    try { f = await api('/api/papers-folder'); } catch { return; }
+    try { f = await call('GET', '/api/papers-folder'); } catch { return; }
     const scanIn = el('input', { type: 'text', id: 'ls-scan-folder', spellcheck: 'false', value: f.downloads, 'aria-label': 'Folder to check' });
     const scanPick = chooseFolderButton(scanIn, 'Choose a folder to check for papers', say);
     const deep = el('input', { type: 'checkbox', id: 'ls-scan-deep' });
@@ -675,7 +648,7 @@
     const out = el('div', { class: 'ls-scan-out', id: 'ls-scan-out' });
     scanBtn.addEventListener('click', async () => {
       scanBtn.disabled = true; out.replaceChildren(el('p', { class: 'ls-p', text: 'Reading the PDFs in that folder…' }));
-      try { drawScan(out, await api('/api/papers/scan', json('POST', { folder: scanIn.value.trim(), recursive: deep.checked })), say); }
+      try { drawScan(out, await call('POST', '/api/papers/scan', { folder: scanIn.value.trim(), recursive: deep.checked }), say); }
       catch (e) { out.replaceChildren(); say(e.message, true); } finally { scanBtn.disabled = false; }
     });
     box.append(el('div', { class: 'ls-h2', text: 'Check a folder for papers you already have' }),
@@ -696,7 +669,7 @@
     if (ok !== true) return;
     if (button) button.disabled = true;
     try {
-      const t = await api('/api/papers/trash-copies', json('POST', { paths }));
+      const t = await call('POST', '/api/papers/trash-copies', { paths });
       say(`Moved ${t.trashed.length} to the Trash${t.refused.length ? `; left ${t.refused.length} that no longer match the library's copy` : ''}.`);
       if (button) button.textContent = 'Done';
     } catch (e) { if (button) button.disabled = false; say(e.message, true); }
@@ -728,7 +701,7 @@
         if (!paths.length) return;
         add.disabled = true; add.textContent = `Adding ${paths.length}…`;
         try {
-          const a = await api('/api/papers/import-files', json('POST', { paths, mode: 'copy' }));
+          const a = await call('POST', '/api/papers/import-files', { paths, mode: 'copy' });
           say(`Added ${a.added.length}${a.duplicates.length ? `, ${a.duplicates.length} were already in your library` : ''}${a.failed.length ? `, ${a.failed.length} couldn’t be read` : ''}.`);
           add.textContent = 'Done';
           if (window.__rb && window.__rb.refreshGraph) window.__rb.refreshGraph();
@@ -758,7 +731,7 @@
     b.addEventListener('click', async () => {
       b.disabled = true; const label = b.textContent; b.textContent = 'Choosing…';
       try {
-        const r = await api('/api/pick-folder', json('POST', { prompt }));
+        const r = await call('POST', '/api/pick-folder', { prompt });
         if (r && r.path) { input.value = r.path; if (onPicked) await onPicked(r.path); }
       } catch (e) { say(e.message, true); }
       finally { b.disabled = false; b.textContent = label; }
@@ -773,7 +746,7 @@
   };
   async function renderKeys(sec, say) {
     let st;
-    try { st = await api('/api/lookup-keys'); } catch { return; }
+    try { st = await call('GET', '/api/lookup-keys'); } catch { return; }
     for (const [sid, k] of Object.entries(st)) {
       const inp = el('input', { type: 'password', autocomplete: 'off', spellcheck: 'false', id: `ls-key-${sid}`,
         placeholder: k.set ? `Saved (ends ${k.hint.replace('…', '')})` : `${k.name} API key`, 'aria-label': `${k.name} API key` });
@@ -781,14 +754,14 @@
       const forget = el('button', { class: 'btn btn-text', type: 'button', text: 'Remove', hidden: !k.set || k.from_env });
       save.addEventListener('click', async () => {
         try {
-          const out = await api('/api/lookup-keys', json('PUT', { service: sid, key: inp.value.trim() }));
+          const out = await call('PUT', '/api/lookup-keys', { service: sid, key: inp.value.trim() });
           inp.value = ''; inp.placeholder = out[sid].set ? `Saved (ends ${out[sid].hint.replace('…', '')})` : `${k.name} API key`;
           forget.hidden = !out[sid].set;
           say(out[sid].set ? `${k.name} key saved.` : `${k.name} key removed.`);
         } catch (e) { say(e.message, true); }
       });
       forget.addEventListener('click', async () => {
-        try { await api('/api/lookup-keys', json('PUT', { service: sid, key: '' })); inp.placeholder = `${k.name} API key`; forget.hidden = true; say(`${k.name} key removed.`); }
+        try { await call('PUT', '/api/lookup-keys', { service: sid, key: '' }); inp.placeholder = `${k.name} API key`; forget.hidden = true; say(`${k.name} key removed.`); }
         catch (e) { say(e.message, true); }
       });
       sec.append(el('div', { class: 'ls-key' },
@@ -821,7 +794,7 @@
     // ---- your plan (app/planlimits.py): when to ask before the last of it, which plan, your own limits
     const WIN = [['five_hour', '5-hour session'], ['day', 'Day'], ['seven_day', 'Week'], ['month', 'Month']];
     async function planSave(patch, msg) {
-      try { await api('/api/plan-usage/settings', json('PUT', patch)); if (msg) say(msg); if (window.__rbUsage) window.__rbUsage.refresh(); }
+      try { await call('PUT', '/api/plan-usage/settings', patch); if (msg) say(msg); if (window.__rbUsage) window.__rbUsage.refresh(); }
       catch (e) { say(e.message, true); }
     }
     function paintPlan(d) {
@@ -871,7 +844,7 @@
         el('div', { class: 'ls-row' }, el('span', { class: 'ls-p', text: 'Counted in ' }), unit),
         el('div', { class: 'ls-row ls-plan-lims' }, ...inputs.map(([, i]) => i)), el('div', { class: 'ls-row' }, saveLim)));
     }
-    api('/api/plan-usage').then(paintPlan).catch(() => {});
+    call('GET', '/api/plan-usage').then(paintPlan).catch(() => {});
     let cur = null;
     // one save after another: two sent at once (Deep, then Fast at once) reach the server on two threads in either
     // order, and the earlier choice could be the one kept, and painted
@@ -881,7 +854,7 @@
         // the controls already show what was chosen: they are drawn again only when it could not be saved. Drawn
         // again after every save, they were replaced under a second click made straight after the first, and that
         // click chose nothing (a release test once, and anyone quick with the mouse).
-        try { cur = await api('/api/ai-usage', json('PUT', patch)); say(msg); }
+        try { cur = await call('PUT', '/api/ai-usage', patch); say(msg); }
         catch (e) { paint(); say(e.message, true); }
       });
       return saving;
@@ -916,10 +889,10 @@
       const pol = el('input', { type: 'checkbox', id: 'ls-auto-polish', disabled: true });
       const polNote = el('span', { text: 'Polish figures automatically: after an answer, your AI looks at a picture of each chart or diagram it made and improves it. One extra request per figure.' });
       box.append(el('label', { class: 'ls-check', for: 'ls-auto-polish' }, pol, polNote));
-      api('/api/blocks/polish').then((p) => {
+      call('GET', '/api/blocks/polish').then((p) => {
         pol.checked = !!(p.saved != null ? p.saved : p.auto); pol.disabled = false;
         if (!p.available) polNote.textContent += ` (${p.agent || 'Your current AI'} doesn't accept image input in locked mode; this will run automatically whenever you use Claude Code or a local vision model.)`;
-        pol.addEventListener('change', () => api('/api/blocks/polish', json('PUT', { auto: pol.checked }))
+        pol.addEventListener('change', () => call('PUT', '/api/blocks/polish', { auto: pol.checked })
           .then(() => { say(pol.checked ? 'New figures will be polished automatically when your AI supports images.' : 'Figures are polished only when you press Polish.'); if (window.RBHarness) window.RBHarness.loadSetting(); })
           .catch((e) => say(e.message, true)));
       }).catch(() => {});
@@ -948,7 +921,7 @@
           top ? el('span', { class: 'm', text: ` · ${top}` }) : null),
         el('p', { class: 'ls-p', text: (u.reported ? 'Counted in tokens as your agent reports them: the count your plan goes by.' : 'An estimate in tokens (characters ÷ 4): your agent reported no token counts.') + ' Input is what you typed (your questions, follow-ups and text you pasted in). Output is everything else research brain used your plan for: the papers, notes and conversation it sent along, and what the AI wrote back.' + (u.untyped ? ' Older requests didn’t record what you typed, so they show no input.' : '') }));
     }
-    api('/api/ai-usage').then((d) => { cur = d; paint(); }).catch((e) => box.replaceChildren(el('p', { class: 'ls-p', text: `Couldn’t load AI usage: ${e.message}` })));
+    call('GET', '/api/ai-usage').then((d) => { cur = d; paint(); }).catch((e) => box.replaceChildren(el('p', { class: 'ls-p', text: `Couldn’t load AI usage: ${e.message}` })));
     return head;
   }
 
@@ -967,7 +940,7 @@
     list.replaceChildren(el('li', { class: 'sub', text: 'Checking which AI tools are on this computer…' }));
     if (checks) checks.replaceChildren(el('li', { class: 'sub', text: 'Checking which AI tools are on this computer…' }));
     let data;
-    try { data = await (window.__rbAgents ? window.__rbAgents(fresh ? 'probe' : true) : api('/api/agents' + (fresh ? '?fresh=true' : ''))); }
+    try { data = await (window.__rbAgents ? window.__rbAgents(fresh ? 'probe' : true) : call('GET', '/api/agents' + (fresh ? '?fresh=true' : ''))); }
     catch (e) { for (const l of [list, checks]) if (l) l.replaceChildren(el('li', { class: 'sub', text: `Couldn’t check. ${e.message}` })); return; }
     list.replaceChildren();
     if (checks) checks.replaceChildren();
@@ -980,7 +953,7 @@
       radio.checked = a.id === data.active;
       const choose = async (extra = {}) => {
         try {
-          const r = await api('/api/agents/active', json('PUT', Object.assign({ id: a.id }, extra)));
+          const r = await call('PUT', '/api/agents/active', Object.assign({ id: a.id }, extra));
           const ok = r.agent && r.agent.detection && r.agent.detection.available;
           say(ok ? `research_brain now uses ${a.name}.` : `Saved: ${a.name}. It isn’t ready yet. ${(r.agent.detection || {}).note || ''}`, !ok);
           const app = rb(); if (app && app.loadStatus) app.loadStatus();
@@ -1017,7 +990,7 @@
           out.className = 'ag-test-out';
           out.textContent = `Asking ${a.name} one small question…`;
           try {
-            const r = await api('/api/agents/test', json('POST', { id: a.id }));
+            const r = await call('POST', '/api/agents/test', { id: a.id });
             out.classList.add(r.ok ? 'ok' : 'bad');
             out.textContent = r.ok ? `It works: answered “${r.answer}” in ${r.seconds} s.` : r.error;
           } catch (e) { out.classList.add('bad'); out.textContent = e.message; }
@@ -1137,7 +1110,7 @@
 
   /** The passphrase never goes in an address: it is sent once as JSON, the server holds it in memory for two
    *  minutes under an id that works once, and the download or the import names that id. */
-  const holdPassphrase = async (passphrase) => (await api('/api/vault/passphrase', json('POST', { passphrase }))).id;
+  const holdPassphrase = async (passphrase) => (await call('POST', '/api/vault/passphrase', { passphrase })).id;
 
   /** Export: first what the file holds and an optional passphrase, then how big it will be and whether there's
    *  room (sizes only, so nothing in OneDrive downloads), and a choice about PDFs that are online only, then the
@@ -1146,7 +1119,7 @@
     const mb = (b) => (b >= 1e9 ? (b / 1e9).toFixed(1) + ' GB' : Math.max(1, Math.round(b / 1e6)) + ' MB');
     let online = false, passphrase = '';
     try {
-      let p = await api(`/api/vault/export/plan?pdfs=${pdfs}&online=false`);
+      let p = await call('GET', `/api/vault/export/plan?pdfs=${pdfs}&online=false`);
       const choice = await exportDialog(p.warning);
       if (!choice) return;
       passphrase = choice.passphrase;
@@ -1156,7 +1129,7 @@
           `They’re in the cloud, not on this computer. Leaving them out keeps the zip small and downloads nothing; they stay safe where they are.\n\nPutting them in downloads them first (${mb(p.online_bytes)}), and they stay on this computer afterwards.`,
           'Leave them out', `Download and include (${mb(p.online_bytes)})`);
         if (c === false) return;
-        if (c === 'alt') { online = true; p = await api(`/api/vault/export/plan?pdfs=${pdfs}&online=true`); }
+        if (c === 'alt') { online = true; p = await call('GET', `/api/vault/export/plan?pdfs=${pdfs}&online=true`); }
       }
       if (!p.room) {
         toast(`Not enough space for the library zip: it needs about ${p.need_text} (the zip, then your downloaded copy), and ${p.free_text} is free.${pdfs ? ' Try exporting without the PDFs.' : ''}`, 'error', { ms: 12000 });
@@ -1213,7 +1186,7 @@
             url += `&pass_id=${encodeURIComponent(await holdPassphrase(passphrase))}`;
           }
           say(`Importing ${f.name}…`);
-          const r = await api(url, { method: 'POST', headers: { 'Content-Type': 'application/zip' }, body: f });
+          const r = await call('POST', url, null, { headers: { 'Content-Type': 'application/zip' }, body: f });
           // (Settings opened again, with the new profile in the list: said there, the old line is gone with the old window)
           const allows = (r.allows || []).length ? `Settings that came with it: ${r.allows.join('; ')}. Change them in Library settings, Permissions, after switching to it.` : '';
           const remembers = r.remembers ? `Memory that came with it: ${r.remembers}. Read and delete it in Memory, above the chat, after switching to it.` : '';
@@ -1273,12 +1246,12 @@
     for (const [k, v] of Object.entries(now)) if (JSON.stringify(v) !== JSON.stringify(pushed[k])) diff[k] = v;
     for (const k of Object.keys(pushed)) if (!(k in now) && k !== 'lastNote') diff[k] = null;
     if (!Object.keys(diff).length) return;
-    try { await api('/api/ui-state', json('PUT', { state: diff })); pushed = Object.assign({}, pushed, diff); for (const k in diff) if (diff[k] === null) delete pushed[k]; }
+    try { await call('PUT', '/api/ui-state', { state: diff }); pushed = Object.assign({}, pushed, diff); for (const k in diff) if (diff[k] === null) delete pushed[k]; }
     catch { /* offline: try again next tick */ }
   }
   async function restore() {
     let srv;
-    try { srv = await api('/api/ui-state'); } catch { /* not there: what this browser has is used */ }
+    try { srv = await call('GET', '/api/ui-state'); } catch { /* not there: what this browser has is used */ }
     const state = (srv && srv.state) || {};
     await window.RBDrafts.ready;
     try {
@@ -1323,7 +1296,7 @@
     const slot = document.getElementById('settings-slot');
     if (slot) slot.replaceWith(item); else exportBtn.before(item);  // first in the Settings menu
   }
-  api('/api/library').then((lib) => {
+  call('GET', '/api/library').then((lib) => {
     LIB = lib; renderTag();
     let seen = false; try { seen = sessionStorage.getItem('rb.legacy-notice') === '1'; sessionStorage.setItem('rb.legacy-notice', '1'); } catch { /* ignore */ }
     if (lib.legacy && !seen) toast('Your library is in the app folder. Open Settings › Library settings to move it somewhere safe from updates.');

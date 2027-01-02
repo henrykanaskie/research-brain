@@ -15,9 +15,8 @@
  */
 (() => {
   'use strict';
-  const rb = () => window.__rb || null;
-  const css = document.createElement('style');
-  css.textContent = `
+  const { el, addCSS } = window.RBDom;
+  addCSS(`
   .su-list { list-style: none; margin: 8px 0 0; padding: 0; border-top: 1px solid var(--rule); }
   .su-list > li { padding: 8px 0; border-bottom: 1px solid var(--rule); display: grid; grid-template-columns: 1fr auto; gap: 2px 12px; align-items: start; }
   .su-name { font: 600 13px/1.4 var(--sans); color: var(--ink); }
@@ -34,28 +33,9 @@
   .su-where summary { cursor: pointer; }
   .su-where ul { margin: 6px 0 0; padding-left: 18px; columns: 2; column-gap: 24px; }
   .su-where li { break-inside: avoid; overflow-wrap: anywhere; }
-  `;
-  document.head.appendChild(css);
+  `);
 
-  function el(tag, attrs, ...kids) {
-    const e = document.createElement(tag);
-    for (const [k, v] of Object.entries(attrs || {})) {
-      if (k === 'text') e.textContent = v;
-      else if (k.startsWith('on')) e.addEventListener(k.slice(2), v);
-      else if (v === true) e.setAttribute(k, '');
-      else if (v !== false && v != null) e.setAttribute(k, v);
-    }
-    for (const c of kids) if (c != null) e.append(c);
-    return e;
-  }
-  async function call(method, path, body) {
-    const app = rb();
-    if (app && app.api) return app.api(method, path, body);
-    const res = await fetch(path, body ? { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : { method });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) { const e = new Error(data.detail || `The request failed (${res.status})`); e.status = res.status; throw e; }
-    return data;
-  }
+  const call = (...a) => window.__rb.api(...a);
   const changed = (data) => window.dispatchEvent(new CustomEvent('rb:programs', { detail: data }));
 
   /** Point at the file for program `id` yourself. Resolves with the new listing, or null when cancelled or when

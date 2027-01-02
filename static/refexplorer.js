@@ -5,6 +5,7 @@
  */
 (() => {
   'use strict';
+  const { el, addCSS, toast } = window.RBDom;
   const rb = () => window.__rb || null;
   const C = () => (window.RB && window.RB.commands) || null;
 
@@ -73,31 +74,9 @@
   .rx-pick-item-t { font: 500 13px/1.35 var(--sans); color: var(--ink); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .rx-pick-item-m { flex: none; font: 500 11.5px var(--sans); color: var(--ink-3); }
   `;
-  const stEl = document.createElement('style');
-  stEl.textContent = CSS;
-  document.head.appendChild(stEl);
+  addCSS(CSS);
 
-  const el = (tag, attrs = {}, ...kids) => {
-    const n = document.createElement(tag);
-    for (const [k, v] of Object.entries(attrs)) {
-      if (v == null || v === false) continue;
-      if (k === 'class') n.className = v;
-      else if (k === 'text') n.textContent = v;
-      else if (k.startsWith('on')) n.addEventListener(k.slice(2), v);
-      else n.setAttribute(k, v === true ? '' : String(v));
-    }
-    for (const c of kids.flat()) if (c != null) n.append(c);
-    return n;
-  };
-  const api = async (method, path, body) => {
-    const app = rb();
-    if (app && app.api) return app.api(method, path, body);
-    const r = await fetch(path, { method, headers: { 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
-    const d = await r.json().catch(() => ({}));
-    if (!r.ok) throw new Error(d.detail || `HTTP ${r.status}`);
-    return d;
-  };
-  const toast = (m, k, opts) => (rb() && rb().toast ? rb().toast(m, k, opts) : null);
+  const api = (...a) => window.__rb.api(...a);
   const fmtAuthors = (a) => {
     const xs = Array.isArray(a) ? a.filter(Boolean) : [];
     if (!xs.length) return '';
@@ -447,17 +426,16 @@
   function renderPicker() {
     const curNode = rb() && rb().S && rb().S.cur;
     const allPapers = allNodes().filter((n) => n.type === 'paper');
-    const q = (state.pickQuery || '').trim().toLowerCase();
-    let papers = q
-      ? allPapers.filter((p) => (p.title || '').toLowerCase().includes(q)
-          || (Array.isArray(p.authors) ? p.authors.join(' ') : String(p.authors || '')).toLowerCase().includes(q)
-          || String(p.year || '').includes(q))
-      : allPapers.slice();
-    papers.sort((a, b) => {
-      if (curNode && a.id === curNode.id) return -1;
-      if (curNode && b.id === curNode.id) return 1;
-      return (a.title || '').localeCompare(b.title || '');
-    });
+    /** The papers whose title, authors or year have what is typed, the open one first. */
+    const found = () => {
+      const q = (state.pickQuery || '').trim().toLowerCase();
+      const has = (s) => String(s || '').toLowerCase().includes(q);
+      return allPapers.filter((p) => !q || has(p.title) || has(Array.isArray(p.authors) ? p.authors.join(' ') : p.authors) || has(p.year)).sort((a, b) => {
+        if (curNode && a.id === curNode.id) return -1;
+        if (curNode && b.id === curNode.id) return 1;
+        return (a.title || '').localeCompare(b.title || '');
+      });
+    };
 
     const paperList = el('div', { class: 'rx-pick-list' });
     const fillPapers = (items) => {
@@ -476,25 +454,14 @@
           el('span', { class: 'rx-pick-item-m', text: isCur ? 'Open now' : (p.year ? String(p.year) : '') }));
       }));
     };
-    fillPapers(papers);
+    fillPapers(found());
 
     const searchIn = el('input', {
       type: 'search', class: 'rx-pick-search', placeholder: 'Filter your papers…',
       'aria-label': 'Filter papers', value: state.pickQuery,
       oninput: (e) => {
         state.pickQuery = e.target.value;
-        const term = state.pickQuery.trim().toLowerCase();
-        const filtered = term
-          ? allPapers.filter((p) => (p.title || '').toLowerCase().includes(term)
-              || (Array.isArray(p.authors) ? p.authors.join(' ') : String(p.authors || '')).toLowerCase().includes(term)
-              || String(p.year || '').includes(term))
-          : allPapers.slice();
-        filtered.sort((a, b) => {
-          if (curNode && a.id === curNode.id) return -1;
-          if (curNode && b.id === curNode.id) return 1;
-          return (a.title || '').localeCompare(b.title || '');
-        });
-        fillPapers(filtered);
+        fillPapers(found());
       },
     });
 

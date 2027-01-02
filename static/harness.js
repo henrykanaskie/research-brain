@@ -13,18 +13,9 @@
  */
 (() => {
   'use strict';
+  const { el, say } = window.RBDom;
   const POLISHABLE = new Set(['chart', 'diagram', 'mermaid', 'svg', 'page']);
   const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
-  const el = (tag, attrs = {}, ...kids) => {
-    const n = document.createElement(tag);
-    for (const [k, v] of Object.entries(attrs)) {
-      if (v == null || v === false) continue;
-      if (k === 'text') n.textContent = v; else if (k.startsWith('on')) n.addEventListener(k.slice(2), v); else n.setAttribute(k, v === true ? '' : v);
-    }
-    for (const c of kids) if (c != null) n.append(c);
-    return n;
-  };
-  const say = (msg, kind = 'ok') => { const rb = window.__rb; if (rb && rb.toast) rb.toast(msg, kind); };
   const hash = (s) => { let h = 5381; for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) | 0; return (h >>> 0).toString(36); };
   const store = {
     get(k, d) { try { return JSON.parse(localStorage.getItem(k) || 'null') || d; } catch { return d; } },

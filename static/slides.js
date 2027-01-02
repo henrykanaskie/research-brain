@@ -19,6 +19,7 @@
  */
 (() => {
   'use strict';
+  const { el, toast, call: api } = window.RBDom;
   const B = () => window.RBBlocks || null;
   if (!B()) return;
 
@@ -334,33 +335,7 @@
     if (!odd) return Promise.resolve();
     return Promise.race([document.fonts.load('16px "Libertinus Math"', odd).catch(() => []), new Promise((r) => setTimeout(r, 3000))]).then(() => {});
   }
-  function el(tag, attrs, ...kids) {
-    const e = document.createElement(tag);
-    for (const [k, v] of Object.entries(attrs || {})) {
-      if (v == null || v === false) continue;
-      if (k === 'text') e.textContent = v;
-      else if (k === 'class') e.className = v;
-      else if (k.startsWith('on') && typeof v === 'function') e.addEventListener(k.slice(2), v);
-      else e.setAttribute(k, v === true ? '' : v);
-    }
-    for (const k of kids.flat()) if (k != null && k !== false) e.append(k.nodeType ? k : document.createTextNode(String(k)));
-    return e;
-  }
   const SVGNS = 'http://www.w3.org/2000/svg';
-  async function api(method, url, body) {
-    const opt = { method, headers: {} };
-    if (body instanceof FormData) opt.body = body;
-    else if (body !== undefined) { opt.headers['Content-Type'] = 'application/json'; opt.body = JSON.stringify(body); }
-    const r = await fetch(url, opt);
-    let d = null;
-    try { d = await r.json(); } catch { d = null; }
-    if (!r.ok) {
-      const det = d && d.detail;
-      throw Object.assign(new Error(typeof det === 'string' ? det : `Something went wrong (${r.status})`), { status: r.status, data: d });
-    }
-    return d;
-  }
-  const toast = (msg, kind) => { const rb = window.__rb; if (rb && rb.toast) rb.toast(msg, kind || 'info'); };
 
   // ---------------------------------------------------------------- bullets as text and back
   function itemsToText(items) {
@@ -752,15 +727,14 @@
   };
   const role = (n, p) => { if (p.role) n.dataset.role = p.role; if (p.role === 'bg') n.classList.add('sl-bg'); shade(n, p); return n; };
   function drawPrims(slide, prims, figs) {
-    let svg = null;
-    const lines = () => {
-      if (!svg) {
-        svg = document.createElementNS(SVGNS, 'svg');
-        svg.setAttribute('class', 'sp-line');
-        svg.setAttribute('viewBox', '0 0 960 540');
-        svg.setAttribute('preserveAspectRatio', 'none');
+    /** One drawing in a layer of its own over the whole slide (960 x 540), which keeps the drawing order. */
+    const layer = (p, tag, attrs) => {
+      const [s, g] = ['svg', tag].map((t) => document.createElementNS(SVGNS, t));
+      for (const [n, of] of [[s, { class: 'sp-line', viewBox: '0 0 960 540', preserveAspectRatio: 'none' }], [g, attrs]]) {
+        for (const [k, v] of Object.entries(of)) if (v != null) n.setAttribute(k, v);
       }
-      return svg;
+      s.append(g);
+      slide.append(role(s, p));
     };
     for (const p of prims || []) {
       if (p.type === 'rect' || p.type === 'oval') {
@@ -788,40 +762,14 @@
         turn(n, p);
         slide.append(role(n, p));
       } else if (p.type === 'path') {  // a freeform or preset shape from a template, in the 960 x 540 box
-        const s = document.createElementNS(SVGNS, 'svg');
-        s.setAttribute('class', 'sp-line'); s.setAttribute('viewBox', '0 0 960 540'); s.setAttribute('preserveAspectRatio', 'none');
-        const g = document.createElementNS(SVGNS, 'path');
-        g.setAttribute('d', p.d || '');
-        g.setAttribute('fill', p.fill || 'none');
-        if (p.line) { g.setAttribute('stroke', p.line); g.setAttribute('stroke-width', p.lw || 1); }
-        if (p.alpha != null) g.setAttribute('opacity', String(p.alpha));
-        s.append(g);
-        slide.append(role(s, p));
+        layer(p, 'path', { d: p.d || '', fill: p.fill || 'none', ...(p.line ? { stroke: p.line, 'stroke-width': p.lw || 1 } : {}), opacity: p.alpha });
       } else if (p.type === 'poly') {
         // icons and hand-drawn strokes: the same points as the file's freeform shape, round ends like its stroke
-        const s = document.createElementNS(SVGNS, 'svg');
-        s.setAttribute('class', 'sp-line'); s.setAttribute('viewBox', '0 0 960 540'); s.setAttribute('preserveAspectRatio', 'none');
         const pts = (p.pts || []).map(([x, y]) => `${(x * 960).toFixed(2)},${(y * 540).toFixed(2)}`).join(' ');
-        const g = document.createElementNS(SVGNS, p.closed ? 'polygon' : 'polyline');
-        g.setAttribute('points', pts);
-        g.setAttribute('fill', p.fill || 'none');
-        if (p.line) {
-          g.setAttribute('stroke', p.line); g.setAttribute('stroke-width', p.lw || 1);
-          g.setAttribute('stroke-linecap', 'round'); g.setAttribute('stroke-linejoin', 'round');
-        }
-        if (p.alpha != null) g.setAttribute('opacity', String(p.alpha));
-        s.append(g);
-        slide.append(role(s, p));
+        layer(p, p.closed ? 'polygon' : 'polyline', { points: pts, fill: p.fill || 'none', opacity: p.alpha,
+          ...(p.line ? { stroke: p.line, 'stroke-width': p.lw || 1, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' } : {}) });
       } else if (p.type === 'line') {
-        // each line in its own layer keeps the drawing order (a line under the text drawn after it)
-        const s = document.createElementNS(SVGNS, 'svg');
-        s.setAttribute('class', 'sp-line'); s.setAttribute('viewBox', '0 0 960 540'); s.setAttribute('preserveAspectRatio', 'none');
-        const l = document.createElementNS(SVGNS, 'line');
-        l.setAttribute('x1', p.x1 * 960); l.setAttribute('y1', p.y1 * 540); l.setAttribute('x2', p.x2 * 960); l.setAttribute('y2', p.y2 * 540);
-        l.setAttribute('stroke', p.color); l.setAttribute('stroke-width', p.lw || 1);
-        if (p.dash) l.setAttribute('stroke-dasharray', '6 4');
-        s.append(l);
-        slide.append(role(s, p));
+        layer(p, 'line', { x1: p.x1 * 960, y1: p.y1 * 540, x2: p.x2 * 960, y2: p.y2 * 540, stroke: p.color, 'stroke-width': p.lw || 1, 'stroke-dasharray': p.dash ? '6 4' : null });
       } else if (p.type === 'text') {
         const n = box(el('div', { class: 'sp sp-t' + (p.valign === 'm' ? ' m' : p.valign === 'b' ? ' b' : '') + (p.ov || (p.paras || []).some((q) => q.segs) ? ' ov' : '') + (p.nowrap ? ' nw' : '') }), p);
         if (p.inset) n.style.padding = [p.inset[1], p.inset[2], p.inset[3], p.inset[0]].map((v) => fs(v || 0)).join(' ');  // [l, t, r, b]
@@ -887,7 +835,6 @@
         slide.append(t);
       }
     }
-    void lines;
     return slide;
   }
 
@@ -1510,18 +1457,14 @@
     function field(label, node) { return [el('label', { text: label, for: node.id }), node]; }
     let uid = 0;
     const id = () => `sl-f-${Date.now().toString(36)}-${uid++}`;
-    function input(value, on, attrs = {}) {
-      const n = el('input', { type: 'text', id: id(), ...attrs });
+    function typed(tag, attrs, value, on) {
+      const n = el(tag, { id: id(), ...attrs });
       n.value = value || '';
       n.addEventListener('input', () => { on(n.value); changed(false); });
       return n;
     }
-    function area(value, on, attrs = {}) {
-      const n = el('textarea', { id: id(), ...attrs });
-      n.value = value || '';
-      n.addEventListener('input', () => { on(n.value); changed(false); });
-      return n;
-    }
+    const input = (value, on, attrs) => typed('input', { type: 'text', ...attrs }, value, on);
+    const area = (value, on, attrs) => typed('textarea', attrs, value, on);
     // ---- a figure from a paper in the library (app/slides_paperfig.py): pick the paper, then one of the figures
     // found in its PDF (or a page of it), adjust the part shown, edit the credit
     const pf = { open: false, q: '', papers: null, paper: null, data: null, page: 0, box: null, err: '' };
@@ -2203,12 +2146,7 @@
         if (k === 'Enter' && e.target.tagName === 'BUTTON' && !keys.pending()) return;
         if (keys.handle(e)) return;
         if ((k === 'f' || k === 'F') && canFull) { e.preventDefault(); toggleFull(); }
-        else if (k === 'Tab') {  // the focus stays in the presentation
-          const b = [...ov.querySelectorAll('button')].filter((x) => !x.hidden && !x.disabled);
-          if (!b.length) return;
-          const at = b.indexOf(document.activeElement);
-          if (e.shiftKey && at <= 0) { e.preventDefault(); b[b.length - 1].focus(); } else if (!e.shiftKey && at === b.length - 1) { e.preventDefault(); b[0].focus(); }
-        }
+        else if (k === 'Tab') keepIn(e, ov.querySelectorAll('button'));
       });
       prev.addEventListener('click', () => go(-1)); next.addEventListener('click', () => go(1));
       full.addEventListener('click', toggleFull); close.addEventListener('click', () => leave(false));
@@ -2453,6 +2391,12 @@
     const spare = deck.planned.filter((q) => q.backup).length;
     return `${deckNo(deck.planned[i], i)} / ${deck.planned.length - spare - (spare ? 1 : 0)}`;
   }
+  /** Tab from the last of a presentation's buttons goes to the first, and back. */
+  function keepIn(e, all) {
+    const b = [...all].filter((x) => !x.hidden && !x.disabled), at = b.indexOf(document.activeElement);
+    const to = e.shiftKey && at <= 0 ? b[b.length - 1] : !e.shiftKey && at === b.length - 1 ? b[0] : null;
+    if (to) { e.preventDefault(); to.focus(); }
+  }
   /** The keys of a presentation, for both windows: arrows, Space and the page keys move; Home and End; a number
    *  then Enter goes to that slide ("B" then a number: a backup slide); B alone or a full stop blacks the screen;
    *  Esc leaves (first it drops a number being typed). api: {deck, at(), to(i), black(), isBlack(), leave(), shown(text)}. */
@@ -2621,11 +2565,7 @@
       if (e.key === ' ' && e.target.tagName === 'BUTTON') return;
       if (e.target === notes && ['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', ' ', 'Home', 'End'].includes(e.key)) return;  // the notes scroll
       if (keys.handle(e)) return;
-      if (e.key === 'Tab') {
-        const b = [...root.querySelectorAll('button, [tabindex="0"]')].filter((x) => !x.hidden && !x.disabled);
-        const at = b.indexOf(document.activeElement);
-        if (e.shiftKey && at <= 0) { e.preventDefault(); b[b.length - 1].focus(); } else if (!e.shiftKey && at === b.length - 1) { e.preventDefault(); b[0].focus(); }
-      }
+      if (e.key === 'Tab') keepIn(e, root.querySelectorAll('button, [tabindex="0"]'));
     });
     if (opts.bus) opts.bus.on((m) => {
       if (!m || left_) return;

@@ -15,10 +15,10 @@
  */
 (() => {
   'use strict';
+  const { el, addCSS, toast: say, call } = window.RBDom;
   const rb = () => window.__rb || null;
 
-  const style = document.createElement('style');
-  style.textContent = `
+  addCSS(`
   .pi-sec { margin-top: 14px; }
   .pi-body { margin-top: 8px; display: grid; gap: 14px; }
   .pi-say { font: 12.5px/1.5 var(--sans); color: var(--ink-2); margin: 0; overflow-wrap: anywhere; }
@@ -44,28 +44,8 @@
   a.pi-anchor:hover { text-decoration-style: solid; }
   .pi-pop { display: block; margin: 6px 0 8px; padding: 8px 10px; border: 1px solid var(--rule); background: var(--sheet); border-radius: var(--r, 3px); max-width: 100%; box-sizing: border-box; }
   .pi-pop .pi-item { border-top: 0; padding-top: 0; }
-  `;
-  document.head.appendChild(style);
+  `);
 
-  function el(tag, attrs, ...kids) {
-    const e = document.createElement(tag);
-    for (const [k, v] of Object.entries(attrs || {})) {
-      if (k === 'text') e.textContent = v;
-      else if (k === 'html') e.innerHTML = v;
-      else if (k.startsWith('on')) e.addEventListener(k.slice(2), v);
-      else if (v === true) e.setAttribute(k, '');
-      else if (v !== false && v != null) e.setAttribute(k, v);
-    }
-    for (const c of kids.flat(Infinity)) if (c != null) e.append(c);
-    return e;
-  }
-  async function call(path) {
-    const res = await fetch(path);
-    const data = await res.json().catch(() => null);
-    if (!res.ok) throw new Error((data && typeof data.detail === 'string' && data.detail) || `Request failed (HTTP ${res.status})`);
-    return data;
-  }
-  const say = (msg, kind) => { const r = rb(); if (r && r.toast) r.toast(msg, kind || 'info'); };
   const icon = (d) => `<svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
   const ICONS = {
     csv: icon('<rect x="6.5" y="6.5" width="10" height="10" rx="1.5"/><path d="M13.5 6.5V5a1.5 1.5 0 0 0-1.5-1.5H5A1.5 1.5 0 0 0 3.5 5v7A1.5 1.5 0 0 0 5 13.5h1.5"/>'),
@@ -196,7 +176,7 @@
         body.replaceChildren(el('p', { class: 'pi-say', role: 'status', text: 'Reading the PDF…' }));
       }
       try {
-        const st = await call(`/api/pdfitems/${encodeURIComponent(n.id)}${build ? '?build=1' : ''}`);
+        const st = await call('GET', `/api/pdfitems/${encodeURIComponent(n.id)}${build ? '?build=1' : ''}`);
         if (st.state !== 'none') paint(st);
       } catch (e) {
         if (build) { det.dataset.state = 'error'; body.replaceChildren(el('p', { class: 'pi-say', role: 'alert', text: e.message })); }
@@ -264,7 +244,7 @@
     if (!paper) { pop.append(el('span', { class: 'pi-say', text: 'This anchor is not beside a citation, so the paper it means is not known.' })); return; }
     pop.append(el('span', { class: 'pi-say', role: 'status', text: 'Reading the PDF…' }));
     try {
-      const it = await call(`/api/pdfitems/${encodeURIComponent(paper)}/find?label=${encodeURIComponent(a.dataset.label)}&page=${encodeURIComponent(a.dataset.page)}`);
+      const it = await call('GET', `/api/pdfitems/${encodeURIComponent(paper)}/find?label=${encodeURIComponent(a.dataset.label)}&page=${encodeURIComponent(a.dataset.page)}`);
       pop.replaceChildren(itemEl(paper, it));
     } catch (e) {
       pop.replaceChildren(el('span', { class: 'pi-say', text: e.message + '. ' }),

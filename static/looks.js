@@ -40,6 +40,7 @@
  */
 (() => {
   'use strict';
+  const { el, addCSS, say } = window.RBDom;
   const IDS = ['presentation', 'paper', 'minimal', 'expressive'];
   const DEFAULT = 'presentation';
   const LOOKS = {
@@ -52,7 +53,6 @@
     expressive: { name: 'Expressive', about: 'Bold colour, heavy type, gradients and rounded shapes', fig: {} },
   };
   const valid = (x) => (IDS.includes(x) ? x : null);
-  const say = (msg, kind = 'ok') => { const rb = window.__rb; if (rb && rb.toast) rb.toast(msg, kind); };
 
   // ------------------------------------------------------------------ the default look (Settings > Creations)
   let cur = (() => { try { return valid(JSON.parse(localStorage.getItem('rb.look') || 'null')); } catch { return null; } })() || DEFAULT;
@@ -422,17 +422,6 @@
     else if (e.key === 'ArrowDown') { e.preventDefault(); items[(i + 1) % items.length].focus(); }
     else if (e.key === 'ArrowUp') { e.preventDefault(); items[(i - 1 + items.length) % items.length].focus(); }
   }
-  function el(tag, attrs, ...kids) {
-    const n = document.createElement(tag);
-    for (const [k, v] of Object.entries(attrs || {})) {
-      if (v == null || v === false) continue;
-      if (k === 'text') n.textContent = v;
-      else if (k.startsWith('on') && typeof v === 'function') n.addEventListener(k.slice(2), v);
-      else n.setAttribute(k, v === true ? '' : v);
-    }
-    for (const c of kids) if (c != null) n.append(c);
-    return n;
-  }
   /** What a creation's block keeps of its own that a project style would set: a figure's "rbStyle", else its look. */
   function ownStyle(lang, src) {
     if (FIGS.has(lang)) return FE() ? FE().styleIn(src, lang === 'mermaid' ? 'mermaid' : undefined) : null;
@@ -660,8 +649,7 @@
   function injectCSS() {
     if (cssDone) return;
     cssDone = true;
-    const s = document.createElement('style');
-    s.textContent = `
+    addCSS(`
 .lk-menu{position:fixed;z-index:3200;background:var(--sheet,#F7F7F4);color:var(--ink,#15181B);border:1px solid var(--rule,#D5D7D1);border-radius:8px;box-shadow:0 8px 28px rgba(0,0,0,.16);padding:4px;font:13px/1.35 var(--sans,system-ui,sans-serif)}
 .lk-item{all:unset;box-sizing:border-box;display:flex;gap:8px;align-items:flex-start;width:100%;padding:7px 8px;border-radius:5px;cursor:pointer}
 .lk-item:hover,.lk-item:focus-visible{background:color-mix(in srgb,var(--ink,#15181B) 7%,transparent)}
@@ -697,8 +685,7 @@
 .lk-proj-h+.lk-proj-row{margin-top:8px}
 .lk-cards{margin-top:14px}
 .lk-differs{display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px;margin:6px 0 0;padding:6px 10px;border:1px solid var(--rule,#D5D7D1);border-radius:6px;font:12.5px/1.4 var(--sans,system-ui,sans-serif);color:var(--ink-2,#61676C);user-select:text;-webkit-user-select:text}
-.lk-differs .lk-differs-use{flex:none}`;
-    document.head.appendChild(s);
+.lk-differs .lk-differs-use{flex:none}`);
   }
 
   window.RBLooks = { IDS, LOOKS, DEFAULT, current, setDefault, ownLook, lookOf, withLook, drawStyle, pageCSS, mplLook,

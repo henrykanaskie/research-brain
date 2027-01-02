@@ -14,6 +14,7 @@
  */
 (() => {
   'use strict';
+  const { el, say, call } = window.RBDom;
   const FENCE = /```[ \t]*slides[^\n]*\n([\s\S]*?)\n```/g;
   // a cheap check first, so an ordinary question never waits for the server
   const MAYBE_TYPE = /\b(fonts?|typeface|size|pt|pts|points?|bigger|larger|smaller|bold|serif|sans|monospace|twice)\b|\d\s*(pt|px)\b|\b(Georgia|Calibri|Aptos|Arial|Helvetica|Times|Garamond|Cambria|Palatino|Verdana|Tahoma|Trebuchet|Segoe|Gill Sans|Futura|Avenir|Optima|Baskerville|Didot|Consolas|Menlo|Courier|Lato|Roboto|Open Sans|Source|Inter|Montserrat|Fira|Plex|Charter|Computer Modern|Merriweather|Century Gothic|Candara|Corbel)\b/i;
@@ -22,12 +23,6 @@
     ['caption', 'Captions'], ['table', 'Tables'], ['footer', 'Footer']];
 
   const rb = () => window.__rb || {};
-  const say = (msg, kind = 'ok') => { const r = rb(); if (r.toast) r.toast(msg, kind); };
-  async function post(url, body) {
-    const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-    if (!r.ok) throw new Error(`${r.status}`);
-    return r.json();
-  }
 
   /** The newest deck in the chat: {of: its message, src, outline}. */
   function lastDeck() {
@@ -50,12 +45,12 @@
     const deck = lastDeck();
     if (!deck) return false;  // no deck yet: the AI hears it
     let r;
-    try { r = await post('/api/slides/type', { text: String(text).slice(0, 400), current: deck.outline.type || {} }); } catch { return false; }
+    try { r = await call('POST', '/api/slides/type', { text: String(text).slice(0, 400), current: deck.outline.type || {} }); } catch { return false; }
     if (!r || !r.type) return false;
     if (r.default) {
       try {
         const st = await (await fetch('/api/slides/style')).json();
-        const d = await post('/api/slides/type', { text: String(text).slice(0, 400), current: (st.style && st.style.type) || {} });
+        const d = await call('POST', '/api/slides/type', { text: String(text).slice(0, 400), current: (st.style && st.style.type) || {} });
         const put = await fetch('/api/slides/style', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ type: (d && d.type) || r.type }) });
         if (!put.ok) return false;
       } catch { return false; }
@@ -75,7 +70,7 @@
     const messages = S.chat.map((m, i) => ({ m, i })).filter(({ m }) => m.role === 'assistant' && !m.pending && typeof m.content === 'string').slice(-12).map(({ m, i }) => ({ content: m.content, i }));
     if (!messages.length) return false;
     let r;
-    try { r = await post('/api/slides/convert', { text: String(text).slice(0, 400), messages, make: make || '' }); } catch { return false; }
+    try { r = await call('POST', '/api/slides/convert', { text: String(text).slice(0, 400), messages, make: make || '' }); } catch { return false; }
     if (!r || !r.content) return false;
     if (make && window.__rbMake && window.__rbMake.take) window.__rbMake.take();  // the pick was used
     S.chat.push({ role: 'user', content: text, ...(make ? { make } : {}) }, { role: 'assistant', content: r.content, local: 'slides' });
@@ -86,17 +81,6 @@
   }
 
   // ------------------------------------------------------------------ the deck's Text panel (static/slides.js)
-  const el = (tag, attrs = {}, ...kids) => {
-    const n = document.createElement(tag);
-    for (const [k, v] of Object.entries(attrs)) {
-      if (v == null || v === false) continue;
-      if (k === 'text') n.textContent = v;
-      else if (k.startsWith('on')) n.addEventListener(k.slice(2), v);
-      else n.setAttribute(k, v === true ? '' : v);
-    }
-    for (const k of kids) if (k) n.append(k);
-    return n;
-  };
   let uid = 0;
   /** Rows of font, size and weight for each kind of text; onChange(type) after each edit (the caller saves and
    *  redraws), onClose() for Close and Escape. fonts: the template's or theme's own first. */

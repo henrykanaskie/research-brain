@@ -7,6 +7,7 @@
  */
 (() => {
   'use strict';
+  const { el, addCSS, call: api, toast } = window.RBDom;
 
   // The opt-in's words: what is true where the agent runs in a sandbox, and what is true where it does not.
   const OPT_SANDBOXED = ['Allow CLI tools in a sandboxed scratch folder',
@@ -74,35 +75,10 @@
   .mk-studio-item svg { margin-top: 1px; flex: none; color: var(--ink-2); }
   .mk-studio-item:hover, .mk-studio-item:focus-visible { background: var(--ground); outline: none; }
   `;
-  const st = document.createElement('style');
-  st.textContent = CSS;
-  document.head.appendChild(st);
+  addCSS(CSS);
 
-  const el = (tag, attrs = {}, ...kids) => {
-    const n = document.createElement(tag);
-    for (const [k, v] of Object.entries(attrs)) {
-      if (v == null || v === false) continue;
-      if (k === 'class') n.className = v;
-      else if (k === 'text') n.textContent = v;
-      else if (k.startsWith('on')) n.addEventListener(k.slice(2), v);
-      else n.setAttribute(k, v === true ? '' : String(v));
-    }
-    for (const c of kids.flat()) if (c != null) n.append(c);
-    return n;
-  };
 
-  async function api(method, path, body) {
-    const r = await fetch(path, {
-      method,
-      headers: { 'Content-Type': 'application/json' },
-      body: body !== undefined ? JSON.stringify(body) : undefined,
-    });
-    const d = await r.json().catch(() => ({}));
-    if (!r.ok) throw Object.assign(new Error(d.detail || `HTTP ${r.status}`), { status: r.status });
-    return d;
-  }
 
-  const toast = (m, k, o) => (window.__rb && window.__rb.toast ? window.__rb.toast(m, k, o) : null);
 
   let backdrop = null, badge = null, optChk = null, ta = null, runBtn = null, cancelBtn = null, bgBtn = null, recheckBtn = null, locateBtn = null;
   let optTitle = null, optSub = null;

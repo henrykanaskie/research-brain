@@ -6,6 +6,7 @@
  */
 (() => {
   'use strict';
+  const { el, addCSS } = window.RBDom;
 
   const CSS = `
   .mn-card { border: 1px solid var(--rule); border-radius: var(--r-md, 10px); background: var(--sheet);
@@ -45,22 +46,8 @@
   .mn-idle { padding: 18px 14px; text-align: center; color: var(--ink-2); font-size: 12.5px;
     border: 1px dashed var(--rule); border-radius: var(--r-sm, 8px); }
   `;
-  const st = document.createElement('style');
-  st.textContent = CSS;
-  document.head.appendChild(st);
+  addCSS(CSS);
 
-  const el = (tag, attrs = {}, ...kids) => {
-    const n = document.createElement(tag);
-    for (const [k, v] of Object.entries(attrs)) {
-      if (v == null || v === false) continue;
-      if (k === 'class') n.className = v;
-      else if (k === 'text') n.textContent = v;
-      else if (k.startsWith('on')) n.addEventListener(k.slice(2), v);
-      else n.setAttribute(k, v === true ? '' : String(v));
-    }
-    for (const c of kids.flat()) if (c != null) n.append(c);
-    return n;
-  };
 
   const parseSceneName = (src) => {
     const m = String(src || '').match(/^\s*class\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(\s*[A-Za-z0-9_.]*Scene\s*\)/m);
@@ -73,18 +60,7 @@
     return `${(b / (1024 * 1024)).toFixed(1)} MB`;
   };
 
-  async function apiJson(method, url, body) {
-    const app = window.__rb;
-    if (app && app.api) return app.api(method, url, body);
-    const r = await fetch(url, {
-      method,
-      headers: { 'Content-Type': 'application/json' },
-      body: body ? JSON.stringify(body) : undefined,
-    });
-    const d = await r.json().catch(() => ({}));
-    if (!r.ok) throw new Error(d.detail || d.error || `HTTP ${r.status}`);
-    return d;
-  }
+  const apiJson = (...a) => window.__rb.api(...a);
 
   const scripts = new Map();  // a script of an answer -> what you made of it, when the answer is drawn again
   const TYPED_ON = 'You changed the script meanwhile, so the AI’s version was not put in its place. Try again with yours.';
@@ -126,9 +102,9 @@
       }
     }
 
-    async function installManim() {
+    async function install(path) {
       try {
-        status = await apiJson('POST', '/api/manim/install', {});
+        status = await apiJson('POST', path, {});
         render();
         stopPoll();
         pollTimer = setTimeout(refreshStatus, 1500);
@@ -137,18 +113,7 @@
         render();
       }
     }
-
-    async function installLatex() {
-      try {
-        status = await apiJson('POST', '/api/manim/install-latex', {});
-        render();
-        stopPoll();
-        pollTimer = setTimeout(refreshStatus, 1500);
-      } catch (e) {
-        errObj = { error: e.message || String(e) };
-        render();
-      }
-    }
+    const installManim = () => install('/api/manim/install'), installLatex = () => install('/api/manim/install-latex');
 
     async function runRender({ force = false } = {}) {
       if (rendering) return;

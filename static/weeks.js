@@ -18,6 +18,7 @@
  */
 (() => {
   'use strict';
+  const { addCSS } = window.RBDom;
   const rb = window.__rb;
   if (!rb) return;
   const { h, api, toast, toastErr } = rb;
@@ -104,9 +105,7 @@
   .modal-card.wk-wide { width: min(620px, 100%); }
   .msg-week .btn { text-decoration: underline; text-decoration-color: var(--rule); }
   `;
-  const style = document.createElement('style');
-  style.textContent = CSS;
-  document.head.appendChild(style);
+  addCSS(CSS);
 
   const SVG = {
     lock: '<svg width="11" height="12" viewBox="0 0 11 12" aria-hidden="true"><rect x="1.5" y="5.5" width="8" height="6" rx="1" fill="none" stroke="currentColor" stroke-width="1.2"/><path d="M3.3 5.5V3.8a2.2 2.2 0 0 1 4.4 0v1.7" fill="none" stroke="currentColor" stroke-width="1.2"/></svg>',

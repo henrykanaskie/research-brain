@@ -4,8 +4,8 @@
  */
 (() => {
   'use strict';
+  const { toast } = window.RBDom;
   const $ = (sel, root = document) => root.querySelector(sel);
-  const toast = (...a) => window.__rb && window.__rb.toast && window.__rb.toast(...a);
 
   const mic = $('#btn-chat-mic'), ta = $('#chat-input');
   if (!mic || !ta) return;

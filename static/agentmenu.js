@@ -3,12 +3,12 @@
  * switch agent and model right there; the same choices are in Library settings.
  */
 (() => {
+  const { el, addCSS, call: api, toast } = window.RBDom;
   const C = window.RB && window.RB.commands;
   const pill = document.getElementById('status');
   if (!pill) return;
 
-  const css = document.createElement('style');
-  css.textContent = `
+  addCSS(`
   #status { cursor: pointer; border-radius: 999px; padding: 4px 10px 4px 8px; border: 1px solid transparent; }
   #status:hover, #status[aria-expanded="true"] { border-color: var(--rule); background: var(--sheet); }
   #status .st-model { color: var(--ink-3); margin-left: 4px; }
@@ -29,33 +29,13 @@
   .agent-menu button.am-row[aria-checked="true"] .am-check { color: var(--ink); }
   .agent-menu .am-sub { color: var(--ink-3); font-size: 12px; }
   .agent-menu .am-sep { border-top: 1px solid var(--rule); margin: 6px 4px; }
-  .agent-menu .am-other { display: flex; gap: 6px; padding: 4px 8px 6px; }
-  .agent-menu .am-other input { flex: 1; height: 28px; border: 1px solid var(--rule); border-radius: 2px; background: transparent;
-    color: var(--ink); padding: 0 8px; font: inherit; }
-  `;
-  document.head.appendChild(css);
+  `);
 
   let menu = null, data = null;
   pill.setAttribute('role', 'button');
   pill.setAttribute('aria-haspopup', 'menu');
   pill.setAttribute('aria-expanded', 'false');
 
-  const el = (tag, attrs = {}, ...kids) => {
-    const n = document.createElement(tag);
-    for (const [k, v] of Object.entries(attrs)) {
-      if (k === 'class') n.className = v; else if (k === 'text') n.textContent = v;
-      else if (k.startsWith('on')) n.addEventListener(k.slice(2), v); else if (v !== false && v != null) n.setAttribute(k, v === true ? '' : v);
-    }
-    for (const c of kids.flat()) if (c != null) n.append(c);
-    return n;
-  };
-  const api = async (method, path, body) => {
-    const r = await fetch(path, { method, headers: { 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
-    const d = await r.json().catch(() => ({}));
-    if (!r.ok) throw new Error(d.detail || `HTTP ${r.status}`);
-    return d;
-  };
-  const toast = (m, k) => (window.__rb && window.__rb.toast ? window.__rb.toast(m, k) : null);
 
   async function choose(id, model) {
     close();
@@ -83,7 +63,6 @@
   }
 
   function render() {
-    const act = data.agents.find((a) => a.id === data.active);
     const kids = [el('h4', { text: 'AI agent' })];
     for (const a of data.agents) {
       const det = a.detection || {};

@@ -9,9 +9,10 @@
  */
 (() => {
   'use strict';
+  const { addCSS } = window.RBDom;
   const rb = window.__rb;
   if (!rb) return;
-  const { S, h, api, toast, toastErr, mdEl, fmtDate } = rb;
+  const { S, h, api, toastErr, mdEl, fmtDate } = rb;
   const $ = (sel, root = document) => root.querySelector(sel);
 
   const CSS = `
@@ -76,9 +77,7 @@
   .ch-diff del + ins, .ch-diff ins + del { margin-left: .3em; }
   .ch-diff .same-all { color: var(--ink-2); font: 12.5px var(--sans); }
   `;
-  const style = document.createElement('style');
-  style.textContent = CSS;
-  document.head.appendChild(style);
+  addCSS(CSS);
 
   // ====================================================================== top-bar count
   const btn = $('#btn-review');

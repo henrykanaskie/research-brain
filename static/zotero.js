@@ -4,6 +4,7 @@
  */
 (() => {
   'use strict';
+  const { addCSS, call } = window.RBDom;
 
   const CSS = `
   .zt-modal { position: fixed; inset: 0; z-index: 72; display: flex; align-items: center; justify-content: center; padding: 16px;
@@ -71,16 +72,8 @@
   const rb = () => window.__rb || {};
 
   async function api(method, path, body) {
-    let r;
-    try {
-      r = await fetch(path, { method, headers: body ? { 'Content-Type': 'application/json' } : {}, body: body ? JSON.stringify(body) : undefined });
-    } catch (e) {
-      throw new Error("Couldn't reach research brain. Close this window and open research brain again.");
-    }
-    let data = null;
-    try { data = await r.json(); } catch (e) { /* non-JSON error */ }
-    if (!r.ok) throw new Error(rb().errText ? rb().errText(data, r.status) : ((data && data.detail) || `The server answered ${r.status}.`));
-    return data;
+    try { return await call(method, path, body); }
+    catch (e) { throw e.status ? e : new Error("Couldn't reach research brain. Close this window and open research brain again."); }
   }
 
   // ---------------------------------------------------------------- state + markup
@@ -100,10 +93,7 @@
   let root;
 
   function build() {
-    const style = document.createElement('style');
-    style.id = 'zotero-style';
-    style.textContent = CSS;
-    document.head.appendChild(style);
+    addCSS(CSS, 'zotero-style');
     root = document.createElement('div');
     root.className = 'zt-modal';
     root.hidden = true;
@@ -134,17 +124,8 @@
   }
 
   // ---------------------------------------------------------------- open / close
-  function closeAddMenu() {
-    const m = document.getElementById('add-menu');
-    if (m && !m.hidden) {
-      m.hidden = true;
-      const b = document.getElementById('btn-add-menu');
-      if (b) b.setAttribute('aria-expanded', 'false');
-    }
-  }
-
   async function open() {
-    closeAddMenu();
+    rb().closeMenus();
     if (!root) build();
     st.lastFocus = document.activeElement;
     st.open = true;
@@ -472,5 +453,4 @@
     if (!root) build();
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', wire); else wire();
-  window.__rbZotero = { open, close };
 })();

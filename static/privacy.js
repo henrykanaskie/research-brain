@@ -8,6 +8,7 @@
  */
 (() => {
   'use strict';
+  const { el, addCSS, call, toast } = window.RBDom;
   const rb = () => window.__rb || null;
 
   const CSS = `
@@ -28,31 +29,8 @@
   .pv-kinds { display: flex; flex-wrap: wrap; gap: 4px 14px; }
   .msg-withheld .btn { text-decoration: underline; text-decoration-color: var(--rule); }
   `;
-  const style = document.createElement('style');
-  style.textContent = CSS;
-  document.head.appendChild(style);
+  addCSS(CSS);
 
-  function el(tag, attrs, ...kids) {
-    const e = document.createElement(tag);
-    for (const [k, v] of Object.entries(attrs || {})) {
-      if (k === 'text') e.textContent = v;
-      else if (k === 'html') e.innerHTML = v;
-      else if (k.startsWith('on')) e.addEventListener(k.slice(2), v);
-      else if (v === true) e.setAttribute(k, '');
-      else if (v !== false && v != null) e.setAttribute(k, v);
-    }
-    for (const c of kids) if (c != null) e.append(c);
-    return e;
-  }
-  async function call(method, path, body) {
-    const opt = { method, headers: {} };
-    if (body !== undefined) { opt.headers['Content-Type'] = 'application/json'; opt.body = JSON.stringify(body); }
-    const r = await fetch(path, opt);
-    let data = null; try { data = await r.json(); } catch { /* not JSON */ }
-    if (!r.ok) throw new Error((data && data.detail) || `HTTP ${r.status}`);
-    return data;
-  }
-  const toast = (m, k) => { const t = rb() && rb().toast; if (t) t(m, k); };
 
   const LOCKED = '<svg width="11" height="12" viewBox="0 0 11 12" aria-hidden="true"><rect x="1.5" y="5.5" width="8" height="6" rx="1" fill="none" stroke="currentColor" stroke-width="1.2"/><path d="M3.3 5.5V3.8a2.2 2.2 0 0 1 4.4 0v1.7" fill="none" stroke="currentColor" stroke-width="1.2"/></svg>';
   const OPEN = '<svg width="11" height="12" viewBox="0 0 11 12" aria-hidden="true"><rect x="1.5" y="5.5" width="8" height="6" rx="1" fill="none" stroke="currentColor" stroke-width="1.2"/><path d="M3.3 5.5V3.8a2.2 2.2 0 0 1 4.3-.6" fill="none" stroke="currentColor" stroke-width="1.2"/></svg>';
@@ -167,23 +145,17 @@
       if (!data.entries.length) { logBox.replaceChildren(el('p', { class: 'ls-p', text: 'Nothing has been sent yet.' })); return; }
       const rows = data.entries.map((e) => {
         const items = el('td');
+        const link = (id) => el('a', { class: (e.private_items || []).includes(id) && 'p', text: data.titles[id] || id, title: id,
+          onclick: () => { const r = rb(); if (r && r.openNote) r.openNote(id, { center: true }); } });
         (e.items || []).slice(0, 8).forEach((id, i) => {
           if (i) items.append(', ');
-          const a = el('a', { text: data.titles[id] || id, title: id, onclick: () => { const r = rb(); if (r && r.openNote) r.openNote(id, { center: true }); } });
-          if ((e.private_items || []).includes(id)) a.classList.add('p');
-          items.append(a);
+          items.append(link(id));
         });
         if ((e.items || []).length > 8) items.append(` and ${e.items.length - 8} more`);
         // the library list (titles only, app/libctx.py): one line you can open, not every paper as an item
         if ((e.library_list || []).length) {
           const list = el('details', { class: 'pv-liblist' }, el('summary', { text: `Library list (${e.library_list.length} paper${e.library_list.length === 1 ? '' : 's'}, titles only)` }));
-          const ul = el('ul');
-          e.library_list.forEach((id) => {
-            const a = el('a', { text: data.titles[id] || id, title: id, onclick: () => { const r = rb(); if (r && r.openNote) r.openNote(id, { center: true }); } });
-            if ((e.private_items || []).includes(id)) a.classList.add('p');
-            ul.append(el('li', null, a));
-          });
-          list.append(ul);
+          list.append(el('ul', null, e.library_list.map((id) => el('li', null, link(id)))));
           if ((e.items || []).length) items.append(el('br'));
           items.append(list);
         }

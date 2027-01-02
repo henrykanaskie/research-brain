@@ -10,13 +10,12 @@
  */
 (function () {
   'use strict';
+  const { addCSS } = window.RBDom;
   const rb = () => window.__rb || {};
-  const style = document.createElement('style');
-  style.textContent = `
+  addCSS(`
   .msg-level { margin: 0 0 6px; font: 400 12px/1.4 var(--sans); color: var(--ink-2); }
   .msg-level + .rs-trail { margin-top: -2px; }
-  `;
-  document.head.appendChild(style);
+  `);
 
   function pending() {
     const S = rb().S;

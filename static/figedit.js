@@ -34,10 +34,10 @@
  */
 (() => {
   'use strict';
+  const { el: h, say } = window.RBDom;
   const KEY = 'rbStyle';
   const EDITABLE = new Set(['chart', 'diagram', 'mermaid', 'svg']);
   const F = () => window.RBFigures || null;
-  const say = (msg, kind = 'ok') => { const rb = window.__rb; if (rb && rb.toast) rb.toast(msg, kind); };
 
   // ------------------------------------------------------------------ choices
   const UNIT_PX = { mm: 96 / 25.4, cm: 96 / 2.54, in: 96, px: 1 };
@@ -1362,18 +1362,6 @@
 @media (max-width:820px){.fe-main{flex-direction:column}.fe-panel{width:auto;border-left:0;border-top:1px solid var(--rule,#D5D7D1);max-height:50%}}
 `;
   let cssIn = false;
-  const h = (tag, attrs = {}, ...kids) => {
-    const e = document.createElement(tag);
-    for (const [k, v] of Object.entries(attrs || {})) {
-      if (v == null || v === false) continue;
-      if (k === 'class') e.className = v;
-      else if (k === 'text') e.textContent = v;
-      else if (k.startsWith('on')) e.addEventListener(k.slice(2), v);
-      else e.setAttribute(k, v === true ? '' : v);
-    }
-    for (const k of kids.flat()) if (k != null && k !== false) e.append(k);
-    return e;
-  };
   const clone = (x) => JSON.parse(JSON.stringify(x || {}));
   let openNow = null;
 

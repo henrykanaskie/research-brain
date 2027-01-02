@@ -9,10 +9,9 @@
  */
 (() => {
   'use strict';
-  const rb = () => window.__rb || null;
+  const { el, addCSS } = window.RBDom;
 
-  const css = document.createElement('style');
-  css.textContent = `
+  addCSS(`
   .ag-cap { margin: 8px 0 4px 22px; padding-top: 8px; border-top: 1px dashed var(--rule); }
   .ag-cap-head { font-size: 12.5px; font-weight: 600; color: var(--ink); }
   .ag-cap-head .ag-cap-model { font-weight: 400; color: var(--ink-2); margin-left: 6px; }
@@ -28,26 +27,10 @@
   .ag-cap-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 7px; }
   .ag-cap-out { font-size: 12.5px; color: var(--ink-2); overflow-wrap: anywhere; }
   .ag-cap-out.bad { color: var(--ochre); }
-  `;
-  document.head.append(css);
+  `);
 
-  function el(tag, attrs, ...kids) {
-    const n = document.createElement(tag);
-    for (const [k, v] of Object.entries(attrs || {})) {
-      if (k === 'text') n.textContent = v; else if (k === 'class') n.className = v; else n.setAttribute(k, v);
-    }
-    n.append(...kids.filter((x) => x !== null && x !== undefined));
-    return n;
-  }
 
-  async function call(method, path, body) {
-    const app = rb();
-    if (app && app.api) return app.api(method, path, body);
-    const res = await fetch(path, body ? { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : { method });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(data.detail || `The request failed (${res.status})`);
-    return data;
-  }
+  const call = (...a) => window.__rb.api(...a);
 
   const MARK = { yes: 'Yes', no: 'No', unk: 'Not sure' };
   const HOW = 'The check sends 3 or 4 short made-up requests through this AI, the way a question goes: a few seconds '

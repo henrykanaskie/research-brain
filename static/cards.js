@@ -10,6 +10,7 @@
  */
 (() => {
   'use strict';
+  const { addCSS } = window.RBDom;
   const rb = window.__rb;
   if (!rb || !rb.onPanelRender) return;
   const { S, h, api, toast, toastErr, renderMD, truncate } = rb;
@@ -74,9 +75,7 @@
   .iv .open:hover { text-decoration: underline; text-underline-offset: 3px; }
   .iv-empty { color: var(--ink-2); padding: 32px 0; }
   `;
-  const style = document.createElement('style');
-  style.textContent = CSS;
-  document.head.appendChild(style);
+  addCSS(CSS);
 
   // ====================================================================== panel: the Ideas section
   const P = { pid: null, data: null, active: -1, editing: null, adding: false, form: null, showRejected: false, job: null, poll: null, box: null };
@@ -503,5 +502,4 @@
     try { C.layer({ id: 'ideas.view', order: 80, isOpen: () => !!IV.view, close: ivClose }); } catch (e) { console.error(e); }
   }
 
-  window.__rbCards = { open: ivOpen, close: ivClose, isOpen: () => !!IV.view, reload: () => P.pid && load(P.pid, true), state: P, view: IV };
 })();
