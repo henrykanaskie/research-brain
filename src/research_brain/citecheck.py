@@ -64,21 +64,17 @@ def _blocks(text: str) -> list[tuple[int, int]]:
     return out
 
 
-def _last_sentence(text: str) -> str:
+def _sentence(text: str, which: int) -> str:
+    """The first (0) or the last (-1) sentence of a text."""
     parts = [p for p in _SENT_SPLIT.split(text.strip()) if p.strip()]
-    return parts[-1].strip() if parts else ""
-
-
-def _first_sentence(text: str) -> str:
-    parts = [p for p in _SENT_SPLIT.split(text.strip()) if p.strip()]
-    return parts[0].strip() if parts else ""
+    return parts[which].strip() if parts else ""
 
 
 def claim_at(block: str, start: int, end: int, cite_re=CITE_RE) -> str:
     """The sentence a citation at block[start:end] ends (or, when it opens the sentence, the one it begins)."""
-    before = _last_sentence(cite_re.sub(" ", block[:start]))
+    before = _sentence(cite_re.sub(" ", block[:start]), -1)
     if len(before) < 30:
-        before = (before + " " + _first_sentence(cite_re.sub(" ", block[end:]))).strip()
+        before = (before + " " + _sentence(cite_re.sub(" ", block[end:]), 0)).strip()
     return before[-600:]
 
 
@@ -284,17 +280,13 @@ def paper_texts(papers: list[dict], abstract_chars: int = 900) -> dict[str, str]
     return out
 
 
-def _numbers(text: str) -> list[tuple[str, float, int]]:
-    """(as written, value, decimals) for each number worth checking: not a bare single digit (a count)."""
+def _numbers(text: str, every: bool = False) -> list[tuple[str, float, int]]:
+    """(as written, value, decimals) for each number worth checking: not a bare single digit (a count), unless `every`."""
     out = []
     for m in _NUM_RE.finditer(text):
         whole, frac, pct = m.group(1).replace(",", ""), m.group(2) or "", m.group(3)
-        if not frac and not pct and len(whole) == 1:
-            continue
-        try:
+        if every or frac or pct or len(whole) > 1:
             out.append((m.group(0), float(whole + frac), len(frac) - 1 if frac else 0))
-        except ValueError:
-            continue
     return out
 
 
@@ -342,8 +334,8 @@ def check_report(report: str, texts: dict[str, str]) -> dict:
                     unknown.append(h)
             known = [h for h in handles if h in texts]
             before = GROUP_RE.sub(" ", block[:m.start()])
-            sentence = _last_sentence(before)
-            seg = _last_sentence(GROUP_RE.sub(" ", block[prev_end:m.start()]))
+            sentence = _sentence(before, -1)
+            seg = _sentence(GROUP_RE.sub(" ", block[prev_end:m.start()]), -1)
             prev_end = m.end()
             claim = seg if len(_words(seg)) >= MIN_TERMS else sentence
             claim = re.sub(r"^[\s>#*+\-|]*(?:\d+[.)]\s+)?", "", claim).strip(" ,;:")  # list markers are not numbers
@@ -351,7 +343,7 @@ def check_report(report: str, texts: dict[str, str]) -> dict:
                 continue
             for h in known:
                 if h not in src_num:
-                    src_num[h] = [v for _, v, _ in _numbers_all(texts[h])]
+                    src_num[h] = [v for _, v, _ in _numbers(texts[h], every=True)]
                     src_terms[h] = _terms(texts[h])
             nums = [v for h in known for v in src_num[h]]
             terms = set().union(*(src_terms[h] for h in known))
@@ -369,16 +361,6 @@ def check_report(report: str, texts: dict[str, str]) -> dict:
         return {}
     return {"groups": g + 1, "unknown": unknown[:60], "claims": claims}
 
-
-def _numbers_all(text: str) -> list[tuple[str, float, int]]:
-    """Every number of a source text, single digits too."""
-    out = []
-    for m in _NUM_RE.finditer(text):
-        try:
-            out.append((m.group(0), float(m.group(1).replace(",", "") + (m.group(2) or "")), 0))
-        except ValueError:
-            continue
-    return out
 
 
 # ---------------------------------------------------------------- the library's answers (app/server.py)
