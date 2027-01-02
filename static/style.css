@@ -530,13 +530,6 @@ body.panel-open .chat { right: var(--panel-w); }
 .src:hover .t { text-decoration: underline; text-decoration-color: var(--rule); text-underline-offset: 3px; }
 .src .t { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; min-width: 0; }
 .src .s { display: none; color: var(--machine); font-variant-numeric: tabular-nums; flex: none; font-size: 10.5px; }
-.src-more {
-  all: unset; cursor: pointer; display: inline-flex; align-items: center;
-  font: 500 11.5px/1.3 var(--sans); color: var(--ink-2);
-  padding: 3px 8px; border-radius: 999px;
-  border: 1px dashed color-mix(in srgb, var(--ink) 18%, transparent);
-}
-.src-more:hover { color: var(--ink); border-color: color-mix(in srgb, var(--ink) 35%, transparent); }
 /* passages chat retrieved: collapsed disclosure by default so answers stay uncluttered */
 .passages { margin-top: 8px; }
 .passages > summary.lbl {
@@ -1612,7 +1605,7 @@ html #chat.chat-v2 .cmp-scope-menu .chat-modes button.on .cmp-scope-item-ic { co
 .chat-v2 .composer.focus { border-color: color-mix(in srgb, var(--red) 45%, var(--rule)); border-left-color: var(--red); box-shadow: 0 0 0 3px var(--red-wash); }
 /* What you sent fits its box: a message with code, a display equation or a table gets the chat's whole width where
    other messages stop at 86%, a long word or link breaks, and anything still wider scrolls inside the box. */
-.chat-v2 .msg.user:has(.msg-body :is(pre, table, .katex-display, math[display="block"], .md-code, img, svg.fig)) { max-width: 100%; }
+.chat-v2 .msg.user:has(.msg-body :is(pre, table, .katex-display, math[display="block"], img, svg.fig)) { max-width: 100%; }
 .chat-v2 .msg.user .msg-body { min-width: 0; max-width: 100%; box-sizing: border-box; overflow-wrap: anywhere; }
 .chat-v2 .msg.user .msg-body :is(.katex-display, math[display="block"], table, pre) { max-width: 100%; overflow-x: auto; overflow-y: hidden; }
 .chat-v2 .msg.user .msg-body :is(.katex-display, math[display="block"]) { display: block; padding-bottom: 2px; }
@@ -2042,8 +2035,7 @@ html .mk-item[aria-checked="true"] svg, html .mk-chip-lbl svg { color: var(--red
 .cmp-pop-h { font: 500 11.5px/1 var(--sans); color: var(--ink-3); padding: 7px 10px 6px; }
 .cmp-pop-item { all: unset; box-sizing: border-box; display: flex; align-items: center; gap: 10px; width: 100%; padding: 8px 10px; border-radius: 6px;
   cursor: pointer; font: 500 13px/1.2 var(--sans); color: var(--ink); }
-.cmp-pop-item svg, .cmp-pop-sig { flex: none; width: 16px; text-align: center; color: var(--ink-2); }
-.cmp-pop-sig { font: 16px/1 var(--serif); }
+.cmp-pop-item svg { flex: none; width: 16px; text-align: center; color: var(--ink-2); }
 .cmp-pop-item:hover, .cmp-pop-item:focus-visible { background: var(--ground); outline: none; }
 /* the mode menu is research.js's row of buttons, stacked, each with a line about what it does */
 html .chat-v2 .cmp-mode-menu .rs-seg { display: flex; flex-direction: column; gap: 1px; border: 0; border-radius: 0; overflow: visible; background: none; padding: 0; }
@@ -2272,10 +2264,6 @@ html .chat-v2 .cmp-scope-menu #chat-scope .cs-related { display: flex; gap: 6px;
   background: color-mix(in srgb, var(--sheet) 82%, transparent);
   backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
   border: 1px solid color-mix(in srgb, var(--ink) 9%, var(--rule));
-}
-.tb-focus.on {
-  color: var(--red); background: var(--red-wash);
-  border-color: color-mix(in srgb, var(--red) 30%, transparent);
 }
 #graph, #legend, .graph-tools, #region-focus { transition: opacity .2s ease; }
 body.focus-mode #graph { opacity: .14; pointer-events: none; }
