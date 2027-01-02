@@ -1,5 +1,5 @@
-"""Two things said after the fact: a check that is picked up again from its checkpoint is followed until it is done
-(static/novelty.js), and a citation moved to another page says so even when its words name no page (static/citecheck.js)."""
+"""Three things said after the fact: a check that is picked up again from its checkpoint is followed until it is done
+(static/novelty.js), and a citation moved to another page says so even when its words name no page (static/citecheck.js). And that there is nothing to export (static/export.js)."""
 import json
 
 import pytest
@@ -53,4 +53,14 @@ def test_a_moved_citation_whose_words_name_no_page_says_the_page(ctx, server):
     }""")
     assert got[0] == "/viewer/a-paper#page=5" and got[1] == "see p. 5" and "The answer said p. 3" in got[2]
     assert got[3] == "as they show"
+    assert not page.errors, page.errors
+
+
+def test_export_with_nothing_to_export_says_so(ctx, server):
+    page = _open(ctx, server)
+    for search, said in (("", "Your library is empty"), ("zzqqxx", "nothing to export")):
+        page.locator("#search-input").fill(search)
+        page.wait_for_timeout(1000)
+        page.evaluate("document.getElementById('btn-export').click()")
+        expect(page.get_by_text(said).first).to_be_visible(timeout=10_000)
     assert not page.errors, page.errors
