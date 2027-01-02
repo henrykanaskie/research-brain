@@ -18,6 +18,9 @@ FRAG_COLORS = ("", "yellow", "green", "blue", "purple")  # "" = the default red
 FRAGMENT_NOTE_MAX = 20000  # characters of a highlight's note
 
 
+FRAG_KEYS = ("id", "title", "quote", "body", "locator", "page", "parent", "selector")
+
+
 class ImportUrlIn(BaseModel):
     url: str
 
@@ -120,8 +123,7 @@ def install(app: FastAPI, *, store, get_note, with_extras, match_url, engagement
         if paper:
             papers.setdefault(paper["id"], paper)
         return {"url": url, "paper": paper, "papers": papers,
-                "fragments": [{**{k: f.get(k) for k in ("id", "title", "quote", "body", "locator", "page", "parent",
-                                                       "selector", "created")}, "color": _frag_color(f)} for f in frags]}
+                "fragments": [{**{k: f.get(k) for k in (*FRAG_KEYS, "created")}, "color": _frag_color(f)} for f in frags]}
 
     @app.patch("/api/fragments/{fid}")
     def api_edit_fragment(fid: str, body: FragmentEditIn):
@@ -150,7 +152,7 @@ def install(app: FastAPI, *, store, get_note, with_extras, match_url, engagement
                     versions.keep_current(store, fid, "replaced")
                 f = store.update(fid, {"body": text[:FRAGMENT_NOTE_MAX]})
         out = with_extras(f)
-        res = {k: out.get(k) for k in ("id", "title", "quote", "body", "locator", "page", "parent", "selector", "color")}
+        res = {k: out.get(k) for k in (*FRAG_KEYS, "color")}
         fragments_changed(res["parent"], fid)
         if replaced:
             res["replaced"] = True
@@ -218,7 +220,7 @@ def install(app: FastAPI, *, store, get_note, with_extras, match_url, engagement
             shutil.rmtree(d, ignore_errors=True)
         fragments_changed(note["parent"], fid)
         out = with_extras(store.get(fid))
-        return {k: out.get(k) for k in ("id", "title", "quote", "body", "locator", "page", "parent", "selector", "color")}
+        return {k: out.get(k) for k in (*FRAG_KEYS, "color")}
 
     @app.post("/api/import/url", status_code=201)
     def api_import_url(body: ImportUrlIn):

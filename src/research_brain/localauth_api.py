@@ -39,6 +39,12 @@ def _own_base(request: Request) -> str:
     return f"http://{name}" if int(port) == 80 else f"http://{name}:{int(port)}"
 
 
+def _page(asked: str) -> str:
+    """The page that was asked for (the PDF viewer, say), never an API address."""
+    nxt = localauth.safe_next(asked)
+    return "/" if nxt.startswith(("/api/", "/pdf/", "/attachments/", "/enter", "/static/")) else nxt
+
+
 @router.get("/enter")
 def enter(request: Request, t: str = "", next: str = "/"):
     if localauth.redeem(t, request.scope) or request.scope.get("rb_auth") in ("token", "cookie"):
@@ -64,9 +70,7 @@ def unlock(body: NextIn, request: Request):
         if often or len(localauth._unlocks) >= localauth.UNLOCK_MAX:
             raise HTTPException(429, "research brain was opened in your browser a moment ago. Look for its window.")
         localauth._unlocks.append(now)
-    nxt = localauth.safe_next(body.next)  # the page that was asked for (the PDF viewer, say), never an API address
-    if nxt.startswith(("/api/", "/pdf/", "/attachments/", "/enter", "/static/")):
-        nxt = "/"
+    nxt = _page(body.next)
     url = localauth.entry_url(_own_base(request), nxt)
     try:
         import webbrowser
@@ -125,9 +129,7 @@ def extension_open(body: OpenIn, request: Request):
     """The extension opens a research brain page (the PDF viewer, a note) in a tab: the one-time address that
     signs that tab in. Only for the extension's own key (or the token), on this computer, and only for the
     app's pages."""
-    nxt = localauth.safe_next(body.next)
-    if nxt.startswith(("/api/", "/pdf/", "/attachments/", "/enter", "/static/")):
-        nxt = "/"
+    nxt = _page(body.next)
     opened_in_app = False
     if not nxt.startswith("/viewer/"):
         try:

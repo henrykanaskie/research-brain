@@ -43,6 +43,10 @@ class PolishSettingIn(BaseModel):
     auto: bool | None = None
 
 
+def _block(body: BlockRepairIn | BlockPolishIn) -> tuple[str, str]:
+    return re.sub(r"[^a-z0-9_+-]", "", (body.lang or "").lower())[:32], (body.src or "")[:60000]
+
+
 def install(app: FastAPI, *, store, ai_agent, system_prompt: str, ai_errors: tuple,
             cache_host=None) -> set:
     """Mount /api/blocks/polish and /api/blocks/repair routes on `app`."""
@@ -94,11 +98,10 @@ def install(app: FastAPI, *, store, ai_agent, system_prompt: str, ai_errors: tup
 
     def _polish_setting() -> dict:
         agent = ai_agent()
-        sees = bool(agent is not None and getattr(agent, "reads_images", False))
+        sees = bool(getattr(agent, "reads_images", False))
         saved = _paths.load_settings().get("auto_polish")
-        default = False
-        return {"auto": bool(default if saved is None else saved) and sees, "saved": saved, "default": default,
-                "available": sees, "agent": getattr(agent, "name", "") if agent is not None else ""}
+        return {"auto": bool(saved) and sees, "saved": saved, "default": False, "available": sees,
+                "agent": getattr(agent, "name", "")}
 
     @app.get("/api/blocks/polish")
     def api_block_polish_get():
@@ -111,14 +114,13 @@ def install(app: FastAPI, *, store, ai_agent, system_prompt: str, ai_errors: tup
 
     @app.post("/api/blocks/polish")
     def api_block_polish(body: BlockPolishIn):
-        lang = re.sub(r"[^a-z0-9_+-]", "", (body.lang or "").lower())[:32]
-        src = (body.src or "")[:60000]
+        lang, src = _block(body)
         if lang not in POLISH_LANGS or not src.strip():
             raise HTTPException(400, "That can't be polished")
         if body.auto and not _polish_setting()["auto"]:
             raise HTTPException(409, "Polishing figures automatically is off.")
         agent = ai_agent()
-        if agent is None or not getattr(agent, "reads_images", False):
+        if not getattr(agent, "reads_images", False):
             raise HTTPException(409, f"Your AI agent ({getattr(agent, 'name', 'none')}) can't see images, so it can't polish a figure.")
         data = body.image.split(",", 1)[1] if body.image.startswith("data:") else body.image
         try:
@@ -156,8 +158,7 @@ def install(app: FastAPI, *, store, ai_agent, system_prompt: str, ai_errors: tup
 
     @app.post("/api/blocks/repair")
     def api_block_repair(body: BlockRepairIn):
-        lang = re.sub(r"[^a-z0-9_+-]", "", (body.lang or "").lower())[:32]
-        src = (body.src or "")[:60000]
+        lang, src = _block(body)
         if not lang or not src.strip():
             raise HTTPException(400, "Nothing to fix")
         key = hashlib.sha1(f"{lang}\0{src}".encode("utf-8")).hexdigest()[:20]
