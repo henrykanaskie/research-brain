@@ -25,7 +25,7 @@ sys.path.insert(0, str(ROOT))
 
 pytest.importorskip("reportlab")
 from ocr_fixture import LEFT, RIGHT, TITLE, make_garbage_pdf, make_scanned_pdf, make_text_pdf  # noqa: E402
-from rb_app import load_server  # noqa: E402
+from rb_app import load_client, load_server  # noqa: E402
 
 PAGE1 = (TITLE + "\n" + LEFT + "\n" + RIGHT)
 PAGE2 = "Section two describes the vacuum chamber and the turbomolecular pumps that keep the base pressure low."
@@ -337,10 +337,8 @@ def test_the_setting_is_off_by_default_and_on_recognises_scans_as_they_are_added
 
 
 def test_with_no_recogniser_it_says_so_and_stays_off(tmp_path, monkeypatch):
-    srv = load_server(monkeypatch, tmp_path, offline_scholar=True, RB_CITES_ON_IMPORT="0", RB_OCR_ENGINE="none",
-                      RB_DATA_DIR=str(tmp_path / "data"))
-    from fastapi.testclient import TestClient
-    c = TestClient(srv.app)
+    srv, c = load_client(monkeypatch, tmp_path, offline_scholar=True, RB_CITES_ON_IMPORT="0", RB_OCR_ENGINE="none",
+                         RB_DATA_DIR=str(tmp_path / "data"))
     s = c.get("/api/ocr").json()
     assert s["engine"] == "" and s["why"] and s["auto"] is False
     r = c.put("/api/ocr", json={"auto": True})

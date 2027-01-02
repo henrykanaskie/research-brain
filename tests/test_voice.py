@@ -12,7 +12,7 @@ import wave
 
 import pytest
 
-from rb_app import load_server
+from rb_app import load_client, load_server
 
 
 @pytest.fixture()
@@ -115,9 +115,7 @@ def _wav() -> bytes:
 
 
 def test_the_endpoint_prompts_with_the_library_and_the_box(tmp_path, monkeypatch):
-    server = load_server(monkeypatch, tmp_path)
-    from fastapi.testclient import TestClient
-    c = TestClient(server.app)
+    server, c = load_client(monkeypatch, tmp_path)
     assert c.post("/api/notes", json={"type": "paper", "title": "Breathing mode in Hall thrusters"}).status_code in (200, 201)
     from research_brain import voice as v
     got = {}

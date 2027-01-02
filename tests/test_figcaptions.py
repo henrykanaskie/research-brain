@@ -4,13 +4,12 @@ import re
 import sys
 from pathlib import Path
 
-import pytest
+from test_export import env  # noqa: F401
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 from research_brain import figcaptions  # noqa: E402
-from rb_app import load_server  # noqa: E402
 
 CHART = {"kind": "bar", "title": "Thrust by gas", "caption": "Thrust at 400 W for each propellant.",
          "data": [{"gas": "Xe", "thrust": 15.8}, {"gas": "Kr", "thrust": 12.6}], "x": "gas", "y": "thrust"}
@@ -51,13 +50,6 @@ def test_figures_are_numbered_in_order_and_every_figure_counts():
     assert figcaptions.number(fence("chart", CHART), 4)[0].endswith("**Figure 5.** Thrust at 400 W for each propellant.")
     assert figcaptions.number("No figures here.", 2) == ("No figures here.", 2)
     assert figcaptions.number("", 0) == ("", 0)
-
-
-@pytest.fixture()
-def env(tmp_path, monkeypatch):
-    server = load_server(monkeypatch, tmp_path)
-    from fastapi.testclient import TestClient
-    return TestClient(server.app), server
 
 
 def test_an_exported_note_carries_each_figures_caption_and_number(env):

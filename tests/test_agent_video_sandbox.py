@@ -18,16 +18,11 @@ from fastapi.testclient import TestClient
 
 sys.path.insert(0, str(Path(__file__).parent))
 from rb_app import load_server  # noqa: E402
+from test_agent_video import studio_on  # noqa: E402
 
 FAKE = Path(__file__).parent / "fake_claude_cli.py"
 SRC = Path(__file__).parent.parent / "src" / "research_brain"
 posix = pytest.mark.skipif(os.name != "posix", reason="the fake CLI is started through its #! line")
-
-
-def studio_on(client):
-    """Switched on as the page does it: for the AI the page showed."""
-    now = client.get("/api/video/studio/status").json()["active_agent"]
-    return client.put("/api/video/studio/settings", json={"enabled": True, "agent": now})
 
 
 @pytest.fixture()

@@ -11,7 +11,7 @@ import io
 
 import pytest
 
-from rb_app import add_note, load_server
+from rb_app import add_note, load_client
 
 
 def _pdf(lines_by_page) -> bytes:
@@ -34,9 +34,7 @@ PAGES = [["Anomalous transport in a magnetic nozzle", "We measure a cross-field 
 
 @pytest.fixture()
 def client(tmp_path, monkeypatch):
-    srv = load_server(monkeypatch, tmp_path, RB_AGENT="claude", RB_FAKE_STREAM_DELAY="0")
-    from fastapi.testclient import TestClient
-    c = TestClient(srv.app)
+    srv, c = load_client(monkeypatch, tmp_path, RB_AGENT="claude", RB_FAKE_STREAM_DELAY="0")
     add_note(c, title="Breathing mode in Hall thrusters", abstract="Ionization oscillations near 20 kHz.")
     sent = []
     real = srv.agents.guard_send   # everything sent to an AI passes this (the privacy check)

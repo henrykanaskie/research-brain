@@ -11,7 +11,7 @@ import pytest
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from rb_app import load_server, purge_app  # noqa: E402
+from rb_app import load_client, load_server, purge_app  # noqa: E402
 
 
 @pytest.fixture()
@@ -155,9 +155,7 @@ def test_export_all_is_self_contained_and_includes_pdfs(lib):
 def test_only_this_computers_origins_are_allowed(tmp_path, monkeypatch):
     """The app's own pages can save; other origins, another address of this computer among them, are rejected even
     with RB_HOST left set from an older version; no Origin header (a script) is allowed."""
-    server = load_server(monkeypatch, tmp_path, RB_HOST="100.101.102.103")
-    from fastapi.testclient import TestClient
-    c = TestClient(server.app)
+    server, c = load_client(monkeypatch, tmp_path, RB_HOST="100.101.102.103")
     body = {"type": "note", "title": "x"}
     assert c.post("/api/notes", json=body, headers={"Origin": "http://127.0.0.1:8765"}).status_code == 201
     assert c.post("/api/notes", json=body, headers={"Origin": "http://100.101.102.103:8765"}).status_code == 403

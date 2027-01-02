@@ -19,8 +19,7 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).parent))
-from rb_app import load_server  # noqa: E402
-from test_page_speed import _locked_down, _sse  # noqa: E402
+from test_page_speed import _locked_down, _sse, started_cli  # noqa: E402
 
 # a `claude` that notes how it was started, thinks (a thinking block with no text, as Claude Code sends it), then
 # writes its answer in two pieces
@@ -53,24 +52,8 @@ pytestmark = pytest.mark.skipif(os.name != "posix", reason="the fake CLI is star
 
 @pytest.fixture()
 def cli(tmp_path, monkeypatch):
-    exe = tmp_path / "claude"
-    exe.write_text(FAKE_CLI.format(py=sys.executable))
-    exe.chmod(0o755)
-    out = tmp_path / "argv.jsonl"
-    srv = load_server(monkeypatch, tmp_path, fake_claude=False, RB_CLAUDE_BIN=str(exe), FAKE_OUT=str(out),
-                      RB_DATA_DIR=tmp_path / "data", RB_MEMORY_WATCH="0", RB_WATCH="0", RB_AUTO_EXPORT="0",
-                      RB_AGENT="claude", RB_LIVE_CHAT=None, RB_CLAUDE_MODEL=None)
-    from fastapi.testclient import TestClient
-    from research_brain import chat_session
-    chat_session.close_all()
-    with TestClient(srv.app) as c:
-        r = c.post("/api/notes", json={"type": "paper", "title": "Breathing mode", "summary": "It oscillates at 17.4 kHz."})
-        assert r.status_code == 201, r.text
-
-        def calls():
-            return [json.loads(x) for x in out.read_text(encoding="utf-8").splitlines()] if out.exists() else []
-        yield srv, c, calls
-    chat_session.close_all()
+    with started_cli(tmp_path, monkeypatch, FAKE_CLI, "Breathing mode", "It oscillates at 17.4 kHz.") as x:
+        yield x
 
 
 def _ask(c, url="/api/chat/stream", **more):

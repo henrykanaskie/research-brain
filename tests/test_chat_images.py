@@ -12,7 +12,8 @@ import json
 
 import pytest
 
-from rb_app import add_note, load_server
+from rb_app import add_note, load_client
+from rb_shared import sse_events as _events
 
 # a 1x1 PNG
 PNG = base64.b64encode(bytes.fromhex(
@@ -22,25 +23,9 @@ PNG = base64.b64encode(bytes.fromhex(
 
 @pytest.fixture()
 def client(tmp_path, monkeypatch):
-    srv = load_server(monkeypatch, tmp_path, RB_AGENT="claude", RB_FAKE_STREAM_DELAY="0")
-    from fastapi.testclient import TestClient
-    c = TestClient(srv.app)
+    srv, c = load_client(monkeypatch, tmp_path, RB_AGENT="claude", RB_FAKE_STREAM_DELAY="0")
     add_note(c, title="Breathing mode in Hall thrusters", abstract="Ionization oscillations near 20 kHz.")
     return srv, c
-
-
-def _events(text: str) -> list[tuple[str, dict]]:
-    out = []
-    for frame in text.split("\n\n"):
-        ev, data = "message", []
-        for line in frame.splitlines():
-            if line.startswith("event:"):
-                ev = line[6:].strip()
-            elif line.startswith("data:"):
-                data.append(line[5:].lstrip())
-        if data:
-            out.append((ev, json.loads("\n".join(data))))
-    return out
 
 
 def test_chat_stream_with_images_is_answered_from_them(client):

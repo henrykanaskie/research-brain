@@ -8,7 +8,6 @@ Run:  python -m pytest -q tests/test_slides_talk.py
 """
 from __future__ import annotations
 
-import base64
 import io
 import sys
 from pathlib import Path
@@ -26,6 +25,7 @@ from research_brain import slides_design as D  # noqa: E402
 from research_brain import slides_master as M  # noqa: E402
 from research_brain import slides_skeleton as Sk  # noqa: E402
 from research_brain import slides_system as G  # noqa: E402
+from test_slides_master import _png  # noqa: E402
 
 THEMES = sorted(D.THEMES)
 B = lambda title, *pts: {"layout": "bullets", "title": title, "bullets": list(pts) or ["One point here", "Another point here"]}  # noqa: E731
@@ -349,13 +349,6 @@ def test_matrix_cells_are_marks_or_a_few_words_and_a_grid_of_numbers_stays_a_tab
 
 
 # ---------------------------------------------------------------- B3 and S6: backup numbers, master layouts
-def _png() -> str:
-    from PIL import Image
-    b = io.BytesIO()
-    Image.new("RGB", (640, 400), "white").save(b, "PNG")
-    return "data:image/png;base64," + base64.b64encode(b.getvalue()).decode()
-
-
 def test_backup_slides_follow_the_closing_slide_and_are_numbered_on_their_own(data_dir):
     planned, deck = _deck("lab")
     number = lambda prims: next((p for p in prims if p.get("role") == "number"), None)

@@ -235,10 +235,8 @@ def test_a_deck_is_meant_by_its_name_only_when_the_question_asks_to_mimic(data_d
 
 @pytest.fixture()
 def server(tmp_path, monkeypatch, data_dir):
-    from rb_app import load_server
-    srv = load_server(monkeypatch, tmp_path, RB_MEMORY_WATCH="0", RB_WATCH="0")
-    from fastapi.testclient import TestClient
-    with TestClient(srv.app) as c:
+    from rb_app import running
+    with running(monkeypatch, tmp_path, RB_MEMORY_WATCH="0", RB_WATCH="0") as (srv, c):
         yield srv, c
 
 

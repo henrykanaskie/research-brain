@@ -13,6 +13,7 @@ Run:  python -m pytest -q tests/test_page_speed.py
 """
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import sys
@@ -22,7 +23,7 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).parent))
-from rb_app import load_server  # noqa: E402
+from rb_app import add_note, load_server, running  # noqa: E402
 from rb_shared import sse_events as _sse  # noqa: E402,F401
 
 # a `claude` that notes how each of its processes was started and answers with one short page
@@ -52,26 +53,29 @@ DENIED = ("mcp__*", "mcp__claude-in-chrome__*", "mcp__Claude_in_Chrome__*", "mcp
 pytestmark = pytest.mark.skipif(os.name != "posix", reason="the fake CLI is started through its #! line")
 
 
-@pytest.fixture()
-def cli(tmp_path, monkeypatch):
+@contextlib.contextmanager
+def started_cli(tmp_path, monkeypatch, program, title, summary):
+    """The server with this program as its `claude`, a paper in its library, and what the program was started with."""
     exe = tmp_path / "claude"
-    exe.write_text(FAKE_CLI.format(py=sys.executable))
+    exe.write_text(program.format(py=sys.executable))
     exe.chmod(0o755)
     out = tmp_path / "argv.jsonl"
-    srv = load_server(monkeypatch, tmp_path, fake_claude=False, RB_CLAUDE_BIN=str(exe), FAKE_OUT=str(out),
-                      RB_DATA_DIR=tmp_path / "data", RB_MEMORY_WATCH="0", RB_WATCH="0", RB_AUTO_EXPORT="0",
-                      RB_AGENT="claude", RB_LIVE_CHAT=None, RB_CLAUDE_MODEL=None)
-    from fastapi.testclient import TestClient
-    from research_brain import chat_session
-    chat_session.close_all()
-    with TestClient(srv.app) as c:
-        r = c.post("/api/notes", json={"type": "paper", "title": "Heat in a duct", "summary": "Crank-Nicolson and SOR."})
-        assert r.status_code == 201, r.text
+    with running(monkeypatch, tmp_path, fake_claude=False, RB_CLAUDE_BIN=str(exe), FAKE_OUT=str(out),
+                 RB_DATA_DIR=tmp_path / "data", RB_MEMORY_WATCH="0", RB_WATCH="0", RB_AUTO_EXPORT="0",
+                 RB_AGENT="claude", RB_LIVE_CHAT=None, RB_CLAUDE_MODEL=None) as (srv, c):
+        from research_brain import chat_session
+        add_note(c, title=title, summary=summary)
 
         def calls():
             return [json.loads(x) for x in out.read_text(encoding="utf-8").splitlines()] if out.exists() else []
         yield srv, c, calls
     chat_session.close_all()
+
+
+@pytest.fixture()
+def cli(tmp_path, monkeypatch):
+    with started_cli(tmp_path, monkeypatch, FAKE_CLI, "Heat in a duct", "Crank-Nicolson and SOR.") as x:
+        yield x
 
 
 def _locked_down(argv):

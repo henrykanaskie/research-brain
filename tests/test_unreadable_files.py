@@ -10,17 +10,10 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from rb_app import load_server
+from test_data_safety import srv  # noqa: F401
 
 QUESTION = {"question": "What is the zyzzyva coefficient of the thruster?", "scope": "library",
             "messages": [{"role": "user", "content": "What is the zyzzyva coefficient of the thruster?"}]}
-
-
-@pytest.fixture()
-def srv(monkeypatch, tmp_path):
-    monkeypatch.setenv("RB_DATA_DIR", str(tmp_path / "data"))
-    monkeypatch.delenv("RB_OFFLINE", raising=False)
-    return load_server(monkeypatch, tmp_path, RB_MEMORY_WATCH="0", RB_WATCH="0")
 
 
 @pytest.fixture()

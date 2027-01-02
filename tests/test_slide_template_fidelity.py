@@ -462,10 +462,8 @@ def test_other_powerpoint_kinds_are_read_and_others_say_what_to_do(data_dir):
 
 
 def test_api_tells_keynote_and_pdf_apart(tmp_path, monkeypatch, data_dir):
-    from rb_app import load_server
-    from fastapi.testclient import TestClient
-    srv = load_server(monkeypatch, tmp_path, fake_claude=False, RB_MEMORY_WATCH="0", RB_WATCH="0")
-    with TestClient(srv.app) as c:
+    from rb_app import running
+    with running(monkeypatch, tmp_path, fake_claude=False, RB_MEMORY_WATCH="0", RB_WATCH="0") as (srv, c):
         r = c.post("/api/slides/templates", files={"file": ("Talk.key", b"PK..", "application/octet-stream")})
         assert r.status_code == 400 and "Export To" in r.json()["detail"]
         r = c.post("/api/slides/templates", files={"file": ("Talk.pdf", b"%PDF", "application/pdf")})

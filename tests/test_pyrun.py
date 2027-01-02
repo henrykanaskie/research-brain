@@ -12,7 +12,7 @@ import threading
 
 import pytest
 
-from rb_app import load_server
+from rb_app import load_client
 
 
 class FakeNet:
@@ -114,9 +114,7 @@ def test_a_package_that_doesnt_match_the_lock_is_refused(pyrun):
 
 
 def test_the_route_serves_the_sandbox_and_nothing_else_of_the_app(tmp_path, monkeypatch):
-    server = load_server(monkeypatch, tmp_path, RB_PYODIDE_DIR=str(tmp_path / "py"))
-    from fastapi.testclient import TestClient
-    c = TestClient(server.app)
+    server, c = load_client(monkeypatch, tmp_path, RB_PYODIDE_DIR=str(tmp_path / "py"))
     null = {"Origin": "null", "Sec-Fetch-Site": "cross-site"}
     r = c.get("/api/pyodide/files/sandbox.html", headers=null)
     assert r.status_code == 200

@@ -23,6 +23,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 from rb_app import add_paper, load_server, purge_app  # noqa: E402
 from rb_testserver import run_server  # noqa: E402
+from rb_shared import sse_events as _sse  # noqa: E402
 
 
 @pytest.fixture()
@@ -284,16 +285,6 @@ def test_another_site_or_another_host_cannot_change_the_mode(live):
 
 
 # ---------------------------------------------------------------- the server's web paths, in each mode
-def _sse(text):
-    out = []
-    for block in text.split("\n\n"):
-        ev = next((ln[7:] for ln in block.splitlines() if ln.startswith("event: ")), None)
-        data = next((ln[6:] for ln in block.splitlines() if ln.startswith("data: ")), None)
-        if ev and data:
-            out.append((ev, json.loads(data)))
-    return out
-
-
 @pytest.fixture()
 def agy(app_env, tmp_path, monkeypatch):
     """The server with a stand-in Antigravity CLI as the chosen AI (the stand-in of the adapter tests: it records

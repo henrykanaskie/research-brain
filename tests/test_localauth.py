@@ -22,7 +22,7 @@ from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
-from rb_app import load_server, purge_app
+from rb_app import load_client, load_server, purge_app
 
 ROOT = Path(__file__).resolve().parents[1]
 EXT_ORIGIN = "chrome-extension://jjgkmeojpgkgonllpcgmoldlmbckaaia"
@@ -47,9 +47,8 @@ AT = {"server": ("127.0.0.1", 80)}  # a request that came in on port 80
 
 @pytest.fixture()
 def env(tmp_path, monkeypatch):
-    server = load_server(monkeypatch, tmp_path, RB_DATA_DIR=tmp_path / "data", RB_MEMORY_WATCH="0", RB_WATCH="0")
+    server, owner = load_client(monkeypatch, tmp_path, RB_DATA_DIR=tmp_path / "data", RB_MEMORY_WATCH="0", RB_WATCH="0")
     from fastapi.testclient import TestClient
-    owner = TestClient(server.app)
     stranger = TestClient(server.app)
     stranger.rb_no_token = True
     from research_brain import localauth

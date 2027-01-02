@@ -10,18 +10,9 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).parent))
-from test_planlimits import rate_event, result_event  # noqa: E402
+from test_planlimits import rate_event, result_event, pl  # noqa: E402,F401
 
 PER_PCT = 500_000   # tokens that are 1% of the 5-hour session, in truth
-
-
-@pytest.fixture()
-def pl(tmp_path, monkeypatch):
-    monkeypatch.setenv("RB_DATA_DIR", str(tmp_path / "data"))
-    from research_brain import planlimits
-    planlimits.reset_for_tests()
-    yield planlimits
-    planlimits.reset_for_tests()
 
 
 def _session(pl, other_per_request, requests=60, seed=1):

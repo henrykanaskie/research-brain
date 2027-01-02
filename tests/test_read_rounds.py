@@ -13,10 +13,11 @@ import json
 import sys
 from pathlib import Path
 
-import pytest
 
 sys.path.insert(0, str(Path(__file__).parent))
 from rb_app import load_server  # noqa: E402
+from rb_shared import sse_events  # noqa: E402
+from test_chat_session import live  # noqa: E402,F401
 
 
 def test_markers_are_stripped_whatever_they_say():
@@ -68,19 +69,6 @@ def test_saved_and_listed_conversations_have_no_follow_up_turn(tmp_path, monkeyp
     assert "[[read:" not in json.dumps(saved) and saved["messages"][-1].get("stopped") is True
 
 
-@pytest.fixture()
-def live(tmp_path, monkeypatch):
-    srv = load_server(monkeypatch, tmp_path, fake_claude=True, RB_DATA_DIR=tmp_path / "data", RB_MEMORY_WATCH="0",
-                      RB_WATCH="0", RB_AUTO_EXPORT="0", RB_AGENT="claude", RB_FAKE_STREAM_DELAY="0", RB_LIVE_CHAT=None)
-    from fastapi.testclient import TestClient
-    from research_brain import chat_session
-    chat_session.close_all()
-    chat_session.FakeSession.log.clear()
-    with TestClient(srv.app) as c:
-        yield srv, c, chat_session
-    chat_session.close_all()
-
-
 def _b64(s: str) -> str:
     return base64.urlsafe_b64encode(s.encode()).decode().rstrip("=")
 
@@ -89,15 +77,8 @@ def _stream(c, url, body):
     r = c.post(url, json=body)
     assert r.status_code == 200, r.text
     out = {}
-    for frame in r.text.split("\n\n"):
-        ev, data = "message", []
-        for line in frame.split("\n"):
-            if line.startswith("event:"):
-                ev = line[6:].strip()
-            elif line.startswith("data:"):
-                data.append(line[5:].strip())
-        if data:
-            out.setdefault(ev, []).append(json.loads("\n".join(data)))
+    for ev, data in sse_events(r.text):
+        out.setdefault(ev, []).append(data)
     assert "error" not in out, out.get("error")
     return out
 

@@ -402,11 +402,9 @@ def test_choices_not_now_asks_again_in_a_week_and_off_stays_off(lib):
 # ---------------------------------------------------------------- the HTTP side
 @pytest.fixture()
 def client(monkeypatch, tmp_path):
-    from fastapi.testclient import TestClient
-    from rb_app import load_server
+    from rb_app import running
     monkeypatch.setenv("RB_DATA_DIR", str(tmp_path / "data"))
-    srv = load_server(monkeypatch, tmp_path, RB_MEMORY_WATCH="0", RB_WATCH="0", RB_BACKUP_SCHEDULER="0")
-    with TestClient(srv.app) as c:
+    with running(monkeypatch, tmp_path, RB_MEMORY_WATCH="0", RB_WATCH="0", RB_BACKUP_SCHEDULER="0") as (srv, c):
         c.srv = srv
         yield c
 

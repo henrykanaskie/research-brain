@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from rb_app import add_note, load_server
+from rb_app import add_note, running
 
 SRC = Path(__file__).resolve().parent.parent / "src" / "research_brain"
 SECRET = "zanzibar quokka cathode"
@@ -18,9 +18,7 @@ SECRET = "zanzibar quokka cathode"
 
 @pytest.fixture()
 def server(tmp_path, monkeypatch):
-    srv = load_server(monkeypatch, tmp_path, RB_METADATA="1")
-    from fastapi.testclient import TestClient
-    with TestClient(srv.app) as c:
+    with running(monkeypatch, tmp_path, RB_METADATA="1") as (srv, c):
         yield srv, c
 
 

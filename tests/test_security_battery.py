@@ -10,7 +10,7 @@ import sys
 
 import pytest
 
-from rb_app import load_server, purge_app
+from rb_app import load_client, purge_app
 
 PORT = 8765
 EXT_OK = "chrome-extension://jjgkmeojpgkgonllpcgmoldlmbckaaia"
@@ -145,9 +145,7 @@ def test_this_computer_needs_the_token_and_another_device_gains_nothing_from_it(
 
 # ---------------------------------------------------------------- path shapes, through the real routes
 def test_path_traversal_shapes_reach_nothing(tmp_path, monkeypatch):
-    server = load_server(monkeypatch, tmp_path, RB_DATA_DIR=tmp_path / "data", RB_MEMORY_WATCH="0", RB_WATCH="0")
-    from fastapi.testclient import TestClient
-    client = TestClient(server.app)
+    server, client = load_client(monkeypatch, tmp_path, RB_DATA_DIR=tmp_path / "data", RB_MEMORY_WATCH="0", RB_WATCH="0")
     if "research_brain.localauth" in sys.modules:  # this computer's own program (tests/conftest.py does the same)
         client.headers["X-RB-Token"] = sys.modules["research_brain.localauth"].token()
     (tmp_path / "secret.txt").write_text("TOP SECRET")

@@ -8,13 +8,13 @@ Run:  python -m pytest -q tests/test_pdfvision.py
 from __future__ import annotations
 
 import io
-import json
 import os
 import time
 
 import pytest
 
 from pdfvision_fixture import make_paper
+from rb_shared import sse_events as _events
 
 
 @pytest.fixture()
@@ -113,26 +113,10 @@ def test_what_the_ai_asks_to_see(V):
 
 
 # ---------------------------------------------------------------- through the chat endpoint
-def _events(text: str) -> list[tuple[str, dict]]:
-    out = []
-    for frame in text.split("\n\n"):
-        ev, data = "message", []
-        for line in frame.splitlines():
-            if line.startswith("event:"):
-                ev = line[6:].strip()
-            elif line.startswith("data:"):
-                data.append(line[5:].lstrip())
-        if data:
-            out.append((ev, json.loads("\n".join(data))))
-    return out
-
-
 @pytest.fixture()
 def client(tmp_path, monkeypatch):
-    from rb_app import add_note, load_server
-    srv = load_server(monkeypatch, tmp_path, RB_AGENT="claude", RB_FAKE_STREAM_DELAY="0")
-    from fastapi.testclient import TestClient
-    c = TestClient(srv.app)
+    from rb_app import add_note, load_client
+    srv, c = load_client(monkeypatch, tmp_path, RB_AGENT="claude", RB_FAKE_STREAM_DELAY="0")
     nid = add_note(c, title="Flow pulsing in Hall thrusters", abstract="Thrust rises with discharge power.")
     pdf = make_paper(tmp_path / "paper.pdf")
     r = c.post(f"/api/notes/{nid}/pdf", files={"file": ("paper.pdf", pdf.read_bytes(), "application/pdf")})

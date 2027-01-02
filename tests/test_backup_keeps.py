@@ -314,11 +314,9 @@ def test_a_drive_that_is_away_is_said_after_a_week(lib, tmp_path):
 
 
 def test_the_window_is_told(monkeypatch, tmp_path):
-    from fastapi.testclient import TestClient
-    from rb_app import load_server
+    from rb_app import running
     monkeypatch.setenv("RB_DATA_DIR", str(tmp_path / "data"))
-    srv = load_server(monkeypatch, tmp_path, RB_MEMORY_WATCH="0", RB_WATCH="0", RB_BACKUP_SCHEDULER="0")
-    with TestClient(srv.app) as c:
+    with running(monkeypatch, tmp_path, RB_MEMORY_WATCH="0", RB_WATCH="0", RB_BACKUP_SCHEDULER="0") as (srv, c):
         S.save_config(srv.store.root, {"choice": "set", "destination": str(tmp_path / "gone"), "last": {"at": S._iso(S._now() - dt.timedelta(days=100))},
                                        "skipped": {"at": S._iso(S._now()), "why": "The folder can't be reached."}})
         told = [n for n in c.get("/api/status").json()["told"] if "backed up since" in n["text"]]
@@ -649,12 +647,10 @@ def test_backups_are_found_again_after_their_settings_were_damaged(lib, tmp_path
 
 def test_the_backups_of_a_lost_computer_are_listed_and_restored_on_a_new_one(lib, tmp_path, monkeypatch):
     import time
-    from fastapi.testclient import TestClient
-    from rb_app import load_server
+    from rb_app import running
     r = _run(lib, tmp_path)
     monkeypatch.setenv("RB_DATA_DIR", str(tmp_path / "data"))
-    srv = load_server(monkeypatch, tmp_path / "fresh", RB_MEMORY_WATCH="0", RB_WATCH="0", RB_BACKUP_SCHEDULER="0")
-    with TestClient(srv.app) as c:
+    with running(monkeypatch, tmp_path / "fresh", RB_MEMORY_WATCH="0", RB_WATCH="0", RB_BACKUP_SCHEDULER="0") as (srv, c):
         c.put("/api/backup", json={"destination": str(tmp_path / "drive")})
         got = c.get("/api/backup/snapshots").json()
         assert got["snapshots"] == [] and [(o["library"], o["folder"]) for o in got["others"]] == [("vault", str(lib.vault))]

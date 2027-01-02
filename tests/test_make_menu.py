@@ -13,12 +13,12 @@ import sys
 from pathlib import Path
 
 import pytest
+from test_capability import srv  # noqa: F401
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "tests"))
 
-from rb_app import load_server  # noqa: E402
 
 ALL = {"brief": True, "json": True, "page": True, "context": True, "images": True}
 # what the real models' checks found on 2026-12-09 (tests/test_capability.py keeps their answers)
@@ -83,16 +83,6 @@ def test_the_notes_are_plain_words():
         words = " ".join([v["note"] + " " + v["tip"] for v in m["choices"].values()] + [l["text"] for l in m["lines"]])
         for bad in (chr(0x2014), chr(0x2013), "topic", "tier", "lite", "rich", "JSON", "brief"):
             assert bad not in words, bad
-
-
-@pytest.fixture()
-def srv(tmp_path, monkeypatch):
-    monkeypatch.setenv("RB_DATA_DIR", str(tmp_path / "data"))
-    monkeypatch.delenv("RB_AGENT", raising=False)
-    server = load_server(monkeypatch, tmp_path, fake_claude=False, RB_MEMORY_WATCH="0", RB_WATCH="0")
-    from research_brain import agents
-    agents.forget_detection()
-    return server
 
 
 def test_the_menu_reads_the_saved_record_of_the_chosen_ai_and_model_and_sends_nothing(srv, monkeypatch):

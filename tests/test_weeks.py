@@ -15,16 +15,14 @@ import pytest
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from rb_app import add_note, add_paper, load_server  # noqa: E402
+from rb_app import add_note, add_paper, running  # noqa: E402
 
 WEEK = "2026-W50"  # Monday 7 to Sunday 13 December 2026
 
 
 @pytest.fixture()
 def server(tmp_path, monkeypatch):
-    srv = load_server(monkeypatch, tmp_path, RB_DATA_DIR=tmp_path / "data", RB_MEMORY_WATCH="0", RB_WATCH="0")
-    from fastapi.testclient import TestClient
-    with TestClient(srv.app) as c:
+    with running(monkeypatch, tmp_path, RB_DATA_DIR=tmp_path / "data", RB_MEMORY_WATCH="0", RB_WATCH="0") as (srv, c):
         yield srv, c
 
 

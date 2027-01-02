@@ -5,7 +5,6 @@ answering falls back to the usual call with the whole context; every message sti
 check and the send log, and each answer is counted once."""
 from __future__ import annotations
 
-import json
 import sys
 from pathlib import Path
 
@@ -14,6 +13,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).parent))
 from rb_app import load_server  # noqa: E402
 from test_cards import FakeAgent  # noqa: E402
+from rb_shared import sse_events  # noqa: E402
 
 
 @pytest.fixture()
@@ -38,16 +38,7 @@ def _paper(srv, c, title, text, **kw):
 def _ask(c, question, history=(), thread="library", **kw):
     r = c.post("/api/chat/stream", json={"question": question, "history": list(history), "thread": thread, **kw})
     assert r.status_code == 200, r.text
-    events = []
-    for frame in r.text.split("\n\n"):
-        ev, data = "message", []
-        for line in frame.split("\n"):
-            if line.startswith("event:"):
-                ev = line[6:].strip()
-            elif line.startswith("data:"):
-                data.append(line[5:].strip())
-        if data:
-            events.append((ev, json.loads("\n".join(data))))
+    events = sse_events(r.text)
     meta = next((d for e, d in events if e == "meta"), None)
     done = next((d for e, d in events if e == "done"), None)
     err = next((d for e, d in events if e == "error"), None)

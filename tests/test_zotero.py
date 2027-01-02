@@ -17,7 +17,7 @@ import pytest
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "tests"))
-from rb_app import load_server, purge_app  # noqa: E402
+from rb_app import load_client, load_server, purge_app  # noqa: E402
 
 # ---------------------------------------------------------------- fake Zotero 7 library
 # Table definitions follow Zotero's resource/schema/userdata.sql (only the tables we read, plus a few neighbours).
@@ -504,9 +504,7 @@ def _zedit(zdir: Path, sql: str, *args):
 
 def test_group_libraries(tmp_path, monkeypatch):
     zdir = build_zotero(tmp_path / "Zotero", groups=True)
-    server = load_server(monkeypatch, tmp_path, RB_ZOTERO_DIR=zdir)
-    from fastapi.testclient import TestClient
-    client = TestClient(server.app)
+    server, client = load_client(monkeypatch, tmp_path, RB_ZOTERO_DIR=zdir)
     st = client.get("/api/zotero/status").json()
     assert st["libraries"] == [{"id": 1, "name": "My Library", "kind": "user", "items": 5},
                                {"id": 2, "name": "PESPL lab group", "kind": "group", "items": 1}]  # feed left out

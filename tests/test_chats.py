@@ -6,15 +6,9 @@ Run:  .venv/bin/python -m pytest -q tests/test_chats.py
 """
 import pytest
 
-from rb_app import add_paper as paper, load_server
-from rb_shared import app_client as client  # noqa: E402,F401
-
-
-@pytest.fixture()
-def server(tmp_path, monkeypatch):
-    srv = load_server(monkeypatch, tmp_path, RB_CITES_ON_IMPORT="0", RB_RECS_AUTO="0")
-    monkeypatch.setattr(srv.scholar, "lookup", lambda q: None)
-    return srv
+from rb_app import add_paper as paper
+from rb_shared import app_client as client, sse_events as _sse  # noqa: E402,F401
+from test_reorganize import server  # noqa: F401
 
 
 def test_a_conversation_is_remembered_older_turns_condensed_and_past_chats_kept(client, server):
@@ -376,17 +370,6 @@ def test_asking_about_topics_uses_only_their_papers(client, server):
     # an empty topic says so
     t3 = client.post("/api/topics", json={"name": "Empty"}).json()["slug"]
     assert client.post("/api/chat", json={"question": "Anything?", "topics": [t3]}).status_code == 400
-
-
-def _sse(text):
-    import json as _j
-    out = []
-    for block in text.split("\n\n"):
-        ev = next((l[7:] for l in block.splitlines() if l.startswith("event: ")), None)
-        data = next((l[6:] for l in block.splitlines() if l.startswith("data: ")), None)
-        if ev and data:
-            out.append((ev, _j.loads(data)))
-    return out
 
 
 def test_general_chat_leaves_out_the_library_and_web_search_is_off_until_turned_on(client, server):
