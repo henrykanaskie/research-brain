@@ -269,18 +269,12 @@ def _note_page(n: dict, frags: list[dict], where: dict[str, str], titles: dict[s
         meta.append(f"<span>{_e(n['locator'])}</span>")
     if meta:
         parts.append(f'<div class="meta">{"".join(meta)}</div>')
-    if n["type"] == "fragment" and n["quote"].strip():
-        fields["quote"] = n["quote"]
-        parts.append(f'<section><h2>Quote</h2>{_md("quote", n["quote"], "mine quote")}</section>')
-    if n["summary"].strip():
-        fields["summary"] = n["summary"]
-        parts.append(f'<section><h2>Summary</h2>{_md("summary", n["summary"], "mine")}</section>')
-    if n["abstract"].strip():
-        fields["abstract"] = n["abstract"]
-        parts.append(f'<section><h2>Abstract</h2>{_md("abstract", n["abstract"])}</section>')
-    if n["body"].strip():
-        fields["body"] = n["body"]
-        parts.append(f'<section><h2>Notes</h2>{_md("body", n["body"])}</section>')
+    for key, heading, cls in (("quote", "Quote", "mine quote"), ("summary", "Summary", "mine"),
+                              ("abstract", "Abstract", ""), ("body", "Notes", "")):
+        if n[key].strip() and (key != "quote" or n["type"] == "fragment"):
+            fields[key] = n[key]
+            parts.append(f"<section><h2>{heading}</h2>{_md(key, n[key], cls)}</section>")
+
     if frags:
         rows = []
         for f in frags:
@@ -288,12 +282,11 @@ def _note_page(n: dict, frags: list[dict], where: dict[str, str], titles: dict[s
             row = [f'<div class="frag" id="{_e(f["id"])}">']
             if loc:
                 row.append(f'<div class="loc">{_e(loc)}</div>')
-            if f["quote"].strip():
-                fields[f"q:{f['id']}"] = f["quote"]
-                row.append(_md(f"q:{f['id']}", f["quote"], "mine quote"))
-            if f["body"].strip():
-                fields[f"b:{f['id']}"] = f["body"]
-                row.append(_md(f"b:{f['id']}", f["body"], "note"))
+            for key, cls in (("quote", "mine quote"), ("body", "note")):
+                if f[key].strip():
+                    name = f"{key[0]}:{f['id']}"
+                    fields[name] = f[key]
+                    row.append(_md(name, f[key], cls))
             if not f["quote"].strip() and not f["body"].strip():
                 row.append(f'<div class="md">{_e(f["title"])}</div>')
             row.append("</div>")
@@ -334,10 +327,8 @@ def _index_page(pages: list[dict], frag_count: int, list_title: str, created: st
         items.append(f'<li><a class="t" href="notes/{_e(n["id"])}.html">{_e(n["title"])}</a>'
                      f'{"<div class=s>" + "".join(sub) + "</div>" if sub else ""}{sum_html}</li>')
     papers = sum(1 for n in pages if n["type"] == "paper")
-    counts = [f"{papers} paper{'s' if papers != 1 else ''}" if papers else "",
-              f"{len(pages) - papers} note{'s' if len(pages) - papers != 1 else ''}" if len(pages) - papers else "",
-              f"{frag_count} fragment{'s' if frag_count != 1 else ''}" if frag_count else ""]
-    lede = ", ".join(c for c in counts if c) + f". Exported {created}."
+    counts = ((papers, "paper"), (len(pages) - papers, "note"), (frag_count, "fragment"))
+    lede = ", ".join(f"{n} {what}{'s' if n != 1 else ''}" for n, what in counts if n) + f". Exported {created}."
     return "\n".join([_head(list_title, ""), f"<h1>{_e(list_title)}</h1>", f'<p class="lede">{_e(lede)}</p>',
                       f'<ul class="list">{"".join(items)}</ul>', _foot("", {"fields": fields, "links": {}})])
 
