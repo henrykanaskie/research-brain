@@ -26,6 +26,7 @@ Tests replace `resolve`, `_open`, `_request` and `_request_local`, so no network
 """
 from __future__ import annotations
 
+import contextlib
 import http.client
 import ipaddress
 import os
@@ -232,24 +233,9 @@ class _Response:
 def _open(url: str, addr: str | None = None):
     """One GET of `url`, connecting to the already-checked address `addr` (replaced in tests).
     No redirects are followed and no proxy is used."""
-    u = urlsplit(url)
-    host = u.hostname or ""
     if addr is None:  # only reached if a caller skipped check_url
         addr = check_url(url)[0]
-    port = u.port or (443 if u.scheme == "https" else 80)
-    conn = _PinnedHTTPS(addr, port, host) if u.scheme == "https" else _PinnedHTTP(addr, port)
-    path = (u.path or "/") + (f"?{u.query}" if u.query else "")
-    host_hdr = _bracket(host) + (f":{u.port}" if u.port else "")
-    try:
-        conn.putrequest("GET", path, skip_host=True, skip_accept_encoding=True)
-        for k, v in (("Host", host_hdr), ("User-Agent", UA), ("Accept", "application/pdf,*/*;q=0.5"),
-                     ("Accept-Encoding", "identity"), ("Connection", "close")):
-            conn.putheader(k, v)
-        conn.endheaders()
-        return _answer(conn)
-    except BaseException:
-        conn.close()
-        raise
+    return _request(url, addr, "GET", {"Accept": "application/pdf,*/*;q=0.5"}, None, TIMEOUT)
 
 
 def _header(r, name: str) -> str:
@@ -267,10 +253,38 @@ def _pick(addrs: list[str]) -> list[str]:
     return sorted(addrs, key=lambda a: (":" in a, a))
 
 
+def _redirect(r, cur: str, hop: int, most: int) -> str | None:
+    """Where the answer sends us from `cur`, or None when it is no redirect."""
+    if r.status_code not in (301, 302, 303, 307, 308):
+        return None
+    loc = _header(r, "location")
+    if not loc:
+        raise FetchError("The server sent a redirect without a location", 502)
+    if hop == most:
+        raise FetchError(f"Too many redirects (more than {most})", 502)
+    return urljoin(cur, loc)
+
+
+def _check_size(r, max_bytes: int, compressed: str, too_large: str) -> None:
+    """Refuse an answer that is compressed, or says it is larger than max_bytes."""
+    enc = _header(r, "content-encoding").strip().lower()
+    if enc and enc != "identity":
+        raise FetchError(compressed, 415)
+    clen = _header(r, "content-length")
+    if clen and clen.isdigit() and int(clen) > max_bytes:
+        raise FetchError(too_large, 413)
+
+
+def _check_time(deadline: float, late: str) -> None:
+    if time.monotonic() > deadline:
+        raise FetchError(late, 504)
+
+
 def download_pdf(url: str, max_bytes: int | None = None) -> tuple[Path, str]:
     """Download `url` to a temp file. Returns (path, final_url). Caller removes path.parent."""
     max_bytes = max_bytes if max_bytes is not None else MAX_MB << 20
     deadline = time.monotonic() + TOTAL_TIMEOUT
+    late, too_large = f"The download took longer than {int(TOTAL_TIMEOUT)} s", f"The PDF is larger than {max_bytes >> 20} MB"
     cur = url
     for hop in range(MAX_REDIRECTS + 1):
         addrs = check_url(cur)
@@ -288,48 +302,36 @@ def download_pdf(url: str, max_bytes: int | None = None) -> tuple[Path, str]:
         if r is None:
             raise FetchError(f"Couldn't download the PDF: {last}", 502)
         try:
-            if r.status_code in (301, 302, 303, 307, 308):
-                loc = _header(r, "location")
-                if not loc:
-                    raise FetchError("The server sent a redirect without a location", 502)
-                if hop == MAX_REDIRECTS:
-                    raise FetchError(f"Too many redirects (more than {MAX_REDIRECTS})", 502)
-                cur = urljoin(cur, loc)
+            if (to := _redirect(r, cur, hop, MAX_REDIRECTS)) is not None:
+                cur = to
                 continue
             if r.status_code != 200:
                 raise FetchError(f"The site answered HTTP {r.status_code}", 502)
             ctype = _header(r, "content-type").split(";")[0].strip().lower()
             if ctype.startswith(_BAD_TYPES):
                 raise FetchError(f"That link isn't a PDF (the site says {ctype[:60]})", 415)
-            enc = _header(r, "content-encoding").strip().lower()
-            if enc and enc != "identity":
-                raise FetchError("The site sent a compressed response; only plain PDFs can be imported", 415)
-            clen = _header(r, "content-length")
-            if clen and clen.isdigit() and int(clen) > max_bytes:
-                raise FetchError(f"The PDF is larger than {max_bytes >> 20} MB", 413)
+            _check_size(r, max_bytes, "The site sent a compressed response; only plain PDFs can be imported", too_large)
             tmpdir = Path(tempfile.mkdtemp(prefix="rb_urlpdf_"))
             dest = tmpdir / "download.pdf"
             size, head = 0, b""
             getattr(r, "end_at", lambda _t: None)(deadline)
             try:
                 with dest.open("wb") as f:
-                    for chunk in _in_time(r.iter_content(1 << 16), deadline, f"The download took longer than {int(TOTAL_TIMEOUT)} s"):
+                    for chunk in _in_time(r.iter_content(1 << 16), deadline, late):
                         _stopped()
-                        if time.monotonic() > deadline:
-                            raise FetchError(f"The download took longer than {int(TOTAL_TIMEOUT)} s", 504)
+                        _check_time(deadline, late)
                         if not chunk:
                             continue
                         size += len(chunk)
                         if size > max_bytes:
-                            raise FetchError(f"The PDF is larger than {max_bytes >> 20} MB", 413)
+                            raise FetchError(too_large, 413)
                         if len(head) < 1024:
                             head += chunk[:1024 - len(head)]
                             if len(head) >= 1024 and b"%PDF" not in head:
                                 raise FetchError("That link isn't a PDF", 415)
                         f.write(chunk)
                 _stopped()  # (a connection shut by a Stop, or for the time, reads as the end of the file)
-                if time.monotonic() > deadline:
-                    raise FetchError(f"The download took longer than {int(TOTAL_TIMEOUT)} s", 504)
+                _check_time(deadline, late)
                 if b"%PDF" not in head:
                     raise FetchError("That link isn't a PDF", 415)
             except BaseException as e:
@@ -339,16 +341,13 @@ def download_pdf(url: str, max_bytes: int | None = None) -> tuple[Path, str]:
                     _stopped()
                 if isinstance(e, (socket.timeout, TimeoutError)):
                     raise FetchError("The site stopped sending data", 504)
-                if isinstance(e, (OSError, http.client.HTTPException)) and not isinstance(e, FetchError):
+                if isinstance(e, (OSError, http.client.HTTPException)):
                     raise FetchError(f"Couldn't download the PDF: {e}", 502)
                 raise
             return dest, cur
         finally:
-            try:
+            with contextlib.suppress(Exception):
                 r.close()
-            except Exception:
-                pass
-    raise FetchError(f"Too many redirects (more than {MAX_REDIRECTS})", 502)
 
 
 # ---------------------------------------------------------------- small API requests (app/metadata.py)
@@ -366,6 +365,10 @@ class Fetched:
 
     def header(self, name: str) -> str:
         return self.headers.get(name.lower(), "")
+
+
+def _fetched(r, body: bytes, url: str) -> Fetched:
+    return Fetched(r.status_code, {k.lower(): str(v) for k, v in (r.headers or {}).items()}, body, url)
 
 
 def _request(url: str, addr: str, method: str, headers: dict, body: bytes | None, timeout: tuple):
@@ -402,24 +405,18 @@ def _in_time(chunks, deadline: float, late: str):
 
 
 def _read_capped(r, max_bytes: int, deadline: float) -> bytes:
-    enc = _header(r, "content-encoding").strip().lower()
-    if enc and enc != "identity":
-        raise FetchError("The server sent a compressed response", 415)
-    clen = _header(r, "content-length")
-    if clen and clen.isdigit() and int(clen) > max_bytes:
-        raise FetchError(f"The response is larger than {max_bytes} bytes", 413)
+    late, too_large = "The request took too long", f"The response is larger than {max_bytes} bytes"
+    _check_size(r, max_bytes, "The server sent a compressed response", too_large)
     out, size = [], 0
     getattr(r, "end_at", lambda _t: None)(deadline)
-    for chunk in _in_time(r.iter_content(1 << 15), deadline, "The request took too long"):
-        if time.monotonic() > deadline:
-            raise FetchError("The request took too long", 504)
+    for chunk in _in_time(r.iter_content(1 << 15), deadline, late):
+        _check_time(deadline, late)
         size += len(chunk)
         if size > max_bytes:
-            raise FetchError(f"The response is larger than {max_bytes} bytes", 413)
+            raise FetchError(too_large, 413)
         out.append(chunk)
     _stopped()  # (a connection shut by a Stop, or for the time, reads as the end of the answer)
-    if time.monotonic() > deadline:
-        raise FetchError("The request took too long", 504)
+    _check_time(deadline, late)
     return b"".join(out)
 
 
@@ -453,13 +450,8 @@ def fetch(url: str, *, allowed_hosts, accept: str = "application/json", headers:
         if r is None:
             raise FetchError(f"Couldn't reach {host}: {last or 'timed out'}", 502)
         try:
-            if r.status_code in (301, 302, 303, 307, 308):
-                loc = _header(r, "location")
-                if not loc:
-                    raise FetchError("The server sent a redirect without a location", 502)
-                if hop == max_redirects:
-                    raise FetchError(f"Too many redirects (more than {max_redirects})", 502)
-                cur = urljoin(cur, loc)
+            if (to := _redirect(r, cur, hop, max_redirects)) is not None:
+                cur = to
                 if r.status_code == 303 or (r.status_code in (301, 302) and meth == "POST"):
                     meth, body = "GET", None
                 continue
@@ -468,16 +460,11 @@ def fetch(url: str, *, allowed_hosts, accept: str = "application/json", headers:
             except (socket.timeout, TimeoutError):
                 raise FetchError(f"{host} stopped sending data", 504)
             except (OSError, http.client.HTTPException) as e:
-                if isinstance(e, FetchError):
-                    raise
                 raise FetchError(f"Couldn't read the answer from {host}: {e}", 502)
-            return Fetched(r.status_code, {k.lower(): str(v) for k, v in (r.headers or {}).items()}, payload, cur)
+            return _fetched(r, payload, cur)
         finally:
-            try:
+            with contextlib.suppress(Exception):
                 r.close()
-            except Exception:
-                pass
-    raise FetchError(f"Too many redirects (more than {max_redirects})", 502)
 
 
 def _request_local(port: int, path: str, method: str, headers: dict, body: bytes | None, timeout: tuple):
@@ -508,15 +495,11 @@ def fetch_local(port: int, path: str, *, method: str = "GET", data: bytes | None
     except Exception as e:
         raise FetchError(f"Nothing answered on 127.0.0.1:{port} ({e.__class__.__name__})", 502)
     try:
-        payload = _read_capped(r, max_bytes, deadline)
-        return Fetched(r.status_code, {k.lower(): str(v) for k, v in (r.headers or {}).items()}, payload,
-                       f"http://127.0.0.1:{port}{path}")
+        return _fetched(r, _read_capped(r, max_bytes, deadline), f"http://127.0.0.1:{port}{path}")
     except (socket.timeout, TimeoutError):
         raise FetchError(f"127.0.0.1:{port} stopped sending data", 504)
     except (OSError, http.client.HTTPException) as e:
         raise FetchError(f"The answer of 127.0.0.1:{port} broke off ({e.__class__.__name__})", 502)
     finally:
-        try:
+        with contextlib.suppress(Exception):
             r.close()
-        except Exception:
-            pass
