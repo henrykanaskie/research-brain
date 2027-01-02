@@ -353,12 +353,16 @@ def clean_languages(value) -> list[str]:
 
 
 # ---------------------------------------------------------------- one page (the child's work)
+def _open(pdf: Path):
+    import pypdfium2 as pdfium
+    p = str(pdf)
+    return pdfium.PdfDocument(Path(p).read_bytes() if p.startswith("\\\\?\\") else p)
+
+
 @alone
 def _render(pdf: Path, page: int):
     """(the page as a picture, the number of pages)."""
-    import pypdfium2 as pdfium
-    p = str(pdf)
-    doc = pdfium.PdfDocument(Path(p).read_bytes() if p.startswith("\\\\?\\") else p)
+    doc = _open(pdf)
     try:
         total = len(doc)
         if not 1 <= page <= total:
@@ -377,9 +381,7 @@ def _render(pdf: Path, page: int):
 
 @alone
 def _count(pdf: Path) -> int:
-    import pypdfium2 as pdfium
-    p = str(pdf)
-    doc = pdfium.PdfDocument(Path(p).read_bytes() if p.startswith("\\\\?\\") else p)
+    doc = _open(pdf)
     try:
         return len(doc)
     finally:

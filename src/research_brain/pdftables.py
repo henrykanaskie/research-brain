@@ -39,6 +39,15 @@ def _numeric(s: str) -> bool:
     return bool(s) and any(ch.isdigit() for ch in s) and bool(_NUMERIC.match(s))
 
 
+def _odd(s: str) -> bool:
+    """Whether a text has characters with no meaning (a font without its map)."""
+    return any(ch == "\ufffd" or 0xE000 <= ord(ch) <= 0xF8FF for ch in s)
+
+
+def _unread(why: str) -> dict:
+    return {"rows": [], "confidence": "low", "why": [why]}
+
+
 def _cell(words) -> str:
     return " ".join(w.marked for w in words).strip()
 
@@ -223,16 +232,16 @@ def _build(L, words, x0, x1, header_y=None, short_rules=(), ruled=True) -> dict:
     why: list[str] = []
     rows = _rows(words)
     if len(rows) < 2:
-        return {"rows": [], "confidence": "low", "why": ["too few rows"]}
+        return _unread("too few rows")
     if len(rows) > MAX_ROWS:
-        return {"rows": [], "confidence": "low", "why": ["too many rows"]}
+        return _unread("too many rows")
     size = sorted(w.size for w in words)[len(words) // 2]
     head = [r for r in rows if header_y is not None and min(w.b for w in r) > header_y - 1]
     body = [r for r in rows if r not in head]
     if header_y is None or not body:
         head, body = rows[:1], rows[1:]
     if not body:
-        return {"rows": [], "confidence": "low", "why": ["no rows under the header"]}
+        return _unread("no rows under the header")
     # a row of the body that is one run of text (a heading for the rows under it) is not what columns are told from
     gap = max(0.65 * size, 4.0)
     plain = [r for r in body if len(_lay.Line(r).segments(gap)) > 1] or body
@@ -247,10 +256,10 @@ def _build(L, words, x0, x1, header_y=None, short_rules=(), ruled=True) -> dict:
         if gut:
             why.append("a row crosses the gaps between columns")
     if not gut:
-        return {"rows": [], "confidence": "low", "why": ["no columns could be told apart"]}
+        return _unread("no columns could be told apart")
     cols = _columns(gut, x0, x1)
     if len(cols) > MAX_COLS:
-        return {"rows": [], "confidence": "low", "why": ["too many columns"]}
+        return _unread("too many columns")
     out_body, crossings = [], 0
     extents = [[1e9, -1e9] for _ in cols]
     tops = []
@@ -320,7 +329,7 @@ def _build(L, words, x0, x1, header_y=None, short_rules=(), ruled=True) -> dict:
         counts = {len([c for c in r if c]) for r in out_body}
         if len(counts) > 1 or (header and len([c for c in header if c]) != ncols):
             why.append("rows have different numbers of cells and there are no rules")
-    if any("\ufffd" in c or any(0xE000 <= ord(ch) <= 0xF8FF for ch in c) for r in table for c in r):
+    if any(_odd(c) for r in table for c in r):
         why.append("characters with no meaning in the text")
     if not any(any(ch.isalnum() for ch in c) for c in header):
         why.append("no header")
@@ -373,7 +382,7 @@ def _grid(L, g, vr) -> dict | None:
         table.append(row)
     if len(table) < 2:
         return None
-    if any("\ufffd" in c or any(0xE000 <= ord(ch) <= 0xF8FF for ch in c) for r in table for c in r):
+    if any(_odd(c) for r in table for c in r):
         why.append("characters with no meaning in the text")
     if not any(c for c in table[0]):
         why.append("no header")
@@ -448,14 +457,14 @@ def _from_rules(L, g, cap, page: int) -> dict:
     words = [w for w in L.words if x0 - 3 <= (w.l + w.r) / 2 <= x1 + 3 and bottom < w.cy < top]
     box = (x0, bottom, x1, top)
     if not words:
-        return {**base, "rows": [], "confidence": "low", "why": ["nothing between the rules"], "box": box}
+        return {**base, **_unread("nothing between the rules"), "box": box}
     header_y = max(inner) if inner else None
     if header_y is not None:   # a rule under the header only if few rows are above it
         above = len(_rows([w for w in words if w.cy > header_y]))
         if above > 4:
             header_y = None
     t = _build(L, words, x0, x1, header_y, short, ruled=True)
-    if L.bad and any(0xE000 <= ord(c[1]) <= 0xF8FF or c[1] == "\ufffd" for w in words for c in w.chars):
+    if L.bad and any(_odd(c[1]) for w in words for c in w.chars):
         t["why"].append("characters with no meaning in the text")
         t["confidence"] = "low"
     return {**base, **t, "box": box}
