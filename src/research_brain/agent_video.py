@@ -42,7 +42,7 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
 from . import agents as agents_mod
-from . import budget, claude_cli, fsio, manim_api, paths, privacy, procs, renderbox
+from . import budget, claude_cli, fsio, manim_api, paths, privacy, procs, programs, renderbox
 from .agents import antigravity as agy_mod
 
 SETTING_KEY = "agent_video_studio"
@@ -60,7 +60,7 @@ MAX_LOG_LINES = 120
 _job_lock = threading.Lock()
 _active_proc: subprocess.Popen | None = None
 _job_cancel = threading.Event()
-_job: dict = {
+_NO_JOB = {
     "running": False,
     "stage": "",
     "backend": "",
@@ -74,6 +74,7 @@ _job: dict = {
     "done": False,
     "scratch": "",   # the folder the agent works in, while it runs (never sent to the page)
 }
+_job: dict = dict(_NO_JOB)
 
 
 def reads_everything(backend_id: str) -> bool:
@@ -104,18 +105,14 @@ def set_enabled(enabled: bool, backend_id: str = "") -> bool:
 
 def _studio_tmp_base() -> Path:
     base = claude_cli._private_base()
-    if base is not None:
-        sub = base / "video_studio"
-        sub.mkdir(parents=True, exist_ok=True, mode=0o700)
-        return sub
-    sub = paths.user_data_dir() / "video-studio-tmp"
+    sub = base / "video_studio" if base is not None else paths.user_data_dir() / "video-studio-tmp"
     sub.mkdir(parents=True, exist_ok=True, mode=0o700)
     return sub
 
 
-def _studio_env(base_env: dict[str, str] | None = None) -> dict[str, str]:
+def _studio_env() -> dict[str, str]:
     """Build an environment that exposes our managed Manim venv, imageio-ffmpeg, TinyTeX, and native Homebrew."""
-    env = dict(base_env if base_env is not None else manim_api._augmented_env())
+    env = manim_api._augmented_env()
     extra_bins: list[str] = []
 
     venv_py = manim_api._venv_python(manim_api.managed_venv_dir())
@@ -183,7 +180,6 @@ def claude_sandboxed() -> bool:
 def _which(name: str) -> str:
     """A program of the sandbox (app/programs.py, the one finder). `srt` is taken only when it is the sandbox
     runtime's: Manim's Python has a subtitle tool of that name."""
-    from . import programs
     if name == "srt":
         return programs.find("srt", "RB_SRT_BIN", accept=lambda p: "sandbox-runtime" in str(Path(p).resolve()))
     return programs.find(name)
@@ -287,13 +283,7 @@ def _tool_dirs() -> list[str]:
     venv = manim_api.managed_venv_dir()
     if venv.exists():
         dirs.append(venv)
-        try:  # the interpreter the venv points at (pyvenv.cfg, "home = <its bin folder>")
-            for line in (venv / "pyvenv.cfg").read_text(encoding="utf-8", errors="replace").splitlines():
-                key, _, val = line.partition("=")
-                if key.strip() == "home" and val.strip():
-                    dirs.append(Path(val.strip()).parent)
-        except OSError:
-            pass
+        dirs += [home.parent for home in manim_api.venv_homes(venv)]
     tex = manim_api.managed_tinytex_dir()
     if tex.exists():
         dirs.append(tex)
@@ -462,19 +452,16 @@ def _build_brief(prompt: str, context: str = "", paper: dict | None = None) -> s
 
 def _find_cli_binary(backend_id: str) -> str:
     if backend_id == "claude":
-        st = claude_cli.status()
-        return str(st.get("path") or "")
+        return str(claude_cli.status().get("path") or "")
     b = agents_mod.get(backend_id)
     if b is not None and hasattr(b, "find_binary"):
         return str(b.find_binary() or "")
     names = {"antigravity": "agy", "codex": "codex"}
-    from . import programs
     return programs.find(names.get(backend_id, backend_id))
 
 
 def _resolved_model(backend_id: str) -> str:
-    user_m = agents_mod.model_for(backend_id) or ""
-    return budget.flagship_model(backend_id) or user_m
+    return budget.flagship_model(backend_id) or agents_mod.model_for(backend_id) or ""
 
 
 def _build_cmd(backend_id: str, bin_path: str, model: str, scratch_dir: Path, brief_text: str,
@@ -578,9 +565,16 @@ def _append_log(line: str, stage: str | None = None) -> None:
         if stage is not None:
             _job["stage"] = stage
         if clean:
-            _job["log"].append(clean[:260])
-            if len(_job["log"]) > MAX_LOG_LINES:
-                _job["log"] = _job["log"][-MAX_LOG_LINES:]
+            _job["log"] = [*_job["log"], clean[:260]][-MAX_LOG_LINES:]
+
+
+def _end(error: str, stage: str, **more) -> None:
+    with _job_lock:
+        _job.update(error=error, stage=stage, done=True, **more)
+
+
+def _first_line(text) -> str:
+    return str(text).strip().splitlines()[0][:180]
 
 
 def _summarize_stream_line(raw: str) -> tuple[str | None, str | None]:
@@ -607,8 +601,7 @@ def _summarize_stream_line(raw: str) -> tuple[str | None, str | None]:
                     name = block.get("name") or "tool"
                     return f"Running {name}...", f"Running {name}..."
                 if block.get("type") == "text" and block.get("text"):
-                    txt = str(block["text"]).strip().splitlines()[0][:180]
-                    return txt, None
+                    return _first_line(block["text"]), None
     if etype == "result":
         if ev.get("is_error"):
             return f"Agent error: {ev.get('result') or 'failed'}", "Failed"
@@ -624,37 +617,41 @@ def _summarize_stream_line(raw: str) -> tuple[str | None, str | None]:
         if itype == "file_change":
             return "Writing script files...", "Writing script..."
         if itype == "agent_message" and item.get("text"):
-            txt = str(item["text"]).strip().splitlines()[0][:180]
-            return txt, None
+            return _first_line(item["text"]), None
 
     # Antigravity stream-json
     if etype in ("tool_call", "step", "tool_use"):
         name = ev.get("tool") or ev.get("name") or "tool"
         return f"Running {name}...", f"Running {name}..."
     if etype in ("text", "message", "delta") and ev.get("text"):
-        txt = str(ev["text"]).strip().splitlines()[0][:180]
-        return txt, None
+        return _first_line(ev["text"]), None
 
     return None, None
+
+
+def _is_video(p: Path) -> bool:
+    return p.is_file() and p.stat().st_size > 1024
+
+
+def _videos(scratch_dir: Path, *exts: str) -> list[Path]:
+    """The video files in the scratch folder, without the parts Manim joins its own from."""
+    out: list[Path] = []
+    for ext in exts:
+        for p in scratch_dir.rglob(f"*.{ext}"):
+            try:
+                if _is_video(p) and "partial_movie_files" not in p.parts:
+                    out.append(p)
+            except OSError:
+                continue
+    return out
 
 
 def _find_output_video(scratch_dir: Path) -> Path | None:
     """Locate ./output.mp4 or the newest non-empty .mp4/.webm generated in scratch_dir."""
     preferred = scratch_dir / "output.mp4"
-    if preferred.exists() and preferred.is_file() and preferred.stat().st_size > 1024:
+    if _is_video(preferred):
         return preferred
-    candidates: list[Path] = []
-    for ext in ("*.mp4", "*.webm"):
-        for p in scratch_dir.rglob(ext):
-            try:
-                if p.is_file() and p.stat().st_size > 1024 and "partial_movie_files" not in p.parts:
-                    candidates.append(p)
-            except OSError:
-                continue
-    if not candidates:
-        return None
-    candidates.sort(key=lambda p: (p.stat().st_mtime, p.stat().st_size), reverse=True)
-    return candidates[0]
+    return max(_videos(scratch_dir, "mp4", "webm"), key=lambda p: (p.stat().st_mtime, p.stat().st_size), default=None)
 
 
 def _made(scratch_dir: Path) -> dict:
@@ -669,14 +666,7 @@ def _made(scratch_dir: Path) -> dict:
             out["storyboard"] = bool(text.strip())
             nums = {int(n) for n in re.findall(r"(?im)^[ \t#>*_\-]*(?:\d+[.)][ \t*_]*)?scene\s+(\d{1,2})\b", text)}
             out["planned"] = len(nums) if 2 <= len(nums) <= 20 else 0
-        clips = set()
-        for ext in ("*.mp4", "*.webm", "*.mov"):
-            for p in scratch_dir.rglob(ext):
-                try:
-                    if p.is_file() and p.stat().st_size > 1024 and "partial_movie_files" not in p.parts:
-                        clips.add(p)
-                except OSError:
-                    continue
+        clips = set(_videos(scratch_dir, "mp4", "webm", "mov"))
         final = scratch_dir / "output.mp4"
         out["joined"] = final in clips
         clips.discard(final)
@@ -720,18 +710,8 @@ def _run_studio_job(root: Path, backend_id: str, bin_path: str, model: str, prom
         cmd, env, stdin_text = _build_cmd(backend_id, bin_path, model, scratch_dir, brief_text, protect)
         _append_log(f"Starting {backend_id} ({model or 'default'}) in a scratch folder...", "Starting agent...")
 
-        popen_kw: dict = {
-            "cwd": str(scratch_dir),
-            "env": env,
-            "stdin": subprocess.PIPE if stdin_text else subprocess.DEVNULL,
-            "stdout": subprocess.PIPE,
-            "stderr": subprocess.STDOUT,
-            "text": True,
-            "encoding": "utf-8",
-            "errors": "replace",
-            "bufsize": 1,
-        }
-        proc = procs.start(cmd, **popen_kw)
+        proc = procs.start(cmd, cwd=str(scratch_dir), env=env, stdin=subprocess.PIPE if stdin_text else subprocess.DEVNULL,
+                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace", bufsize=1)
         with _job_lock:
             _active_proc = proc
 
@@ -788,30 +768,18 @@ def _run_studio_job(root: Path, backend_id: str, bin_path: str, model: str, prom
         wd.join(timeout=1.0)
 
         if _job_cancel.is_set():
-            with _job_lock:
-                _job["error"] = "Cancelled by user."
-                _job["stage"] = "Cancelled"
-                _job["done"] = True
-            return
+            return _end("Cancelled by user.", "Cancelled")
 
         finished = scratch_dir / "output.mp4"
-        if stopped and not (finished.is_file() and finished.stat().st_size > 1024):  # a finished video is kept
-            with _job_lock:
-                _job["error"] = stopped
-                _job["stage"] = "Stopped"
-                _job["done"] = True
-            return
+        if stopped and not _is_video(finished):  # a finished video is kept
+            return _end(stopped, "Stopped")
 
         vid_src = finished if stopped else _find_output_video(scratch_dir)
         if vid_src is None:
-            tail = ""
             with _job_lock:
                 tail = " | ".join(_job["log"][-3:])
-            with _job_lock:
-                _job["error"] = f"Agent finished (exit {rc}) without creating output.mp4." + (f" Last output: {tail}" if tail else "")
-                _job["stage"] = "No video produced"
-                _job["done"] = True
-            return
+            return _end(f"Agent finished (exit {rc}) without creating output.mp4." + (f" Last output: {tail}" if tail else ""),
+                        "No video produced")
 
         out_dir = manim_api._video_dir(root)
         vid = hashlib.sha256(f"{time.time_ns()}:{prompt}".encode("utf-8")).hexdigest()[:16]
@@ -832,18 +800,10 @@ def _run_studio_job(root: Path, backend_id: str, bin_path: str, model: str, prom
         }
         fsio.write_atomic(out_dir / f"{vid}.json", json.dumps(meta, indent=2))
 
-        with _job_lock:
-            _job["vid"] = vid
-            _job["url"] = f"/api/manim/video/{vid}.mp4"
-            _job["stage"] = "Ready"
-            _job["error"] = ""
-            _job["done"] = True
+        _end("", "Ready", vid=vid, url=f"/api/manim/video/{vid}.mp4")
         _append_log(f"Saved video ({round(out_mp4.stat().st_size / 1024, 1)} KB).")
     except Exception as e:
-        with _job_lock:
-            _job["error"] = str(e)
-            _job["stage"] = "Failed"
-            _job["done"] = True
+        _end(str(e), "Failed")
     finally:
         # its work folder is gone before the job says it has ended (it said so first, and the folder was still
         # there for whoever looked at once); on Windows a process just stopped holds its folder for a moment
@@ -860,7 +820,6 @@ def _run_studio_job(root: Path, backend_id: str, bin_path: str, model: str, prom
 def current_status() -> dict:
     active = agents_mod.active()
     bid = active.id if active else ""
-    bname = active.name if active else ""
     supported = bid in SUPPORTED_BACKENDS
     bin_path = _find_cli_binary(bid) if supported else ""
     model = _resolved_model(bid) if supported else ""
@@ -875,7 +834,7 @@ def current_status() -> dict:
     return {
         "enabled": is_enabled(bid),
         "active_agent": bid,
-        "active_name": bname,
+        "active_name": active.name if active else "",
         "supported": supported and bool(bin_path),
         # False only for Claude on Windows, which has no sandbox: the page then says the agent is not confined
         "sandboxed": not (bid == "claude" and not claude_sandboxed()),
@@ -969,27 +928,15 @@ def install(app, root_of, paper_of=None, protect_of=None) -> None:
             if _job["running"]:
                 raise HTTPException(409, "An Agent Video Studio render is already running.")
             _job_cancel.clear()
-            _job.update({
-                "running": True,
-                "stage": "Preparing scratch folder...",
-                "backend": active.id,
-                "model": model,
-                "started_at": time.monotonic(),
-                "elapsed": 0.0,
-                "log": [],
-                "vid": "",
-                "url": "",
-                "error": "",
-                "done": False,
-            })
+            _job.update(_NO_JOB, running=True, stage="Preparing scratch folder...", backend=active.id, model=model,
+                        started_at=time.monotonic())
 
-        t = threading.Thread(
+        threading.Thread(
             target=_run_studio_job,
             args=(root, active.id, bin_path, model, prompt, brief_text, paper,
                   [str(root), *(protect_of() if protect_of else [])]),
             daemon=True,
-        )
-        t.start()
+        ).start()
         return current_status()
 
     @router.post("/cancel")
