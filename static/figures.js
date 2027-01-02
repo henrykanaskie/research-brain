@@ -29,6 +29,7 @@
  */
 (() => {
   'use strict';
+  const { say } = window.RBDom;
   const B = window.RBBlocks;
   if (!B) return;
 
@@ -199,16 +200,22 @@
         }
       }
       if (v.title && typeof v.title === 'object') for (const k of Object.keys(v.title)) if (/(Color|Font|FontSize|FontWeight)$|^(color|font|fontSize|fontWeight|anchor|offset)$/.test(k)) delete v.title[k];
-      for (const k of ['layer', 'hconcat', 'vconcat', 'concat']) if (Array.isArray(v[k])) v[k].forEach((c) => walk(c, false));
-      if (v.spec) walk(v.spec, false);
+      for (const c of viewsIn(v)) walk(c, false);
     };
     walk(spec, true);
     return spec;
   }
+  /** The views right inside one of a Vega-Lite spec: its layers, its panels, and the one a facet repeats. */
+  const viewsIn = (v) => [...['layer', 'hconcat', 'vconcat', 'concat'].flatMap((k) => (Array.isArray(v[k]) ? v[k] : [])), ...(v.spec ? [v.spec] : [])];
+  /** fn(view) for a view and every one inside it, those inside first. */
+  function eachView(v, fn) {
+    if (!v || typeof v !== 'object') return;
+    for (const c of viewsIn(v)) eachView(c, fn);
+    fn(v);
+  }
   /** Words of a full Vega-Lite spec (titles, axis and legend titles) with their simple maths as Unicode. */
   function uniSpec(spec) {
-    const walk = (v) => {
-      if (!v || typeof v !== 'object') return;
+    eachView(spec, (v) => {
       if (typeof v.title === 'string' || Array.isArray(v.title)) v.title = uniAny(v.title);
       else if (v.title && typeof v.title === 'object') { if (v.title.text !== undefined) v.title.text = uniAny(v.title.text); if (v.title.subtitle !== undefined) v.title.subtitle = uniAny(v.title.subtitle); }
       if (v.encoding) for (const e of Object.values(v.encoding)) {
@@ -218,10 +225,7 @@
         // a log axis without a format of its own: 10ⁿ
         if (e.scale && e.scale.type === 'log' && e.type === 'quantitative' && e.axis !== null && !(e.axis && (e.axis.format || e.axis.labelExpr))) e.axis = { ...(e.axis || {}), ...logAxis() };
       }
-      for (const k of ['layer', 'hconcat', 'vconcat', 'concat']) if (Array.isArray(v[k])) v[k].forEach(walk);
-      if (v.spec) walk(v.spec);
-    };
-    walk(spec);
+    });
     return spec;
   }
   /** Panel letters: each panel of a multi-panel figure titled a, b, c … at its top left, in every look (the text
@@ -282,10 +286,7 @@
     const k = L.text / 11;
     const grad = (c) => ({ x1: 1, y1: 1, x2: 1, y2: 0, gradient: 'linear', stops: [{ offset: 0, color: mix(c, '#FFFFFF', 0.04) }, { offset: 1, color: mix(c, '#FFFFFF', 0.45) }] });
     const extra = [];
-    const walk = (v) => {
-      if (!v || typeof v !== 'object') return;
-      for (const kk of ['layer', 'hconcat', 'vconcat', 'concat']) if (Array.isArray(v[kk])) v[kk].forEach(walk);
-      if (v.spec) walk(v.spec);
+    eachView(vl, (v) => {
       const m = v.mark && typeof v.mark === 'object' ? v.mark : typeof v.mark === 'string' ? (v.mark = { type: v.mark }) : null;
       if (!m) return;
       const enc = v.encoding || {};
@@ -334,8 +335,7 @@
         if (L.ticks === 'out' && Number(m.fontWeight) >= 600) m.fontWeight = 400;
       }
       seriesChannels(v, m, L, own);  // (unless the user turned them off in Edit figure)
-    };
-    walk(vl);
+    });
     for (const x of extra) {
       // the fill drawn under its line: as a layer of the same view (the line's view becomes a layer group)
       const h = x.host, line = { mark: h.mark, encoding: h.encoding, ...(h.params ? { params: h.params } : {}), ...(h.transform ? { transform: h.transform } : {}) };
@@ -870,7 +870,6 @@
     if (!err && y) err = cols.find((c) => c !== y.field && /^(err(or)?|sd|std|stdev|sem|se|uncertainty|ci|sigma|±)$/i.test(c.replace(/[ _-]?(err(or)?|sd|std)$/i, (m) => m) ) && kinds[c] === 'num') || null;
     const lo = asField(s.lo || s.low || s.lower), hi = asField(s.hi || s.high || s.upper);
 
-    const T = { tooltipFields: [] };
     const xTitle = uniText(titleOf(x, human(x.field))), yTitle = y ? uniText(titleOf(y, human(y.field))) : 'Count';
     const fmtY = y && y.format ? y.format : undefined;
     const sortCats = s.sort === 'desc' || s.sort === 'descending' ? '-y' : s.sort === 'asc' || s.sort === 'ascending' ? 'y' : null;
@@ -1087,14 +1086,10 @@
       // bar sits in it (an offset channel on a rule put it on the bar's edge)
       const grouped = series && kind !== 'stacked', off = horiz ? 'yOffset' : 'xOffset', axis = horiz ? 'y' : 'x';
       const onBar = grouped ? { [off]: { expr: `scale('${off}', datum[${JSON.stringify(series.field)}]) + bandwidth('${off}') / 2 - bandwidth('${axis}') / 2` } } : {};
-      if (err) {
-        const eEnc = horiz ? { y: catEnc, x: { field: y.field, type: 'quantitative' }, xError: { field: err } }
-          : { x: catEnc, y: { field: y.field, type: 'quantitative' }, yError: { field: err } };
-        layers.push({ mark: { type: 'errorbar', ticks: { size: 7, ...onBar }, ...(grouped ? { rule: onBar } : {}), thickness: 1.4, color: t.dark ? '#C9CCC8' : '#30363B' }, encoding: eEnc });
-      } else if (lo && hi) {
-        const eEnc = horiz ? { y: catEnc, x: { field: lo.field, type: 'quantitative' }, x2: { field: hi.field } }
-          : { x: catEnc, y: { field: lo.field, type: 'quantitative' }, y2: { field: hi.field } };
-        layers.push({ mark: { type: 'errorbar', ticks: { size: 7, ...onBar }, ...(grouped ? { rule: onBar } : {}), thickness: 1.4, color: t.dark ? '#C9CCC8' : '#30363B' }, encoding: eEnc });
+      if (err || (lo && hi)) {
+        const val = { field: (err ? y : lo).field, type: 'quantitative' }, [v, span, c] = horiz ? ['x', err ? 'xError' : 'x2', 'y'] : ['y', err ? 'yError' : 'y2', 'x'];
+        layers.push({ mark: { type: 'errorbar', ticks: { size: 7, ...onBar }, ...(grouped ? { rule: onBar } : {}), thickness: 1.4, color: t.dark ? '#C9CCC8' : '#30363B' },
+          encoding: { [c]: catEnc, [v]: val, [span]: { field: err || hi.field } } });
       }
       // the value on each bar, when there are few enough to read and nothing else is drawn there
       if (!series && !err && !(lo && hi) && data.length <= 14 && kind !== 'dot') {
@@ -1294,13 +1289,8 @@
       const plotH = chartHeight(kind, width, L);
       const zeroY = enc.y && enc.y.scale && enc.y.scale.zero;
       const y0 = Math.min(...ysAll, ...(zeroY ? [0] : [])), y1 = Math.max(...ysAll, ...(zeroY ? [0] : []));
-      const nice = (lo, hi, n) => {
-        if (!(hi > lo)) return [lo - 1, hi + 1];
-        const raw = (hi - lo) / n, mag = 10 ** Math.floor(Math.log10(raw)), st = [1, 2, 5, 10].map((k) => k * mag).find((k) => k >= raw) || 10 * mag;
-        return [Math.floor(lo / st) * st, Math.ceil(hi / st) * st];
-      };
-      const [nx0, nx1] = xk === 'date' ? [xMin, xMax] : nice(xMin, xMax, Math.max(2, plotW / 40));
-      const [ny0, ny1] = nice(y0, y1, Math.max(2, plotH / 40));
+      const [nx0, nx1] = xk === 'date' ? [xMin, xMax] : niceRange(xMin, xMax, Math.max(2, plotW / 40));
+      const [ny0, ny1] = niceRange(y0, y1, Math.max(2, plotH / 40));
       const X = (v) => (xNum(v) - nx0) / (nx1 - nx0 || 1) * plotW, Y = (v) => (1 - (v - ny0) / (ny1 - ny0 || 1)) * plotH;
       const pts = data.map((r) => [X(r[x.field]), Y(Number(r[y.field]))]);
       // a line covers the space between its points too (a span's label at the top sat on a line running along it)
@@ -1325,6 +1315,14 @@
     const taken = [];  // the labels placed so far, in plot pixels: the next one keeps off them
     const take = (xa, ya, l) => { const b = textBox(l); taken.push([xa, ya, xa + b.w, ya + b.h]); };
     const textBox = (l) => { const arr = Array.isArray(l) ? l : [l], k = L.ann / 11; return { w: Math.max(...arr.map((q) => String(q).length)) * 6.6 * k, h: arr.length * 13 * k, n: arr.length }; };
+    /** The height down the plot, `step` pixels at a time, where a label covers fewest of the data's points; null when
+     *  it is as good at the top, below the labels before it. */
+    const clearer = (xa, w, h, step) => {
+      const at = (yy) => geom.under(xa, w, yy, h) + yy / geom.plotH * 0.5;
+      let best = at(labY), y = null;
+      if (best >= 1) for (let yy = labY + step; yy + h <= geom.plotH - 4; yy += step) { const k = at(yy); if (k < best - 0.2) { best = k; y = yy; } }
+      return y;
+    };
     anns.forEach((a, i) => {
       if (!a || typeof a !== 'object') return;
       const lab = uniText(String(a.label || a.text || a.note || ''));
@@ -1356,10 +1354,8 @@
         let sy = null;
         if (lab && geom) {
           const { w, h } = textBox(ll), px = geom.X(right ? range[1] : range[0]), xa = right ? px - 5 - w : px + 5;
-          const at = (yy) => geom.under(xa, w, yy, h) + yy / geom.plotH * 0.5;
-          let bc = at(labY);
-          if (bc >= 1) for (let yy = labY + 8; yy + h <= geom.plotH - 4; yy += 8) { const k = at(yy); if (k < bc - 0.2) { bc = k; sy = yy; } }
-          take(xa, sy !== null ? sy : labY, ll);
+          sy = clearer(xa, w, h, 8);
+          take(xa, sy ?? labY, ll);
         }
         if (lab) layers.push({ data: { values: [{ a: xAnn(right ? range[1] : range[0]), l: ll }] }, _halo: true, mark: { type: 'text', align: right ? 'right' : 'left', baseline: 'top', dx: right ? -5 : 5, y: sy !== null ? sy : nextY(ll), fontSize: 11, fontWeight: 600, color: col, lineHeight: 13 }, encoding: { x: xEncA('a'), text: { field: 'l' } } });
       } else if (xv !== undefined && a.y !== undefined) {  // a highlighted point, on a numeric or a category axis
@@ -1408,10 +1404,8 @@
         let ty = null;
         if (lab && geom) {
           const { w, h } = textBox(ll), px = geom.X(xv), xa = right ? px - 5 - w : px + 5;
-          const at = (yy) => geom.under(xa, w, yy, h) + yy / geom.plotH * 0.5;
-          let bc = at(labY);
-          if (bc >= 1) for (let yy = labY + 10; yy + h <= geom.plotH - 4; yy += 10) { const k = at(yy); if (k < bc - 0.2) { bc = k; ty = yy; } }
-          take(xa, ty !== null ? ty : labY, ll);
+          ty = clearer(xa, w, h, 10);
+          take(xa, ty ?? labY, ll);
         }
         if (lab) layers.push({ data: { values: [{ a: xAnn(xv), l: ll }] }, _halo: true, mark: { type: 'text', ...(quantX ? side('a', 5) : { align: right ? 'right' : 'left', dx: right ? -5 : 5 }), baseline: 'top', y: ty !== null ? ty : nextY(ll), fontSize: 11, fontWeight: 600, color: col, lineHeight: 13, clip: true }, encoding: { x: xEncA('a'), text: { field: 'l' } } });
       } else if (a.y !== undefined && horiz) {
@@ -1582,10 +1576,7 @@
    *  order its siblings give the axis. Left out, Vega-Lite merged the orders and fell back to alphabetical: the
    *  annotation layer of a before/after chart put "After" first again. */
   function shareCategoryOrder(spec) {
-    const walk = (s) => {
-      if (!s || typeof s !== 'object') return;
-      for (const k of ['layer', 'hconcat', 'vconcat', 'concat']) if (Array.isArray(s[k])) s[k].forEach(walk);
-      if (s.spec) walk(s.spec);
+    eachView(spec, (s) => {
       if (!Array.isArray(s.layer)) return;
       for (const ch of ['x', 'y', 'color', 'xOffset', 'yOffset']) {
         const encs = s.layer.map((l) => l && l.encoding && l.encoding[ch]).filter((e) => e && typeof e === 'object' && (e.type === 'nominal' || e.type === 'ordinal'));
@@ -1600,8 +1591,7 @@
           if (fields.size > 1 && !(e.scale && e.scale.domain)) e.scale = { ...(e.scale || {}), domain: order.slice() };
         }
       }
-    };
-    walk(spec);
+    });
   }
 
   // ---------------------------------------------------------------- full Vega-Lite specs: checked and fixed
@@ -1610,13 +1600,7 @@
   const MARK_FIX = { scatter: 'point', column: 'bar', columns: 'bar', lines: 'line', heatmap: 'rect', dots: 'point', dot: 'point', pie: 'arc', box: 'boxplot' };
   const viewsOf = (spec) => {
     const views = [];
-    const walk = (s) => {
-      if (!s || typeof s !== 'object') return;
-      for (const k of ['layer', 'hconcat', 'vconcat', 'concat']) if (Array.isArray(s[k])) s[k].forEach(walk);
-      if (s.spec) walk(s.spec);
-      if (s.mark !== undefined) views.push(s);
-    };
-    walk(spec);
+    eachView(spec, (s) => { if (s.mark !== undefined) views.push(s); });
     return views;
   };
   /** Each mark's rows: its own data, else the nearest view's above it (a panel of an hconcat, a layer group, the
@@ -1627,8 +1611,7 @@
     const walk = (x, up) => {
       if (!x || typeof x !== 'object') return;
       const here = vals(x) || up;
-      for (const k of ['layer', 'hconcat', 'vconcat', 'concat']) if (Array.isArray(x[k])) x[k].forEach((c) => walk(c, here));
-      if (x.spec) walk(x.spec, here);
+      for (const c of viewsIn(x)) walk(c, here);
       if (x.mark !== undefined) out.set(x, here);
     };
     walk(spec, null);
@@ -1640,9 +1623,7 @@
     const s = spec;
     if (Array.isArray(s.data)) s.data = { values: s.data };
     if (!s.data && Array.isArray(s.values)) { s.data = { values: s.values }; delete s.values; }
-    const fixList = (x) => { if (!x || typeof x !== 'object') return; if (Array.isArray(x.data)) x.data = { values: x.data };
-      for (const k of ['layer', 'hconcat', 'vconcat', 'concat']) if (Array.isArray(x[k])) x[k].forEach(fixList); if (x.spec) fixList(x.spec); };
-    fixList(s);  // a bare list as data, on any view
+    eachView(s, (x) => { if (Array.isArray(x.data)) x.data = { values: x.data }; });  // a bare list as data, on any view
     const near = rowsByView(s);
     for (const v of viewsOf(s)) {
       const m = typeof v.mark === 'string' ? v.mark : v.mark && v.mark.type;
@@ -1684,10 +1665,9 @@
       if (!s || typeof s !== 'object') return;
       if (s.data) findUrls(s.data);
       const has = inherited || !!(s.data && (s.data.values || s.data.name || s.data.sequence || s.data.sphere || s.data.graticule));
-      let kids = 0;
-      for (const k of ['layer', 'hconcat', 'vconcat', 'concat']) if (Array.isArray(s[k])) s[k].forEach((c) => { kids++; walk(c, has); });
-      if (s.spec) { kids++; walk(s.spec, has); }
-      if (!kids && s.mark !== undefined && !has) starved.push(s);
+      const kids = viewsIn(s);
+      for (const c of kids) walk(c, has);
+      if (!kids.length && s.mark !== undefined && !has) starved.push(s);
     };
     walk(spec, false);
     if (urls.length) throw new Error('the chart loads its data from a URL: put the numbers inline in "data": {"values": [...]}');
@@ -2923,11 +2903,16 @@
     return '#' + c.map((v, i) => Math.round(v * a + b[i] * (1 - a)).toString(16).padStart(2, '0')).join('');
   }
 
+  /** How many connectors lead into each node, and out of it. */
+  function degrees(d) {
+    const ins = new Map(), outs = new Map(), more = (m, id) => m.set(String(id), (m.get(String(id)) || 0) + 1);
+    for (const e of d.edges || []) { more(outs, e.from); more(ins, e.to); }
+    return { ins, outs };
+  }
   /** Roles, shapes and colours the model didn't give, inferred from the graph: a question is a decision, a node
    *  nothing leads into starts the flow, one that leads nowhere ends it. */
   function enrich(d) {
-    const ins = new Map(), outs = new Map();
-    for (const e of d.edges || []) { outs.set(String(e.from), (outs.get(String(e.from)) || 0) + 1); ins.set(String(e.to), (ins.get(String(e.to)) || 0) + 1); }
+    const { ins, outs } = degrees(d);
     const nodes = d.nodes.map((n) => {
       const m = { ...n, _label: labelText(n.label != null ? n.label : n.id), _sub: n.sub != null && n.sub !== '' ? labelText(n.sub) : '' };
       if (!m.shape) {
@@ -3376,9 +3361,9 @@
       titleH = tl.height + 16;
     }
     // the U-turn back to the first step crosses above the columns, with its label: room for both under the title
-    const topTurn = d.edges.some((e) => { const i = order.findIndex((n) => String(n.id) === String(e.from)), j = order.findIndex((n) => String(n.id) === String(e.to)); return i >= half && j < half; });
-    const turnLabel = d.edges.find((e) => { const i = order.findIndex((n) => String(n.id) === String(e.from)), j = order.findIndex((n) => String(n.id) === String(e.to)); return i >= half && j < half && e.label; });
-    const top = 16 + titleH + (topTurn ? 30 + (turnLabel ? 16 : 0) : 14);
+    const at = (id) => order.findIndex((n) => String(n.id) === String(id));
+    const turns = d.edges.filter((e) => at(e.from) >= half && at(e.to) < half), turnLabel = turns.some((e) => e.label);
+    const top = 16 + titleH + (turns.length ? 30 + (turnLabel ? 16 : 0) : 14);
     const rowH = Math.max(...boxes.map((x) => x.b.h));
     const pos = new Map();
     left.forEach((x, i) => pos.set(String(x.n.id), { ...x, x: x0, y: top + i * (rowH + gapY) + (rowH - x.b.h) / 2, col: 0 }));
@@ -3437,7 +3422,7 @@
    *  another; edges that only meet at a node, or run along each other, do not count). */
   function edgeCrossings(laid) {
     const segs = [];
-    edgesOf(laid).forEach((e, i) => { for (const s of e.sections || []) { const p = [s.startPoint, ...(s.bendPoints || []), s.endPoint]; for (let j = 0; j + 1 < p.length; j++) segs.push([i, p[j], p[j + 1]]); } });
+    edgesOf(laid).forEach((e, i) => { for (const s of segmentsOf(e)) segs.push([i, ...s]); });
     const side = (a, b, c) => (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
     let n = 0;
     for (let i = 0; i < segs.length; i++) for (let j = i + 1; j < segs.length; j++) {
@@ -3448,10 +3433,12 @@
     }
     return n;
   }
+  /** The straight pieces of a laid-out connector, each from one point to the next. */
+  const segmentsOf = (e) => (e.sections || []).flatMap((s) => { const p = [s.startPoint, ...(s.bendPoints || []), s.endPoint]; return p.slice(1).map((b, j) => [p[j], b]); });
   const edgesOf = (laid) => { const all = [...(laid.edges || [])]; for (const c of laid.children || []) if (c._g && c.edges) all.push(...c.edges); return all; };
   function edgeLength(laid) {
     let n = 0;
-    for (const e of edgesOf(laid)) for (const s of e.sections || []) { const p = [s.startPoint, ...(s.bendPoints || []), s.endPoint]; for (let j = 0; j + 1 < p.length; j++) n += Math.hypot(p[j + 1].x - p[j].x, p[j + 1].y - p[j].y); }
+    for (const e of edgesOf(laid)) for (const [a, b] of segmentsOf(e)) n += Math.hypot(b.x - a.x, b.y - a.y);
     return n;
   }
   const smallestFont = (svg) => { let m = Infinity; for (const x of svg.matchAll(/font-size="([\d.]+)"/g)) m = Math.min(m, parseFloat(x[1])); return Number.isFinite(m) ? m : SMALLEST_TEXT; };
@@ -3571,8 +3558,7 @@
     // with a decision or a loop back came out as a two-row snake, its "yes"/"no" edges running round the outside. And
     // it wraps in the direction it is drawn in (it used to go back to the one it was written in: an LR chart turned
     // top-down to fit was wrapped sideways again).
-    const ins = new Map(), outs = new Map();
-    for (const e of d.edges || []) { outs.set(String(e.from), (outs.get(String(e.from)) || 0) + 1); ins.set(String(e.to), (ins.get(String(e.to)) || 0) + 1); }
+    const { ins, outs } = degrees(d);
     const chain = d.nodes.length >= 6 && d.nodes.every((n) => (ins.get(String(n.id)) || 0) <= 1 && (outs.get(String(n.id)) || 0) <= 1);
     if (chain && r.h > r.w * 1.7 && r.w < room * 0.72 && !d.groups?.length) {
       const d3 = { ...cur, _wrap: Math.max(1, (room / (r.h * 0.6))).toFixed(2) };
@@ -4299,7 +4285,6 @@
     g.drawImage(img, 0, 0, c.width, c.height);
     return new Promise((res) => c.toBlob(res, 'image/png'));
   }
-  const say = (msg, kind = 'ok') => { const rb = window.__rb; if (rb && rb.toast) rb.toast(msg, kind); };
   /** a saved chart's width: a paper's column ("size": "single" or "double"), else a comfortable figure width */
   // (no size given: the width it has on screen, so the file is the figure that was shown, ticks and wrapping alike)
   const printWidth = (spec) => PRINT[String((spec && spec.size) || '').toLowerCase()] || roomWidth();
