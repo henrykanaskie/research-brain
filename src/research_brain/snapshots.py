@@ -55,6 +55,7 @@ another program has locked (Windows) is counted, shown in Settings, and its last
 """
 from __future__ import annotations
 
+import contextlib
 import datetime as dt
 import errno
 import hashlib
@@ -156,11 +157,16 @@ def _resolve(p) -> Path:
         return Path(os.path.abspath(os.path.expanduser(str(p))))
 
 
+def _compared(p) -> Path:
+    """The path as it is compared with another: resolved (a link to the library is the library), and without its case where
+    the file system ignores that."""
+    p = _resolve(p)
+    return Path(os.path.normcase(str(p)).lower()) if os.name == "nt" or sys.platform == "darwin" else p
+
+
 def _inside(p: Path, parent: Path) -> bool:
-    """p is `parent` or somewhere under it (both resolved, so a link to the library is the library)."""
-    p, parent = _resolve(p), _resolve(parent)
-    if os.name == "nt" or sys.platform == "darwin":  # file systems that ignore case
-        p, parent = Path(os.path.normcase(str(p)).lower()), Path(os.path.normcase(str(parent)).lower())
+    """p is `parent` or somewhere under it."""
+    p, parent = _compared(p), _compared(parent)
     return p == parent or parent in p.parents
 
 
@@ -508,11 +514,8 @@ def _is_link(entry) -> bool:
 
 
 def _same(a, b) -> bool:
-    """Two paths that name one folder (resolved; without long()'s prefix; case ignored where the disk ignores it)."""
-    a, b = str(_resolve(fsio.plain(a))), str(_resolve(fsio.plain(b)))
-    if os.name == "nt" or sys.platform == "darwin":
-        a, b = os.path.normcase(a).lower(), os.path.normcase(b).lower()
-    return a == b
+    """Two paths that name one folder (without long()'s prefix)."""
+    return _compared(fsio.plain(a)) == _compared(fsio.plain(b))
 
 
 def _walk(root: Path, others: list[Path], counts: dict, unseen: list[str], skip_top=SKIP_TOP, own=(), links=None):
@@ -596,6 +599,20 @@ def _obj(store: Path, sha: str) -> Path:
     return store / "objects" / sha[:2] / sha
 
 
+def _mode(path, mode: int) -> None:
+    with contextlib.suppress(OSError):
+        os.chmod(path, mode)
+
+
+def _delete(path: Path) -> bool:
+    try:
+        os.chmod(path, 0o600)   # (Windows deletes no read-only file)
+        path.unlink()
+        return True
+    except OSError:
+        return False
+
+
 def _have(store: Path, sha: str, size: int) -> bool:
     try:
         return os.stat(_obj(store, sha)).st_size == size
@@ -626,31 +643,21 @@ def _copy_in(store: Path, src) -> tuple[str, int]:
                     out.write(chunk)
                     n += len(chunk)
                 out.flush()
-                try:
+                with contextlib.suppress(OSError):  # a network share that has no flush
                     os.fsync(out.fileno())
-                except OSError:
-                    pass  # a network share that has no flush
             sha = h.hexdigest()
             final = _obj(store, sha)
             final.parent.mkdir(parents=True, exist_ok=True)
             if _have(store, sha, n):
                 os.unlink(tmp)
             else:
-                try:
-                    os.chmod(final, 0o600)  # a read-only file of the wrong size under this name (Windows won't replace it)
-                except OSError:
-                    pass
+                _mode(final, 0o600)  # a read-only file of the wrong size under this name (Windows won't replace it)
                 fsio.replace(tmp, final)
-                try:
-                    os.chmod(final, 0o444)  # the snapshot folders link to it: an edit there must not change it
-                except OSError:
-                    pass
+                _mode(final, 0o444)  # the snapshot folders link to it: an edit there must not change it
             return sha, n
         except BaseException as e:
-            try:
+            with contextlib.suppress(OSError):
                 os.unlink(tmp)
-            except OSError:
-                pass
             if isinstance(e, OSError) and not (src_err and src_err[-1] is e):
                 raise _DestError(e) from e      # the drive is full, or gone
             raise
@@ -726,11 +733,9 @@ class _Lock:
             return False
 
     def __exit__(self, *exc):
-        try:
+        with contextlib.suppress(OSError):
             if self.mine:
                 self.path.unlink()
-        except OSError:
-            pass
         self._local.release()
 
 
@@ -863,10 +868,7 @@ def prune(store: Path, now: dt.datetime | None = None) -> dict:
     if gone:  # deleting them on Windows took "read-only" off (_rmtree), which all links of a file share
         for f, st in _stored(store):
             if f.parent.name != "tmp" and st.st_mode & 0o200:
-                try:
-                    os.chmod(f, 0o444)
-                except OSError:
-                    pass
+                _mode(f, 0o444)
     out = {"removed": gone, "freed": 0, "damaged_lists": damaged}
     if damaged:
         _tell("The list of files of an earlier backup is damaged, so research brain can't tell what belongs to it and deletes "
@@ -902,13 +904,8 @@ def _sweep(store: Path, copied: set[str] = frozenset()) -> int:
         damaged = damaged or m is None
     freed = 0
     for f, st in list(_stored(store)):
-        if (time.time() - st.st_mtime > 86400 if f.parent.name == "tmp" else f.name not in used and (f.name in copied or not damaged)):
-            try:
-                os.chmod(f, 0o600)
-                f.unlink()
-                freed += st.st_size
-            except OSError:
-                pass
+        if (time.time() - st.st_mtime > 86400 if f.parent.name == "tmp" else f.name not in used and (f.name in copied or not damaged)) and _delete(f):
+            freed += st.st_size
     return freed
 
 
@@ -950,6 +947,11 @@ def run(lib: Library, dest=None, *, now: dt.datetime | None = None, progress=Non
     dest = dest or cfg.get("destination")
     started = now or _now()
     copied: set[str] = set()   # what this run adds to the store
+
+    def noted(why: str, skipped: bool) -> None:
+        if remember:
+            what = {"at": _iso(started), "why": why}
+            save_config(lib.vault, {"skipped": what if skipped else None, "error": None if skipped else what, "last_try": _iso(started)})
     try:
         info = check_destination(lib, dest)
         if not reachable(info["path"]):
@@ -965,13 +967,8 @@ def run(lib: Library, dest=None, *, now: dt.datetime | None = None, progress=Non
         report["same_volume"] = info["same_volume"]
     except Busy:
         raise
-    except Skipped as e:
-        if remember:
-            save_config(lib.vault, {"skipped": {"at": _iso(started), "why": str(e)}, "error": None, "last_try": _iso(started)})
-        raise
     except BackupError as e:
-        if remember:
-            save_config(lib.vault, {"error": {"at": _iso(started), "why": str(e)}, "skipped": None, "last_try": _iso(started)})
+        noted(str(e), isinstance(e, Skipped))
         raise
     except (_DestError, OSError) as e:
         e = e.err if isinstance(e, _DestError) else e
@@ -987,9 +984,7 @@ def run(lib: Library, dest=None, *, now: dt.datetime | None = None, progress=Non
                else f"The drive of the backup folder {dest} is full, or has too little room for this backup. Nothing was kept from "
                     "this run; the earlier backups are untouched. Free some room there or choose another folder." if full
                else f"The backup could not be written ({e.strerror or e}). Nothing was kept from this run.")
-        if remember:
-            why = {"at": _iso(started), "why": msg}
-            save_config(lib.vault, {"skipped": why if gone else None, "error": None if gone else why, "last_try": _iso(started)})
+        noted(msg, gone)
         raise (Skipped(msg) if gone else BackupError(msg)) from e
     save_config(lib.vault, {"by": _me(lib), "let_go": None})
     if remember:
@@ -1005,15 +1000,13 @@ def _run(lib: Library, dest: Path, started: dt.datetime, progress, same: bool, c
         (store / sub).mkdir(parents=True, exist_ok=True)
     readme = dest / FOLDER / "README.txt"
     if not readme.exists():
-        try:
+        with contextlib.suppress(OSError):
             readme.write_text(README, encoding="utf-8", newline="\n")
-        except OSError:
-            pass
     with _Lock(store):
         # The base of this run is the newest WHOLE snapshot (a folder with its manifest and the manifest's own
         # checksum; a run that was cut off leaves neither). It says which big files need not be read again, and what
         # there was of anything that can't be seen now.
-        base = next((m for _sid, m in _lists(store) if m), {"files": []})
+        base = _newest(store) or {"files": []}
         prev = {(f["root"], f["path"]): f for f in base["files"]}
         folders, ids = _doc_folders(lib), _folder_ids(lib.vault, base)
         own = {k: {at for r, at in folders if r == k} | (MAY_LINK if k == "library" else set()) for k in lib.roots}
@@ -1032,11 +1025,14 @@ def _run(lib: Library, dest: Path, started: dt.datetime, progress, same: bool, c
             return False
         torn: dict = {}   # notes wiped or cut short: {(folder, path): what is there now, when there is something in it}
         roots = {k: _resolve(v) for k, v in lib.roots.items()}
+
+        def files(rname: str, counts: dict, unseen: list, links=None):
+            return _walk(lib.roots[rname], [p for k, p in roots.items() if k != rname], counts, unseen,
+                         SKIP_TOP if _same(lib.roots[rname], lib.vault) else SKIP_TOP_OTHER, own[rname], links)
         # what can't fit is found out before it is copied: files of a size nothing stored has are new for certain
         had, fresh = {st.st_size for _p, st in _stored(store)}, set()
-        for rname, root in lib.roots.items():
-            for _rel, e in _walk(root, [p for k, p in roots.items() if k != rname], dict.fromkeys(counts, 0), [],
-                                 SKIP_TOP if _same(root, lib.vault) else SKIP_TOP_OTHER, own[rname]):
+        for rname in lib.roots:
+            for _rel, e in files(rname, dict.fromkeys(counts, 0), []):
                 try:
                     st = e.stat(follow_symlinks=False)
                     if not cloud_only(st):
@@ -1050,11 +1046,9 @@ def _run(lib: Library, dest: Path, started: dt.datetime, progress, same: bool, c
         for look in range(LOOKS):   # until nothing new is there: a file renamed or moved meanwhile has another path now
             here, hidden, vanished, links, before = set(), [], [], [], len(done)
             seen = dict.fromkeys(counts, 0)
-            for rname, root in lib.roots.items():
-                others = [r for k, r in roots.items() if k != rname]
+            for rname in lib.roots:
                 unseen: list[str] = []
-                for rel, e in _walk(root, others, seen, unseen, SKIP_TOP if _same(root, lib.vault) else SKIP_TOP_OTHER,
-                                    own[rname], links):
+                for rel, e in files(rname, seen, unseen, links):
                     key = (rname, rel)
                     here.add(key)
                     if key in done:
@@ -1094,15 +1088,16 @@ def _run(lib: Library, dest: Path, started: dt.datetime, progress, same: bool, c
                         keep(old)
                         continue
                     done.add(key)
-                    if (old and sha != old["sha256"] and rel.endswith(".md") and any(r == rname and rel.startswith(f"{at}/") for r, at in folders)
-                            and (now := _torn(store, sha, old["sha256"])) is not None and keep(old)):
-                        torn[key] = {"root": rname, "path": f"{rel}.cut-short", "size": size, "mtime_ns": st.st_mtime_ns, "sha256": sha} if now else None
-                        continue
-                    if (old and sha != old["sha256"] and not (rel.endswith(".md") and any(r == rname and rel.startswith(f"{at}/") for r, at in folders)) and _wiped(_obj(store, sha))
-                            and not _wiped(_obj(store, old["sha256"])) and keep(old)):
-                        torn[key] = None
-                        continue
-                    entries.append({"root": rname, "path": rel, "size": size, "mtime_ns": st.st_mtime_ns, "sha256": sha})
+                    entry = {"root": rname, "path": rel, "size": size, "mtime_ns": st.st_mtime_ns, "sha256": sha}
+                    if old and sha != old["sha256"]:
+                        if rel.endswith(".md") and any(r == rname and rel.startswith(f"{at}/") for r, at in folders):
+                            if (now := _torn(store, sha, old["sha256"])) is not None and keep(old):
+                                torn[key] = {**entry, "path": f"{rel}.cut-short"} if now else None
+                                continue
+                        elif _wiped(_obj(store, sha)) and not _wiped(_obj(store, old["sha256"])) and keep(old):
+                            torn[key] = None
+                            continue
+                    entries.append(entry)
                     total += size
                     if progress and len(entries) % 50 == 0:
                         progress({"files": len(entries), "bytes": total, "copied_bytes": copied_bytes})
@@ -1147,11 +1142,7 @@ def _run(lib: Library, dest: Path, started: dt.datetime, progress, same: bool, c
         # read back what this run wrote, from the destination, before anything says the backup exists
         for sha, size in new:
             if _hash_file(_obj(store, sha)) != sha:
-                try:
-                    os.chmod(_obj(store, sha), 0o600)
-                    _obj(store, sha).unlink()
-                except OSError:
-                    pass
+                _delete(_obj(store, sha))
                 raise BackupError("A file read back from the backup folder was not what was written to it. The drive "
                                   "may be failing. This backup was not kept; the earlier ones are untouched.")
         checked = _check_stored(lib, store, entries, dict(new), copied)
@@ -1173,10 +1164,8 @@ def _run(lib: Library, dest: Path, started: dt.datetime, progress, same: bool, c
             browsable = _link_tree(store, work / "files", entries)
             sid = _finish(store, work, sid, started, lib, browsable, entries, total, counts, checked, ids)
         except BaseException:   # the drive filled up while the list was written: no half snapshot folder stays
-            try:
+            with contextlib.suppress(OSError):
                 _rmtree(work)
-            except OSError:
-                pass
             raise
         try:
             read_manifest(store, sid)
@@ -1189,8 +1178,7 @@ def _run(lib: Library, dest: Path, started: dt.datetime, progress, same: bool, c
             "ok": True, "id": sid, "at": _iso(started), "destination": str(dest), "store": str(store),
             "files": len(entries), "bytes": total, "copied_files": copied_files, "copied_bytes": copied_bytes,
             "unchanged_files": len(entries) - copied_files, "left_out": counts, "links": sorted(links)[:50], "browsable": browsable,
-            **checked, "removed": pruned["removed"], "freed": pruned["freed"],
-            "damaged_lists": pruned["damaged_lists"], "torn": sorted(rel for _r, rel in torn),
+            **checked, **pruned, "torn": sorted(rel for _r, rel in torn),
             "away": sorted({fsio.plain(folders[k]) for k in away} | {fsio.plain(p) for p in folders_gone(lib.vault)}),
             "lost": lost, "snapshots": len(snapshot_ids(store)), "store_bytes": store_bytes(store),
             "seconds": round(time.monotonic() - t0, 2),
@@ -1229,10 +1217,8 @@ def _check_stored(lib: Library, store: Path, entries: list[dict], new: dict, cop
         except OSError:
             right = False
         if right:
-            try:
+            with contextlib.suppress(OSError):  # (it is read again next time)
                 os.utime(p)
-            except OSError:
-                pass  # (it is read again next time)
         elif sha in names and _mend(lib, store, p, sha, names[sha]):
             again[sha] = f"{names[sha][0]['root']}/{names[sha][0]['path']}"
         else:
@@ -1269,17 +1255,12 @@ def _relink(store: Path, sid: str, f: dict) -> None:
     except OSError:
         return
     try:
-        try:
-            os.chmod(dst, 0o600)   # (Windows replaces no read-only file)
-        except OSError:
-            pass
+        _mode(dst, 0o600)   # (Windows replaces no read-only file)
         fsio.replace(tmp, dst)
     except OSError:
         pass
-    try:
+    with contextlib.suppress(OSError):
         tmp.unlink()               # still there when it could not be replaced, or was the same file already
-    except OSError:
-        pass
 
 
 def _mend(lib: Library, store: Path, bad: Path, sha: str, files: list[dict]) -> bool:
@@ -1296,10 +1277,8 @@ def _mend(lib: Library, store: Path, bad: Path, sha: str, files: list[dict]) -> 
         except OSError:
             continue
         if good:
-            try:
+            with contextlib.suppress(OSError):  # held just now: the good copy has its place, whatever becomes of this one
                 aside.unlink()
-            except OSError:
-                pass  # held just now: the good copy has its place, whatever becomes of this one
             return True
     fsio.replace(aside, bad)
     return False
@@ -1426,10 +1405,8 @@ def _restore(store: Path, snap_id: str, into, live, progress) -> dict:
                 shutil.copyfileobj(fin, out, 1 << 20)
                 out.flush()
                 os.fsync(out.fileno())
-            try:
-                os.utime(dst, ns=(f.get("mtime_ns") or time.time_ns(), f.get("mtime_ns") or time.time_ns()))
-            except OSError:
-                pass
+            with contextlib.suppress(OSError):
+                os.utime(dst, ns=(f.get("mtime_ns") or time.time_ns(),) * 2)
             restored.append((f, dst))
             now = fsio.plain(dst)[len(fsio.plain(target / f["root"])) + 1:].replace(os.sep, "/")
             if not held and now != f["path"]:
@@ -1458,14 +1435,10 @@ def _restore(store: Path, snap_id: str, into, live, progress) -> dict:
         "adjusted": adjusted, "library": str(target / "library"),
         "left_out": m.get("left_out") or {},
     }
-    try:
+    with contextlib.suppress(OSError):
         fsio.write_atomic(target / "restore-report.json", json.dumps(report, ensure_ascii=False, indent=1))
-    except OSError:
-        pass
-    try:
+    with contextlib.suppress(OSError):
         (target / NOT_FINISHED).unlink()
-    except OSError:
-        pass
     return report
 
 
