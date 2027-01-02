@@ -172,21 +172,8 @@ def _as_paper(w: dict) -> dict:
 
 def _citations(p: dict, direction: str) -> list[dict]:
     """Ten references or citing works of a paper, most cited first, with abstracts (from OpenAlex)."""
-    path = openalex._work_path(p.get("doi") or "", p.get("arxiv") or "")
-    work = openalex._get(path, {"select": "id,referenced_works"}) if path else None
-    if not work:
-        return []
-    if direction == "references":
-        ids = [openalex._short(x) for x in (work.get("referenced_works") or [])[:50]]
-        if not ids:
-            return []
-        data = openalex._get("/works", {"filter": "openalex:" + "|".join(ids), "per-page": 50, "select": _SEL}) or {}
-        rows = sorted(data.get("results") or [], key=lambda w: -(w.get("cited_by_count") or 0))[:10]
-    else:
-        data = openalex._get("/works", {"filter": f"cites:{openalex._short(work['id'])}", "per-page": 10,
-                                        "sort": "cited_by_count:desc", "select": _SEL}) or {}
-        rows = data.get("results") or []
-    return [_as_paper(w) for w in rows if w.get("display_name")]
+    from .deepsearch import citations
+    return citations({"doi": p.get("doi"), "arxiv": p.get("arxiv")}, direction, 50 if direction == "references" else 10)[:10]
 
 
 def _action(text: str) -> dict | None:
@@ -292,12 +279,5 @@ def run(backend, question: dict, *, since: dt.date, avoid: list[str] = (), sourc
 
 
 def due(data: dict, now: dt.datetime | None = None) -> bool:
-    now = now or dt.datetime.now(dt.timezone.utc)
-    last = (data.get("agent") or {}).get("last")
-    if not last:
-        return True
-    try:
-        return now - dt.datetime.fromisoformat(last) >= EVERY
-    except (TypeError, ValueError):
-        return True
+    return scout.due(data, now, "agent", EVERY)
 

@@ -102,21 +102,25 @@ def _oa_row(w: dict) -> dict:
             "openalex": (w.get("id") or "").rsplit("/", 1)[-1], "found_via": "OpenAlex"}
 
 
+def _ask_openalex(path: str, **params):
+    from . import apikeys
+    params["select"] = OA_SELECT
+    key = apikeys.get("openalex")
+    if key:
+        params["api_key"] = key
+    netgate.check("OpenAlex")
+    return requests.get(f"https://api.openalex.org/{path}", params=params, headers=UA, timeout=TIMEOUT)
+
+
 def lookup_work(doi: str = "", arxiv: str = "") -> dict | None:
     """One paper by its DOI or arXiv id, from OpenAlex (None when OpenAlex doesn't know it)."""
-    from . import apikeys
     if doi:
         path = "doi:" + quote(doi, safe="/.")
     elif arxiv:
         path = "doi:10.48550/arXiv." + quote(re.sub(r"v\d+$", "", arxiv), safe="/.")
     else:
         return None
-    params = {"select": OA_SELECT}
-    key = apikeys.get("openalex")
-    if key:
-        params["api_key"] = key
-    netgate.check("OpenAlex")
-    r = requests.get(f"https://api.openalex.org/works/{path}", params=params, headers=UA, timeout=TIMEOUT)
+    r = _ask_openalex(f"works/{path}")
     if r.status_code == 404:
         return None
     r.raise_for_status()
@@ -127,15 +131,8 @@ def lookup_work(doi: str = "", arxiv: str = "") -> dict | None:
 
 
 def search_openalex(query: str, since: dt.date, limit: int = FETCH) -> list[dict]:
-    from . import apikeys
-    params = {"search": query, "per-page": max(1, min(200, limit)),
-              "filter": f"from_publication_date:{since.isoformat()},type:article|preprint|review",
-              "select": OA_SELECT}
-    key = apikeys.get("openalex")
-    if key:
-        params["api_key"] = key
-    netgate.check("OpenAlex")
-    r = requests.get("https://api.openalex.org/works", params=params, headers=UA, timeout=TIMEOUT)
+    r = _ask_openalex("works", **{"search": query, "per-page": max(1, min(200, limit)),
+                                  "filter": f"from_publication_date:{since.isoformat()},type:article|preprint|review"})
     r.raise_for_status()
     return [_oa_row(w) for w in r.json().get("results") or []]
 
@@ -232,12 +229,13 @@ def similarity(question: str, texts: list[str], dense_index=None) -> list[float]
     return [float(max(0.0, min(1.0, x))) for x in sims]
 
 
-def due(data: dict, now: dt.datetime | None = None) -> bool:
+def due(data: dict, now: dt.datetime | None = None, kind: str = "scout", every: dt.timedelta = EVERY) -> bool:
+    """Whether the last search of this kind was `every` ago or longer."""
     now = now or dt.datetime.now(dt.timezone.utc)
-    last = (data.get("scout") or {}).get("last")
+    last = (data.get(kind) or {}).get("last")
     if not last:
         return True
     try:
-        return now - dt.datetime.fromisoformat(last) >= EVERY
+        return now - dt.datetime.fromisoformat(last) >= every
     except (TypeError, ValueError):
         return True
