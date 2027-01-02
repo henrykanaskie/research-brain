@@ -20,6 +20,7 @@ it. That prompt is built here and goes only to the local model.
 """
 from __future__ import annotations
 
+import functools
 import hashlib
 import json
 import os
@@ -74,8 +75,9 @@ VOICES = {  # the English voices offered, with a plain name
 }
 
 _lock = threading.Lock()
-_state = {"state": "", "progress": 0.0, "error": "", "step": ""}
-_dstate = {"state": "", "progress": 0.0, "error": "", "step": ""}  # dictation's own setup
+_BLANK = {"state": "", "progress": 0.0, "error": "", "step": ""}
+_state = dict(_BLANK)
+_dstate = dict(_BLANK)  # dictation's own setup
 
 
 def root() -> Path:
@@ -212,8 +214,8 @@ def remove() -> None:
     if _state.get("state") == "installing" or _dstate.get("state") == "installing":
         raise RuntimeError("It's still being set up; try again when that's done")
     shutil.rmtree(root(), ignore_errors=True)
-    _state.update(state="", progress=0.0, error="", step="")
-    _dstate.update(state="", progress=0.0, error="", step="")
+    _state.update(_BLANK)
+    _dstate.update(_BLANK)
 
 
 # ---------------------------------------------------------------- setting it up
@@ -221,24 +223,24 @@ def install(part: str = "voice") -> dict:
     """Start setting the voice up in the background (no-op while it runs or once it's ready). part="dictation"
     sets up accurate dictation instead: the environment, Whisper and small.en, without the voice."""
     if part == "dictation":
-        with _lock:
-            if _dstate["state"] == "installing" or dictate_ready():
-                return status()
-            _dstate.update(state="installing", progress=0.0, error="", step="Preparing")
-        threading.Thread(target=_job, args=("dictation-setup", "Setting up dictation", _install_dictation), daemon=True,
-                         name="rb-dictation-install").start()
-        return status()
+        state, done, job = _dstate, dictate_ready, ("dictation-setup", "Setting up dictation", _install_dictation)
+    else:
+        state, done, job = _state, hear_ready, ("voice-setup", "Setting up the natural voice", _install)
     with _lock:
-        if _state["state"] == "installing" or (ready() and hear_ready()):
+        if state["state"] == "installing" or done():
             return status()
-        _state.update(state="installing", progress=0.0, error="", step="Preparing")
-    threading.Thread(target=_job, args=("voice-setup", "Setting up the natural voice", _install), daemon=True,
-                     name="rb-voice-install").start()
+        state.update(_BLANK, state="installing", step="Preparing")
+    threading.Thread(target=_job, args=job, daemon=True, name=f"rb-{job[0]}").start()
     return status()
 
 
-def _step(step: str, progress: float) -> None:
-    _state.update(step=step, progress=round(max(0.0, min(1.0, progress)), 3))
+def _step(step: str, progress: float, state: dict = _state) -> None:
+    state.update(step=step, progress=round(max(0.0, min(1.0, progress)), 3))
+
+
+def _done(mark: str) -> None:
+    """Note that a part is in place, so the next setup passes over it."""
+    (root() / mark).write_text(time.strftime("%Y-%m-%d"), encoding="utf-8")
 
 
 def _uv() -> str:
@@ -303,11 +305,11 @@ def _pip_command(packages) -> list[str]:
     return [*pip, *(["--uploaded-prior-to", NOT_NEWER] if "--uploaded-prior-to" in said else []), *packages]
 
 
-def _fetch_whisper(model: str) -> None:
+def _fetch_whisper(model: str, timeout: float = 3600) -> None:
     """Download a Whisper model into voice/whisper (faster-whisper's own download, from Hugging Face)."""
     code = ("import sys; from faster_whisper import WhisperModel; "
             "WhisperModel(sys.argv[2], device='cpu', compute_type='int8', download_root=sys.argv[1])")
-    _sub([str(_python()), "-c", code, str(root() / "whisper"), model], 3600)
+    _sub([str(_python()), "-c", code, str(root() / "whisper"), model], timeout)
 
 
 def _fetch_gpu_model() -> None:
@@ -324,92 +326,92 @@ def _job(sid: str, name: str, fn) -> None:
         fn()
 
 
-def _install_dictation() -> None:
-    def step(s, p):
-        _dstate.update(step=s, progress=round(max(0.0, min(1.0, p)), 3))
+def _run_setup(state: dict, step, parts, failed: str) -> None:
+    """The environment, then `parts()`; how it went is left in `state`. `failed` begins the error of a step that failed."""
     try:
         root().mkdir(parents=True, exist_ok=True)
         if not _python().exists():
             _make_env(step)
+        parts()
+        state.update(state="ready", progress=1.0, step="", error="")
+    except subprocess.CalledProcessError as e:
+        msg = (e.stderr or b"").decode("utf-8", "replace").strip().splitlines()[-1:] or [str(e)]
+        state.update(state="error", error=failed + msg[0][:200], step="")
+    except Exception as e:
+        state.update(state="error", error=str(e)[:300] or e.__class__.__name__, step="")
+
+
+def _install_dictation() -> None:
+    step = functools.partial(_step, state=_dstate)
+
+    def parts():
         if apple_gpu():
             _pip(GPU_PACKAGES, step, "Installing the listening software", 0.1)
             _pip(GPU_NEEDS, step, "Installing the listening software", 0.15)
             step(f"Downloading the dictation model (about {GPU_SIZE_MB} MB)", 0.35)
             _fetch_gpu_model()
-            (root() / ".ok-dictate-gpu").write_text(time.strftime("%Y-%m-%d"), encoding="utf-8")
+            _done(".ok-dictate-gpu")
         else:
             if not whisper_software():
                 _pip(HEAR_PACKAGES + ["soundfile==0.14.0"], step, "Installing the listening software", 0.15)
-                (root() / ".ok-whisper").write_text(time.strftime("%Y-%m-%d"), encoding="utf-8")
+                _done(".ok-whisper")
             step("Downloading the dictation model (about 480 MB)", 0.35)
             _fetch_whisper(DICTATE_MODEL)
-            (root() / ".ok-dictate").write_text(time.strftime("%Y-%m-%d"), encoding="utf-8")
+            _done(".ok-dictate")
         worker.stop()  # the next phrase starts a worker that knows the new model
-        _dstate.update(state="ready", progress=1.0, step="", error="")
-    except subprocess.CalledProcessError as e:
-        msg = (e.stderr or b"").decode("utf-8", "replace").strip().splitlines()[-1:] or [str(e)]
-        _dstate.update(state="error", error="Couldn't set up dictation: " + msg[0][:200], step="")
-    except Exception as e:
-        _dstate.update(state="error", error=str(e)[:300] or e.__class__.__name__, step="")
+    _run_setup(_dstate, step, parts, "Couldn't set up dictation: ")
 
 
 def _install() -> None:
-    try:
+    def parts():
         d = root()
-        d.mkdir(parents=True, exist_ok=True)
-        if not _python().exists():
-            _make_env(_step)
         if not (d / ".ok").exists():  # the voice's software (an environment made for dictation alone lacks it)
             _pip(PACKAGES, _step, "Installing the voice’s software", 0.06)
         # hearing (an older setup could only speak): Whisper's software, added to the same environment
         if not (d / ".ok-hear").exists():
-            _step("Installing the listening software", 0.08)
-            _sub(_pip_command(HEAR_PACKAGES), 1200)
-            (d / ".ok-whisper").write_text(time.strftime("%Y-%m-%d"), encoding="utf-8")
-        total = sum(s for _, s in FILES.values())
-        done = 0
-        for name, (sha, size) in FILES.items():
-            p = d / name
-            if p.exists() and p.stat().st_size == size:
-                done += size
-                continue
-            _step("Downloading the voice", 0.1 + 0.88 * done / total)
-            part = p.with_suffix(p.suffix + ".part")
-            h = hashlib.sha256()
-            from . import netgate
-            netgate.check("the voice download")
-            req = urllib.request.Request(MODEL_BASE + name, headers={"User-Agent": "research_brain voice setup"})
-            # certifi's certificates (app/urlfetch.py): a new Windows PC's own store lacks some roots, and the
-            # download failed with CERTIFICATE_VERIFY_FAILED there
-            from .urlfetch import _tls_context
-            with urllib.request.urlopen(req, timeout=60, context=_tls_context()) as r, open(part, "wb") as f:
-                while True:
-                    chunk = r.read(1 << 20)
-                    _stopped()
-                    if not chunk:
-                        break
-                    f.write(chunk)
-                    h.update(chunk)
-                    done += len(chunk)
-                    _step("Downloading the voice", 0.1 + 0.88 * done / total)
-            if h.hexdigest() != sha:
-                part.unlink(missing_ok=True)
-                raise RuntimeError(f"{name} didn't download correctly (its checksum doesn't match). Try again.")
-            from . import fsio as _fsio  # Windows: retried while a scanner or sync client holds the file
-            _fsio.replace(part, p)
-        (d / ".ok").write_text(time.strftime("%Y-%m-%d"), encoding="utf-8")
+            _pip(HEAR_PACKAGES, _step, "Installing the listening software", 0.08)
+            _done(".ok-whisper")
+        _fetch_voice()
+        _done(".ok")
         if not (d / ".ok-hear").exists() or not (d / "whisper").is_dir():
             _step("Downloading the listening model", 0.97)
-            code = ("import sys; from faster_whisper import WhisperModel; "
-                    f"WhisperModel({WHISPER_MODEL!r}, device='cpu', compute_type='int8', download_root=sys.argv[1])")
-            _sub([str(_python()), "-c", code, str(d / "whisper")], 1800)
-            (d / ".ok-hear").write_text(time.strftime("%Y-%m-%d"), encoding="utf-8")
-        _state.update(state="ready", progress=1.0, step="", error="")
-    except subprocess.CalledProcessError as e:
-        msg = (e.stderr or b"").decode("utf-8", "replace").strip().splitlines()[-1:] or [str(e)]
-        _state.update(state="error", error="Couldn't install the voice’s software: " + msg[0][:200], step="")
-    except Exception as e:
-        _state.update(state="error", error=str(e)[:300] or e.__class__.__name__, step="")
+            _fetch_whisper(WHISPER_MODEL, 1800)
+            _done(".ok-hear")
+    _run_setup(_state, _step, parts, "Couldn't install the voice’s software: ")
+
+
+def _fetch_voice() -> None:
+    """Download the model and its voices (FILES), each checked against its sha256."""
+    from . import fsio, netgate
+    from .urlfetch import _tls_context
+    total = sum(s for _, s in FILES.values())
+    done = 0
+    for name, (sha, size) in FILES.items():
+        p = root() / name
+        if p.exists() and p.stat().st_size == size:
+            done += size
+            continue
+        _step("Downloading the voice", 0.1 + 0.88 * done / total)
+        part = p.with_suffix(p.suffix + ".part")
+        h = hashlib.sha256()
+        netgate.check("the voice download")
+        req = urllib.request.Request(MODEL_BASE + name, headers={"User-Agent": "research_brain voice setup"})
+        # certifi's certificates (app/urlfetch.py): a new Windows PC's own store lacks some roots, and the
+        # download failed with CERTIFICATE_VERIFY_FAILED there
+        with urllib.request.urlopen(req, timeout=60, context=_tls_context()) as r, open(part, "wb") as f:
+            while True:
+                chunk = r.read(1 << 20)
+                _stopped()
+                if not chunk:
+                    break
+                f.write(chunk)
+                h.update(chunk)
+                done += len(chunk)
+                _step("Downloading the voice", 0.1 + 0.88 * done / total)
+        if h.hexdigest() != sha:
+            part.unlink(missing_ok=True)
+            raise RuntimeError(f"{name} didn't download correctly (its checksum doesn't match). Try again.")
+        fsio.replace(part, p)  # Windows: retried while a scanner or sync client holds the file
 
 
 # ---------------------------------------------------------------- speaking
@@ -423,6 +425,11 @@ class _Worker:
         self.proc = None
         self.lock = threading.Lock()
         self.n = 0
+
+    def _ready(self):
+        """The worker is running: started now if it isn't (the lock is held)."""
+        if self.proc is None or self.proc.poll() is not None:
+            self._start()
 
     def _start(self):
         script = Path(__file__).with_name("voice_worker.py")
@@ -452,8 +459,7 @@ class _Worker:
 
     def speak(self, text: str, voice: str, speed: float = 1.0) -> bytes:
         with self.lock, _sound_folder() as folder:
-            if self.proc is None or self.proc.poll() is not None:
-                self._start()
+            self._ready()
             self.n += 1
             out = Path(folder) / "voice.wav"
             ans = self._ask({"id": str(self.n), "text": text, "voice": voice, "speed": speed, "out": str(out)})
@@ -463,8 +469,7 @@ class _Worker:
 
     def hear(self, wav: bytes, model: str = WHISPER_MODEL, prompt: str = "", accurate: bool = False) -> str:
         with self.lock, _sound_folder() as folder:
-            if self.proc is None or self.proc.poll() is not None:
-                self._start()
+            self._ready()
             self.n += 1
             src = Path(folder) / "hear.wav"
             src.write_bytes(wav)
@@ -496,18 +501,13 @@ def stt_request(rid: str, wav_path: str, model: str = WHISPER_MODEL, prompt: str
 def hear(wav: bytes, purpose: str = "voice", prompt: str = "") -> str:
     """What was said in a short recording (WAV, 16 kHz mono from the page), transcribed on this computer.
     purpose="dictate": with dictation's model (small.en once set up, else base.en) and its careful decoding."""
-    if purpose == "dictate":
-        model = dictate_model()
-        if not model:
-            raise RuntimeError("Dictation isn't set up yet")
-        if not wav or len(wav) < 1000:
-            return ""
-        return worker.hear(wav, model, prompt, accurate=True)
-    if not hear_ready():
-        raise RuntimeError("Listening isn't set up yet")
+    dictate = purpose == "dictate"
+    model = dictate_model() if dictate else ""
+    if not (model if dictate else hear_ready()):
+        raise RuntimeError(f"{'Dictation' if dictate else 'Listening'} isn't set up yet")
     if not wav or len(wav) < 1000:
         return ""
-    return worker.hear(wav)
+    return worker.hear(wav, model, prompt, accurate=True) if dictate else worker.hear(wav)
 
 
 def speak(text: str, voice: str | None = None, speed: float = 1.0) -> bytes:
@@ -553,8 +553,7 @@ def warm() -> None:
     def go():
         try:
             with worker.lock:
-                if worker.proc is None or worker.proc.poll() is not None:
-                    worker._start()
+                worker._ready()
                 worker.proc.stdin.write(json.dumps({"id": "warm", "op": "load"}) + "\n")  # the voice loads now,
                 worker.proc.stdin.flush()                                               # not at the first sentence
                 worker.proc.stdout.readline()

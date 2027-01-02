@@ -14,11 +14,20 @@ import sys
 _whisper = {}  # the listening models by name, each loaded the first time it's needed
 
 
+def say(**answer) -> None:
+    print(json.dumps(answer), flush=True)
+
+
+def spoken(parts) -> str:
+    """The words of (text, how likely it was no speech at all) pairs, without what was likely none."""
+    return " ".join(text.strip() for text, none in parts if none < 0.7).strip()
+
+
 def main() -> int:
     model, voices = sys.argv[1], sys.argv[2]
     import soundfile as sf
     k, names = None, set()
-    print(json.dumps({"ready": True}), flush=True)
+    say(ready=True)
     for line in sys.stdin:
         try:
             req = json.loads(line)
@@ -40,9 +49,7 @@ def main() -> int:
                     out = mlx_whisper.transcribe(audio, path_or_hf_repo=req["gpu"], language="en",
                                                  initial_prompt=req.get("prompt") or None,
                                                  condition_on_previous_text=False, no_speech_threshold=0.6)
-                    text = " ".join(x["text"].strip() for x in out.get("segments") or []
-                                    if x.get("no_speech_prob", 0) < 0.7).strip()
-                    print(json.dumps({"id": rid, "ok": True, "text": text}), flush=True)
+                    say(id=rid, ok=True, text=spoken((x["text"], x.get("no_speech_prob", 0)) for x in out.get("segments") or []))
                     continue
                 if name not in _whisper:
                     from faster_whisper import WhisperModel
@@ -53,10 +60,9 @@ def main() -> int:
                                         condition_on_previous_text=bool(req.get("condition")),
                                         initial_prompt=req.get("prompt") or None,
                                         vad_filter=bool(req.get("vad")), no_speech_threshold=0.6)
-                text = " ".join(x.text.strip() for x in segs if x.no_speech_prob < 0.7).strip()
-                print(json.dumps({"id": rid, "ok": True, "text": text}), flush=True)
+                say(id=rid, ok=True, text=spoken((x.text, x.no_speech_prob) for x in segs))
             except Exception as e:
-                print(json.dumps({"id": rid, "ok": False, "error": str(e)[:300]}), flush=True)
+                say(id=rid, ok=False, error=str(e)[:300])
             continue
         try:
             if k is None:
@@ -64,16 +70,16 @@ def main() -> int:
                 k = Kokoro(model, voices)
                 names = set(k.get_voices())
             if req.get("op") == "load":  # warming up: the voice is loaded, nothing said
-                print(json.dumps({"id": rid, "ok": True}), flush=True)
+                say(id=rid, ok=True)
                 continue
             voice = req.get("voice") if req.get("voice") in names else "af_heart"
             text = str(req.get("text") or "")[:2000]
             lang = "en-gb" if voice[:1] == "b" else "en-us"
             samples, rate = k.create(text, voice=voice, speed=float(req.get("speed") or 1.0), lang=lang)
             sf.write(req["out"], samples, rate)
-            print(json.dumps({"id": rid, "ok": True}), flush=True)
+            say(id=rid, ok=True)
         except Exception as e:  # one bad sentence never stops the voice
-            print(json.dumps({"id": rid, "ok": False, "error": str(e)[:300]}), flush=True)
+            say(id=rid, ok=False, error=str(e)[:300])
     return 0
 
 
