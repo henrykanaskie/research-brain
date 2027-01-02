@@ -41,6 +41,7 @@ from . import agent_scout, applog, budget, paperlink, scout
 MAX_PROPOSALS = 10
 MAX_SEARCHES = 50        # older finished searches (and their dismissed papers' rows) are trimmed beyond this
 STATUSES = ("deck", "dismissed")
+PAPER_FIELDS = ("year", "date", "authors", "venue", "access", "doi", "arxiv", "url", "abstract", "found_via")
 SINCE = {"any": None, "10y": 10, "5y": 5, "3y": 3, "1y": 1}
 
 SYSTEM = (
@@ -180,8 +181,7 @@ def run(store, sid: str, *, backend=None, sources=None, cites=None, copies=None)
             if not key or key in have or any(k in in_lib for k in scout.paper_keys(p)):
                 continue
             item = {"id": _id(key), "key": key, "search": sid, "title": p.get("title") or "",
-                    "paper": {k: p.get(k) for k in ("year", "date", "authors", "venue", "access", "doi", "arxiv", "url",
-                                                    "abstract", "found_via")},
+                    "paper": {k: p.get(k) for k in PAPER_FIELDS},
                     "why": prop.get("why") or "", "found_at": now_iso(), "status": "deck"}
             data["items"].append(item)
             have.add(key)
@@ -194,16 +194,21 @@ def run(store, sid: str, *, backend=None, sources=None, cites=None, copies=None)
     return {"added": added, "error": err}
 
 
+def _email() -> str:
+    """Your contact email for Unpaywall, from the settings ("" when there is none)."""
+    try:
+        from .storage_api import app_settings
+        return app_settings().get("unpaywall_email") or ""
+    except Exception:
+        return ""
+
+
 def look_for_free_copies(store, ids: list[str], sources=None) -> None:
     """For papers on deck that aren't free to read, a free legal copy and a note on which version it is."""
     from . import freecopy, metadata
     if sources is None and not metadata.enabled():
         return
-    try:
-        from .storage_api import app_settings
-        email = app_settings().get("unpaywall_email") or ""
-    except Exception:
-        email = ""
+    email = _email()
     data = load(store)
     found = {}
     for i in data["items"]:
@@ -245,12 +250,7 @@ def use_free_copy(store, nid: str, copy: dict, *, publish=None, wait: bool = Fal
             time.sleep(1)
         if store.get(nid).get("has_pdf") or not acquire.enabled():
             return
-        try:
-            from .storage_api import app_settings
-            email = app_settings().get("unpaywall_email") or ""
-        except Exception:
-            email = ""
-        rec = acquire.acquire(store, nid, {"oa_pdf": copy["url"]}, email=email)
+        rec = acquire.acquire(store, nid, {"oa_pdf": copy["url"]}, email=_email())
         if publish and rec.get("state") == "found":
             publish({"type": "notes-changed", "ids": [nid]})
     if wait:
@@ -416,14 +416,13 @@ def from_answer(store, question: str, text: str, *, lookup=None, copies=None, wa
     ("From a web search: ..."), so you can triage them like Find papers' results: Add to library, Open, PDF, a
     free copy, Dismiss. Papers already in your library come back marked so (not put on deck again); dismissed
     ones are left out. lookup(kind, id) -> paper row (default: OpenAlex). None when the answer names no paper."""
+    from . import metadata
     ids = ids_in(text)
     if lookup is None:
-        from . import metadata
         if not metadata.enabled():
             return None
         lookup = lambda kind, val: scout.lookup_work(**{kind: val})  # noqa: E731
     if resolve_link is None:
-        from . import metadata
         resolve_link = paperlink.find if metadata.enabled() else (lambda u: {})
     links: dict = {}
     ids = ids + _linked_ids(text, ids, resolve_link, links)
@@ -463,19 +462,16 @@ def from_answer(store, question: str, text: str, *, lookup=None, copies=None, wa
             old = by_key.get(key)
             if old is not None and old.get("status") == "dismissed":
                 continue
-            fields = {"paper": {k: p.get(k) for k in ("year", "date", "authors", "venue", "access", "doi", "arxiv",
-                                                         "url", "abstract", "found_via")}}
-            probe = {"title": p.get("title") or "", **fields}
-            lib = in_library(probe, notes)
+            item = {"id": _id(key), "key": key, "search": sid, "title": p.get("title") or "",
+                    "paper": {k: p.get(k) for k in PAPER_FIELDS}, "why": "", "status": "deck"}
+            lib = in_library(item, notes)
             if lib:
-                shown.append({"id": _id(key), "key": key, "search": sid, "title": probe["title"], **fields, "why": "",
-                              "status": "deck", "library_id": lib})
+                shown.append({**item, "library_id": lib})
                 continue
             if old is not None:  # already on deck from another search: show that card
                 shown.append({**old, "library_id": ""})
                 continue
-            item = {"id": _id(key), "key": key, "search": sid, "title": probe["title"], **fields,
-                    "why": whys.get(id(p), "").strip(), "found_at": now_iso(), "status": "deck"}
+            item.update(why=whys[id(p)].strip(), found_at=now_iso())
             data["items"].append(item)
             by_key[key] = item
             added.append(item)
