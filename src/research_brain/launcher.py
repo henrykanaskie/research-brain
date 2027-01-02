@@ -33,7 +33,7 @@ import urllib.request
 import webbrowser
 from pathlib import Path
 
-from . import __version__, localauth, paths
+from . import __version__, fsio, localauth, paths
 
 APP_NAME = "research brain"
 
@@ -342,18 +342,19 @@ _others: list[str] = []  # why the research brain that answers can't be opened (
 def _started(a, url: str) -> bool:
     """Up to two minutes: the first start builds the search index."""
     from . import updates
-    if updates.wait_while_updating():  # the update script starts the new version itself: wait for it
+
+    def within_a_minute() -> bool:
         for _ in range(240):
             if _status_ok(url, 0.5):
                 return True
             time.sleep(0.25)
+        return False
+    if updates.wait_while_updating() and within_a_minute():  # the update script starts the new version itself: wait for it
+        return True
     if _status_ok(url):
         return True
-    if os.environ.get("RB_WV2_RETRY"):  # a window started again (app/winwindow.py): the first one started a server
-        for _ in range(240):
-            if _status_ok(url, 0.5):
-                return True
-            time.sleep(0.25)
+    if os.environ.get("RB_WV2_RETRY") and within_a_minute():  # a window started again (app/winwindow.py): the first one started a server
+        return True
     # one that is stopping (just quit) still holds the port and answers 503: let it go first
     for _ in range(150):
         if not _port_busy(a.port):
@@ -436,11 +437,23 @@ def _window_log() -> None:
         f = paths.user_data_dir() / "window.log"
         f.parent.mkdir(parents=True, exist_ok=True)
         if f.exists():
-            from . import fsio as _fsio  # Windows: retried while a scanner or sync client holds the file
-            _fsio.replace(f, f.with_name("window-before.log"))
+            fsio.replace(f, f.with_name("window-before.log"))
         sys.stderr = sys.stdout = open(f, "a", encoding="utf-8", errors="backslashreplace", buffering=1)
     except OSError:  # another window has it open: it hands over to that one anyway
         pass
+
+
+def _start_meanwhile(a, url: str):
+    """Start the server now, while the window is made (about half a second each), not after it. Gives the function that waits
+    for it; called later (the window lost its server), it starts it again."""
+    box: dict = {}
+    th = threading.Thread(target=lambda: box.update(ok=_start_server(a, url)), daemon=True)
+    th.start()
+
+    def started() -> bool:
+        th.join()
+        return box.pop("ok", False) or _start_server(a, url)
+    return started
 
 
 def cmd_open(a) -> int:
@@ -450,21 +463,11 @@ def cmd_open(a) -> int:
     url = f"http://127.0.0.1:{a.port}"
     from . import macwindow, winwindow
     if winwindow.available():  # Windows: research brain's own window on WebView2 (app/winwindow.py)
-        import threading
-        box: dict = {}
-        th = threading.Thread(target=lambda: box.update(ok=_start_server(a, url)), daemon=True)
-        th.start()
-
-        def started_win() -> bool:
-            th.join()
-            if box.pop("ok", False):
-                return True
-            return _start_server(a, url)
-        code = winwindow.run(url, started_win)
+        started = _start_meanwhile(a, url)
+        code = winwindow.run(url, started)
         if code is not None:
             return code
-        th.join()  # the window didn't come up: the Chrome/Edge window, as before
-        if box.get("ok") or _start_server(a, url):
+        if started():  # the window didn't come up: the Chrome/Edge window, as before
             open_window(localauth.entry_url(url, "/?app=1"))
             return 0
         _tell("research brain didn't start", why_not_started())
@@ -473,18 +476,7 @@ def cmd_open(a) -> int:
         from . import updates
         if updates.wait_while_updating():  # its files are being replaced: wait, then run the new ones, not half of each
             os.execv(sys.executable, [sys.executable, "-m", "research_brain.cli", *sys.argv[1:]])
-        # start the server now, while the window is made (about half a second each), not after it
-        import threading
-        box: dict = {}
-        th = threading.Thread(target=lambda: box.update(ok=_start_server(a, url)), daemon=True)
-        th.start()
-
-        def started() -> bool:
-            th.join()
-            if box.pop("ok", False):
-                return True
-            return _start_server(a, url)  # a later restart (the window lost its server): start it again
-        return macwindow.run(url, started)
+        return macwindow.run(url, _start_meanwhile(a, url))
     if _start_server(a, url):
         # /enter signs the browser in (app/localauth.py); ?app=1: the window closes itself when research brain stops
         how = open_window(localauth.entry_url(url, "/?app=1"))
@@ -525,11 +517,7 @@ def _tell(title: str, msg: str) -> None:
 def _command() -> str:
     """The installed research-brain command (absolute), so the entry works without PATH."""
     from . import slots
-    found = slots.command()
-    if found:
-        return str(Path(found).resolve())
-    here = Path(sys.argv[0]).resolve()
-    return str(here)
+    return str(Path(slots.command() or sys.argv[0]).resolve())
 
 
 LSREGISTER = "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
@@ -688,16 +676,16 @@ def _mac_app(remove: bool) -> str:
     raise last_err or OSError("no Applications folder to write to")
 
 
-def _mac_icon(res: Path) -> Path | None:
+def _mac_icon(res: Path, name: str = "icon-mac.png", retina: bool = True) -> Path | None:
     """rb.icns from static/icons/icon-mac.png: the brain as a Mac icon (a rounded square with Apple's margin
     and shadow, not the full-bleed square the web app uses), every size including Retina (@2x)."""
-    icon = paths.app_root() / "static" / "icons" / "icon-mac.png"
+    icon = paths.app_root() / "static" / "icons" / name
     if not (icon.exists() and shutil.which("sips") and shutil.which("iconutil")):
         return None
     iconset = res / "rb.iconset"
     iconset.mkdir(parents=True, exist_ok=True)
     for s in (16, 32, 128, 256, 512):
-        for name, px in ((f"icon_{s}x{s}.png", s), (f"icon_{s}x{s}@2x.png", s * 2)):
+        for name, px in ((f"icon_{s}x{s}.png", s), (f"icon_{s}x{s}@2x.png", s * 2))[:1 + retina]:
             subprocess.run(["sips", "-z", str(px), str(px), str(icon), "--out", str(iconset / name)], capture_output=True)
     out = res / "rb.icns"
     ok = subprocess.run(["iconutil", "-c", "icns", str(iconset), "-o", str(out)], capture_output=True).returncode == 0
@@ -710,6 +698,28 @@ def _mac_register(app: Path) -> None:
     for cmd in (["codesign", "--force", "--deep", "--sign", "-", str(app)], [LSREGISTER, "-f", str(app)], ["mdimport", str(app)]):
         if shutil.which(cmd[0]) or Path(cmd[0]).exists():
             subprocess.run(cmd, capture_output=True)
+
+
+def _mac_plist(app: Path, version: int, icon: bool, *more: str) -> None:
+    lines = [f"<key>{k}</key><string>{v}</string>" for k, v in (
+        ("CFBundleName", APP_NAME), ("CFBundleDisplayName", APP_NAME), ("CFBundleIdentifier", "local.research-brain.launcher"),
+        ("CFBundleExecutable", "research-brain"), ("CFBundlePackageType", "APPL"), ("CFBundleShortVersionString", version),
+        ("CFBundleVersion", version), ("LSMinimumSystemVersion", "11.0"))]
+    body = "\n  ".join([*lines, *more, "<key>CFBundleIconFile</key><string>rb</string>" if icon else ""])
+    (app / "Contents" / "Info.plist").write_text(f"""<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  {body}
+</dict></plist>
+""", encoding="utf-8", newline="\n")
+
+
+def _mac_put(made: Path, app: Path) -> str:
+    """The app that was made beside it takes its place."""
+    shutil.rmtree(app, ignore_errors=True)
+    made.rename(app)
+    _mac_register(app)
+    return f"Added {app}: open it from Launchpad or the Applications folder, and keep it in the Dock (right-click its icon > Options > Keep in Dock)."
 
 
 def _mac_applet(app: Path) -> str:
@@ -738,10 +748,7 @@ def _mac_applet(app: Path) -> str:
     for key, val in (("CFBundleIdentifier", "local.research-brain.launcher"), ("CFBundleName", APP_NAME),
                      ("CFBundleDisplayName", APP_NAME)):
         subprocess.run(["plutil", "-replace", key, "-string", val, str(plist)], capture_output=True)
-    shutil.rmtree(app, ignore_errors=True)
-    tmp.rename(app)
-    _mac_register(app)
-    return f"Added {app}: open it from Launchpad or the Applications folder, and keep it in the Dock (right-click its icon > Options > Keep in Dock)."
+    return _mac_put(tmp, app)
 
 
 def _mac_native() -> str:
@@ -789,30 +796,12 @@ def _mac_window_app(app: Path) -> str:
     exe = macos / "research-brain"
     exe.write_text(_mac_window_script(_command()), encoding="utf-8", newline="\n")
     exe.chmod(0o755)
-    icns = _mac_icon(res)
-    plist = f"""<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0"><dict>
-  <key>CFBundleName</key><string>{APP_NAME}</string>
-  <key>CFBundleDisplayName</key><string>{APP_NAME}</string>
-  <key>CFBundleIdentifier</key><string>local.research-brain.launcher</string>
-  <key>CFBundleExecutable</key><string>research-brain</string>
-  <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>3</string>
-  <key>CFBundleVersion</key><string>3</string>
-  <key>LSMinimumSystemVersion</key><string>11.0</string>
-  <key>LSArchitecturePriority</key><array><string>arm64</string><string>x86_64</string></array>
-  <key>NSHighResolutionCapable</key><true/>
-  <key>NSMicrophoneUsageDescription</key><string>research brain listens in voice mode, so you can talk with the AI hands-free. What you say is transcribed on this computer.</string>
-  <key>LSApplicationCategoryType</key><string>public.app-category.education</string>
-  {'<key>CFBundleIconFile</key><string>rb</string>' if icns else ''}
-</dict></plist>
-"""
-    (tmp / "Contents" / "Info.plist").write_text(plist, encoding="utf-8", newline="\n")
-    shutil.rmtree(app, ignore_errors=True)
-    tmp.rename(app)
-    _mac_register(app)
-    return f"Added {app}: open it from Launchpad or the Applications folder, and keep it in the Dock (right-click its icon > Options > Keep in Dock)."
+    _mac_plist(tmp, 3, _mac_icon(res) is not None,
+               "<key>LSArchitecturePriority</key><array><string>arm64</string><string>x86_64</string></array>",
+               "<key>NSHighResolutionCapable</key><true/>",
+               "<key>NSMicrophoneUsageDescription</key><string>research brain listens in voice mode, so you can talk with the AI hands-free. What you say is transcribed on this computer.</string>",
+               "<key>LSApplicationCategoryType</key><string>public.app-category.education</string>")
+    return _mac_put(tmp, app)
 
 
 def _mac_bundle(app: Path) -> str:
@@ -828,33 +817,9 @@ def _mac_bundle(app: Path) -> str:
     exe = macos / "research-brain"
     exe.write_text(_mac_script(_command()), encoding="utf-8", newline="\n")
     exe.chmod(0o755)
-    icon = paths.app_root() / "static" / "icons" / "icon-512.png"
-    has_icon = False
-    if icon.exists() and shutil.which("sips") and shutil.which("iconutil"):
-        iconset = res / "rb.iconset"
-        iconset.mkdir(exist_ok=True)
-        for s in (16, 32, 128, 256, 512):
-            subprocess.run(["sips", "-z", str(s), str(s), str(icon), "--out", str(iconset / f"icon_{s}x{s}.png")], capture_output=True)
-        has_icon = subprocess.run(["iconutil", "-c", "icns", str(iconset), "-o", str(res / "rb.icns")], capture_output=True).returncode == 0
-        shutil.rmtree(iconset, ignore_errors=True)
     # LSUIElement: no Dock icon. The script returns at once (a notification shows it worked), and a script
     # can't answer the Dock's Apple events, so a Dock icon would only ever read "not responding".
-    plist = f"""<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0"><dict>
-  <key>CFBundleName</key><string>{APP_NAME}</string>
-  <key>CFBundleDisplayName</key><string>{APP_NAME}</string>
-  <key>CFBundleIdentifier</key><string>local.research-brain.launcher</string>
-  <key>CFBundleExecutable</key><string>research-brain</string>
-  <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>1</string>
-  <key>CFBundleVersion</key><string>1</string>
-  <key>LSMinimumSystemVersion</key><string>11.0</string>
-  <key>LSUIElement</key><true/>
-  {'<key>CFBundleIconFile</key><string>rb</string>' if has_icon else ''}
-</dict></plist>
-"""
-    (app / "Contents" / "Info.plist").write_text(plist, encoding="utf-8", newline="\n")
+    _mac_plist(app, 1, _mac_icon(res, "icon-512.png", retina=False) is not None, "<key>LSUIElement</key><true/>")
     _mac_register(app)
     return f"Added {app}: open it from Launchpad or the Applications folder."
 
@@ -909,29 +874,25 @@ def _windows_shortcut(remove: bool) -> str:
         shim = slots.write_shim()
         if icon.exists():
             stable_icon = slots.bin_dir() / "icon.ico"
-            try:
+            with contextlib.suppress(OSError):
                 shutil.copyfile(icon, stable_icon)
                 icon = stable_icon
-            except OSError:
-                pass
         base_pyw = Path(sys.base_prefix) / "pythonw.exe"
         pyw = base_pyw if base_pyw.exists() else Path(sys.executable).with_name("pythonw.exe")
-        target, args = (str(pyw), f'"{shim}" open') if pyw.exists() else (_command(), "open")
+        runs = f'"{shim}" open'
     else:
         pyw = Path(sys.executable).with_name("pythonw.exe")
-        target, args = (str(pyw), "-m research_brain.cli open") if pyw.exists() else (_command(), "open")
-    if _unicode_shortcut(lnk, target, args, icon):
-        from . import winshell
-        winshell.set_shortcut_app_id(lnk)
-        return f"Added \"{APP_NAME}\" to the Start menu."
-    q = lambda v: "'" + str(v).replace("'", "''") + "'"  # a PowerShell string, whatever the path holds
-    ps = (f"$s=(New-Object -ComObject WScript.Shell).CreateShortcut({q(lnk)});"
-          f"$s.TargetPath={q(target)};$s.Arguments={q(args)};$s.WindowStyle=7;"
-          f"$s.Description='research brain: your papers and notes';"
-          + (f"$s.IconLocation={q(icon)};" if icon.exists() else "") + "$s.Save()")
-    r = subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", ps], capture_output=True, text=True, errors="replace")
-    if r.returncode != 0:
-        raise OSError(r.stderr.strip() or "PowerShell couldn't make the shortcut")
+        runs = "-m research_brain.cli open"
+    target, args = (str(pyw), runs) if pyw.exists() else (_command(), "open")
+    if not _unicode_shortcut(lnk, target, args, icon):
+        q = lambda v: "'" + str(v).replace("'", "''") + "'"  # a PowerShell string, whatever the path holds
+        ps = (f"$s=(New-Object -ComObject WScript.Shell).CreateShortcut({q(lnk)});"
+              f"$s.TargetPath={q(target)};$s.Arguments={q(args)};$s.WindowStyle=7;"
+              f"$s.Description='research brain: your papers and notes';"
+              + (f"$s.IconLocation={q(icon)};" if icon.exists() else "") + "$s.Save()")
+        r = subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", ps], capture_output=True, text=True, errors="replace")
+        if r.returncode != 0:
+            raise OSError(r.stderr.strip() or "PowerShell couldn't make the shortcut")
     # research brain's taskbar ID (WScript.Shell can't set it): its window, this entry and a pinned button
     # are one taskbar button (app/winshell.py)
     from . import winshell
@@ -968,7 +929,6 @@ def mend_linux_entry() -> None:
         text = f.read_text(encoding="utf-8")
         old = next((ln for ln in text.splitlines() if ln.startswith(f"Icon={slots.versions_dir()}{os.sep}")), None)
         if old:
-            from . import fsio
             fsio.write_atomic(f, text.replace(old, f"Icon={_linux_icon()}"))
     except (OSError, ValueError):  # no entry, or not to be written: it opens the app all the same
         pass

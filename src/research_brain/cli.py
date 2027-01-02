@@ -388,7 +388,6 @@ def cmd_import(a) -> int:
             passphrase = _ask_passphrase("Passphrase of this export")
             if passphrase is None:
                 return 1
-            import tempfile
             tmpdir = Path(tempfile.mkdtemp(prefix="rb_import_"))
             vaultcrypt.decrypt_file(src, tmpdir / "plain.zip", passphrase)
             src = tmpdir / "plain.zip"
@@ -544,8 +543,11 @@ def build_parser() -> argparse.ArgumentParser:
         g.add_argument("--vault", help="use this library folder (turns off profile switching)")
         g.add_argument("--profile", help="use this profile")
 
+    def port_opt(p):
+        p.add_argument("--port", type=int, default=int(os.environ.get("RB_PORT", "8765")))
+
     s = sub.add_parser("serve", help="start the app (default)")
-    s.add_argument("--port", type=int, default=int(os.environ.get("RB_PORT", "8765")))
+    port_opt(s)
     s.add_argument("--no-open", action="store_true", default=bool(os.environ.get("RB_NO_OPEN")),
                    help="don't open a browser tab")
     s.add_argument("--log-level", default="warning")
@@ -556,17 +558,17 @@ def build_parser() -> argparse.ArgumentParser:
 
     from . import launcher
     o = sub.add_parser("open", help="open research brain like an app: starts it if needed, stops when its windows close")
-    o.add_argument("--port", type=int, default=int(os.environ.get("RB_PORT", "8765")))
+    port_opt(o)
     o.add_argument("--profile", default="")
     o.set_defaults(fn=launcher.cmd_open)
 
     ln = sub.add_parser("link", help="print a one-time address that opens research brain in any browser on this computer")
-    ln.add_argument("--port", type=int, default=int(os.environ.get("RB_PORT", "8765")))
+    port_opt(ln)
     ln.add_argument("--path", default="/", help="the page to land on")
     ln.set_defaults(fn=cmd_link)
 
     q = sub.add_parser("quit", help="stop research brain")
-    q.add_argument("--port", type=int, default=int(os.environ.get("RB_PORT", "8765")))
+    port_opt(q)
     q.add_argument("--wait", type=float, default=150, metavar="SECONDS",
                    help="how long to wait for one that is still starting (a first start can take two minutes)")
     q.set_defaults(fn=cmd_quit)
@@ -626,7 +628,7 @@ def build_parser() -> argparse.ArgumentParser:
     u.set_defaults(fn=cmd_update)
 
     m = sub.add_parser("move-legacy-vault", help="move an old ./vault into the data folder")
-    m.add_argument("--port", type=int, default=int(os.environ.get("RB_PORT", "8765")))
+    port_opt(m)
     m.set_defaults(fn=cmd_move_legacy)
     return ap
 
