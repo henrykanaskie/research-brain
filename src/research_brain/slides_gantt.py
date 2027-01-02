@@ -15,6 +15,9 @@ from __future__ import annotations
 import datetime
 import re
 
+from . import slides_design as D
+from . import slides_system as G
+
 MAX_ROWS = 14
 LEVELS = {  # fill, text
     "high": ("#C62828", "#FFFFFF"), "medium": ("#F2A900", "#1A1A1A"), "low": ("#2E7D32", "#FFFFFF"),
@@ -80,8 +83,7 @@ _YEAR = re.compile(r"^\s*(?:fy\s*)?(\d{4})\s*$", re.I)
 def day_of(text, end: bool = False) -> float | None:
     """A bar's start or end as a day number: a date that names only a month, a quarter or a year starts on its first
     day and ends on its last."""
-    from .slides_design import parse_date
-    d = parse_date(text)
+    d = D.parse_date(text)
     if d is None:
         return None
     t = str(text or "")
@@ -103,12 +105,8 @@ def day_of(text, end: bool = False) -> float | None:
 
 def is_gantt(events: list[dict]) -> bool:
     """Two or more events with a start and an end that can be read: the slide is drawn as bars."""
-    n = 0
-    for e in events or []:
-        a, b = day_of(e.get("date")), day_of(e.get("end"), True)
-        if a is not None and b is not None and b >= a:
-            n += 1
-    return n >= 2
+    days = [(day_of(e.get("date")), day_of(e.get("end"), True)) for e in events or []]
+    return sum(1 for a, b in days if a is not None and b is not None and b >= a) >= 2
 
 
 def bars(events: list[dict]) -> tuple[list[str], list[dict]]:
@@ -135,13 +133,9 @@ def bars(events: list[dict]) -> tuple[list[str], list[dict]]:
 
 def draw(prims: list, s: dict, t: dict, ctx: dict, events: list[dict], y: float) -> bool:
     """The gantt chart under the slide's title (y: where the content starts, a fraction of the height)."""
-    from . import slides_design as D
-    from . import slides_system as G
     W, H = D.W, D.H
     x, w = G.span(1, 12)
-    cap = s.get("caption") or ""
-    cp = [D._para(cap, G.LABEL, t, color=t["muted"], italic=True)] if cap else []
-    cap_h = min(0.09, D.text_height(cp, W * w) / H + 0.02) if cap else 0.0
+    cp, cap_h = D._caption(s, t, w)
     room = G.BOTTOM - y - cap_h
     names, items = bars(events)
     n = max(1, len(names))
@@ -149,30 +143,18 @@ def draw(prims: list, s: dict, t: dict, ctx: dict, events: list[dict], y: float)
     band = D.TIMELINE_BAND / H
     row_h = min(0.095, (room - band - 0.012) / n)
     size = 10.5
+    widest = lambda z: max((G.width(nm, z, css) for nm in names), default=0.0) / W
     for z in (18.0, 16.0, 14.0, 12.0, 10.5):
-        widest = max((G.width(nm, z, css, False) for nm in names), default=0.0) / W
-        if z * 1.5 / H <= row_h and widest <= w * 0.30:
+        if z * 1.5 / H <= row_h and widest(z) <= w * 0.30:
             size = z
             break
-    label_w = min(w * 0.30, max((G.width(nm, size, css, False) for nm in names), default=0.0) / W + 14.0 / W)
-    label_w = max(label_w, w * 0.12)
+    label_w = max(min(w * 0.30, widest(size) + 14.0 / W), w * 0.12)
     gx, gw = x + label_w, w - label_w
     total = band + 0.012 + row_h * n
     top = D._middle(y, G.BOTTOM - cap_h, total)
     d0 = min(b["a"] for b in items)
     d1 = max((b["b"] if b["b"] is not None else b["a"]) for b in items)
-    today = None
-    if s.get("today"):
-        if s["today"] is True:
-            today = D.parse_date(ctx.get("date")) or float(datetime.date.today().toordinal())
-            today = float(int(today))
-        else:
-            today = D.parse_date(s["today"])
-    span_ = max(d1 - d0, 1.0)
-    if today is not None and d0 - span_ * 0.5 <= today <= d1 + span_ * 0.5:
-        d0, d1 = min(d0, today), max(d1, today)
-    else:
-        today = None
+    today, d0, d1 = D._with_today(s, D.parse_date(ctx.get("date")) or datetime.date.today().toordinal(), d0, d1)
     span_ = max(d1 - d0, 1.0)
     a0, a1 = d0 - span_ * 0.02, d1 + span_ * 0.02
     X = lambda d: gx + (d - a0) / (a1 - a0) * gw
@@ -189,31 +171,8 @@ def draw(prims: list, s: dict, t: dict, ctx: dict, events: list[dict], y: float)
                              role="gantt-label", **({"fit": True} if long else {})))
     # the ruler: the finest unit whose labels fit beside each other, its ticks drawn down through the lines
     prims.append(D._rect(gx, top, gw, band, None if outline else t["surface"], line=t["rule"], lw=0.75, role="axis"))
-    tz = G.LABEL
-    tick_w = lambda lab: G.width(lab, tz, css) / W + 6.0 / W
-    fits = lambda labs: sum(tick_w(lab) + 8.0 / W for lab in labs) <= gw
-    ticks = D._axis_ticks(a0, a1, fits)
-    tag_w = G.width("Today", tz, css, True) / W + 8.0 / W
-    today_box = None
-    if today is not None:
-        tx = X(today)
-        left = tx + tag_w > gx + gw
-        today_box = (tx - tag_w, tx) if left else (tx, tx + tag_w)
-    last, year = gx, None
-    for d, short, long_ in ticks:
-        tx_ = X(d)
-        if tx_ > gx + 1.0 / W:
-            prims.append({**D._line(tx_, top, tx_, ry + n * row_h, t["rule"], 0.5), "role": "gantt-grid"})
-        yr = datetime.date.fromordinal(int(d)).year
-        lab = long_ if yr != year else short
-        tw = tick_w(lab)
-        if tx_ + 4.0 / W < last or tx_ + tw > gx + gw - 2.0 / W:
-            continue
-        if today_box and not (tx_ + tw < today_box[0] - 2.0 / W or tx_ > today_box[1] + 2.0 / W):
-            continue
-        year = yr
-        prims.append(D._text(tx_ + 4.0 / W, top, tw, band, [D._para(lab, tz, t, color=t["muted"], line=1.0)], valign="m", role="tick"))
-        last = tx_ + tw
+    grid = lambda at: [{**D._line(at, top, at, ry + n * row_h, t["rule"], 0.5), "role": "gantt-grid"}] if at > gx + 1.0 / W else []
+    tag = D._ruler(prims, t, a0, a1, X, (gx, gx + gw), (gx, gx + gw), top, today, grid)
     # the bars
     fill = G.pick(t["accent"], [t["bg"], ground], G.AA_LARGE, [t.get("deep") or "", t["ink"]])
     mark = G.pick(t["accent2"], [ground, t["bg"]], G.AA_LARGE, [t["accent"], t["ink"]])
@@ -224,8 +183,7 @@ def draw(prims: list, s: dict, t: dict, ctx: dict, events: list[dict], y: float)
         if b["b"] is None:  # a milestone: a dot on its day
             r = bh * 0.42
             rw = r * H / W
-            prims.append({"type": "oval", "x": X(b["a"]) - rw, "y": by + bh / 2 - r, "w": 2 * rw, "h": 2 * r, "fill": mark, "line": mark,
-                          "lw": 1.0, "role": "gantt-milestone"})
+            prims.append(D._oval(X(b["a"]) - rw, by + bh / 2 - r, 2 * rw, 2 * r, mark, mark, lw=1.0, role="gantt-milestone"))
             continue
         bx, bw = X(b["a"]), max(X(b["b"]) - X(b["a"]), 3.0 / W)
         prims.append(D._rect(bx, by, bw, bh, fill, radius=0.28, role="gantt-bar"))
@@ -235,10 +193,7 @@ def draw(prims: list, s: dict, t: dict, ctx: dict, events: list[dict], y: float)
                 prims.append(D._text(bx + 5.0 / W, by, bw - 10.0 / W, bh, [D._para(b["title"], lz, t, color=on, bold=True, line=1.0)],
                                      valign="m", role="gantt-bar-label"))
     if today is not None:
-        tx = X(today)
-        prims.append({**D._line(tx, top - 0.012, tx, ry + n * row_h + 0.008, mark, 2.0), "role": "today"})
-        prims.append(D._text(today_box[0] + 4.0 / W, top, tag_w - 4.0 / W, band, [D._para("Today", tz, t, color=mark, bold=True, line=1.0)],
-                             valign="m", role="today-tag"))
-    if cap:
+        D._mark_today(prims, t, X(today), top - 0.012, ry + n * row_h + 0.008, tag, top, mark)
+    if cp:
         prims.append(D._text(x, G.BOTTOM - cap_h + 0.012, w, cap_h - 0.012, cp, role="caption"))
     return False

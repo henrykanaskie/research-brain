@@ -2118,6 +2118,59 @@ def timeline_layout(events: list[dict], t: dict, w: float, room: float, sizes: t
 TIMELINE_BAND = 30.0  # the height of the axis: a ruler with the years or months written in it, in points
 
 
+def _with_today(s: dict, now: float | None, d0: float, d1: float) -> tuple[float | None, float, float]:
+    """(the day "today" marks on a timeline from d0 to d1, d0, d1 with that day in them). A little outside the events
+    it still shows; far outside it would squeeze them, and is left out (None). now is the day of "today": true."""
+    today = None
+    if s.get("today") is True:
+        today = float(int(now)) if now is not None else None
+    elif s.get("today"):
+        today = parse_date(s["today"])
+    room = max(d1 - d0, 1.0) * 0.5
+    if today is None or not d0 - room <= today <= d1 + room:
+        return None, d0, d1
+    return today, min(d0, today), max(d1, today)
+
+
+def _today_width(t: dict) -> float:
+    return G.width("Today", G.LABEL, t["body"][1], True) / W + 8.0 / W
+
+
+def _ruler(prims, t, a0: float, a1: float, X, band: tuple, scale: tuple, top: float, today, tick, ticks: bool = True) -> tuple | None:
+    """The labels written in a timeline's axis from day a0 to a1 (X: a day's place): the finest unit whose labels fit
+    beside each other, each with what tick(place) draws. band and scale are the left and right ends of the axis and
+    of the days on it. Returns where the word "Today" stands (its left and right), clear of the labels."""
+    css = t["body"][1]
+    wide = lambda lab: G.width(lab, G.LABEL, css) / W + 6.0 / W
+    fits = lambda labs: sum(wide(lab) + 8.0 / W for lab in labs) <= scale[1] - scale[0]
+    tag = None
+    if today is not None:
+        tx, tw = X(today), _today_width(t)
+        tag = (tx - tw, tx) if tx + tw > scale[1] else (tx, tx + tw)  # no room on the right of the line: on its left
+    last, year = band[0], None
+    for d, short, long_ in _axis_ticks(a0, a1, fits) if ticks else []:
+        at = X(d)
+        prims.extend(tick(at))
+        yr = datetime.date.fromordinal(int(d)).year
+        lab = long_ if yr != year else short  # the year on the first label shown and where it changes
+        tw = wide(lab)
+        if at + 4.0 / W < last or at + tw > band[1] - 2.0 / W:
+            continue
+        if tag and not (at + tw < tag[0] - 2.0 / W or at > tag[1] + 2.0 / W):
+            continue
+        year = yr
+        prims.append(_text(at + 4.0 / W, top, tw, TIMELINE_BAND / H, [_para(lab, G.LABEL, t, color=t["muted"], line=1.0)], valign="m", role="tick"))
+        last = at + tw
+    return tag
+
+
+def _mark_today(prims, t, x: float, y0: float, y1: float, tag: tuple, top: float, color: str) -> None:
+    """Today's line from y0 to y1, and its word in the axis (tag: _ruler)."""
+    prims.append({**_line(x, y0, x, y1, color, 2.0), "role": "today"})
+    prims.append(_text(tag[0] + 4.0 / W, top, _today_width(t) - 4.0 / W, TIMELINE_BAND / H,
+                       [_para("Today", G.LABEL, t, color=color, bold=True, line=1.0)], valign="m", role="today-tag"))
+
+
 def _timeline(prims, s, t, ctx):
     """Events with their dates, placed to scale along a ruler across the slide: labels above and below in turn, each
     joined to its date, moved apart where the dates crowd; today marked when the slide asks."""
@@ -2133,16 +2186,7 @@ def _timeline(prims, s, t, ctx):
     by = y + (room - band) / 2
     order, days, side = lay["order"], lay["days"], lay["side"]
     d0, d1 = lay["span"]
-    today = None
-    if s.get("today"):
-        today = parse_date(ctx.get("date")) if s["today"] is True else parse_date(s["today"])
-        if today is not None:
-            today = float(int(today)) if s["today"] is True else today
-    span_ = max(d1 - d0, 1.0)
-    if today is not None and d0 - span_ * 0.5 <= today <= d1 + span_ * 0.5:
-        d0, d1 = min(d0, today), max(d1, today)  # today a little outside the events still shows; far outside it would squeeze them
-    elif today is not None:
-        today = None
+    today, d0, d1 = _with_today(s, parse_date(ctx.get("date")), d0, d1)
     span_ = max(d1 - d0, 1.0)
     pad = span_ * 0.04
     a0, a1 = d0 - pad, d1 + pad
@@ -2152,33 +2196,9 @@ def _timeline(prims, s, t, ctx):
     outline = t.get("card") in ("outline", "board")
     prims.append(_rect(x, by, w, band, None if outline else t["surface"], line=t["rule"], radius=0.5 if soft else 0.0, lw=0.75, role="axis"))
     ground = t["bg"] if outline else t["surface"]
-    # the ruler: the finest unit whose labels fit beside each other
-    css = t["body"][1]
-    tz = G.LABEL
-    tick_w = lambda lab: G.width(lab, tz, css) / W + 6.0 / W
-    fits = lambda labs: sum(tick_w(lab) + 8.0 / W for lab in labs) <= w - 2 * inset
-    ticks = _axis_ticks(a0, a1, fits) if events else []
-    today_box = None
-    tag_w = G.width("Today", tz, css, True) / W + 8.0 / W
-    if today is not None:
-        tx = X(today)
-        left = tx + tag_w > x + w - inset  # no room on the right of the line: the word goes on its left
-        today_box = (tx - tag_w, tx) if left else (tx, tx + tag_w)
+    tag = _ruler(prims, t, a0, a1, X, (x, x + w), (x + inset, x + w - inset), by, today,
+                 lambda at: [_line(at, by + band * 0.2, at, by + band * 0.8, t["rule"], 0.75)], bool(events))
     mark = G.pick(t["accent2"], [ground, t["bg"]], G.AA_LARGE, [t["accent"], t["ink"]])
-    last, year = x, None
-    for d, short, long_ in ticks:
-        tx_ = X(d)
-        prims.append(_line(tx_, by + band * 0.2, tx_, by + band * 0.8, t["rule"], 0.75))
-        yr = datetime.date.fromordinal(int(d)).year
-        lab = long_ if yr != year else short  # the year on the first label shown and where it changes
-        tw = tick_w(lab)
-        if tx_ + 4.0 / W < last or tx_ + tw > x + w - 2.0 / W:
-            continue
-        if today_box and not (tx_ + tw < today_box[0] - 2.0 / W or tx_ > today_box[1] + 2.0 / W):
-            continue
-        year = yr
-        prims.append(_text(tx_ + 4.0 / W, by, tw, band, [_para(lab, tz, t, color=t["muted"], line=1.0)], valign="m", role="tick"))
-        last = tx_ + tw
     dot = G.pick(t["accent"], [t["bg"], ground], G.AA_LARGE, [t.get("deep") or "", t["ink"]])
     r = 4.5 / W
     rh = r * W / H
@@ -2199,10 +2219,7 @@ def _timeline(prims, s, t, ctx):
             prims.append(_text(c - lay["label"] / 2, top, lay["label"], lay["lane"], lay["paras"](e, lay["size"]),
                                valign="b" if sd == 0 else "t", role="event-label", fit=not lay["fits"]))
     if today is not None:
-        tx = X(today)
-        prims.append({**_line(tx, by - 0.014, tx, by + band + 0.014, mark, 2.0), "role": "today"})
-        prims.append(_text(today_box[0] + 4.0 / W, by, tag_w - 4.0 / W, band, [_para("Today", tz, t, color=mark, bold=True, line=1.0)],
-                           valign="m", role="today-tag"))
+        _mark_today(prims, t, X(today), by - 0.014, by + band + 0.014, tag, by, mark)
     if cp:
         prims.append(_text(x, G.BOTTOM - cap_h + 0.012, w, cap_h - 0.012, cp, role="caption"))
     return False

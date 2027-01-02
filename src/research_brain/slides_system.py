@@ -18,6 +18,9 @@ from __future__ import annotations
 import re
 from functools import lru_cache
 
+from . import slides_fonts as Fo
+from . import slides_math as Mx
+
 W, H = 960.0, 540.0  # a 13.333 x 7.5 in slide, in points
 
 # ---------------------------------------------------------------- the grid
@@ -135,7 +138,6 @@ def estimate(css: str, bold: bool = False) -> float:
 def bundled(css: str) -> bool:
     """Whether a stack starts with a font the app carries (and its file is here): the preview, the layout and the
     file then all use that one font."""
-    from . import slides_fonts as Fo
     fams = families(css)
     return bool(fams) and Fo.bundled_file(fams[0]) is not None
 
@@ -148,37 +150,27 @@ def _measurer(css: str, bold: bool):
     its first font and PowerPoint uses it where it is installed, while the preview draws with the first font of
     the stack the browser can load, which may be a later one (Calibri that only PowerPoint carries is not the
     browser's). So that text is measured in every font of the stack that is here and the widest counts."""
-    from . import slides_fonts as Fo
+    def font(fam):
+        try:
+            return Fo.measurer(fam, bold)
+        except Exception:
+            return None
+
     generic = ("serif", "sans-serif", "monospace", "system-ui")
     fams = [f for f in families(css) if f not in generic]
     if bundled(css):
-        try:
-            m = Fo.measurer(fams[0], bold)
-        except Exception:
-            m = None
+        m = font(fams[0])
         if m is not None:
             return m
     found = []
     for fam in fams:
         if Fo.bundled_name(fam) == Fo.SYMBOL_FONT:
             continue  # only ever a fallback for single characters
-        try:
-            m = Fo.measurer(fam, bold) if Fo.has(fam) else None
-        except Exception:
-            m = None
+        m = font(fam) if Fo.has(fam) else None
         if m is not None and m not in found:
             found.append(m)
-    if not found and fams:
-        try:
-            m = Fo.measurer(fams[0], bold)  # a stand-in the stack does not name
-        except Exception:
-            m = None
-        if m is not None:
-            found.append(m)
-    if not found:
-        return None
-    if len(found) == 1:
-        return found[0]
+    if len(found) < 2:
+        return found[0] if found else font(fams[0]) if fams else None  # (a stand-in the stack does not name)
     return lambda text, size: max(m(text, size) for m in found)
 
 
@@ -189,7 +181,6 @@ def measured(css: str, bold: bool = False) -> bool:
 
 def _pieces(text):
     """text in pieces when it holds maths (app/slides_math.py split), else None."""
-    from . import slides_math as Mx
     if not Mx.has(text):
         return None
     parts = Mx.split(text)
@@ -199,7 +190,6 @@ def _pieces(text):
 def _words(parts, size: float, css: str, bold: bool) -> list:
     """The widths of the words of text with maths in it, in points (None: a line break). An equation is one piece
     that never breaks, joined to the text that touches it ("($x^2$),")."""
-    from . import slides_math as Mx
     out, cur, open_ = [], 0.0, False
     for kind, v in parts:
         if kind != "t":
@@ -235,7 +225,6 @@ def width(text: str, size: float, css: str, bold: bool = False) -> float:
     """The width of text on one line, in points (its equations measured as maths)."""
     parts = _pieces(text)
     if parts is not None:
-        from . import slides_math as Mx
         return sum(width(v, size, css, bold) if k == "t" else Mx.box(v, k == "d")[0] * size for k, v in parts)
     m = _measurer(css, bool(bold))
     if m is None:
@@ -281,10 +270,10 @@ def lines(text: str, size: float, width_pt: float, css: str, bold: bool = False)
             else:
                 cur = cur + space + lw if cur else lw
         return rows
-    if _measurer(css, bool(bold)) is not None:
-        from . import slides_fonts as Fo
+    measure = _measurer(css, bool(bold))
+    if measure is not None:
         safe = 1.0 if bundled(css) else SAFE
-        n = Fo.lines(text, "", size, max(1.0, width_pt * safe), bool(bold), measure=_measurer(css, bool(bold)))
+        n = Fo.lines(text, "", size, max(1.0, width_pt * safe), bool(bold), measure=measure)
         if n is not None:
             return n
     return _estimated_lines(text, size, width_pt, css, bool(bold))
@@ -297,7 +286,6 @@ def hang(p: dict) -> float:
 
 def text_height(paras: list[dict], width_pt: float, default_css: str = "") -> float:
     """The height of paragraphs set in a box width_pt wide, in points."""
-    from . import slides_math as Mx
     h = 0.0
     for i, p in enumerate(paras):
         text = p.get("text", "")
