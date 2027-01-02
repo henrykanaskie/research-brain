@@ -26,11 +26,13 @@ import io
 import math
 import re
 import threading
+from dataclasses import dataclass
 from functools import lru_cache
 
 from . import applog
 from . import slides_fonts as Fo
 from . import slides_math as Mx
+from . import slides_ooxml as X
 
 SLIDE_W = 960.0  # a slide is 960 pt wide (13.333 in); its height follows its shape
 PAPER = {"a4": (595.276, 841.89), "letter": (612.0, 792.0)}
@@ -43,6 +45,12 @@ _sources: dict = {}      # reportlab font name -> the file (or bytes) it was rea
 
 
 # ---------------------------------------------------------------- fonts
+def _opened(src) -> tuple:
+    """(what a font reader opens, the face's index in it) of a font's source: (path, index in a collection), bytes or
+    a path."""
+    return src if isinstance(src, tuple) else (io.BytesIO(src) if isinstance(src, bytes) else str(src), 0)
+
+
 def _register(name: str, src) -> str | None:
     """A TrueType file (a path, or bytes) as a reportlab font called name; None when reportlab can't embed it."""
     from reportlab.pdfbase import pdfmetrics
@@ -51,11 +59,8 @@ def _register(name: str, src) -> str | None:
         if name in _sources:
             return name
         try:
-            if isinstance(src, tuple):  # (path, index in a collection)
-                font = TTFont(name, src[0], subfontIndex=int(src[1] or 0))
-            else:
-                font = TTFont(name, io.BytesIO(src) if isinstance(src, bytes) else str(src))
-            pdfmetrics.registerFont(font)
+            file, index = _opened(src)
+            pdfmetrics.registerFont(TTFont(name, file, subfontIndex=int(index or 0)))
         except Exception:  # noqa: BLE001 (an OpenType font with PostScript outlines, a broken file)
             return None
         _sources[name] = src
@@ -107,7 +112,6 @@ class Fonts:
         key = (fam.lower(), bold, italic)
         if key in self.embedded:
             try:
-                from . import slides_ooxml as X
                 hit = X.asset(self.embedded[key])
                 name = _register(f"RBT-{self.embedded[key]}", hit[1]) if hit else None
                 if name:
@@ -177,11 +181,8 @@ def _pil_font(font: str):
         try:
             from PIL import ImageFont
             src = _sources.get(font)
-            if isinstance(src, tuple):
-                out = ImageFont.truetype(src[0], 1000, index=int(src[1] or 0), layout_engine=ImageFont.Layout.BASIC)
-            else:
-                out = ImageFont.truetype(io.BytesIO(src) if isinstance(src, bytes) else str(src), 1000,
-                                         layout_engine=ImageFont.Layout.BASIC)
+            file, index = _opened(src)
+            out = ImageFont.truetype(file, 1000, index=int(index or 0), layout_engine=ImageFont.Layout.BASIC)
         except Exception:  # noqa: BLE001
             out = None
         _pil[font] = out
@@ -242,6 +243,11 @@ class _Box:
     def draw(self, c, x, y):
         for op in self.ops:
             op(c, x, y)
+
+    def put(self, box: "_Box", x: float) -> None:
+        """box drawn x along this one's baseline, this one then ending where box does."""
+        self.ops += [(lambda c, ox, oy, op=op: op(c, ox + x, oy)) for op in box.ops]
+        self.w, self.a, self.d = x + box.w, max(self.a, box.a), max(self.d, box.d)
 
 
 _SP = {" ": 0.17, " ": 0.22, " ": 0.28, " ": 0.3, " ": 1.0, " ": 0.5, Mx.ZW: 0.0, " ": 0.25}
@@ -310,20 +316,17 @@ class _Math:
             else:
                 parts.append((x, g, f, w))
             x += w
-        color = self.color
 
-        def op(c, ox, oy, parts=parts, size=size):
-            c.setFillColorRGB(*color)
+        def op(c, ox, oy):
+            c.setFillColorRGB(*self.color)
             for px, t, f, _w0 in parts:
                 c.setFont(f, size)
                 c.drawString(ox + px, oy, t)
         return _Box(x, a, d, [op] if parts else [])
 
     def rule(self, x0, y0, x1, y1, t) -> callable:
-        color = self.color
-
         def op(c, ox, oy):
-            c.setStrokeColorRGB(*color)
+            c.setStrokeColorRGB(*self.color)
             c.setLineWidth(t)
             c.setLineCap(0)
             c.line(ox + x0, oy + y0, ox + x1, oy + y1)
@@ -346,13 +349,12 @@ class _Math:
             return _Box(w, ia, idp, self.glyphs(ch, size, "p").ops)
         sy = (a + d) / (ia + idp)
         sx = min(1.25, 1 + 0.08 * (sy - 1))
-        color = self.color
 
         def op(c, ox, oy):
             c.saveState()
             c.translate(ox, oy + idp * sy - d)
             c.scale(sx, sy)
-            c.setFillColorRGB(*color)
+            c.setFillColorRGB(*self.color)
             c.setFont(f, size)
             c.drawString(0, 0, ch)
             c.restoreState()
@@ -383,9 +385,7 @@ class _Math:
                 gap = 0.28  # a line that starts at its relation (after the & of an aligned equation)
             if cls == "bin" and prev in (None, "bin", "rel", "open", "punct"):
                 cls = "ord"  # a sign, not an operation: no room after it
-            x = out.w + gap * size
-            out.ops += self.at(b, x, 0)
-            out.w, out.a, out.d = x + b.w, max(out.a, b.a), max(out.d, b.d)
+            out.put(b, out.w + gap * size)
             prev = cls if it[0] == "run" else it[0] if it[0] in ("func", "frac", "nary", "d") else "ord"
         return out
 
@@ -431,10 +431,9 @@ class _Math:
             sw = 0.5 * em
             deg = self.e(n[1], small * 0.8, False, ssc) if n[1] is not None else None
             lead = max(0.0, (deg.w - 0.3 * em)) if deg is not None else 0.0
-            color = self.color
 
             def surd(c, ox, oy):
-                c.setStrokeColorRGB(*color)
+                c.setStrokeColorRGB(*self.color)
                 c.setLineWidth(t)
                 c.setLineJoin(1)
                 c.setLineCap(0)
@@ -497,21 +496,14 @@ class _Math:
             tall = half * 2 > 1.05 * em
             ta, td = (half + axis + 0.04 * em, half - axis + 0.04 * em) if tall else (0.0, 0.0)
             out = _Box()
-            lb = self.tall(beg, size, ta, td) if beg else None
-            rb = self.tall(end, size, ta, td) if end else None
-            if lb:
-                out.ops += lb.ops
-                out.w, out.a, out.d = lb.w, lb.a, lb.d
+            out.put(self.tall(beg, size, ta, td), 0)
             for i, b in enumerate(boxes):
                 if i and sep:
                     sb = self.tall(sep, size, ta, td)
                     out.ops += self.at(sb, out.w + 0.1 * em, 0)
                     out.w += sb.w + 0.2 * em
-                out.ops += self.at(b, out.w, 0)
-                out.w, out.a, out.d = out.w + b.w, max(out.a, b.a), max(out.d, b.d)
-            if rb:
-                out.ops += self.at(rb, out.w, 0)
-                out.w, out.a, out.d = out.w + rb.w, max(out.a, rb.a), max(out.d, rb.d)
+                out.put(b, out.w)
+            out.put(self.tall(end, size, ta, td), out.w)
             return out
         if k == "acc":
             body = self.e(n[2], size, disp, sc)
@@ -541,11 +533,10 @@ class _Math:
             h = 0.22 * em
             y0 = body.a + 0.1 * em if top else -body.d - 0.1 * em
             sgn = 1 if top else -1
-            color = self.color
             w = max(body.w, 0.8 * em)
 
             def brace(c, ox, oy):
-                c.setStrokeColorRGB(*color)
+                c.setStrokeColorRGB(*self.color)
                 c.setLineWidth(t)
                 c.setLineCap(1)
                 p = c.beginPath()
@@ -606,10 +597,9 @@ class _Math:
         if k == "box":
             body = self.e(n[1], size, disp, sc)
             pad = 0.3 * em
-            color = self.color
 
             def frame(c, ox, oy):
-                c.setStrokeColorRGB(*color)
+                c.setStrokeColorRGB(*self.color)
                 c.setLineWidth(0.045 * em)
                 c.rect(ox, oy - body.d - pad, body.w + 2 * pad, body.a + body.d + 2 * pad, stroke=1, fill=0)
             return _Box(body.w + 2 * pad, body.a + pad, body.d + pad, self.at(body, pad, 0) + [frame])
@@ -647,15 +637,25 @@ def math_box(latex: str, size: float, display: bool, fonts: Fonts, color) -> _Bo
 
 
 # ---------------------------------------------------------------- text
+@dataclass(slots=True)
 class _Item:
     """A piece of a line: a word, a space or an equation."""
-    __slots__ = ("kind", "text", "font", "size", "color", "w", "a", "d", "box", "rise", "spc", "under", "strike")
+    kind: str
+    text: str = ""
+    font: str = ""
+    size: float = 0.0
+    color: tuple | None = None
+    w: float = 0.0
+    a: float = 0.0
+    d: float = 0.0
+    box: _Box | None = None
+    rise: float = 0.0
+    spc: float = 0.0
+    under: bool = False
+    strike: bool = False
 
-    def __init__(self, kind, text="", font="", size=0.0, color=None, w=0.0, a=0.0, d=0.0, box=None, rise=0.0, spc=0.0,
-                 under=False, strike=False):
-        self.kind, self.text, self.font, self.size, self.color = kind, text, font, size, color
-        self.w, self.a, self.d, self.box, self.rise, self.spc = w, a, d, box, rise, spc
-        self.under, self.strike = under, strike
+    def look(self) -> tuple:
+        return self.font, self.size, self.color, self.rise, self.spc, self.under, self.strike
 
 
 def _words(text: str, font: str, size: float, color, **kw) -> list[_Item]:
@@ -743,9 +743,7 @@ def _draw_line(c, items: list[_Item], x: float, y: float) -> None:
 
     for it in items:
         if it.kind in ("w", "sp"):
-            same = run and (run[0].font, run[0].size, run[0].color, run[0].rise, run[0].spc, run[0].under, run[0].strike) == \
-                (it.font, it.size, it.color, it.rise, it.spc, it.under, it.strike)
-            if run and not same:
+            if run and run[0].look() != it.look():
                 flush()
             if not run:
                 start = x
@@ -801,10 +799,10 @@ class Drawer:
     def prim(self, p: dict) -> None:
         t = p.get("type")
         c, W, H = self.c, self.W, self.H
-        if t in ("rect", "oval"):
+        if t in ("rect", "oval", "text", "pic"):
             x, y, w, h = p["x"] * W, p["y"] * H, p["w"] * W, p["h"] * H
             turned = self._turn(p, x, y, w, h)
-            self.shape(p, x, y, w, h)
+            (self.text if t == "text" else self.pic if t == "pic" else self.shape)(p, x, y, w, h)
             if turned:
                 c.restoreState()
         elif t == "line":
@@ -833,29 +831,20 @@ class Drawer:
             c.restoreState()
         elif t == "path":
             self.path(p)
-        elif t == "text":
-            x, y, w, h = p["x"] * W, p["y"] * H, p["w"] * W, p["h"] * H
-            turned = self._turn(p, x, y, w, h)
-            self.text(p, x, y, w, h)
-            if turned:
-                c.restoreState()
-        elif t == "pic":
-            x, y, w, h = p["x"] * W, p["y"] * H, p["w"] * W, p["h"] * H
-            turned = self._turn(p, x, y, w, h)
-            self.pic(p, x, y, w, h)
-            if turned:
-                c.restoreState()
         elif t == "table":
             self.table(p)
 
     # -- shapes
+    def _alpha(self, p: dict) -> None:
+        if p.get("alpha") is not None:
+            a = max(0.0, min(1.0, float(p["alpha"])))
+            self.c.setFillAlpha(a)
+            self.c.setStrokeAlpha(a)
+
     def _paint(self, path, p: dict, round_ends: bool = False, default_lw: float = 0.75) -> None:
         c = self.c
         fill, line = _rgb(p.get("fill")), _rgb(p.get("line"))
-        alpha = p.get("alpha")
-        if alpha is not None:
-            c.setFillAlpha(max(0.0, min(1.0, float(alpha))))
-            c.setStrokeAlpha(max(0.0, min(1.0, float(alpha))))
+        self._alpha(p)
         if fill:
             c.setFillColorRGB(*fill)
         if line:
@@ -890,10 +879,7 @@ class Drawer:
         if w <= 0 or h <= 0:
             return
         c.saveState()
-        alpha = p.get("alpha")
-        if alpha is not None:
-            c.setFillAlpha(max(0.0, min(1.0, float(alpha))))
-            c.setStrokeAlpha(max(0.0, min(1.0, float(alpha))))
+        self._alpha(p)
         grad = p.get("grad") if isinstance(p.get("grad"), dict) else None
         fill = _rgb(p.get("fill"))
         if grad:
@@ -987,15 +973,12 @@ class Drawer:
                 head, _, body = src.partition(",")
                 raw = base64.b64decode(body) if ";base64" in head else None
             elif "/api/slides/asset/" in src:
-                from . import slides_ooxml as X
                 hit = X.asset(src.rsplit("/", 1)[-1].split("?")[0])
                 raw = hit[1] if hit else None
             elif "/api/slides/style/logo" in src:
                 from . import slides as S
                 raw = S._logo_path().read_bytes()
-            if not raw:
-                return None
-            if raw[:5] == b"<?xml" or raw[:4] == b"<svg":
+            if not raw or raw[:5] == b"<?xml" or raw[:4] == b"<svg":
                 return None
             return ImageReader(io.BytesIO(raw))
         except Exception:  # noqa: BLE001
@@ -1012,30 +995,29 @@ class Drawer:
             fw, fh, vb = figpdf._page_size(root, None, None)
         except Exception:  # noqa: BLE001
             return False
-        k = min(w / fw, h / fh)
-        pw, ph = fw * k, fh * k
-        px, py = x + (w - pw) / 2, y + (h - ph) / 2
         c = self.c
         c.saveState()
         try:
-            if bg:
-                c.setFillColorRGB(*bg)
-                c.rect(px, self.Y(py + ph), pw, ph, stroke=0, fill=1)
-            c.translate(px, self.Y(py + ph))
+            px, py, pw, ph = self._middle(fw, fh, x, y, w, h, bg)
+            c.translate(px, py)
             figpdf._draw_on(c, root, pw, ph, vb)
         finally:
             c.restoreState()
         return True
 
-    def _fit(self, im, x, y, w, h, bg=None) -> None:
-        iw, ih = im.getSize()
-        k = min(w / iw, h / ih)
-        pw, ph = iw * k, ih * k
-        px, py = x + (w - pw) / 2, y + (h - ph) / 2
+    def _middle(self, fw, fh, x, y, w, h, bg) -> tuple:
+        """Where a figure of fw x fh stands in the box (left, bottom on the canvas, width, height): as large as fits,
+        in the middle, its background drawn."""
+        k = min(w / fw, h / fh)
+        pw, ph = fw * k, fh * k
+        px, py = x + (w - pw) / 2, self.Y(y + (h - ph) / 2 + ph)
         if bg:
             self.c.setFillColorRGB(*bg)
-            self.c.rect(px, self.Y(py + ph), pw, ph, stroke=0, fill=1)
-        self.c.drawImage(im, px, self.Y(py + ph), pw, ph, mask="auto")
+            self.c.rect(px, py, pw, ph, stroke=0, fill=1)
+        return px, py, pw, ph
+
+    def _fit(self, im, x, y, w, h, bg=None) -> None:
+        self.c.drawImage(im, *self._middle(*im.getSize(), x, y, w, h, bg), mask="auto")
 
     def pic(self, p: dict, x, y, w, h) -> None:
         c = self.c
@@ -1046,8 +1028,7 @@ class Drawer:
             crop = p.get("crop") or [0, 0, 0, 0]
             cw, ch = 1 - crop[0] - crop[2], 1 - crop[1] - crop[3]
             c.saveState()
-            if p.get("alpha") is not None:
-                c.setFillAlpha(max(0.0, min(1.0, float(p["alpha"]))))
+            self._alpha(p)
             c.clipPath(self._outline(p, x, y, w, h), stroke=0, fill=0)
             fw, fh = w / (cw or 1), h / (ch or 1)
             c.drawImage(im, x - fw * crop[0], self.Y(y - fh * crop[1] + fh), fw, fh, mask="auto")
@@ -1367,26 +1348,21 @@ def paper_for(choice: str = "", locale_name: str = "") -> str:
     ch = (choice or "").strip().lower()
     if ch in PAPER:
         return ch
-    loc = locale_name
+    loc = locale_name or ""
     if not loc:
         try:
             import locale
             loc = locale.getlocale()[0] or ""
         except Exception:  # noqa: BLE001
-            loc = ""
-    m = re.search(r"[-_]([A-Za-z]{2})\b", loc or "")
-    if m and m.group(1).upper() in LETTER_COUNTRIES:
-        return "letter"
-    if re.search(r"United States|Canada|Mexico", loc or "", re.I):
-        return "letter"
-    return "a4"
+            pass
+    m = re.search(r"[-_]([A-Za-z]{2})\b", loc)
+    american = (m and m.group(1).upper() in LETTER_COUNTRIES) or re.search(r"United States|Canada|Mexico", loc, re.I)
+    return "letter" if american else "a4"
 
 
 def date_text(day: datetime.date | None = None) -> str:
     d = day or datetime.date.today()
-    months = ("January", "February", "March", "April", "May", "June", "July", "August", "September", "October",
-              "November", "December")
-    return f"{d.day} {months[d.month - 1]} {d.year}"
+    return f"{d.day} {X._MONTHS[d.month - 1]} {d.year}"
 
 
 def _fit_text(text: str, font: str, size: float, width: float) -> str:
