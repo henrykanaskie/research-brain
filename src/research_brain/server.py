@@ -4,8 +4,12 @@ Run:  ./run.sh   (or: python -m uvicorn app.server:app --host 127.0.0.1 --port 8
 """
 from __future__ import annotations
 
+import asyncio
+import base64
+import binascii
 import bisect
 import contextlib
+import datetime
 import difflib
 import hashlib
 import json
@@ -19,8 +23,9 @@ import tempfile
 import threading
 import time
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from urllib.parse import unquote
+from urllib.parse import quote, unquote
 
 # Browsers only run ES modules served with a JavaScript type, and the app sends nosniff. Older Pythons
 # (and some macOS installs) don't know .mjs, so PDF.js would be served as text/plain and refuse to load.
@@ -32,7 +37,7 @@ import numpy as np
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
-from starlette.concurrency import run_in_threadpool
+from starlette.concurrency import iterate_in_threadpool, run_in_threadpool
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, field_validator
 
@@ -80,6 +85,9 @@ from . import regions as regions_mod  # noqa: E402  (region names: yours, else t
 from . import privacy  # noqa: E402  (what may be sent to AI agents or exported; see app/privacy.py)
 from . import questions as questions_mod, questions_api  # noqa: E402  (open questions; installed near the end)
 from . import ownweb  # noqa: E402  (an AI's own web search where the mode allows it: app/agents/policy.py)
+from . import annotate_pdf, chat_session, citecheck, directions as D, extension_sync, focus as focus_mod, formats  # noqa: E402
+from . import cards as cards_mod, finder as finder_mod, intent, libctx, linked as linked_mod, litsearch  # noqa: E402
+from . import makefast, makelevel, netgate, pdfvision, private_notice, scout, slides_mimic  # noqa: E402
 from .textscan import json_object
 privacy.configure(store)
 embedder = Embedder(store.index_dir)
@@ -547,8 +555,7 @@ def _with_extras(note: dict) -> dict:
         p = by_id[note["parent"]]
         note["parent_info"] = {"id": p["id"], "title": p["title"], "type": p["type"], "has_pdf": p["has_pdf"]}
     try:  # user-made topics this note belongs to (vault/topics/, see app/topics.py)
-        from . import topics as _topics
-        note["topics"] = _topics.topics_for(store, note["id"]) if note["type"] != "fragment" else []
+        note["topics"] = topics_mod.topics_for(store, note["id"]) if note["type"] != "fragment" else []
     except Exception as e:
         print(f"[research_brain] topics unavailable: {applog.why(e)}")
         note["topics"] = []
@@ -770,8 +777,6 @@ IMAGE_NOTE = ("\n\nThe user attached {n} image{s} to this QUESTION (shown with i
 def _chat_images(images) -> list[tuple[str, str]]:
     """[(media type, base64)] from a request's images, checked: at most 10, PNG, JPEG, GIF or WebP, each at most
     5 MB once decoded, and really that format (its first bytes). Raises 400 otherwise."""
-    import base64
-    import binascii
     if not images:
         return []
     if len(images) > IMAGE_MAX:
@@ -877,6 +882,18 @@ def _typed(body) -> int:
     return len(str(getattr(body, "question", "") or ""))
 
 
+def _stream_error(e: Exception) -> str:
+    """The end of a stream that failed: the AI's own words, or a route's, else what broke (which the log keeps too)."""
+    if isinstance(e, AI_ERRORS):
+        detail = str(e)
+    elif isinstance(e, HTTPException):
+        detail = str(e.detail)
+    else:
+        print(f"[research_brain] streaming failed: {applog.why(e)}")
+        detail = f"Streaming failed: {e}"
+    return live.sse("error", {"detail": detail})
+
+
 def _pieces_sse(pieces, finish, uncounted=None, purpose: str = ""):
     """Sync generator of SSE text: deltas from `pieces`, then finish(full_text) as `done`. uncounted: the agent, when it
     isn't one of the agents layer's counted calls, so AI usage is told here what came back for `purpose`."""
@@ -894,13 +911,8 @@ def _pieces_sse(pieces, finish, uncounted=None, purpose: str = ""):
         if cancel_mod.cancelled():  # stopped (app/cancel.py): no follow-up reads, no paper cards
             return
         yield live.sse("done", finish("".join(parts).strip()))
-    except AI_ERRORS as e:
-        yield live.sse("error", {"detail": str(e)})
-    except HTTPException as e:
-        yield live.sse("error", {"detail": str(e.detail)})
     except Exception as e:  # never leave the page waiting on a silent stream
-        print(f"[research_brain] streaming failed: {applog.why(e)}")
-        yield live.sse("error", {"detail": f"Streaming failed: {e}"})
+        yield _stream_error(e)
     finally:
         if uncounted and parts:  # stopped mid-answer: what came back before the stop
             privacy.log_reply(uncounted, sum(len(p) for p in parts), purpose)
@@ -1471,7 +1483,6 @@ class _RegionNamer:
             print(f"[research_brain] couldn't save the region names asked about: {applog.why(e)}")
 
     def maybe(self, clusters: list[dict], members: dict[int, list[str]], by_id: dict) -> None:
-        from . import netgate
         if os.environ.get("RB_REGION_AI", "1") == "0" or netgate.offline():
             return
         private = privacy.private_ids()
@@ -1688,7 +1699,6 @@ def api_status(request: Request, asked: str = ""):
     proof = {"proof": localauth.proof(asked, (request.scope.get("server") or (None, None))[1])} if asked else {}
     if not localauth.signed_in(request.scope):  # asked without the access token (app/localauth.py): only that it runs
         return {"running": True, **proof}
-    from . import extension_sync
     told = _notices()
     return {**_agent_status(), **proof, "embedder": embedder.kind, "notes": store.count(), "vault": str(VAULT),
             "disk": diskspace.status(Path(store.pdf_dir), store.docs, VAULT),  # free space: the app warns when low
@@ -1702,7 +1712,6 @@ def api_status(request: Request, asked: str = ""):
 def api_extension_reveal():
     """Show the extension's folder in Finder or Explorer (to drag onto chrome://extensions, or to find it in Load
     unpacked). Made now if the app has only just started."""
-    from . import extension_sync
     try:
         extension_sync.sync()
         papers_mod.reveal(extension_sync.folder())
@@ -1752,10 +1761,9 @@ def _stop_server() -> None:
 
 
 def _idle_watch():
-    from . import questions as _q
     while True:
         time.sleep(min(15, max(1, IDLE_EXIT / 4)))
-        if time.monotonic() - _last_seen[0] < IDLE_EXIT or _q.AGENT_RUNNING or _viewers_open():
+        if time.monotonic() - _last_seen[0] < IDLE_EXIT or questions_mod.AGENT_RUNNING or _viewers_open():
             continue
         print(f"[research_brain] no window open for {IDLE_EXIT}s: stopping (start it again from the app icon)")
         _stop_server()
@@ -1883,8 +1891,7 @@ def _graph_data(name_regions: bool = False) -> dict:
         if nd["type"] == "question":
             nd["new_evidence"] = q_new.get(nd["id"], 0)
     # idea cards (app/cards.py): a count per paper, and card-level links between papers as data only
-    from . import cards_api as _cards_api
-    card_counts, card_links = _cards_api.graph_extras()
+    card_counts, card_links = cards_api.graph_extras()
     for nd in nodes:
         if nd["type"] == "paper":
             nd["cards"] = card_counts.get(nd["id"], 0)
@@ -1969,9 +1976,8 @@ def api_graph():
     # so serialise once with json.dumps and reuse the bytes until the index changes.
     idx = index()
     # opens (engagement.json) and the privacy settings aren't in the index signature
-    from . import cards_api as _cards_api
     key = (idx.get("sig"), embedder.kind, _eng_rev[0], privacy.version(), questions_mod.REV[0],  # + evidence
-           _cards_api.signature(), regions_mod.signature(store), subsections_mod.signature(store),  # cards; names
+           cards_api.signature(), regions_mod.signature(store), subsections_mod.signature(store),  # cards; names
            connect_api.REV[0])  # AI connections
     cached = idx.get("_graph_bytes")
     if not cached or cached[0] != key:
@@ -2140,9 +2146,8 @@ def _forget(nid: str, gone) -> str:
     name in the trash, or ""."""
     cards_file = ""
     try:  # a paper's idea cards go to the trash with it (app/cards.py)
-        from . import cards as _cards
         before = {f.name for f in store.trash_dir.glob(f"{nid}-cards-*.json")}
-        _cards.card_store().trash(nid, store.trash_dir)
+        cards_mod.card_store().trash(nid, store.trash_dir)
         new = sorted(f.name for f in store.trash_dir.glob(f"{nid}-cards-*.json") if f.name not in before)
         if new:
             cards_file = new[-1]
@@ -2241,7 +2246,6 @@ def _restore_note(tok: str, job, again: bool = False) -> dict:
         pdf_src = kp if kept else d / f"{nid}.pdf"
         lk = info.get("linked") if isinstance(info.get("linked"), dict) else None
         if lk:  # a file in one of your own folders: its PDF again if it is still there (never moved, never copied)
-            from . import linked as linked_mod
             folder = store.links.folder(str(lk.get("f") or ""))
             rel = lk.get("rel")
             there = bool(folder) and linked_mod._inside(rel) and str(rel).lower().endswith(".pdf") \
@@ -2290,12 +2294,11 @@ def _restore_note(tok: str, job, again: bool = False) -> dict:
             except (KeyError, ValueError):
                 pass  # that subsection is gone
         try:
-            from . import cards as _cards
             name = str(info.get("cards") or "")
             cards_file = store.trash_dir / name
             if re.fullmatch(rf"{re.escape(nid)}-cards-\d{{8}}-\d{{6}}\.json", name) and cards_file.is_file() \
                     and not cards_file.is_symlink():
-                _cards.card_store().restore(nid, cards_file)
+                cards_mod.card_store().restore(nid, cards_file)
         except Exception as e:
             print(f"[research_brain] couldn't bring back the cards of {nid}: {applog.why(e)}")
         try:  # a question's evidence (app/questions.py moved it to the trash when the question went)
@@ -2838,7 +2841,6 @@ async def api_import_handwritten(files: list[UploadFile] = File(...), title: str
             try:  # a scan has no text layer: fine, as long as it opens as a PDF, and its pages can be read within the limits
                 if isinstance(e, PdfLimit):
                     raise
-                from . import pdfvision
                 await run_in_threadpool(pdfvision.page_count, dest)
                 text = ""
             except Exception:
@@ -2870,7 +2872,6 @@ def api_scan_info(nid: str):
     p = store.pdf_path(nid)
     if not p.is_file():
         raise HTTPException(404, "No scan")
-    from . import pdfvision
     try:
         return {"pages": pdfvision.page_count(p)}
     except Exception:
@@ -2991,17 +2992,23 @@ def api_import_bookmark(body: BookmarkIn):
 _PDF_ADD_LOCK = threading.Lock()
 
 
-def _import_pdf_tmp(tmp: Path, filename: str, quick: bool = False) -> dict:
-    """The rest of a PDF import (read it, identify it, match or create the paper, store the file).
-    quick: skip the Semantic Scholar lookups here (bulk imports: hundreds of files would hit its rate limit);
-    the background metadata resolver still finds the record from the PDF's DOI / arXiv id / title."""
+def _read_pdf(tmp: Path) -> tuple[str, str, dict]:
+    """(text, title, document info) of a PDF just handed in; one that can't be read is removed, and the answer says why."""
     info: dict = {}
     try:
-        text, meta_title = extract(tmp, info=info)
+        text, title = extract(tmp, info=info)
     except Exception as e:
         why = why_unreadable(tmp, e)
         shutil.rmtree(tmp.parent, ignore_errors=True)
         raise HTTPException(400, f"Couldn't read that PDF: {why}")
+    return text, title, info
+
+
+def _import_pdf_tmp(tmp: Path, filename: str, quick: bool = False) -> dict:
+    """The rest of a PDF import (read it, identify it, match or create the paper, store the file).
+    quick: skip the Semantic Scholar lookups here (bulk imports: hundreds of files would hit its rate limit);
+    the background metadata resolver still finds the record from the PDF's DOI / arXiv id / title."""
+    text, meta_title, info = _read_pdf(tmp)
     ids = _pdf_ids(text, info)
     guess = meta_title or guess_title(text) or Path(filename or "Untitled").stem.replace("_", " ")
     meta = None
@@ -3263,13 +3270,7 @@ async def api_attach_pdf(nid: str, file: UploadFile = File(...)):
     if note["type"] == "fragment":
         raise HTTPException(400, "Attach the PDF to the parent paper instead")
     tmp = await _save_upload(file)
-    info: dict = {}
-    try:
-        text, _ = extract(tmp, info=info)
-    except Exception as e:
-        why = why_unreadable(tmp, e)
-        shutil.rmtree(tmp.parent, ignore_errors=True)
-        raise HTTPException(400, f"Couldn't read that PDF: {why}")
+    text, _, info = _read_pdf(tmp)
     _attach(note, tmp, text)
     ids = {} if note["doi"] or note["arxiv"] else _pdf_ids(text, info)
     if ids.get("doi") or ids.get("arxiv"):
@@ -3331,11 +3332,15 @@ def api_library_access_status(nid: str):
     return libraryget.status(nid)
 
 
+def _already_have(meta: dict) -> dict | None:
+    """The paper of this record you have: by its ids, else by title, authors and year (a preprint you have, added again
+    from its journal DOI), so no second dot is made for it (app/duplicates.py)."""
+    return (store.find_duplicate(meta.get("doi", ""), meta.get("arxiv", ""), meta.get("s2_id", ""))
+            or duplicates.match(store, meta))
+
+
 def _import_meta(meta: dict, link_to: str | None = None, resolved: dict | None = None) -> dict:
-    dup = store.find_duplicate(meta.get("doi", ""), meta.get("arxiv", ""), meta.get("s2_id", ""))
-    # the same paper by title, authors and year (a preprint you have, added again from its journal DOI): the one
-    # you have, not a second dot for it (app/duplicates.py)
-    dup = dup or duplicates.match(store, meta)
+    dup = _already_have(meta)
     if dup:
         _resolve_meta(dup["id"], meta)  # fills what the library entry lacks (it was added without a record)
         note = dup
@@ -3457,7 +3462,6 @@ def get_pdf(nid: str):
 def get_pdf_annotated(nid: str):
     """A copy of the PDF with your highlights and notes in it as real PDF annotations (app/annotate_pdf.py).
     The library's own file is untouched."""
-    from . import annotate_pdf
     n = _get(nid)
     p = store.pdf_path(nid)
     if not p.exists():
@@ -3600,8 +3604,7 @@ def api_clip(body: ClipIn):
             except scholar.ScholarError:
                 meta = None
             if meta:
-                dup = store.find_duplicate(meta.get("doi", ""), meta.get("arxiv", ""), meta.get("s2_id", ""))
-                dup = dup or duplicates.match(store, meta)
+                dup = _already_have(meta)
                 parent = dup or _create_paper(meta)
                 created_parent = not dup
     if not parent:
@@ -3775,7 +3778,6 @@ def api_chat_thread(key: str):
 def api_chat_thread_save(key: str, body: ChatThreadIn):
     safety_api.own_library({"library": body.library}, typed=False)
     if not body.messages:  # New chat: the next question starts a new live session (app/chat_session.py)
-        from . import chat_session
         chat_session.drop(key)
     comp = chats_mod.compaction(store, key.split("~", 1)[0]) if "~" in key and body.messages else None
     was = _chat_call(chats_mod.load, store, key)["updated"]
@@ -3824,7 +3826,6 @@ def api_chat_put_away(key: str, body: ChatPutAwayIn | None = None):
     goes to Past chats (app/chats.py put_away)."""
     out = _chat_call(chats_mod.put_away, store, key, body and body.ids)
     if out["key"]:  # the next question starts a new live session (app/chat_session.py)
-        from . import chat_session
         chat_session.drop(key)
         if body:  # (one left a while ago stays on the screen of a window that has it)
             _chat_changed(key, body.by)
@@ -3834,7 +3835,6 @@ def api_chat_put_away(key: str, body: ChatPutAwayIn | None = None):
 @app.post("/api/chats/{key}/reopen")
 def api_chat_reopen(key: str):
     """A conversation of Past chats is the current one again (app/chats.py reopen)."""
-    from . import chat_session
     out = _chat_call(chats_mod.reopen, store, key)
     chat_session.drop(out["key"])
     _chat_changed(out["key"])
@@ -3844,7 +3844,6 @@ def api_chat_reopen(key: str):
 @app.delete("/api/chats/{key}")
 def api_chat_thread_delete(key: str, updated: float | None = None):
     """updated: as GET /api/chats has it, so that it is the one that was shown (app/chats.py delete)."""
-    from . import chat_session
     if not _chat_call(lambda k: chats_mod.delete(store, chats_mod.valid_key(k), updated), key):
         raise HTTPException(409, "It was used in another window since this list was shown.")
     chat_session.drop(key)
@@ -3903,7 +3902,6 @@ def _format_extras(body) -> str:
     (VOICE_EXTRAS)."""
     if getattr(body, "voice", False):
         return VOICE_EXTRAS
-    from . import formats, intent
     try:  # the short guidance (and page specs) or the full brief, by what the model can do (app/capability.py)
         tier = formats.tier_for(_ai_agent())
     except Exception:
@@ -3956,14 +3954,12 @@ def _routed(question: str, context: str, extra: dict, make: str = "", mimic: str
     clearly asks for a chart, a diagram, a page, slides or code, the model is told which block, with a template for
     small local models. It goes with the question (the last part of the context), so a live session sends it with
     the question and the cached beginning of the conversation stays the same. extra["intent"] tells _chat_out."""
-    from . import formats, intent, private_notice
     extra["_question"] = question  # _chat_out: slides learn their length and purpose from it
     context = private_notice.apply(context, question, extra, index, embedder, _ai_agent())  # matching private notes were withheld
     extra.update(chats_mod.left_out(history))  # earlier answers it was not sent: the page says so (static/privacy.js)
     extra.update(chats_mod.given_with(context))
     mimic_note = ""
     try:  # an old deck to mimic (given in the composer, or named in the question) counts as picking Slides
-        from . import slides_mimic
         make, mimic_note = slides_mimic.route(question, make, mimic, extra, formats.tier_for(_ai_agent()))
     except Exception as e:
         print(f"[research_brain] mimic a deck: {applog.why(e)}")
@@ -4003,14 +3999,12 @@ def _routed(question: str, context: str, extra: dict, make: str = "", mimic: str
 def _make_kw(extra: dict) -> dict:
     """For _claude_sse when the answer is something the AI makes that is mostly writing (an interactive page): its
     own effort (app/budget.py make_effort) and what the page says while nothing has been written yet. {} otherwise."""
-    from . import makefast
     return makefast.stream_kw(extra.get("intent"), _ai_agent())
 
 
 def _make_level(body, scope: str) -> dict:
     """How much this turn reads before it makes something (app/intent.py make_level): {"level", "rule", "kind",
     "line"}. quick for a turn that makes nothing, and for a round of an answer (it keeps what it was sent)."""
-    from . import formats, intent
     q = str(getattr(body, "question", "") or "")
     kind = (intent.make_kind(getattr(body, "make", ""))
             or ("slides" if intent.slides_asked(q) else intent.asked(q))
@@ -4033,7 +4027,6 @@ def _make_level(body, scope: str) -> dict:
 def _make_reading(context: str, extra: dict, lvl: dict) -> str:
     """At the reading and research levels: the papers or notes the passages come from most, whole, before the
     question (app/makelevel.py). Only from what the chat retrieved from the notes the AI may see."""
-    from . import makelevel
     if lvl["level"] == "quick":
         return context
     extra["make_level"] = {"level": lvl["level"], "line": lvl["line"], "whole": []}
@@ -4049,7 +4042,6 @@ def _make_reading(context: str, extra: dict, lvl: dict) -> str:
 def _made_sse(lvl: dict, body, context: str, make_call):
     """The make's stream: its level first (the page shows the line), then at the research level the Research
     run's steps while it gathers, then the make call (make_call(context)) with the notes before the question."""
-    from . import makelevel
     if lvl["level"] == "quick":
         yield from make_call(context)
         return
@@ -4116,7 +4108,6 @@ def _remember_allowed(tier: str | None = None) -> bool:
         if not memory.about()["on"]:
             return False
         if tier is None:
-            from . import formats
             tier = formats.known_tier(_ai_agent())
         return tier != "lite" or bool(_paths.load_settings().get("memory_local_models"))
     except Exception:
@@ -4186,7 +4177,6 @@ def _vision_pdf(nid: str):
 def _vision(body, extra: dict, first: int = 1, papers: list[dict] | None = None) -> dict:
     """Pictures of attached chat PDFs (app/chatfiles.py) and library paper pages/figures/tables (app/pdfvision.py),
     or their text for an AI that can't see; extra["views"] lists them for the answer's footer."""
-    from . import pdfvision
     out = {"images": [], "views": [], "note": ""}
     agent = _ai_agent()
     sees = bool(agent is not None and getattr(agent, "reads_images", False))
@@ -4244,7 +4234,6 @@ def _sent_whole(extra: dict) -> list[str]:
 
 def _vision_wanted(body) -> bool:
     """Will this question send pictures of uploaded PDFs or library pages (so it can't go through a text-only live session)?"""
-    from . import pdfvision
     agent = _ai_agent()
     if agent is None or not getattr(agent, "reads_images", False):
         return False
@@ -4260,7 +4249,6 @@ def _vision_wanted(body) -> bool:
 
 
 def _show_instruction() -> str:
-    from . import pdfvision
     agent = _ai_agent()
     return pdfvision.SHOW_INSTRUCTION if agent is not None and getattr(agent, "reads_images", False) else ""
 
@@ -4268,7 +4256,6 @@ def _show_instruction() -> str:
 def _limit_diagrams(text: str, extra: dict) -> str:
     """No diagram asked for: diagram blocks beyond the first (or any, beside the format the user picked) are dropped
     from the finished answer, and logged (app/intent.py diagram_rule, app/formats.py limit_diagrams)."""
-    from . import formats
     limit = extra.pop("_diagrams", None)
     if not limit:
         return text
@@ -4286,7 +4273,6 @@ def _limit_diagrams(text: str, extra: dict) -> str:
 def _more_wanted(text: str, read_round: bool, web_ok: bool) -> dict:
     """What else the AI asked for ([[search:]], [[papers:]], [[web:]]: a second look, not after one), and a deep
     research run it suggests ([[deep research:]], offered as a button). Only the ways open now."""
-    from . import libctx, metadata
     got = libctx.more_requests(text)
     out = {}
     if not read_round:
@@ -4302,7 +4288,6 @@ def _more_wanted(text: str, read_round: bool, web_ok: bool) -> dict:
 
 
 def _chat_out(text: str, extra: dict) -> dict:
-    from . import citecheck, formats, libctx, pdfvision
     extra = dict(extra)
     read_round = extra.pop("_read_round", False)
     papers_for = extra.pop("_papers_for", "")
@@ -4311,7 +4296,6 @@ def _chat_out(text: str, extra: dict) -> dict:
         extra["more"] = more
     if papers_for and not cancel_mod.cancelled():  # a paper lookup's answer: the papers it cites, as cards (app/finder.py)
         try:
-            from . import finder as finder_mod
             cards = finder_mod.from_answer(store, papers_for, text)
             if cards:
                 extra["papers"] = cards
@@ -4352,7 +4336,6 @@ def _chat_out(text: str, extra: dict) -> dict:
     mimicked = extra.pop("_mimic", "")
     if question:
         try:  # "Give me 8 slides for a journal club": the deck keeps that, whichever model wrote it
-            from . import slides as slides_mod, slides_mimic
             clean = slides_mod.annotate_answer(clean, question)
             clean = slides_mimic.annotate(clean, mimicked)  # the deck is drawn in the old deck's look
         except Exception as e:
@@ -4407,33 +4390,24 @@ def _chat_prompt(body: ChatIn) -> tuple[str, str, dict]:
         return (*_with_regions(q, PAPER_CHAT_INSTRUCTION + _more_note(body),
                                _before_question(_before_question(context, reads), _more_block(body, vis))),
                 {"sources": sources, "passages": passages, "paper": body.paper, **_round_fields(body, q)})
-    from . import libctx
     vis = _ai_visible(by_id)
-    extra_read = _round_fields(body, q)
+    allowed, overview, group, scope, instruction = None, "", False, {}, CHAT_INSTRUCTION
     if body.topics:
         allowed, names, overview = _topic_scope(idx, body.topics)
         if not allowed:
             raise HTTPException(400, "Those regions have no papers yet (or only private ones)")
-        named = _named_papers(q, history, _lib_papers(vis, allowed))
-        group = libctx.about_library(q) or libctx.about_group(q)
-        context, sources, passages = _chat_context(idx, q, history, summary=summary, allowed=allowed,
-                                                   overview=overview if group else "", named=named)
-        auto, note = _named_extras(q, named, vis)
-        context = _before_question(_before_question(_with_catalog(context, vis, q, only=allowed, history=history,
-                                                                  full=bool(named) or group),
-                                                    _read_block(auto + (getattr(body, "reads", None) or []), vis)), note)
-        context = _before_question(context, _more_block(body, vis, allowed))
-        return (*_with_regions(q, TOPIC_CHAT_INSTRUCTION.format(names=", ".join(f"“{n}”" for n in names))
-                               + libctx.INSTRUCTION + _more_note(body), context),
-                {"sources": sources, "passages": passages, "topics": [t for t in body.topics], **extra_read})
-    named = _named_papers(q, history, _lib_papers(vis))
-    context, sources, passages = _chat_context(idx, q, history, summary=summary, named=named)
+        group = bool(libctx.about_library(q) or libctx.about_group(q))
+        scope = {"topics": list(body.topics)}
+        instruction = TOPIC_CHAT_INSTRUCTION.format(names=", ".join(f"“{n}”" for n in names))
+    named = _named_papers(q, history, _lib_papers(vis, allowed))
+    context, sources, passages = _chat_context(idx, q, history, summary=summary, allowed=allowed,
+                                               overview=overview if group else "", named=named)
     auto, note = _named_extras(q, named, vis)
-    context = _before_question(_before_question(_with_catalog(context, vis, q, history=history, full=bool(named)),
-                                                _read_block(auto + (getattr(body, "reads", None) or []), vis)), note)
-    context = _before_question(context, _more_block(body, vis))
-    return (*_with_regions(q, CHAT_INSTRUCTION + libctx.INSTRUCTION + _more_note(body), context),
-            {"sources": sources, "passages": passages, **extra_read})
+    context = _with_catalog(context, vis, q, only=allowed, history=history, full=bool(named) or group)
+    for block in (_read_block(auto + (getattr(body, "reads", None) or []), vis), note, _more_block(body, vis, allowed)):
+        context = _before_question(context, block)
+    return (*_with_regions(q, instruction + libctx.INSTRUCTION + _more_note(body), context),
+            {"sources": sources, "passages": passages, **scope, **_round_fields(body, q)})
 
 
 def _with_regions(q: str, instruction: str, context: str) -> tuple[str, str]:
@@ -4636,7 +4610,6 @@ class FocusIn(BaseModel):
 def api_focus(nid: str, body: FocusIn):
     """The passages of this paper that matter for a question, a topic or a phrase (app/focus.py). Local
     search only: no AI, so it works for private questions and papers too."""
-    from . import focus as focus_mod
     from .questions import embedder_family
     n = _get(nid)
     root = _root(n)
@@ -4818,12 +4791,11 @@ def _chat_context(idx: dict, q: str, history: list[dict], summary: str = "", all
     try:  # idea cards the user confirmed (app/cards.py), privacy-filtered
         if public_only:
             raise LookupError  # cards are the student's own picks: not in a public-only context
-        from . import cards_api as _cards_api
-        crows = [c for c in _cards_api.for_ai(query, agents.active(), k=6) if c["paper"] in by_id]
+        crows = [c for c in cards_api.for_ai(query, agents.active(), k=6) if c["paper"] in by_id]
         if crows:
             parts.append("CONFIRMED IDEA CARDS (claims, equations, quantities and methods the student confirmed; "
                          "cite by their heading):\n\n" + "\n\n".join(
-                             _cards_api.fmt_for_ai(c, {c["paper"]: by_id[c["paper"]]["title"]}) for c in crows))
+                             cards_api.fmt_for_ai(c, {c["paper"]: by_id[c["paper"]]["title"]}) for c in crows))
     except LookupError:
         pass
     except Exception as e:
@@ -4912,7 +4884,6 @@ def _lib_papers(vis: dict, only: set | None = None) -> list[dict]:
 def _named_papers(q: str, history: list[dict], papers: list[dict]) -> list[str]:
     """The papers this turn is about by name: named in the question, else in the last two questions before it
     ("but you do have the text" after "the differential cross sections paper")."""
-    from . import libctx
     prev = [_SEL_PREFIX.sub("", str(h.get("content", ""))) for h in history or [] if h.get("role") == "user"][-2:]
     for t in [q] + list(reversed(prev)):
         got = libctx.resolve(t, papers) or _described_paper(t, papers)
@@ -4929,7 +4900,6 @@ def _cited_paper(history: list[dict], papers: list[dict]) -> list[str]:
     than any other). "What would be a good figure for this slide?" after answers built on Chiu's paper is about
     Chiu's paper; the read rounds that once named it in the history are no longer messages, and an answer usually
     gives the [[id]] once and the pages after it as (p. N)."""
-    from . import libctx
     answers = [h for h in (history or []) if h.get("role") == "assistant"][-2:]
     allowed = {p["id"] for p in papers}
     counts: dict[str, int] = {}
@@ -4948,7 +4918,6 @@ def _described_paper(text: str, papers: list[dict]) -> list[str]:
     """"the EELS paper", "that optical emission study": no title words or author, so the papers whose own work is
     that method (app/chunks.py papers_for, over the AI-visible papers only). One clear winner (score >= 0.6, lead
     >= 0.15) comes alone; otherwise the top two or three that score well. Each with the rest of its series."""
-    from . import libctx
     if not libctx.DESCRIBED.search(text or "") or not papers:
         return []
     by = index()["by_id"]
@@ -4996,7 +4965,6 @@ def _with_catalog(context: str, vis: dict, q: str, only: set | None = None, hist
     whole list when the question is about the library (it names a paper, asks for papers, or the turn brought
     library passages: `full`); otherwise a short one of the papers whose titles share its words, so a general
     question isn't buried under a list it doesn't need, and the AI can still ask to read one."""
-    from . import libctx
     prev = " ".join(_SEL_PREFIX.sub("", str(h.get("content", ""))) for h in (history or [])[-4:] if h.get("role") == "user")
     whole = full or libctx.about_library(q) or libctx.about_library(prev)
     cat = libctx.catalog(_lib_papers(vis, only), q, limit=libctx.CATALOG_CHARS if whole else libctx.CATALOG_COMPACT)
@@ -5029,7 +4997,6 @@ def _round_of(body) -> bool:
 def _more_note(body, web: bool = False) -> str:
     """The instruction on going further ([[search:]], [[papers:]], [[web:]], [[deep research:]]), on a first look;
     on the second look, to answer now."""
-    from . import libctx, metadata
     if _round_of(body):
         return ("\n\nThis is your second look at the QUESTION: what you asked for is included. Answer now, with "
                 "what you have, and say plainly what you still couldn't find. Don't ask for more.")
@@ -5039,7 +5006,6 @@ def _more_note(body, web: bool = False) -> str:
 def _more_block(body, vis: dict, allowed: set | None = None) -> str:
     """What the AI asked for on its first look: more passages from the library ([[search:]]) and published papers
     from OpenAlex and arXiv ([[papers:]], titles and abstracts; only with online lookups on)."""
-    from . import libctx
     parts = []
     scope = {i: n for i, n in vis.items() if allowed is None or i in allowed}
     for words in (getattr(body, "searches", None) or [])[:libctx.MAX_SEARCHES]:
@@ -5056,7 +5022,6 @@ def _more_block(body, vis: dict, allowed: set | None = None) -> str:
         parts.append(f"YOU SEARCHED THE LIBRARY FOR “{words}” (cite as the headings show):\n\n" + "\n\n".join(rows))
     qs = (getattr(body, "paper_searches", None) or [])[:libctx.MAX_SEARCHES]
     if qs:
-        from . import metadata
         if not metadata.enabled():
             parts.append("Published papers can't be looked up: online lookups are turned off in Settings. Say so.")
         else:
@@ -5070,9 +5035,6 @@ PAPERS_SHOWN = 10        # published papers shown to the AI for one [[papers:]] 
 def _papers_block(queries: list[str], vis: dict) -> str:
     """Published papers for the AI's searches (OpenAlex and arXiv, no AI), with abstracts and links to cite; the
     ones already in the library are marked with their [[id]]."""
-    import datetime
-    from concurrent.futures import ThreadPoolExecutor
-    from . import litsearch, scout
     agent = _ai_agent()
     kept_back = [q for q in queries if litsearch.ai_search_private(q, agent)]
     queries = [q for q in queries if q not in kept_back]
@@ -5124,7 +5086,6 @@ def _papers_block(queries: list[str], vis: dict) -> str:
 def _read_block(reads: list[dict], vis: dict) -> str:
     """What the AI asked to read ([[read: ...]], answered in the next turn): pages, a section or the beginning of
     each paper, from its stored text, under headings it can cite."""
-    from . import libctx
     rows = []
     for r in (reads or [])[:libctx.MAX_READS]:
         pid = str((r or {}).get("paper") or "")
@@ -5159,7 +5120,6 @@ def _read_block(reads: list[dict], vis: dict) -> str:
 def _named_extras(q: str, named: list[str], vis: dict) -> tuple[list[dict], str]:
     """(pages to read for the figures and tables the question names, a note about named papers without PDF text).
     "Chiu's Fig. 1" reads the page that holds Figure 1's caption (app/chunks.py figure_page)."""
-    from . import libctx
     reads = []
     for kind, n in libctx.figure_refs(q):
         for pid in named[:2]:
@@ -5332,7 +5292,6 @@ def article_url(url: str, page: int | None, text: str, heading: str = "") -> str
     base = url.split("#", 1)[0]
     if page:
         return f"{base}#page={int(page)}"
-    from urllib.parse import quote
     words = re.findall(r"[^\s]+", text)[:8]
     plain = all(re.fullmatch(r"[\w’'(),.;:\-–]+", w) for w in words) and len(words) >= 3
     frag = " ".join(words) if plain else " ".join(re.findall(r"[^\s]+", heading)[:8])
@@ -5544,7 +5503,6 @@ async def _quiet_dropped_connections():
     ConnectionResetError in _call_connection_lost, though nothing is wrong: keep it out of app.log."""
     if os.name != "nt":
         return
-    import asyncio
     loop = asyncio.get_running_loop()
     before = loop.get_exception_handler()
 
@@ -5615,7 +5573,6 @@ def _sse(gen, request: Request | None = None) -> StreamingResponse:
     or by the page dropping the connection. Each step of the generator runs bound to the answer (app/cancel.py), so
     the agent processes it starts are killed when it is stopped; once stopped, nothing more is sent (a `stopped`
     event ends the stream) and the generator is closed, which counts what came back (AI usage)."""
-    from starlette.concurrency import iterate_in_threadpool
     st = cancel_mod.begin(_stream_id(request))
     run = threading.Lock()  # one thread at a time advances the answer's generator or closes it
     closed = [False]
@@ -5661,7 +5618,6 @@ def _sse(gen, request: Request | None = None) -> StreamingResponse:
         st.closers.append(close_answer)  # (a stream stopped before it began has nothing started: steps() says so)
 
     async def gone():  # the page went away (closed, reloaded, its request aborted): the answer is stopped
-        import asyncio
         while not st.cancelled:
             try:
                 if await request.is_disconnected():
@@ -5672,7 +5628,6 @@ def _sse(gen, request: Request | None = None) -> StreamingResponse:
             await asyncio.sleep(0.5)
 
     async def body():
-        import asyncio
         finished = False
         watch = asyncio.ensure_future(gone()) if request is not None else None
         try:
@@ -5787,13 +5742,8 @@ def _claude_sse(instruction: str, context: str, finish, purpose: str = "ask", so
             return
         text = "".join(parts).strip()
         yield live.sse("done", finish(text))
-    except AI_ERRORS as e:
-        yield live.sse("error", {"detail": str(e)})
-    except HTTPException as e:
-        yield live.sse("error", {"detail": str(e.detail)})
     except Exception as e:  # never leave the page waiting on a silent stream
-        print(f"[research_brain] streaming failed: {applog.why(e)}")
-        yield live.sse("error", {"detail": f"Streaming failed: {e}"})
+        yield _stream_error(e)
 
 
 def _kept_answer(hit: dict) -> StreamingResponse:
@@ -5847,8 +5797,7 @@ def _ai_summary_prompt(n: dict) -> tuple[str, str, str]:
         raise HTTPException(400, "This paper has no text or abstract to summarise yet. Attach its PDF first.")
     agent = _ai_agent()
     # a model on the short brief rarely writes diagram code that draws; one on the full brief does (app/capability.py)
-    from . import formats as _formats
-    diagrams = agent is None or _formats.tier_for(agent) != "lite"
+    diagrams = agent is None or formats.tier_for(agent) != "lite"
     context = (f"PAPER: {n['title']}\nAuthors: {', '.join(n['authors'][:12])} {n['year'] or ''}\n"
                + (f"Venue: {n['venue']}\n" if n.get("venue") else "") + f"\n{body}")
     return ai_summary_mod.instruction(diagrams, source == "abstract"), context, source
@@ -5986,7 +5935,6 @@ def _general_vision_papers(body, extra: dict) -> list[dict]:
     """The papers a general chat question's pages and figures may come from: the ones you attached, then the ones
     it names by title or by author and year (app/pdfvision.py named) or as library context resolves them (part of
     a title, a described paper). Only papers the AI may see."""
-    from . import pdfvision
     if not (getattr(body, "views", None) or getattr(body, "attach", None) or pdfvision.refs(body.question)):
         return []
     agent = _ai_agent()
@@ -6046,7 +5994,6 @@ def api_general_stream(body: GeneralIn, request: Request):
         if not context:
             hist = _history_text(gen_history, summary)
             context = (f"EARLIER CONVERSATION:\n{hist}\n\n---\n" if hist else "") + f"QUESTION: {q}"
-    from . import libctx
     vis_all = _ai_visible(index()["by_id"])
     context = _before_question(_before_question(_with_catalog(context, vis_all, q, history=gen_history,
                                                               full=attached or bool(extra.get("sources"))),
@@ -6083,7 +6030,6 @@ def api_general_stream(body: GeneralIn, request: Request):
                   f"{n} image{'s' if n != 1 else ''}.*\n\n")
         images = []
     if no_web:  # no web search of its own: research brain searches published papers instead (app/litsearch.py)
-        from . import litsearch
         no_web, context = litsearch.apply(q, gen_history, web_agent, context, extra, no_web)
     if not body.web or no_web:
         instruction, context = _with_regions(q, GENERAL_INSTRUCTION + note, context)  # asked to sort your regions
@@ -6124,7 +6070,6 @@ def api_general_stream(body: GeneralIn, request: Request):
             extra["more"] = more
         papers = None
         try:  # the papers it names, as On deck cards you can add from (app/finder.py)
-            from . import finder as finder_mod
             papers = finder_mod.from_answer(store, q, answer)
         except Exception as e:
             print(f"[research_brain] papers from the web answer: {applog.why(e)}")
@@ -6207,7 +6152,6 @@ def api_chat_stream(body: ChatIn, request: Request):
     web, no_web = _library_web(body)
     lvl = _make_level(body, "paper" if body.paper else "region" if body.topics else "library")  # how much a make reads
     if web and lvl["level"] == "research":  # with the globe on it reads more of the library, no research run
-        from . import intent
         lvl.update(level="reading", line=intent.level_line("reading", "web", lvl["kind"]))
     live_ok = not web and not images and not _vision_wanted(body) and _live_chat_ok(body) and lvl["level"] == "quick"
     with budget.make_material(lvl["level"]):  # reading, research: more passages (app/makelevel.py)
@@ -6224,7 +6168,6 @@ def api_chat_stream(body: ChatIn, request: Request):
     extra["_thread"] = _memory_conversation(body.thread or "library", body.history)
     context = _routed(body.question, _with_files(context, extra, body.files), extra, body.make, body.mimic, (body.weeks, body.weeks_ok), body.history)
     if no_web:  # no web search of its own: research brain searches published papers instead (app/litsearch.py)
-        from . import litsearch
         no_web, context = litsearch.apply(body.question, body.history, _ai_agent(), context, extra, no_web)
     context, images, note = _pictures(body, extra, context, images)
     conv = _conv_status(body.thread, body.history, instruction + context, body.question)
@@ -6284,7 +6227,6 @@ def _conversation(key: str | None, history: list[dict]) -> tuple[str, list[dict]
 def _conv_status(key: str | None, history: list[dict], sent_text: str, question: str = "") -> dict:
     """How much conversation the AI holds (or would be sent) against its context window: the live session's
     reported size when one is open, else an estimate of what this request sends."""
-    from . import chat_session
     agent = _ai_agent()
     sess = chat_session.peek(str(key)) if key else None
     tokens = compaction_mod.estimate(sent_text)
@@ -6322,11 +6264,16 @@ class CompactLevelIn(BaseModel):
     level: str
 
 
+def _said(body) -> list[dict]:
+    """What you and the AI said, of a request's conversation."""
+    return [h for h in body.history if isinstance(h, dict) and h.get("role") in ("user", "assistant")]
+
+
 @app.post("/api/chats/{key}/compact/draft")
 def api_compact_draft(key: str, body: CompactDraftIn):
     """The AI's draft summary of the older part of a conversation, for you to review (nothing is changed yet)."""
     key = _chat_call(chats_mod.valid_key, key)
-    hist = [h for h in body.history if isinstance(h, dict) and h.get("role") in ("user", "assistant")]
+    hist = _said(body)
     comp = chats_mod.compaction(store, key)
     n, done = compaction_mod.split_for_draft(hist), compaction_mod.locate(hist, comp)
     if n <= done:
@@ -6357,9 +6304,8 @@ def api_compact_draft(key: str, body: CompactDraftIn):
 def api_compact(key: str, body: CompactIn):
     """Store the reviewed compaction: the AI is sent the summary, the messages you kept and the recent ones from
     now on (the live session starts again with them). Every message stays on screen."""
-    from . import chat_session
     key = _chat_call(chats_mod.valid_key, key)
-    hist = [h for h in body.history if isinstance(h, dict) and h.get("role") in ("user", "assistant")]
+    hist = _said(body)
     summary = (body.summary or "").strip()
     if not summary:
         raise HTTPException(400, "The summary is empty: write what the AI should keep, or cancel.")
@@ -6381,9 +6327,8 @@ class CompactKeepIn(BaseModel):
 def api_compact_keep(key: str, body: CompactKeepIn):
     """A message you pinned a part of in the chat, already summarised by this conversation's compaction: from now on
     it is sent word for word again, with the summary. Nothing to do for one that is not summarised."""
-    from . import chat_session
     key = _chat_call(chats_mod.valid_key, key)
-    hist = [h for h in body.history if isinstance(h, dict) and h.get("role") in ("user", "assistant")]
+    hist = _said(body)
     comp = chats_mod.compaction(store, key)
     if not comp or not 0 <= body.index < compaction_mod.locate(hist, comp):
         return {"kept": False}
@@ -6400,7 +6345,6 @@ def api_compact_keep(key: str, body: CompactKeepIn):
 @app.post("/api/chats/{key}/compact/undo")
 def api_compact_undo(key: str):
     """Put the conversation back as it was before the last compaction (until a message has used it)."""
-    from . import chat_session
     key = _chat_call(chats_mod.valid_key, key)
     comp = chats_mod.compaction(store, key)
     if not comp or comp.get("used") or "prev" not in comp:
@@ -6450,7 +6394,6 @@ def api_compact_settings_set(body: CompactLevelIn):
 
 
 def _live_chat_ok(body) -> bool:
-    from . import chat_session
     return chat_session.enabled() and bool(body.thread) and _ai_agent() is not None
 
 
@@ -6462,7 +6405,6 @@ def _session_limit(agent, key: str | None = None) -> int:
     window (reported by Claude, else known for the agent; local models have far less). You are asked before a
     conversation gets there (app/compaction.py): a session is only replaced over it when you chose to send
     anyway, and then it starts with as much of the conversation as fits."""
-    from . import chat_session
     return int(compaction_mod.window_for(agent, chat_session.peek(key) if key else None) * compaction_mod.HARD)
 
 
@@ -6473,7 +6415,6 @@ def _history_questions(history: list[dict]) -> list[str]:
 def _live_sse(body, instruction: str, context: str, finish):
     """SSE like _claude_sse, through the thread's live session. Starts with a `meta` event saying whether this
     turn sends library material (the page says "thinking" rather than "reading your library" when it doesn't)."""
-    from . import chat_session
     agent = _ai_agent()
     key = str(body.thread)
     # a follow-up round for the question just asked (the text the AI asked to read, app/libctx.py): that question
@@ -6631,7 +6572,6 @@ def api_topic_directions(slug: str, body: TopicDirectionsIn):
     """Research directions from a topic's papers and notes (app/directions.py): private ones never go, and
     dry=true returns exactly what would be sent (the topic's name and description if the AI may be told them,
     `name_sent`, and each source)."""
-    from . import directions as D
     try:
         t = topics_mod.get_topic(store, slug)
     except (KeyError, topics_mod.TopicError):
@@ -6736,6 +6676,17 @@ def _sort_rows(ids: list[str], by_id: dict, budget: int = 90000) -> str:
     return "\n\n".join(rows)
 
 
+def _ai_groups(instruction: str, head: str, ids: list[str], by_id: dict) -> list[tuple[str, list[str]]]:
+    """The papers in groups the AI made and named (ValueError: an answer that holds none)."""
+    context = (f"{head}: " + ("; ".join(t["name"] for t in topics_mod.nameable(store, by_id)) or "(none)")
+               + "\n\nPAPERS:\n\n" + _sort_rows(ids, by_id))
+    groups = _parse_sort(_ask(instruction, context, "topic sorting", sources=ids), set(ids))
+    if not groups:
+        raise ValueError("The AI replied, but not with a list of groups that could be used. Try again.")
+    regions_mod.remember_made_by_ai(store, [n for n, _ in groups], _ai_agent())
+    return groups
+
+
 def _region_groups(ids: list[str]) -> list[tuple[str, list[str]]]:
     """Without a usable AI answer: the map's regions (local text similarity) as the groups."""
     g = _graph_data()
@@ -6801,13 +6752,8 @@ def api_topics_auto_sort(body: SortTopicsIn):
         placed = sum(len(m) for _, m in groups)
         return {"topics": out, "sorted": placed, "by": "ai", "unplaced": len(ids) - placed}
     try:
-        context = ("EXISTING TOPICS: " + ("; ".join(t["name"] for t in topics_mod.nameable(store, by_id)) or "(none)")
-                   + "\n\nPAPERS:\n\n" + _sort_rows(ids, by_id))
-        instruction = SORT_INSTRUCTION + _count_rule(count, " in all (existing topics you reuse count toward them)")
-        groups = _parse_sort(_ask(instruction, context, "topic sorting", sources=ids), set(ids))
-        if not groups:
-            raise ValueError("The AI replied, but not with a list of groups that could be used. Try again.")
-        regions_mod.remember_made_by_ai(store, [n for n, _ in groups], _ai_agent())
+        groups = _ai_groups(SORT_INSTRUCTION + _count_rule(count, " in all (existing topics you reuse count toward them)"),
+                            "EXISTING TOPICS", ids, by_id)
     except (HTTPException, ValueError) as e:
         # no agent, or an answer that couldn't be used: the map's regions (local text similarity) instead
         print(f"[research_brain] AI topic sorting fell back to regions: {applog.why(e)}", flush=True)
@@ -6897,13 +6843,7 @@ def api_topics_reorganize_plan(body: ReorgPlanIn):
         groups = list(got.items())
     else:
         try:
-            context = ("CURRENT TOPICS: " + ("; ".join(t["name"] for t in topics_mod.nameable(store, by_id)) or "(none)")
-                       + "\n\nPAPERS:\n\n" + _sort_rows(ids, by_id))
-            instruction = REORG_INSTRUCTION + _count_rule(max(0, min(40, body.count)))
-            groups = _parse_sort(_ask(instruction, context, "topic sorting", sources=ids), set(ids))
-            if not groups:
-                raise ValueError("The AI replied, but not with a list of groups that could be used. Try again.")
-            regions_mod.remember_made_by_ai(store, [n for n, _ in groups], _ai_agent())
+            groups = _ai_groups(REORG_INSTRUCTION + _count_rule(max(0, min(40, body.count))), "CURRENT TOPICS", ids, by_id)
         except (HTTPException, ValueError) as e:
             print(f"[research_brain] AI reorganizing fell back to regions: {applog.why(e)}", flush=True)
             by, why, groups = "regions", _sort_failure(e), _region_groups(ids)
@@ -7050,19 +6990,16 @@ class _Lib:
     # idea cards (app/cards.py): confirmed ones only, privacy-filtered for this run's agent
     @staticmethod
     def cards(query, k=8, kind=""):
-        from . import cards_api as _cards_api
-        return _cards_api.for_ai(query, _ai_agent(), k=k, kind=kind)
+        return cards_api.for_ai(query, _ai_agent(), k=k, kind=kind)
 
     @staticmethod
     def has_cards():
-        from . import cards_api as _cards_api
-        return _cards_api.has_known()
+        return cards_api.has_known()
 
     @staticmethod
     def fmt_card(c):
-        from . import cards_api as _cards_api
         by_id = index()["by_id"]
-        return _cards_api.fmt_for_ai(c, {c["paper"]: (by_id.get(c["paper"]) or {}).get("title", "")})
+        return cards_api.fmt_for_ai(c, {c["paper"]: (by_id.get(c["paper"]) or {}).get("title", "")})
 
 
 agent_tools = agent_mod.Tools(_Lib)
@@ -7301,7 +7238,6 @@ def _research_sse(body: ResearchIn, gather: str = ""):
         timing["tool_calls"] = sum(1 for s in steps if s["tool"] not in ("seed", "finish", "init"))
         cited = {m.group(1) for m in WIKILINK_RE.finditer(answer)}
         passages = sorted(run.passages, key=lambda p: (p["id"] not in cited,))[:16]
-        from . import citecheck
         yield live.sse("done", {"answer": answer, "sources": _research_sources(run, answer), "passages": passages,
                                 "steps": steps, "timing": timing, "ended": ended["reason"], "mode": "research", **chats_mod.left_out(body.history),
                                 **({"given": sorted(run.told)} if run.told else {}),
