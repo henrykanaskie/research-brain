@@ -228,28 +228,26 @@ def _call(backend: Backend, prompt: str, system: str, timeout: float, cancel: th
     def work():
         parts: list[str] = []
         gen = None
-        bind = stopping.bound(answer)
-        bind.__enter__()
-        try:
-            from . import guard_send  # the privacy choke point (app/privacy.py), with this send's purpose
-            from . import answer_kw  # the level every job of the app runs at ("medium"), on each agent with one
-            (sent,) = guard_send(backend, purpose, prompt, typed=typed)
-            gen = backend.ask_stream(sent, system=system, timeout=timeout, **answer_kw(backend, purpose))
-            for piece in gen:
-                if cancel.is_set():
-                    break
-                if piece:
-                    parts.append(piece)
-            q.put(("ok", "".join(parts)))
-        except BaseException as e:
-            q.put(("err", e))
-        finally:
-            if gen is not None:
-                try:
-                    gen.close()
-                except Exception:
-                    pass
-            bind.__exit__(None, None, None)
+        with stopping.bound(answer):
+            try:
+                from . import guard_send  # the privacy choke point (app/privacy.py), with this send's purpose
+                from . import answer_kw  # the level every job of the app runs at ("medium"), on each agent with one
+                (sent,) = guard_send(backend, purpose, prompt, typed=typed)
+                gen = backend.ask_stream(sent, system=system, timeout=timeout, **answer_kw(backend, purpose))
+                for piece in gen:
+                    if cancel.is_set():
+                        break
+                    if piece:
+                        parts.append(piece)
+                q.put(("ok", "".join(parts)))
+            except BaseException as e:
+                q.put(("err", e))
+            finally:
+                if gen is not None:
+                    try:
+                        gen.close()
+                    except Exception:
+                        pass
 
     threading.Thread(target=work, daemon=True).start()
     while True:
@@ -273,18 +271,18 @@ def run(backend: Backend, context: str, tools, run_state, *, system: str = SYSTE
     budget = BUDGET if budget is None else budget
     t0 = clock()
     available = set(tools.available())
-    if "cards_search" not in available:
-        system = "\n".join(ln for ln in system.splitlines() if '{"action": "cards"' not in ln)
-    if "memory_search" not in available:
-        system = "\n".join(ln for ln in system.splitlines() if '{"action": "memory"' not in ln)
-    if "remember" not in available:
-        system = "\n".join(ln for ln in system.splitlines() if '{"action": "remember"' not in ln)
+    for tool, name in (("cards_search", "cards"), ("memory_search", "memory"), ("remember", "remember")):
+        if tool not in available:
+            system = "\n".join(ln for ln in system.splitlines() if f'{{"action": "{name}"' not in ln)
     yield {"type": "init", "tools": sorted(available), "server_ok": True}
     transcript: list[str] = []
     calls = 0
     remembered = 0
     turns = 0
     cancel = threading.Event()
+
+    def end(reason: str, text: str = "") -> dict:
+        return {"type": "end", "reason": reason, "text": text, "turns": turns, "tool_calls": calls}
     try:
         from .. import cancel as stopping
         step = 0
@@ -293,7 +291,7 @@ def run(backend: Backend, context: str, tools, run_state, *, system: str = SYSTE
                 return
             left = budget - (clock() - t0)
             if left <= 0:
-                yield {"type": "end", "reason": "budget", "text": "", "turns": turns, "tool_calls": calls}
+                yield end("budget")
                 return
             action, raw = None, ""
             for attempt in range(2):
@@ -308,7 +306,7 @@ def run(backend: Backend, context: str, tools, run_state, *, system: str = SYSTE
                             raw = out
                 except AgentError:
                     if clock() - t0 >= budget and calls:  # ran out of time mid-call: answer from what we have
-                        yield {"type": "end", "reason": "budget", "text": "", "turns": turns, "tool_calls": calls}
+                        yield end("budget")
                         return
                     raise
                 turns += 1
@@ -322,23 +320,17 @@ def run(backend: Backend, context: str, tools, run_state, *, system: str = SYSTE
                 text = raw.strip() if looks_like_answer(raw) else ""
                 if text:
                     yield from _emit_answer(text)
-                yield {"type": "end", "reason": "done" if text else "malformed", "text": text, "turns": turns,
-                       "tool_calls": calls}
+                yield end("done" if text else "malformed", text)
                 return
             if str(action.get("action")).lower() == "answer":
                 text = str(action.get("text") or "").strip()
                 if text:
                     yield from _emit_answer(text)
-                    yield {"type": "end", "reason": "done", "text": text, "turns": turns, "tool_calls": calls}
+                    yield end("done", text)
                     return
             step += 1
             tid = f"r{step}"
-            shown = json.dumps(action, ensure_ascii=False)[:300]
-            try:  # echoing a guessed private id back would trip the privacy guard (app/privacy.py)
-                from .. import privacy
-                shown = privacy.hide_ids(shown)
-            except Exception:
-                pass
+            shown = _hide_ids(json.dumps(action, ensure_ascii=False)[:300])
             try:
                 if str(action.get("action")).lower() == "answer":
                     raise ValueError("the answer text was empty")
@@ -375,15 +367,20 @@ def run(backend: Backend, context: str, tools, run_state, *, system: str = SYSTE
             rc = _cap("research_result_chars")
             body = text if len(text) <= rc else text[:rc] + "\n… (cut)"
             if err:  # "No note with id '<a guessed private id>'" must not echo the id back
-                try:
-                    from .. import privacy
-                    body = privacy.hide_ids(body)
-                except Exception:
-                    pass
+                body = _hide_ids(body)
             transcript.append(f"### you asked: {shown}\n{body}")
-        yield {"type": "end", "reason": "max_turns", "text": "", "turns": turns, "tool_calls": calls}
+        yield end("max_turns")
     finally:
         cancel.set()
+
+
+def _hide_ids(text: str) -> str:
+    """Echoing a guessed private id back would trip the privacy guard (app/privacy.py)."""
+    try:
+        from .. import privacy
+        return privacy.hide_ids(text)
+    except Exception:
+        return text
 
 
 def _emit_answer(text: str) -> Iterator[dict]:
