@@ -174,11 +174,11 @@ def test_the_ais_read_request_is_a_round_of_the_same_answer_never_a_message_of_y
         nxt = json.loads(bodies[-1])
         kept = f"/api/chats/{'general' if scope == 'general' else 'library'}"
         for _ in range(50):  # the answer is saved a moment after it is shown: not cut off by closing the browser
-            if len(call(srv.base, "GET", kept)["messages"]) == 4:
+            if len(call(srv.base, "GET", kept, timeout=10)["messages"]) == 4:
                 break
             page.wait_for_timeout(100)
-        threads = call(srv.base, "GET", "/api/chats")
-    saved = call(srv.base, "GET", kept)["messages"]
+        threads = call(srv.base, "GET", "/api/chats", timeout=10)
+    saved = call(srv.base, "GET", kept, timeout=10)["messages"]
     for st in (live, again):
         assert [m["role"] for m in st["chat"]] == ["user", "assistant"]
         assert st["users"] == 1  # only your question
@@ -208,7 +208,7 @@ def test_new_chat_while_the_remembered_one_is_still_loading_stays_new(srv, engin
     what a slow machine (or a busy test run) showed as extra messages above the answer. Held here until after
     New chat, so the order is certain."""
     old = [{"role": "user", "content": "Old question"}, {"role": "assistant", "content": "Old answer."}]
-    call(srv.base, "PUT", "/api/chats/general", {"messages": old, "title": "General"})
+    call(srv.base, "PUT", "/api/chats/general", {"messages": old, "title": "General"}, timeout=10)
     held = []
     with engine_page(engine, init="localStorage.setItem('rb.chatMode', JSON.stringify('quick'))") as page:
         def hold(route):
@@ -235,5 +235,5 @@ def test_new_chat_while_the_remembered_one_is_still_loading_stays_new(srv, engin
         chat = page.evaluate("window.__rb.S.chat.map((m) => m.content)")
         shown = page.locator("#chat-log").inner_text()
     assert chat == [] and "Old question" not in shown, chat
-    assert call(srv.base, "GET", "/api/chats/general")["messages"] == []
+    assert call(srv.base, "GET", "/api/chats/general", timeout=10)["messages"] == []
     assert not page.errors, page.errors
