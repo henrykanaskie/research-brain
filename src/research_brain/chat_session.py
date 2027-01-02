@@ -118,7 +118,8 @@ def plan(sess, instruction: str, context: str, question: str) -> tuple[str, bool
     sent: commit(sess, message) does, once the message has passed the privacy check."""
     parts = split_context(context)
     if not sess.turns:  # a new conversation: everything, as a stateless call would send it
-        msg = claude_cli_join(instruction, context)
+        from . import agents
+        msg = agents.join_parts(instruction, context)
         sess.pending = {"instruction": _h(instruction), "keys": _keys(parts)}
         return msg, True
     chat = conversational(question)
@@ -150,11 +151,6 @@ def plan(sess, instruction: str, context: str, question: str) -> tuple[str, bool
         lines.append("TASK: " + instruction)
     sess.pending = {"instruction": _h(instruction), "keys": keys}
     return SEP.join(lines), bool(new_parts)
-
-
-def claude_cli_join(instruction: str, context: str) -> str:
-    """The first message: the material first, the task last (as agents.join_parts)."""
-    return f"{context}\n\n---\nTASK: {instruction}" if context else instruction
 
 
 def _keys(parts: list[dict]) -> set:
@@ -240,15 +236,11 @@ class FakeSession(_Base):
         # the same answer as the usual fake (a test's FAKE-ANSWER, else the stock one with its math), its first
         # line saying which turn of the live session it was
         text = claude_cli._fake(f"live session, turn {len(self.messages)}, message {len(message)} characters", message)
-        step = max(1, len(text) // 4)
-        delay = float(os.environ.get("RB_FAKE_STREAM_DELAY", "0.02"))
-        for i in range(0, len(text), step):
-            if delay:
-                time.sleep(delay)
+        for piece in claude_cli._fake_stream(text, 4):
             if cancel.cancelled():  # Stop: the turn ends, the session stays
                 FakeSession.interrupted.append(self.key)
                 return
-            yield text[i:i + step]
+            yield piece
         self.size += len(message) + len(text)
 
 
@@ -260,17 +252,8 @@ class LiveSession(_Base):
         path = claude_cli.find_claude()
         if not path:
             raise SessionError(claude_cli.status()["detail"])
-        cmd = [path, "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
-               "--include-partial-messages", "--tools", "", "--disallowedTools", "mcp__*", *claude_cli.DYNAMIC_DENY,
-               "--strict-mcp-config", *claude_cli.NO_DYNAMIC, "--permission-mode", "dontAsk",
-               "--no-session-persistence", "--disable-slash-commands", "--setting-sources", ""]
-        cli_model = model_of(model)
-        if cli_model:
-            cmd += ["--model", cli_model]
         self.effort = _effort_now()  # a chat: the answer depth the user chose (app/budget.py), as a stateless answer gets it
-        cmd += claude_cli.effort_flags(self.effort)
-        if system:
-            cmd += ["--system-prompt", system]
+        cmd = claude_cli.messages_command(path, model_of(model), system, self.effort)
         try:
             self.proc = procs.start(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                     text=True, encoding="utf-8", errors="replace", cwd=claude_cli._workdir,
@@ -312,12 +295,12 @@ class LiveSession(_Base):
             self.dead = True
             raise SessionError("the live session isn't running")
         message = guard(message)
-        line = json.dumps({"type": "user", "message": {"role": "user", "content": [{"type": "text", "text": message}]}})
+        line = claude_cli.user_message([{"type": "text", "text": message}])
         try:
             with self._write:  # (with the turn's marks: an interrupt meant for the turn before can't land in this one)
                 self.interrupted = False
                 over = self._turn_over = threading.Event()
-                self.proc.stdin.write(line + "\n")
+                self.proc.stdin.write(line)
                 self.proc.stdin.flush()
         except (BrokenPipeError, OSError, ValueError):
             self.close()
@@ -435,11 +418,8 @@ class LiveSession(_Base):
             if raw is None:
                 self.dead = True
                 return False
-            try:
-                ev = json.loads(raw)
-            except ValueError:
-                continue
-            if isinstance(ev, dict) and ev.get("type") == "result":
+            ev = claude_cli.event_of(raw)
+            if ev.get("type") == "result":
                 self._note_usage(ev)
                 return True
 

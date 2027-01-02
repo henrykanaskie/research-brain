@@ -296,10 +296,10 @@ class ToolGuard:
 WEB_TOOLS = ("WebSearch", "WebFetch")  # the only built-in tools a call may ever be given (General chats, opt-in)
 
 
-def _fake_stream(instruction: str, context: str):
-    text = _fake(instruction, context)
+def _fake_stream(text: str, parts: int):
+    """`text` as it would stream in, in about `parts` pieces (testing mode)."""
     delay = float(os.environ.get("RB_FAKE_STREAM_DELAY", "0.02"))
-    step = max(1, len(text) // 5)
+    step = max(1, len(text) // parts)
     for i in range(0, len(text), step):
         if delay:
             time.sleep(delay)
@@ -309,11 +309,8 @@ def _fake_stream(instruction: str, context: str):
 def _plan_usage(ev: dict) -> None:
     """How much of the plan is used (rate_limit_event) and what a request cost (result): app/planlimits.py."""
     if ev.get("type") in ("rate_limit_event", "result"):
-        try:
-            from . import planlimits
-            planlimits.observe(ev, "claude")
-        except Exception:
-            pass
+        from . import planlimits
+        planlimits.observe(ev, "claude")
 
 
 class Phase(str):
@@ -400,33 +397,71 @@ def ask_stream(instruction: str, context: str = "", system: str = "", heartbeat:
     WEB_TOOLS, pre-approved, and the init guard checks the session has nothing else.
     There is one command line: a CLI too old for one of its switches is refused (see _error)."""
     if os.environ.get("RB_FAKE_CLAUDE"):
-        yield from _fake_stream(instruction, context)
+        yield from _fake_stream(_fake(instruction, context), 5)
         return
+    path = _claude()
+    allowed = [t for t in (tools or []) if t in WEB_TOOLS]
+    cmd = [path, "-p", prompt_arg(instruction), "--output-format", "stream-json", "--verbose"]
+    if model or MODEL:
+        cmd += ["--model", model or MODEL]
+    cmd += ["--include-partial-messages", *_locked(allowed), *effort_flags(effort)]
+    if system:
+        cmd += ["--system-prompt", system]
+    yield from _answer(cmd, context, allowed, heartbeat)
+
+
+def _claude() -> str:
     path = find_claude()
     if not path:
         raise ClaudeError(status()["detail"])
-    base = [path, "-p", prompt_arg(instruction), "--output-format", "stream-json", "--verbose"]
-    if model or MODEL:
-        base += ["--model", model or MODEL]
-    allowed = [t for t in (tools or []) if t in WEB_TOOLS]
-    cmd = base + ["--include-partial-messages", "--tools", ",".join(allowed), *(["--allowedTools", *allowed] if allowed else []),
-                  "--disallowedTools", "mcp__*", *DYNAMIC_DENY, "--strict-mcp-config", *NO_DYNAMIC,
-                  "--permission-mode", "dontAsk", "--no-session-persistence", "--disable-slash-commands",
-                  "--setting-sources", ""] + effort_flags(effort)  # no skills, settings, hooks or CLAUDE.md
+    return path
+
+
+def _locked(allowed=()) -> list[str]:
+    """The switches that keep a call to its `allowed` tools (none, or some of WEB_TOOLS, pre-approved): no MCP server,
+    no skills, settings, hooks or CLAUDE.md, no saved session, and nothing is ever asked for."""
+    return ["--tools", ",".join(allowed), *(["--allowedTools", *allowed] if allowed else []),
+            "--disallowedTools", "mcp__*", *DYNAMIC_DENY, "--strict-mcp-config", *NO_DYNAMIC,
+            "--permission-mode", "dontAsk", "--no-session-persistence", "--disable-slash-commands",
+            "--setting-sources", ""]
+
+
+def messages_command(path: str, model: str | None, system: str, effort: str | None, allowed=(),
+                     partial: bool = True) -> list[str]:
+    """The command line of a run that reads its messages on stdin, as stream-json: a question with images, and a chat
+    kept open (app/chat_session.py). The same lockdown as ask_stream."""
+    cmd = [path, "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
+           *(["--include-partial-messages"] if partial else []), *_locked(allowed)]
+    if model:
+        cmd += ["--model", model]
+    cmd += effort_flags(effort)
     if system:
         cmd += ["--system-prompt", system]
+    return cmd
+
+
+def user_message(content: list[dict]) -> str:
+    """One message for the stdin of messages_command()."""
+    return json.dumps({"type": "user", "message": {"role": "user", "content": content}}) + "\n"
+
+
+def _images_message(instruction: str, images: list[tuple[str, str]]) -> str:
+    content = [{"type": "image", "source": {"type": "base64", "media_type": mt, "data": data}} for mt, data in images]
+    return user_message(content + [{"type": "text", "text": instruction}])
+
+
+def _answer(cmd: list[str], stdin: str, allowed=(), heartbeat: float | None = None):
+    """Run one call and yield its text; ClaudeError when it failed or said nothing."""
     state: dict = {"allowed": frozenset(allowed)} if allowed else {}
-    got_text = False
+    said = False
     with _sema:
-        for piece in _run_stream(cmd, context, _env(), state, heartbeat):
-            if piece:
-                got_text = True
+        for piece in _run_stream(cmd, stdin, _env(), state, heartbeat):
+            said = said or bool(piece)
             yield piece
-    if state.get("ok") and not state.get("error"):
-        if not got_text and not state.get("emitted"):
-            raise ClaudeError("Claude CLI error: the answer was empty")
-        return
-    raise _error(state.get("error") or state.get("stderr") or f"exit code {state.get('code')}")
+    if not state.get("ok") or state.get("error"):
+        raise _error(state.get("error") or state.get("stderr") or f"exit code {state.get('code')}")
+    if not said:
+        raise ClaudeError("Claude CLI error: the answer was empty")
 
 
 def ask_images(instruction: str, images: list[tuple[str, str]], system: str = "", model: str | None = None,
@@ -437,30 +472,11 @@ def ask_images(instruction: str, images: list[tuple[str, str]], system: str = ""
     if os.environ.get("RB_FAKE_CLAUDE"):
         return (f"# (fake Claude) transcription\n\n- read {len(images)} image(s)\n    - nested point\n"
                 "- [ ] a box\n\n$$E = mc^2$$")
-    path = find_claude()
-    if not path:
-        raise ClaudeError(status()["detail"])
-    cmd = [path, "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
-           "--tools", "", "--disallowedTools", "mcp__*", *DYNAMIC_DENY, "--strict-mcp-config", *NO_DYNAMIC,
-           "--permission-mode", "dontAsk", "--no-session-persistence", "--disable-slash-commands",
-           "--setting-sources", ""]
-    if model or MODEL:
-        cmd += ["--model", model or MODEL]
-    cmd += effort_flags(effort)
-    if system:
-        cmd += ["--system-prompt", system]
-    content = [{"type": "image", "source": {"type": "base64", "media_type": mt, "data": data}} for mt, data in images]
-    content.append({"type": "text", "text": instruction})
-    stdin = json.dumps({"type": "user", "message": {"role": "user", "content": content}}) + "\n"
-    state: dict = {}
-    with _sema:
-        text = "".join(_run_stream(cmd, stdin, _env(), state, None))
-    if state.get("ok") and not state.get("error"):
-        out = (text or state.get("result") or "").strip()
-        if not out:
-            raise ClaudeError("Claude CLI error: the answer was empty")
-        return out
-    raise _error(state.get("error") or state.get("stderr") or f"exit code {state.get('code')}")
+    cmd = messages_command(_claude(), model or MODEL, system, effort, partial=False)
+    out = "".join(_answer(cmd, _images_message(instruction, images))).strip()
+    if not out:
+        raise ClaudeError("Claude CLI error: the answer was empty")
+    return out
 
 
 def ask_images_stream(instruction: str, images: list[tuple[str, str]], system: str = "", model: str | None = None,
@@ -480,43 +496,51 @@ def ask_images_stream(instruction: str, images: list[tuple[str, str]], system: s
             text = (f"**(fake Claude)** saw {n} image{'s' if n != 1 else ''}"
                     f" ({', '.join(mt for mt, _ in images)}). Prompt was {len(instruction)} characters."
                     + (f" Web tools: {', '.join(allowed)}." if allowed else ""))
-        step = max(1, len(text) // 4)
-        for i in range(0, len(text), step):
-            time.sleep(float(os.environ.get("RB_FAKE_STREAM_DELAY", "0.02")))
-            yield text[i:i + step]
+        yield from _fake_stream(text, 4)
         return
-    path = find_claude()
-    if not path:
-        raise ClaudeError(status()["detail"])
-    tool_flags = (["--tools", ",".join(allowed), "--allowedTools", *allowed] if allowed else ["--tools", ""])
-    cmd = [path, "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
-           "--include-partial-messages",
-           *tool_flags, "--disallowedTools", "mcp__*", *DYNAMIC_DENY, "--strict-mcp-config", *NO_DYNAMIC,
-           "--permission-mode", "dontAsk", "--no-session-persistence", "--disable-slash-commands",
-           "--setting-sources", ""]
-    if model or MODEL:
-        cmd += ["--model", model or MODEL]
-    cmd += effort_flags(effort)
-    if system:
-        cmd += ["--system-prompt", system]
-    content = [{"type": "image", "source": {"type": "base64", "media_type": mt, "data": data}} for mt, data in images]
-    content.append({"type": "text", "text": instruction})
-    stdin = json.dumps({"type": "user", "message": {"role": "user", "content": content}}) + "\n"
-    state: dict = {"allowed": frozenset(allowed)} if allowed else {}
-    got_text = False
-    with _sema:
-        for piece in _run_stream(cmd, stdin, _env(), state, heartbeat):
-            if piece:
-                got_text = True
-            yield piece
-    if state.get("ok") and not state.get("error"):
-        if not got_text and not state.get("emitted"):
-            out = (state.get("result") or "").strip()
-            if not out:
-                raise ClaudeError("Claude CLI error: the answer was empty")
-            yield out
-        return
-    raise _error(state.get("error") or state.get("stderr") or f"exit code {state.get('code')}")
+    cmd = messages_command(_claude(), model or MODEL, system, effort, allowed)
+    yield from _answer(cmd, _images_message(instruction, images), allowed, heartbeat)
+
+
+def pipes(proc, stdin: str, keep_open: bool = False) -> tuple[queue.Queue, list[str], list[threading.Thread]]:
+    """Write `stdin` to a started process and read both its outputs, each in a thread of its own so that no full pipe
+    stops it: (its output's lines, None once it has closed; what it wrote to stderr, one piece at its end; the
+    threads that write, read and read stderr). `keep_open`: its stdin stays open, for more."""
+    lines: queue.Queue = queue.Queue()
+    err: list[str] = []
+
+    def feed():
+        try:
+            if stdin:
+                proc.stdin.write(stdin)
+        except (OSError, ValueError):
+            pass
+        finally:
+            if not keep_open:
+                try:
+                    proc.stdin.close()
+                except (OSError, ValueError):
+                    pass
+
+    def pump():
+        try:
+            for line in proc.stdout:
+                lines.put(line)
+        except (OSError, ValueError):
+            pass
+        finally:
+            lines.put(None)
+
+    def drain():
+        try:
+            err.append(proc.stderr.read())
+        except (OSError, ValueError):
+            pass
+
+    workers = [threading.Thread(target=f, daemon=True) for f in (feed, pump, drain)]
+    for w in workers:
+        w.start()
+    return lines, err, workers
 
 
 def _run_stream(cmd: list[str], stdin: str, env: dict, state: dict, heartbeat: float | None):
@@ -530,44 +554,8 @@ def _run_stream(cmd: list[str], stdin: str, env: dict, state: dict, heartbeat: f
         raise ClaudeError(f"Couldn't start claude: {e}")
     from . import cancel
     cancel.track(proc)  # the answer it is for was stopped (Stop, Esc): killed then (app/cancel.py)
-    lines: queue.Queue = queue.Queue()
-    err_buf: list[str] = []
     timed_out = threading.Event()
-
-    def feed():
-        try:
-            proc.stdin.write(stdin)
-        except (BrokenPipeError, OSError, ValueError):
-            pass
-        finally:
-            try:
-                proc.stdin.close()
-            except (BrokenPipeError, OSError, ValueError):
-                pass
-
-    def pump():
-        try:
-            for line in proc.stdout:
-                lines.put(line)
-        except (OSError, ValueError):
-            pass
-        finally:
-            lines.put(None)
-
-    def drain_err():
-        try:
-            err_buf.append(proc.stderr.read())
-        except (OSError, ValueError):
-            pass
-
-    def kill():
-        timed_out.set()
-        procs.kill_tree(proc)
-
-    workers = [threading.Thread(target=f, daemon=True) for f in (feed, pump, drain_err)]
-    state["proc"] = proc
-    for w in workers:
-        w.start()
+    lines, err_buf, workers = pipes(proc, stdin)
     # a watchdog, not a timer: silent for TIMEOUT, or past MAX_TIME in all, and the process is stopped
     activity = [time.monotonic()]
     started = activity[0]
@@ -577,11 +565,10 @@ def _run_stream(cmd: list[str], stdin: str, env: dict, state: dict, heartbeat: f
         while not stop_watch.wait(1.0):
             now = time.monotonic()
             if now - activity[0] > TIMEOUT or now - started > MAX_TIME:
-                kill()
+                timed_out.set()
+                procs.kill_tree(proc)
                 return
-    timer = threading.Thread(target=watch, daemon=True)
-    timer.cancel = stop_watch.set
-    timer.start()
+    threading.Thread(target=watch, daemon=True).start()
     guard = ToolGuard(state.get("allowed", ()))
     try:
         while True:
@@ -615,7 +602,7 @@ def _run_stream(cmd: list[str], stdin: str, env: dict, state: dict, heartbeat: f
         if proc.returncode != 0 and not state.get("error") and state.get("emitted"):
             state["error"] = state["stderr"] or f"exit code {proc.returncode}"
     finally:
-        timer.cancel()
+        stop_watch.set()
         procs.kill_tree(proc)  # nothing it started goes on without it, however it ended
         if proc.poll() is None:  # consumer stopped early (client went away)
             try:
@@ -673,9 +660,7 @@ def run_agent(instruction: str, context: str, system: str, mcp_config: dict, all
     bad = [t for t in allowed if not t.startswith(AGENT_PREFIX) or "*" in t]
     if bad:
         raise ToolGuardError(f"refusing to allow non-research_brain tools: {bad}")
-    path = find_claude()
-    if not path:
-        raise ClaudeError(status()["detail"])
+    path = _claude()
     allowed_set = frozenset(allowed)
     cfg_dir = Path(tempfile.mkdtemp(prefix="rb_agent_", dir=_workdir))
     cfg = cfg_dir / "mcp.json"
@@ -708,38 +693,7 @@ def run_agent(instruction: str, context: str, system: str, mcp_config: dict, all
 
 
 def _agent_events(proc, context: str, allowed: frozenset, budget: float, grace: float):
-    lines: queue.Queue = queue.Queue()
-    err_buf: list[str] = []
-
-    def feed():
-        try:
-            proc.stdin.write(context)
-        except (BrokenPipeError, OSError, ValueError):
-            pass
-        finally:
-            try:
-                proc.stdin.close()
-            except (BrokenPipeError, OSError, ValueError):
-                pass
-
-    def pump():
-        try:
-            for line in proc.stdout:
-                lines.put(line)
-        except (OSError, ValueError):
-            pass
-        finally:
-            lines.put(None)
-
-    def drain_err():
-        try:
-            err_buf.append(proc.stderr.read())
-        except (OSError, ValueError):
-            pass
-
-    workers = [threading.Thread(target=f, daemon=True) for f in (feed, pump, drain_err)]
-    for w in workers:
-        w.start()
+    lines, err_buf, workers = pipes(proc, context)
     t0 = time.monotonic()
     hard_stop = t0 + TIMEOUT
     guard = ToolGuard(allowed)

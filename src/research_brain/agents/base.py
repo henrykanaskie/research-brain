@@ -35,7 +35,6 @@ import os
 import queue
 import subprocess
 import tempfile
-import threading
 import time
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -233,49 +232,14 @@ class StreamProcess:
         self.returncode: int | None = None
         self.stderr = ""
         self.timed_out = False
-        self._q: queue.Queue = queue.Queue()
         self._err: list[str] = []
-        self._threads: list[threading.Thread] = []
 
     def __enter__(self) -> "StreamProcess":
         if self.cwd is None:
             self.cwd = private_workdir("run_")
         self.proc = _popen(self.cmd, self.cwd, self.env)
-        p = self.proc
-
-        def feed():
-            try:
-                if self.stdin:
-                    p.stdin.write(self.stdin)
-            except (BrokenPipeError, OSError, ValueError):
-                pass
-            finally:
-                if not self.keep_stdin:
-                    try:
-                        p.stdin.close()
-                    except (BrokenPipeError, OSError, ValueError):
-                        pass
-                self._fed.set()
-
-        def pump():
-            try:
-                for line in p.stdout:
-                    self._q.put(line)
-            except (OSError, ValueError):
-                pass
-            finally:
-                self._q.put(None)
-
-        def drain():
-            try:
-                self._err.append(p.stderr.read())
-            except (OSError, ValueError):
-                pass
-
-        self._fed = threading.Event()
-        self._threads = [threading.Thread(target=f, daemon=True) for f in (feed, pump, drain)]
-        for t in self._threads:
-            t.start()
+        from .. import claude_cli
+        self._q, self._err, self._threads = claude_cli.pipes(self.proc, self.stdin, keep_open=self.keep_stdin)
         self._started = time.monotonic()
         self._deadline = self._started + self.timeout
         return self
@@ -305,11 +269,11 @@ class StreamProcess:
 
     def send(self, text: str) -> None:
         """One more piece for a program started with keep_stdin, after what it was started with."""
-        self._fed.wait(timeout=30)
+        self._threads[0].join(timeout=30)  # until that is written
         try:
             self.proc.stdin.write(text)
             self.proc.stdin.flush()
-        except (BrokenPipeError, OSError, ValueError):
+        except (OSError, ValueError):
             raise AgentError(f"{self.label} stopped before it was asked.")
 
     def _finish(self) -> None:
@@ -342,9 +306,7 @@ class StreamProcess:
 def run_process(cmd: list[str], *, stdin: str = "", timeout: float = 60, cwd: Path | str | None = None,
                 env: dict | None = None) -> tuple[int | None, str, str]:
     """Run to completion: (returncode, stdout, stderr). Raises AgentError on timeout (group killed)."""
-    out: list[str] = []
     with StreamProcess(cmd, stdin=stdin, timeout=timeout, cwd=cwd, env=env) as sp:
-        for line in sp.lines():
-            out.append(line)
+        out = list(sp.lines())
     return sp.returncode, "\n".join(out), sp.stderr
 
