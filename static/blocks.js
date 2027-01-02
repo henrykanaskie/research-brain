@@ -147,13 +147,13 @@
     if (!byYou && (!justWrote(src) || (where && where.closest && where.closest('.msg.stopped')))) return Promise.resolve(null);
     const key = norm(lang) + '\u0000' + src;
     if (asked.has(key)) return asked.get(key);
-    const ctl = window.AbortController ? new AbortController() : null;
+    const ctl = new AbortController();
     const p = (async () => {
       try {
         const opt = { method: 'POST', headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ lang: norm(lang), src: String(src).slice(0, 60000), error: String(error || '').slice(0, 2000), asked: !!byYou }) };
         // (static/slow.js names the request: aborting it, here or with its own Stop, stops the AI on the server too)
-        if (ctl) { opt.signal = ctl.signal; inflight.add(ctl); }
+        opt.signal = ctl.signal; inflight.add(ctl);
         const r = await fetch('/api/blocks/repair', opt);
         if (!r.ok) return '';
         const d = await r.json();
@@ -162,8 +162,8 @@
         if (!fixed || fixed === String(src).trim()) return '';
         if (!byYou) mended.add(flat(fixed));
         return fixed;
-      } catch { if (ctl && ctl.signal.aborted) { asked.delete(key); return null; } return ''; }
-      finally { if (ctl) inflight.delete(ctl); }
+      } catch { if (ctl.signal.aborted) { asked.delete(key); return null; } return ''; }
+      finally { inflight.delete(ctl); }
     })();
     asked.set(key, p);
     return p;

@@ -39,14 +39,11 @@
     return col;
   }
   // asked for every dot in every frame: the query is made once (it still follows the setting when it changes)
-  const motionQuery = window.matchMedia ? window.matchMedia('(prefers-reduced-motion: reduce)') : null;
-  const reducedMotion = () => !!(motionQuery && motionQuery.matches);
+  const motionQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
+  const reducedMotion = () => motionQuery.matches;
   const T = (ms) => (reducedMotion() ? 0 : ms);
   const SAVE_DEBOUNCE = 800;
-  const LS = {
-    get(k, d) { try { const v = localStorage.getItem('rb.' + k); return v === null ? d : JSON.parse(v); } catch { return d; } },
-    set(k, v) { try { localStorage.setItem('rb.' + k, JSON.stringify(v)); } catch { /* ignore */ } },
-  };
+  const { $, $$, LS } = RB.dom;
   const Drafts = window.RBDrafts;  // what is being typed and is nowhere else yet (static/drafts.js)
 
   const S = {
@@ -61,7 +58,6 @@
     lines: LS.get('lines', 'few'),
     nodes: new Map(),       // id -> node object (persisted across refreshes to keep positions)
     links: [],              // current link objects in the graph
-    simLinks: [],
     search: '',
     matches: new Set(),
     hover: null,
@@ -98,8 +94,6 @@
   // ======================================================================
   // Small DOM helpers
   // ======================================================================
-  const $ = (sel, root = document) => root.querySelector(sel);
-  const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
 
   function h(tag, attrs, ...children) {
     const el = document.createElement(tag);
@@ -158,6 +152,9 @@
     }
     return `Request failed (HTTP ${status})`;
   }
+  /** what the server answered; an answer that is no JSON is taken as what went wrong */
+  function readJSON(txt) { if (!txt) return null; try { return JSON.parse(txt); } catch { return { detail: txt.slice(0, 400) }; } }
+  const failed = (res, data) => Object.assign(new Error(errText(data, res.status)), { status: res.status, data });
   async function api(method, path, body, more = {}) {
     const opt = { ...more, method, headers: {} };
     if (body !== undefined) { opt.headers['Content-Type'] = 'application/json'; opt.body = JSON.stringify(body); }
@@ -168,10 +165,8 @@
       if (S.online && path !== '/api/status') loadStatus();  // the dot says so at once
       throw new Error(NOT_THERE);
     }
-    let data = null;
-    const txt = await res.text();
-    if (txt) { try { data = JSON.parse(txt); } catch { data = { detail: txt.slice(0, 400) }; } }
-    if (!res.ok) { const err = new Error(errText(data, res.status)); err.status = res.status; err.data = data; throw err; }
+    const data = readJSON(await res.text());
+    if (!res.ok) throw failed(res, data);
     return data;
   }
   /**
@@ -213,54 +208,27 @@
     return id;
   }
   async function apiStream(path, body, onDelta, signal) {
-    if (!window.ReadableStream || !window.TextDecoder) throw new Error('streaming not supported');
     const opt = { method: 'POST', headers: { Accept: 'text/event-stream' }, ...(signal ? { signal } : {}) };
     if (body !== undefined) { opt.headers['Content-Type'] = 'application/json'; opt.body = JSON.stringify(body); }
     if (signal) stoppable(opt, signal);  // Stop ends the answer on the server too (app/cancel.py)
     const res = await fetch(path, opt);
     if (!res.ok) {
-      let data = null;
-      const txt = await res.text().catch(() => '');
-      try { data = JSON.parse(txt); } catch { data = { detail: txt.slice(0, 400) }; }
-      const err = new Error(errText(data, res.status));
-      err.status = res.status;
-      err.data = data;
+      const err = failed(res, readJSON(await res.text().catch(() => '')));
       // a real 4xx answer (e.g. "write your summary first") is final; 404/405 with no detail means an
       // older server without the /stream route, so the caller falls back to the plain endpoint
       if (res.status >= 400 && res.status < 500 && !((res.status === 404 || res.status === 405) && /^(Not Found|Method Not Allowed)$/.test(err.message))) err.claude = true;
       throw err;
     }
     if (!res.body || !/event-stream/.test(res.headers.get('content-type') || '')) throw new Error('not a stream');
-    const reader = res.body.getReader();
-    const dec = new TextDecoder();
-    let buf = '', text = '', done = null;
-    const handle = (frame) => {
-      let ev = 'message';
-      const data = [];
-      for (const line of frame.split('\n')) {
-        if (line.startsWith('event:')) ev = line.slice(6).trim();
-        else if (line.startsWith('data:')) data.push(line.slice(5).replace(/^ /, ''));
-      }
-      if (!data.length) return;
-      let d;
-      try { d = JSON.parse(data.join('\n')); } catch { return; }
+    let text = '';
+    const done = await RB.readEvents(res, (ev, d) => {
       if (ev === 'delta' && d.text) { text += d.text; onDelta(text); }
       else if (ev === 'meta') window.dispatchEvent(new CustomEvent('rb:stream-meta', { detail: d }));  // app/chat_session.py
       else if (ev === 'conversation') window.dispatchEvent(new CustomEvent('rb:conversation', { detail: d }));  // app/compaction.py
       else if (ev === 'status') window.dispatchEvent(new CustomEvent('rb:stream-status', { detail: d }));  // a local model loading or reading
       else if (ev === 'level' || ev === 'step') window.dispatchEvent(new CustomEvent(`rb:stream-${ev}`, { detail: d }));  // how much a make read (static/makelevel.js)
-      else if (ev === 'done') done = d;
       else if (ev === 'error') { const e = new Error(d.detail || `${AI()} failed`); e.claude = true; throw e; }
-    };
-    for (;;) {
-      const { value, done: end } = await reader.read();
-      if (value) buf += dec.decode(value, { stream: true });
-      buf = buf.replace(/\r\n?/g, '\n');
-      let i;
-      while ((i = buf.indexOf('\n\n')) !== -1) { const frame = buf.slice(0, i); buf = buf.slice(i + 2); handle(frame); }
-      if (end) break;
-    }
-    if (buf.trim()) handle(buf);
+    });
     if (!done) throw new Error('The stream ended early');
     wroteHere(done);
     return done;
@@ -274,18 +242,6 @@
    *  citation is corrected to that page. Watches the page, so every answer, explanation and critique gets it. */
   const pinCache = new Map();
   let pinQueue = [], pinTimer = 0;
-  function claimFor(a) {
-    const block = a.closest('p, li, td, blockquote, .msg-body, .md') || a.parentNode;
-    const r = document.createRange();
-    r.setStart(block, 0); r.setEndBefore(a);
-    const before = r.toString().replace(/\s+/g, ' ');
-    let claim = before.split(/(?<=[.!?])\s+(?=[A-Z0-9(])/).pop().trim();
-    if (claim.length < 30) { // the citation opens its sentence: use what follows instead
-      const r2 = document.createRange(); r2.setStartAfter(a); r2.setEnd(block, block.childNodes.length);
-      claim = (claim + ' ' + r2.toString().replace(/\s+/g, ' ').split(/(?<=[.!?])\s/)[0]).trim();
-    }
-    return claim.slice(-600);
-  }
   function applyPin(a, res) {
     a.dataset.pinned = '1';
     if (!res || !res.quote) return;
@@ -310,7 +266,7 @@
       if (a.closest('.chat-live, .rs-live, .crit-live')) continue; // still streaming
       const m = /^\/viewer\/([^#]+)#page=(\d+)$/.exec(a.getAttribute('href') || '');
       if (!m) { a.dataset.pinned = '1'; continue; }
-      const item = { id: decodeURIComponent(m[1]), page: +m[2], claim: claimFor(a) };
+      const item = { id: decodeURIComponent(m[1]), page: +m[2], claim: RB.claimBefore(a, '.msg-body, .md') };
       const key = `${item.id}|${item.page}|${item.claim}`;
       a.dataset.pinned = 'wait';
       if (pinCache.has(key)) { const v = pinCache.get(key); if (v instanceof Promise) v.then((r) => applyPin(a, r)); else applyPin(a, v); continue; }
@@ -871,23 +827,33 @@
   /** The chat's living ferrofluid hub mark while any AI reads, thinks or writes: spring-physics beads connected by
    *  tapered liquid threads, rotating continuously while arms breathe, sway, and transition arm-by-arm across 14 hub
    *  poses. State is persisted per variant so chat redraws during streaming never jump or reset the motion. */
-  const THINK_HUBS = {"seed":{"nodes":[[12,12,2.5],[12.0,10.1,1.25],[13.65,11.05,1.25],[13.65,12.95,1.25],[12.0,13.9,1.25],[10.35,12.95,1.25],[10.35,11.05,1.25]],"edges":[[0,1],[0,2],[0,3],[0,4],[0,5],[0,6]]},"hub":{"nodes":[[12.8,12.2,2.75],[4.0,12.4,1.8],[8.6,7.8,1.7],[12.2,4.2,1.85],[18.4,7.4,1.7],[18.0,17.4,1.8],[10.6,18.8,1.75]],"edges":[[0,1],[0,2],[0,3],[0,4],[0,5],[0,6]]},"hub_turn":{"nodes":[[11.6,11.8,2.75],[6.67,4.76,1.8],[13.45,6.73,1.65],[19.52,9.68,1.85],[15.56,15.76,1.7],[10.14,20.07,1.8],[6.0,13.3,1.7]],"edges":[[0,1],[0,2],[0,3],[0,4],[0,5],[0,6]]},"hub_burst":{"nodes":[[12.0,12.0,2.7],[12.0,3.2,1.85],[16.68,9.3,1.6],[19.62,16.4,1.85],[12.0,17.4,1.6],[4.38,16.4,1.85],[7.32,9.3,1.6]],"edges":[[0,1],[0,2],[0,3],[0,4],[0,5],[0,6]]},"hub_five":{"nodes":[[12.4,12.0,2.8],[10.94,3.73,1.85],[17.84,9.46,1.7],[18.62,18.22,1.85],[9.5,17.02,1.7],[4.43,11.3,1.8],[12.4,12.0,1.0]],"edges":[[0,1],[0,2],[0,3],[0,4],[0,5]]},"hub_tri":{"nodes":[[12.0,12.0,2.75],[12.0,3.0,1.9],[16.16,9.6,1.55],[19.79,16.5,1.9],[12.0,16.8,1.55],[4.21,16.5,1.9],[7.84,9.6,1.55]],"edges":[[0,1],[0,2],[0,3],[0,4],[0,5],[0,6]]},"hub_reach":{"nodes":[[10.8,13.0,2.8],[17.23,5.34,1.9],[7.8,7.8,1.7],[5.42,13.47,1.65],[7.7,18.37,1.7],[13.6,17.85,1.65],[17.77,13.61,1.75]],"edges":[[0,1],[0,2],[0,3],[0,4],[0,5],[0,6]]},"hub_cross":{"nodes":[[12.0,12.0,2.75],[12.0,3.0,1.85],[21.0,12.0,1.85],[12.0,21.0,1.85],[3.0,12.0,1.85],[15.54,8.46,1.55],[8.46,15.54,1.55]],"edges":[[0,1],[0,2],[0,3],[0,4],[0,5],[0,6]]},"hub_mirror":{"nodes":[[11.2,12.2,2.75],[20.0,12.4,1.8],[15.4,7.8,1.7],[11.8,4.2,1.85],[5.6,7.4,1.7],[6.0,17.4,1.8],[13.4,18.8,1.75]],"edges":[[0,1],[0,2],[0,3],[0,4],[0,5],[0,6]]},"hub_asterisk":{"nodes":[[12,12,2.6],[12.0,4.0,2.05],[18.93,8.0,2.05],[18.93,16.0,2.05],[12.0,20.0,2.05],[5.07,16.0,2.05],[5.07,8.0,2.05]],"edges":[[0,1],[0,2],[0,3],[0,4],[0,5],[0,6]]},"hub_four":{"nodes":[[12,12,2.8],[5.92,5.92,1.9],[16.9,7.89,1.75],[18.22,18.22,1.9],[7.25,15.99,1.75],[12,12,1.0],[12,12,1.0]],"edges":[[0,1],[0,2],[0,3],[0,4]]},"hub_y":{"nodes":[[12,12.8,2.9],[12.0,3.4,1.95],[19.79,17.3,1.95],[4.21,17.3,1.95],[12,12.8,1.0],[12,12.8,1.0],[12,12.8,1.0]],"edges":[[0,1],[0,2],[0,3]]},"hub_bar":{"nodes":[[12,12,2.75],[21.02,8.72,1.9],[2.98,15.28,1.9],[12.0,7.4,1.55],[14.96,15.52,1.5],[12.0,16.6,1.55],[9.04,8.48,1.5]],"edges":[[0,1],[0,2],[0,3],[0,4],[0,5],[0,6]]},"hub_spiral":{"nodes":[[12,12,2.7],[12.0,7.8,1.45],[16.55,9.38,1.54],[17.46,15.15,1.63],[12.0,19.35,1.72],[4.73,16.2,1.81],[3.82,7.27,1.9]],"edges":[[0,1],[0,2],[0,3],[0,4],[0,5],[0,6]]},"hub_stubby":{"nodes":[[12,12,3.4],[14.6,7.5,1.75],[17.2,12.0,1.75],[14.6,16.5,1.75],[9.4,16.5,1.75],[6.8,12.0,1.75],[9.4,7.5,1.75]],"edges":[[0,1],[0,2],[0,3],[0,4],[0,5],[0,6]]}};
+  // a pose: the core and six arms, each [x, y, radius]; an arm resting on the core is folded away
+  const THINK_HUBS = {
+    hub: [[12.8, 12.2, 2.75], [4, 12.4, 1.8], [8.6, 7.8, 1.7], [12.2, 4.2, 1.85], [18.4, 7.4, 1.7], [18, 17.4, 1.8], [10.6, 18.8, 1.75]],
+    hub_turn: [[11.6, 11.8, 2.75], [6.67, 4.76, 1.8], [13.45, 6.73, 1.65], [19.52, 9.68, 1.85], [15.56, 15.76, 1.7], [10.14, 20.07, 1.8], [6, 13.3, 1.7]],
+    hub_burst: [[12, 12, 2.7], [12, 3.2, 1.85], [16.68, 9.3, 1.6], [19.62, 16.4, 1.85], [12, 17.4, 1.6], [4.38, 16.4, 1.85], [7.32, 9.3, 1.6]],
+    hub_five: [[12.4, 12, 2.8], [10.94, 3.73, 1.85], [17.84, 9.46, 1.7], [18.62, 18.22, 1.85], [9.5, 17.02, 1.7], [4.43, 11.3, 1.8], [12.4, 12, 1]],
+    hub_tri: [[12, 12, 2.75], [12, 3, 1.9], [16.16, 9.6, 1.55], [19.79, 16.5, 1.9], [12, 16.8, 1.55], [4.21, 16.5, 1.9], [7.84, 9.6, 1.55]],
+    hub_reach: [[10.8, 13, 2.8], [17.23, 5.34, 1.9], [7.8, 7.8, 1.7], [5.42, 13.47, 1.65], [7.7, 18.37, 1.7], [13.6, 17.85, 1.65], [17.77, 13.61, 1.75]],
+    hub_cross: [[12, 12, 2.75], [12, 3, 1.85], [21, 12, 1.85], [12, 21, 1.85], [3, 12, 1.85], [15.54, 8.46, 1.55], [8.46, 15.54, 1.55]],
+    hub_mirror: [[11.2, 12.2, 2.75], [20, 12.4, 1.8], [15.4, 7.8, 1.7], [11.8, 4.2, 1.85], [5.6, 7.4, 1.7], [6, 17.4, 1.8], [13.4, 18.8, 1.75]],
+    hub_asterisk: [[12, 12, 2.6], [12, 4, 2.05], [18.93, 8, 2.05], [18.93, 16, 2.05], [12, 20, 2.05], [5.07, 16, 2.05], [5.07, 8, 2.05]],
+    hub_four: [[12, 12, 2.8], [5.92, 5.92, 1.9], [16.9, 7.89, 1.75], [18.22, 18.22, 1.9], [7.25, 15.99, 1.75], [12, 12, 1], [12, 12, 1]],
+    hub_y: [[12, 12.8, 2.9], [12, 3.4, 1.95], [19.79, 17.3, 1.95], [4.21, 17.3, 1.95], [12, 12.8, 1], [12, 12.8, 1], [12, 12.8, 1]],
+    hub_bar: [[12, 12, 2.75], [21.02, 8.72, 1.9], [2.98, 15.28, 1.9], [12, 7.4, 1.55], [14.96, 15.52, 1.5], [12, 16.6, 1.55], [9.04, 8.48, 1.5]],
+    hub_spiral: [[12, 12, 2.7], [12, 7.8, 1.45], [16.55, 9.38, 1.54], [17.46, 15.15, 1.63], [12, 19.35, 1.72], [4.73, 16.2, 1.81], [3.82, 7.27, 1.9]],
+    hub_stubby: [[12, 12, 3.4], [14.6, 7.5, 1.75], [17.2, 12, 1.75], [14.6, 16.5, 1.75], [9.4, 16.5, 1.75], [6.8, 12, 1.75], [9.4, 7.5, 1.75]],
+  };
+  const armOut = (pose, k) => Math.hypot(pose[k][0] - pose[0][0], pose[k][1] - pose[0][1]) >= 0.5;
   const THINK_SEQS = {
     default:     ['hub', 'hub_asterisk', 'hub_five', 'hub_spiral', 'hub_burst', 'hub_reach'],
-    claude:      ['hub', 'hub_asterisk', 'hub_five', 'hub_spiral', 'hub_burst', 'hub_reach'],
     antigravity: ['hub_turn', 'hub_y', 'hub', 'hub_bar', 'hub_tri', 'hub_cross'],
-    codex:       ['hub_cross', 'hub', 'hub_stubby', 'hub_tri', 'hub_y', 'hub_turn'],
     code:        ['hub_cross', 'hub', 'hub_stubby', 'hub_tri', 'hub_y', 'hub_turn'],
     research:    ['hub_reach', 'hub_four', 'hub_turn', 'hub_asterisk', 'hub_mirror', 'hub'],
     deep:        ['hub_spiral', 'hub_tri', 'hub', 'hub_bar', 'hub_five', 'hub_burst'],
     novelty:     ['hub_mirror', 'hub_y', 'hub_cross', 'hub_stubby', 'hub_reach', 'hub'],
     make:        ['hub_five', 'hub_bar', 'hub', 'hub_four', 'hub_turn', 'hub_stubby'],
   };
-  const THINK_EDGES = Object.fromEntries(Object.keys(THINK_HUBS).map((k) => {
-    const s = new Set();
-    for (const [a, b] of THINK_HUBS[k].edges) if (a !== b) s.add(a < b ? `${a}-${b}` : `${b}-${a}`);
-    return [k, s];
-  }));
   function _ferroThread(x1, y1, r1, x2, y2, r2, w, bend = 0) {
     const dx = x2 - x1, dy = y2 - y1, d = Math.hypot(dx, dy);
     if (d < 0.01 || w < 0.03) return '';
@@ -906,9 +872,9 @@
     let st = _thinkStates.get(v);
     if (st) return st;
     const seq = THINK_SEQS[v] || THINK_SEQS.default;
-    const s0 = THINK_HUBS[seq[0]].nodes;
-    const str = {};
-    for (const key of THINK_EDGES[seq[0]]) str[key] = { v: 1, vel: 0 };
+    const s0 = THINK_HUBS[seq[0]];
+    const str = {};  // the arms drawn: how far out each thread is
+    for (let k = 1; k < 7; k++) if (armOut(s0, k)) str[k] = { v: 1, vel: 0 };
     st = {
       v, seq, i: 0, prev: seq[0], cur: seq[0], off: Math.random() * 6.28,
       ra: [], ea: [], coreAt: 0, nextSwitch: null, nextTwitch: 0, twArm: 0, twAt: -9, twSign: 1,
@@ -931,21 +897,20 @@
     }
     const shapeOf = (k) => (k === 0 ? (now < st.coreAt ? st.prev : st.cur) : (now < (st.ra[k] ?? -1) ? st.prev : st.cur));
     const pulled = (k) => k > 0 && now >= (st.ra[k] ?? -1) && now < (st.ea[k] ?? -1);
-    const core = THINK_HUBS[shapeOf(0)].nodes[0], [cx, cy] = core;
+    const [cx, cy] = THINK_HUBS[shapeOf(0)][0];
     const rot = now * 0.78 + st.off; // continuous gentle rotation
     const tgt = [0, 1, 2, 3, 4, 5, 6].map((k) => {
-      const [x, y, r] = THINK_HUBS[shapeOf(k)].nodes[k];
+      const pose = THINK_HUBS[shapeOf(k)], [x, y, r] = pose[k];
       if (k === 0) return [x, y, r * (1 + 0.07 * Math.sin(now * 2.2 + st.off))];
-      const sx = THINK_HUBS[shapeOf(k)].nodes[0][0], sy = THINK_HUBS[shapeOf(k)].nodes[0][1], L0 = Math.hypot(x - sx, y - sy);
-      if (L0 < 0.5) return [cx, cy, 1.0];
+      if (!armOut(pose, k)) return [cx, cy, 1.0];
+      const [sx, sy] = pose[0], L0 = Math.hypot(x - sx, y - sy);
       const tw = k === st.twArm ? 0.30 * st.twSign * Math.exp(-(now - st.twAt) * 5.5) : 0;
       let L = L0 * (1 + 0.14 * Math.sin(now * 1.6 + k * 2.1 + st.off) + tw), R = r * (1 + 0.10 * Math.sin(now * 2.0 + k * 1.3));
       if (pulled(k)) { L = L0 * 0.32; R = r * 0.8; }
       const ang = Math.atan2(y - sy, x - sx) + rot + 0.17 * Math.sin(now * 1.1 + k * 1.7 + st.off);
       return [cx + L * Math.cos(ang), cy + L * Math.sin(ang), R];
     });
-    const live = new Set();
-    for (let k = 1; k < 7; k++) if (THINK_EDGES[shapeOf(k)].has('0-' + k)) live.add('0-' + k);
+    const out = (k) => armOut(THINK_HUBS[shapeOf(k)], k);
     st.n.forEach((p, k) => {
       const [tx, ty, tr] = tgt[k];
       const wob = 0.16 * Math.sin(now * 1.9 + p.seed), wob2 = 0.16 * Math.cos(now * 1.6 + p.seed * 1.3);
@@ -955,15 +920,14 @@
       p.vr += ((tr * (1 + 0.05 * Math.sin(now * 2.3 + p.seed)) - p.r) * 70 - p.vr * 9) * dt;
       p.x += p.vx * dt; p.y += p.vy * dt; p.r = Math.max(0.4, p.r + p.vr * dt);
     });
-    for (const key of live) if (!st.str[key]) st.str[key] = { v: 0, vel: 0 };
+    for (let k = 1; k < 7; k++) if (out(k) && !st.str[k]) st.str[k] = { v: 0, vel: 0 };
     let d = '';
-    for (const key in st.str) {
-      const s = st.str[key], want = live.has(key) ? 1 : 0;
+    for (const k in st.str) {
+      const s = st.str[k], want = out(+k) ? 1 : 0;
       s.vel += ((want - s.v) * (want ? 38 : 60) - s.vel * (want ? 8 : 13)) * dt;
       s.v = Math.min(1.08, Math.max(0, s.v + s.vel * dt));
-      if (!want && s.v < 0.02) { delete st.str[key]; continue; }
-      const [a, b] = key.split('-').map(Number), A = st.n[a], B = st.n[b];
-      const [ax, ay] = tgt[a], [bx, by] = tgt[b], rest = Math.max(Math.hypot(bx - ax, by - ay), 1);
+      if (!want && s.v < 0.02) { delete st.str[k]; continue; }
+      const A = st.n[0], B = st.n[k], [ax, ay] = tgt[0], [bx, by] = tgt[k], rest = Math.max(Math.hypot(bx - ax, by - ay), 1);
       const len = Math.hypot(B.x - A.x, B.y - A.y), stretch = Math.min(1.25, Math.sqrt(rest / Math.max(len, 0.5)));
       const ux = (B.x - A.x) / Math.max(len, 0.01), uy = (B.y - A.y) / Math.max(len, 0.01);
       const side = (B.vx - A.vx) * -uy + (B.vy - A.vy) * ux, bend = Math.max(-1.4, Math.min(1.4, -side * 0.06));
@@ -986,12 +950,11 @@
     _thinkRaf = 0;
     const dt = _thinkLast ? Math.min((t - _thinkLast) / 1000, 1 / 30) : 1 / 60;
     _thinkLast = t;
-    const reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     const stepped = new Set();
     for (const el of Array.from(_thinkLive)) {
       if (!el.isConnected) { _thinkLive.delete(el); continue; }
-      const st = _getThinkState(el.dataset.think || 'default');
-      if (!stepped.has(st)) { _stepThinkState(st, reduce ? 0 : dt, t / 1000); stepped.add(st); }
+      const st = _getThinkState(el.dataset.think);
+      if (!stepped.has(st)) { _stepThinkState(st, reducedMotion() ? 0 : dt, t / 1000); stepped.add(st); }
       _paintThinkEl(el, st);
     }
     if (_thinkLive.size) _thinkRaf = requestAnimationFrame(_thinkFrame);
@@ -1002,7 +965,7 @@
     if (mode && THINK_SEQS[mode]) return mode;
     const aid = String(opts.agent || S.agentId || '').toLowerCase();
     if (THINK_SEQS[aid]) return aid;
-    if (/^(copilot|opencode|cursor|qwen)$/.test(aid)) return 'code';
+    if (/^(codex|copilot|opencode|cursor|qwen)$/.test(aid)) return 'code';
     return 'default';
   }
   function thinkMark(opts = {}) {
@@ -1694,7 +1657,7 @@
       }
       if (t >= 1) {
         motion.tween = null;
-        if (!tw.quiet) { motion.restAt = now; S.settledOnce = true; S.stops = (S.stops || 0) + 1; shapeHidden(); }
+        if (!tw.quiet) { motion.restAt = now; S.stops = (S.stops || 0) + 1; shapeHidden(); }
       }
       kick(60);
     } else if (floating() && now - motion.lastKick > 33) {
@@ -1920,20 +1883,6 @@
     }
     traceGrid.frame = -1;
   }
-  function updateCentroids() {
-    const sums = new Map(); let ax = 0, ay = 0, an = 0;
-    for (const n of S.nodes.values()) {
-      if (n.x === undefined || n.type === 'fragment') continue;
-      ax += n.x; ay += n.y; an++;
-      if (n.cluster === undefined || n.cluster < 0) continue;
-      const v = sums.get(n.cluster) || { x: 0, y: 0, n: 0 };
-      v.x += n.x; v.y += n.y; v.n++; sums.set(n.cluster, v);
-    }
-    const cen = new Map();
-    for (const [cid, v] of sums) cen.set(cid, { x: v.x / v.n, y: v.y / v.n });
-    cen.all = an ? { x: ax / an, y: ay / an } : null;
-    S.centroids = cen;
-  }
   /** point and direction at fraction t along a trace */
   const bz = (g, t) => {
     let want = Math.max(0, Math.min(1, t)) * g.total;
@@ -2081,7 +2030,7 @@
   // ---------- regions ----------
   // No outlines or fills: the layout's grouping shows the structure. Each section's name sits right above its own
   // papers, measured from where they rest (not their float), so it reads as theirs and holds still.
-  function drawRegions(ctx, k) {
+  function drawRegions() {
     S.regionLabels = [];
     if (!S.clusters || !S.clusters.length) return;
     const rf = fg && fg.d3Force('regions');
@@ -2425,6 +2374,18 @@
       }
     });
   }
+  /** Put a region's sheet on the screen, until a press outside it. Returns what closes it. */
+  function showRegionSheet(sheet) {
+    const off = (e) => { if (!sheet.contains(e.target)) closeSheet(); };
+    const closeSheet = () => {
+      sheet.remove(); document.removeEventListener('pointerdown', off);
+      if (S.regionChooserClose === closeSheet) S.regionChooserClose = null;
+    };
+    S.regionChooserClose = closeSheet;
+    document.body.append(sheet);
+    setTimeout(() => { if (sheet.isConnected) document.addEventListener('pointerdown', off); }, 0);
+    return closeSheet;
+  }
   /** The focused region's subsections, in a sheet: rename or delete each, or ask your AI to organize the region. */
   function regionSubsections(cid = S.focusCluster) {
     const info = (S.clusters || []).find((c) => c.id === cid);
@@ -2486,14 +2447,7 @@
         : h('div', { class: 'rf-empty', text: 'None yet. Make one and choose its papers, or let your AI split the region.' }),
       h('div', { class: 'rf-acts' }, h('button', { type: 'button', class: 'btn btn-sm', text: 'New subsection',
         onclick: () => { closeSheet(); editSubsection(cid, null); } }), ask));
-    const off = (e) => { if (!sheet.contains(e.target)) closeSheet(); };
-    const closeSheet = () => {
-      sheet.remove(); document.removeEventListener('pointerdown', off);
-      if (S.regionChooserClose === closeSheet) S.regionChooserClose = null;
-    };
-    S.regionChooserClose = closeSheet;
-    document.body.append(sheet);
-    setTimeout(() => { if (sheet.isConnected) document.addEventListener('pointerdown', off); }, 0);
+    const closeSheet = showRegionSheet(sheet);
     emit('subsections-open', { region: cid });
   }
 
@@ -2570,14 +2524,7 @@
       h('div', { class: 'rf-edit-top' }, input), filter ? h('div', { class: 'rf-edit-top' }, filter) : null,
       h('div', { class: 'rf-list rf-picks' }, rows),
       h('div', { class: 'rf-acts' }, count, cancel, save));
-    const off = (e) => { if (!sheet.contains(e.target)) closeSheet(); };
-    const closeSheet = () => {
-      sheet.remove(); document.removeEventListener('pointerdown', off);
-      if (S.regionChooserClose === closeSheet) S.regionChooserClose = null;
-    };
-    S.regionChooserClose = closeSheet;
-    document.body.append(sheet);
-    setTimeout(() => { if (sheet.isConnected) document.addEventListener('pointerdown', off); }, 0);
+    const closeSheet = showRegionSheet(sheet);
     input.focus();
   }
 
@@ -2621,7 +2568,7 @@
       [-o - 4 - LEAD - w, mid - 2 * step, true], [-o - 4 - LEAD - w, mid + 2 * step, true]];
   };
   /** what to show of a name when the whole of it has no room: "Khakoo 96", then "Khakoo"; a title, shorter */
-  function shortLabels(n, full) {
+  function shortLabels(full) {
     const out = [];
     const m = /^(.*\S), (\d{4})$/.exec(full);
     if (m && (S.labelMode || 'author') === 'author') { out.push(`${m[1]} ’${m[2].slice(2)}`, m[1]); }
@@ -2760,7 +2707,7 @@
         if (k >= minK) taken.push(best.b);
         continue;
       }
-      const texts = [full, ...shortLabels(n, full)];
+      const texts = [full, ...shortLabels(full)];
       let best = null;
       texts.forEach((text, ti) => {
         if (best && ti > 0 && best.minK <= k) return;  // the whole name shows at this zoom: no need to shorten it
@@ -2912,7 +2859,7 @@
     const send = async (body) => {
       save.disabled = true;
       try {
-        const r = await api('POST', '/api/regions/name', { region: cid, was: info.label, ...body });
+        await api('POST', '/api/regions/name', { region: cid, was: info.label, ...body });
         await refreshGraph();
         const now = (S.clusters || []).find((c) => c.id === cid);
         nameEl.textContent = regionName(now ? now.label : (body.name || ''));
@@ -4078,10 +4025,9 @@
         frameMoving = stepCards(ctx, k) || moving;
         if (frameMoving) kick(60);
         applyFloat();
-        updateCentroids();
         drawDots(ctx, k);
         drawClouds(ctx, k);
-        drawRegions(ctx, k);
+        drawRegions();
       })
       .onRenderFramePost((ctx, k) => {
         try {
@@ -4089,7 +4035,7 @@
           drawLabels(ctx, k);
           drawSubLabels(ctx, k);
           drawPulses(ctx, k);
-          drawCards(ctx, k);
+          drawCards(ctx);
           drawLinkTag(ctx);
           S.labelHits = S.labelNext;  // (the last whole frame's: what's under the pointer is asked mid-frame too)
         } finally {
@@ -4181,7 +4127,7 @@
       watchDensity();
     };
     const watchDensity = () => {
-      const mq = window.matchMedia && window.matchMedia(`(resolution: ${lastDpr}dppx)`);
+      const mq = window.matchMedia(`(resolution: ${lastDpr}dppx)`);
       if (mq && mq.addEventListener) mq.addEventListener('change', checkDensity, { once: true });
     };
     watchDensity();
@@ -4869,7 +4815,7 @@
     ctx.closePath();
   }
   /** Draw the open cards, on top of everything (onRenderFramePost). */
-  function drawCards(ctx, k) {
+  function drawCards(ctx) {
     const dpr = window.devicePixelRatio || 1;
     for (const c of cards) {
       if (!(c.p > 0) || !c.L) continue;
@@ -4974,11 +4920,7 @@
     const host = (id) => into.get(id) || id;
     const folded = new Map(), parts = new Map();
     for (const [id, r] of into) { folded.set(id, byId.get(id)); parts.set(r, (parts.get(r) || 0) + 1); }
-    // each attached note gets a fixed slot on its host's ring (sorted by id, so slots are stable)
-    const slots = new Map(), perHost = new Map();
-    for (const id of [...into.keys()].sort()) { const r = into.get(id); const i = perHost.get(r) || 0; perHost.set(r, i + 1); slots.set(id, i); }
-    S.partSlots = slots;
-    S.partsOf = new Map();
+    S.partsOf = new Map();  // sorted by id, so each keeps its place on its host's ring
     for (const id of [...into.keys()].sort()) { const r = into.get(id); if (!S.partsOf.has(r)) S.partsOf.set(r, []); S.partsOf.get(r).push(id); }
     const nodes = raw.filter((n) => n && n.id && !into.has(n.id)).map((n) => ({ ...n, parts: parts.get(n.id) || 0 }));
     const links = [];
@@ -5104,9 +5046,6 @@
     S.loaded = true;
     S.clusters = Array.isArray(g.clusters) ? g.clusters : [];
     S.subsections = Array.isArray(g.subsections) ? g.subsections : [];
-    const degs = [...next.values()].filter((n) => n.type !== 'fragment').map((n) => Number(n.degree) || 0).sort((a, b) => b - a);
-    S.degreeCut = degs.length > 12 ? degs[Math.floor(degs.length * 0.12)] : 3;
-    if (!S.firstGraph && S.nodes.size === 0 && S.selected) { /* library emptied */ }
     updateEmpty();
     updateSearch(false);
     const pl = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
@@ -5180,7 +5119,7 @@
         // a dot you placed, now in another region (one that is still there: not its region under a new name): the
         // place you gave it was in the old one (it is kept as an offset from its region's middle, which would now
         // put it somewhere you never chose), so the layout places it
-        if (n.__userPin && from != null && from !== rk && (S.clusters || []).some((c) => regionKey(c.id) === from)) { delete pins[n.id]; savePins(); n.__userPin = false; delete n.__home; delete n.__pinRel; }
+        if (n.__userPin && from != null && from !== rk && (S.clusters || []).some((c) => regionKey(c.id) === from)) letGo(n);
       }
       // the first map glides in as the view frames where it will end up; later changes (a new paper, a link) are
       // a shorter, gentler glide from where everything is now
@@ -5336,7 +5275,7 @@
     S.dropRegion = null; S.dropSub = null; S.hoverSub = null;
     if (!t) { pinNode(n, n.x, n.y); undoableLayout(`moved “${truncate(tt(n.title) || n.id, 40)}”`, before); return; }
     n.fx = undefined; n.fy = undefined; delete n.__tmpPin;
-    if (pins[n.id] || n.__userPin) { delete pins[n.id]; savePins(); n.__userPin = false; delete n.__home; delete n.__pinRel; }
+    if (pins[n.id] || n.__userPin) letGo(n);
     const c = S.clusters.find((x) => x.id === t.cid);
     const title = truncate(tt(n.title) || n.id, 40);
     let was = null;
@@ -5359,15 +5298,10 @@
       afterTopicChange(n, c.topic && c.topic.slug);
     } catch (e) { toastErr(e, 'Could not move it there'); refreshGraph(); }
   }
-  /** Re-place the region anchors (a region you mostly placed by hand is anchored where you put it). */
-  function reanchor() {
-    const rf = fg && fg.d3Force('regions');
-    if (rf && rf.initialize) rf.initialize(fg.graphData().nodes);
-  }
+  /** the place you gave a dot is forgotten */
+  function letGo(n) { delete pins[n.id]; savePins(); n.__userPin = false; delete n.__home; delete n.__pinRel; }
   function unpinNode(n) {
-    delete pins[n.id]; savePins();
-    if (!n) return;
-    n.__userPin = false; delete n.__home; delete n.__pinRel;
+    letGo(n);
     relayout();
   }
   // ---------- undo for the map's arrangement (the list and the keys are static/undo.js) ----------
@@ -5383,11 +5317,17 @@
     if (rf && rf.regionAt) for (const c of S.clusters || []) { const a = rf.regionAt(c.id); if (a && Number.isFinite(a.x)) regs.set(regionKey(c.id), [a.x, a.y]); }
     return { dots, regs, pins: { ...pins }, regionPos: { ...regionPos } };
   }
+  /** a glide under way is over: every dot is where it was going */
+  function landGlide() {
+    if (!motion.tween) return;
+    for (const [n, p] of motion.tween.to) { n.x = p[0]; n.y = p[1]; }
+    motion.tween = null;
+  }
   /** Put the map back as `s` (a layoutSnap) had it, with the usual glide. A dot or region that is gone is skipped. */
   function layoutRestore(s) {
     if (!fg || !s) return;
     const rf = fg.d3Force('regions');
-    if (motion.tween) { for (const [n, p] of motion.tween.to) { n.x = p[0]; n.y = p[1]; } motion.tween = null; }  // a glide under way lands first
+    landGlide();
     const now = new Map();
     for (const n of S.nodes.values()) if (Number.isFinite(n.x) && Number.isFinite(n.y)) now.set(n, [n.x, n.y]);
     if (rf && rf.regionAt && rf.moveRegion) for (const c of S.clusters || []) {
@@ -5682,7 +5622,7 @@
   function cleanUp() {
     if (!fg) return;
     const rf = fg.d3Force('regions');
-    if (motion.tween) { for (const [n, p] of motion.tween.to) { n.x = p[0]; n.y = p[1]; } motion.tween = null; }  // a glide under way lands first
+    landGlide();
     const at = new Map();  // where every dot is now
     for (const n of S.nodes.values()) if (Number.isFinite(n.x) && Number.isFinite(n.y)) at.set(n, [n.x, n.y]);
     // 1. regions that overlap step apart, their dots with them (kept like a region you dragged)
@@ -5705,7 +5645,7 @@
     placeDots(to, 700);
     traceGrid.frame = -1;
     const undo = () => {
-      if (motion.tween) { for (const [n, p] of motion.tween.to) { n.x = p[0]; n.y = p[1]; } motion.tween = null; }
+      landGlide();
       const now = new Map([...back.keys()].map((n) => [n, [n.x, n.y]]));
       for (const [cid, [dx, dy]] of shifts) rf.moveRegion(cid, -dx, -dy);
       for (const [k, was] of posWas) { if (was) regionPos[k] = was; else delete regionPos[k]; }
@@ -6205,8 +6145,6 @@
       // count a visit (fire-and-forget); grows the node a little each time you come back to it
       fetch(`/api/notes/${encodeURIComponent(id)}/opened`, { method: 'POST' }).then((r) => r.ok && r.json())
         .then((d) => { const nd = d && S.nodes.get(id); if (nd) { nd.opens = d.opens; kick(200); } }).catch(() => {});
-    } else if (S.selected !== hostOf(id)) {
-      S.selected = hostOf(id);
     }
     kick(300);
     setPanelOpen(true);
@@ -6853,6 +6791,8 @@
     return slot;
   }
 
+  /** where a paper's metadata came from, as it is said */
+  const META_FROM = { crossref: 'Crossref', datacite: 'DataCite', arxiv: 'arXiv', pubmed: 'PubMed', openlibrary: 'Open Library', osti: 'OSTI', ntrs: 'NASA NTRS', 'translation-server': 'Zotero translation-server', s2: 'Semantic Scholar', page: 'the article page', zotero: 'Zotero' };
   function renderNoteView(n) {
     const out = [];
     out.push(titleField(n));
@@ -6873,6 +6813,12 @@
     if (n.type === 'paper') out.push(duplicateSlot(n));
 
     const acts = [];
+    const attachBtn = (cls, title) => {
+      const inp = h('input', { type: 'file', accept: 'application/pdf,.pdf', hidden: true });
+      const btn = h('button', { class: cls, title, onclick: () => inp.click() }, 'Attach PDF');
+      inp.addEventListener('change', () => { const f = inp.files[0]; inp.value = ''; if (f) attachPdf(n.id, f, btn); });
+      acts.push(btn, inp);
+    };
     if (n.has_pdf) {
       acts.push(h('a', { class: 'btn', href: `/viewer/${encodeURIComponent(n.id)}`, target: '_blank', rel: 'noopener', title: 'Read the PDF and select passages to save as fragments' }, 'Open in viewer and highlight'));
       acts.push(h('a', { class: 'btn btn-text', href: `/pdf/${encodeURIComponent(n.id)}`, target: '_blank', rel: 'noopener', title: 'Open the raw PDF in a new tab' }, 'Open PDF'));
@@ -6890,10 +6836,7 @@
         if (n.doi || n.arxiv) showAccess(n, a, badge, false);
       }
       acts.push(h('button', { class: 'btn', title: 'Look for a free legal copy; otherwise save it with the browser extension', onclick: (e) => getPdf(n, e.currentTarget) }, 'Get the PDF'));
-      const inp = h('input', { type: 'file', accept: 'application/pdf,.pdf', hidden: true });
-      const btn = h('button', { class: 'btn btn-text', title: 'Attach a PDF file you already have', onclick: () => inp.click() }, 'Attach PDF');
-      inp.addEventListener('change', () => { const f = inp.files[0]; inp.value = ''; if (f) attachPdf(n.id, f, btn); });
-      acts.push(btn, inp);
+      attachBtn('btn btn-text', 'Attach a PDF file you already have');
     } else if (n.type === 'paper') {
       // no PDF here yet: read it online (arXiv's PDF, else the publisher via its DOI), or fetch a free copy
       const view = onlineView(n);
@@ -6905,10 +6848,7 @@
       }
       if (n.doi || n.arxiv || n.s2_id) acts.push(h('button', { class: 'btn btn-text', title: 'Look for a free legal copy and attach it, so you can highlight and ask about it here', onclick: (e) => getPdf(n, e.currentTarget) }, 'Get the PDF'));
       if (n.doi || httpUrl(n.url)) acts.push(libraryButton(n));
-      const inp = h('input', { type: 'file', accept: 'application/pdf,.pdf', hidden: true });
-      const btn = h('button', { class: view ? 'btn btn-text' : 'btn', title: 'Attach a PDF file to this paper', onclick: () => inp.click() }, 'Attach PDF');
-      inp.addEventListener('change', () => { const f = inp.files[0]; inp.value = ''; if (f) attachPdf(n.id, f, btn); });
-      acts.push(btn, inp);
+      attachBtn(view ? 'btn btn-text' : 'btn', 'Attach a PDF file to this paper');
       if (window.__rbPdfMerge) acts.push(h('button', { class: 'btn btn-text', 'data-act': 'pdf-from-library', title: 'Its PDF is already in your library as a separate paper: give it to this one', onclick: () => window.__rbPdfMerge.pick(n) }, 'Use a PDF already in your library…'));
     }
     if (n.s2_id || n.doi || n.arxiv) {
@@ -6927,7 +6867,7 @@
       acts.unshift(h('button', { class: 'btn btn-ask-paper needs-claude', 'data-act': 'ask-paper', title: `Talk with ${ai()} about this paper: it reads the paper, with your summary and notes on it`, onclick: () => chatAboutPaper(n.id) }, 'Ask about this paper'));
     }
     if (n.type === 'paper') {
-      const src = { crossref: 'Crossref', datacite: 'DataCite', arxiv: 'arXiv', pubmed: 'PubMed', openlibrary: 'Open Library', osti: 'OSTI', ntrs: 'NASA NTRS', 'translation-server': 'Zotero translation-server', s2: 'Semantic Scholar', page: 'the article page', zotero: 'Zotero' }[n.meta_source] || '';
+      const src = META_FROM[n.meta_source] || '';
       const when = n.meta_checked ? ` on ${String(n.meta_checked).slice(0, 10)}` : '';
       acts.push(h('button', { class: 'btn btn-text', 'data-act': 'refresh-metadata',
         title: (src ? `Metadata from ${src}${when}. ` : '') + 'Look the paper up again by its DOI, arXiv id, PMID or ISBN (Crossref, arXiv, PubMed, Open Library…) and update its details. Fields you edited are kept.',
@@ -7072,6 +7012,30 @@
     slot.replaceChildren(...kids, h('div', { class: 'actions' }, ...acts));
     applyClaude(wrap);
   }
+  /** A summary or a critique shown in the open panel as the AI writes it (from `path`/stream, or whole from `path` when
+   *  streaming fails, which `whole` is told of). op.live: what is there so far; `paint` draws it, `refresh` the section
+   *  around it. */
+  async function writeInto(op, path, fresh, paint, refresh, whole) {
+    const ask = fresh ? '?refresh=true' : '';
+    const live = streamRenderer((text) => { op.live = text; paint(text); });
+    try {
+      const r = await apiStream(`${path}/stream${ask}`, undefined, (t) => {
+        if (!op.live) { op.live = t; refresh(); } // first words: swap the spinner for the live box
+        live.push(t);
+      });
+      live.flush();
+      return r;
+    } catch (e) {
+      live.cancel();
+      if (e.claude) throw e;
+      console.warn('streaming failed, retrying without it:', e);
+      op.live = '';
+      refresh();
+      const r = await api('POST', path + ask);
+      if (whole) whole(r);
+      return r;
+    }
+  }
   async function runAiSummary(id, fresh = false) {
     const key = 'aisum:' + id;
     if (S.ops.has(key)) return;
@@ -7082,25 +7046,9 @@
     const op = S.ops.get(key);
     const refresh = () => { const s = sec(); if (s) { s.open = true; s.__refresh(); } };
     refresh();
-    const live = streamRenderer((text) => { op.live = text; const box = sec() && $('.ai-sum-live', sec()); if (box) box.innerHTML = partialMD(text); });
-    const path = `/api/notes/${encodeURIComponent(id)}/ai-summary`;
+    const paint = (text) => { const box = sec() && $('.ai-sum-live', sec()); if (box) box.innerHTML = partialMD(text); };
     try {
-      let r;
-      try {
-        r = await apiStream(`${path}/stream${fresh ? '?refresh=true' : ''}`, undefined, (t) => {
-          if (!op.live) { op.live = t; refresh(); }
-          live.push(t);
-        });
-        live.flush();
-      } catch (e) {
-        live.cancel();
-        if (e.claude) throw e;
-        console.warn('AI summary streaming failed, retrying without streaming:', e);
-        op.live = '';
-        refresh();
-        r = await api('POST', `${path}${fresh ? '?refresh=true' : ''}`);
-        wroteHere(r);
-      }
+      const r = await writeInto(op, `/api/notes/${encodeURIComponent(id)}/ai-summary`, fresh, paint, refresh, wroteHere);
       aiSums.set(id, r);
       if (r.cached) toast("The paper hasn't changed since this summary was written, so it is shown again. Nothing was sent.", 'info',
         { action: { label: 'Write again', fn: () => runAiSummary(id, true) } });
@@ -7146,29 +7094,13 @@
     S.ops.set(key, { start: Date.now() });
     const refresh = () => { const s = S.cur && S.cur.id === id && $('#summary-sec', pbody); if (s && s.__refresh) s.__refresh(); };
     refresh();
-    // stream the critique into the open panel as Claude writes it (falls back to the plain endpoint)
     const op = S.ops.get(key);
-    const paintLive = (text) => {
+    const paint = (text) => {
       const box = S.cur && S.cur.id === id && $('#summary-sec', pbody) && $('#summary-sec .crit-live', pbody);
       if (box) box.innerHTML = partialMD(text);
     };
-    const live = streamRenderer((text) => { op.live = text; paintLive(text); });
     try {
-      let r;
-      try {
-        r = await apiStream(`/api/notes/${encodeURIComponent(id)}/critique/stream${fresh ? '?refresh=true' : ''}`, undefined, (t) => {
-          if (!op.live) { op.live = t; refresh(); } // first words: swap the spinner for the live box
-          live.push(t);
-        });
-        live.flush();
-      } catch (e) {
-        live.cancel();
-        if (e.claude) throw e;
-        console.warn('critique streaming failed, retrying without streaming:', e);
-        op.live = '';
-        refresh();
-        r = await api('POST', `/api/notes/${encodeURIComponent(id)}/critique${fresh ? '?refresh=true' : ''}`);
-      }
+      const r = await writeInto(op, `/api/notes/${encodeURIComponent(id)}/critique`, fresh, paint, refresh);
       if (r.cached) {
         // the summary and paper are what the last critique read: it was shown again, nothing was sent
         toast("Your summary hasn't changed since the last critique, so that one is shown. Nothing was sent.", 'info',
@@ -7607,6 +7539,8 @@
 
   // ---------- right-click a dot: link it ----------
   let nodeMenuEl = null;
+  /** the menu has more in it now: still inside the window */
+  function menuGrew() { if (nodeMenuEl) { const r = nodeMenuEl.getBoundingClientRect(); if (r.bottom > innerHeight - 8) nodeMenuEl.style.top = Math.max(8, innerHeight - r.height - 8) + 'px'; } }
   function closeNodeMenu() { if (nodeMenuEl) { nodeMenuEl.remove(); nodeMenuEl = null; } }
   const menuItem = (label, hint, fn) => h('button', { class: 'menu-item', type: 'button', onclick: () => { closeNodeMenu(); fn(); } },
     h('span', { text: label }), hint ? h('span', { class: 'menu-hint', text: hint }) : null);
@@ -7764,8 +7698,7 @@
               () => (t.cluster ? putInSection(n, t.cluster) : addToTopic(n, t.slug, t.name)))));
         }
         slot.append(...kids);
-        // the menu grew: keep it inside the window
-        if (nodeMenuEl) { const r = nodeMenuEl.getBoundingClientRect(); if (r.bottom > innerHeight - 8) nodeMenuEl.style.top = Math.max(8, innerHeight - r.height - 8) + 'px'; }
+        menuGrew();
       }).catch(() => {});
     }
     // subsections of its region (app/subsections.py): put it in one, make a new one with it, or take it out
@@ -7789,7 +7722,7 @@
           () => after(api('POST', `/api/subsections/${encodeURIComponent(x.id)}/remove`, { ids: [n.id] }))));
         kids.push(menuItem('New subsection…', 'with this paper; tick the others', () => editSubsection(n.cluster, null, [n.id])));
         slot.append(...kids);
-        if (nodeMenuEl) { const r = nodeMenuEl.getBoundingClientRect(); if (r.bottom > innerHeight - 8) nodeMenuEl.style.top = Math.max(8, innerHeight - r.height - 8) + 'px'; }
+        menuGrew();
       }).catch(() => {});
     }
     // unlink: just the notes it's linked to, the open note's first
@@ -8093,7 +8026,7 @@
     const slot = $('#discover-slot', pbody);
     if (!slot) return;
     if (!slot.firstChild) fillDiscover(slot, id);
-    const reduce = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const reduce = reducedMotion();
     slot.scrollIntoView({ block: 'start', behavior: reduce ? 'auto' : 'smooth' });
     if (flash) { slot.classList.remove('flash'); void slot.offsetWidth; slot.classList.add('flash'); }
     const tab = slot.querySelector('[role="tab"].on');
@@ -8656,7 +8589,6 @@
    *  ({len, marks: [from, to, when]}, counted in characters of text; an equation or a drawing counts as one).
    *  Nothing is wrapped with reduced motion, and nothing runs once the answer is finished (it is drawn plain). */
   const SOFT_MS = 300;
-  const calmQ = window.matchMedia ? window.matchMedia('(prefers-reduced-motion: reduce)') : null;
   // How long the frames of an answer being written take on this computer (a running mean of the last few). Where
   // they take over 50 ms (a computer that draws slowly, or a busy one), new words are shown plain: a 0.3 s fade is
   // three or four such frames, not a fade, and wrapping every stretch of new text and animating it was more work
@@ -8668,7 +8600,7 @@
     liveSlow = liveSlow ? liveMs > 34 : liveMs > 50;
   }
   function softNew(root, f, now) {
-    if (calmQ && calmQ.matches) return null;
+    if (reducedMotion()) return null;
     f = f || { len: 0, marks: [] };
     const parts = [];
     let len = 0;
@@ -8786,8 +8718,13 @@
     fitChatInput();  // a question kept from last time was put in the box while the chat was closed
     setTimeout(() => $('#chat-input').focus({ preventScroll: true }), 0);
   }
+  /** put `text` in the question box. Returns the box. */
+  function fillChat(text) { const ta = $('#chat-input'); ta.value = text; ta.dispatchEvent(new Event('input')); return ta; }
+  /** a question that was not sent goes back in the box, above what is there by now */
+  function putBack(question) { const rest = $('#chat-input').value; return fillChat(rest.trim() ? `${question}\n${rest}` : question); }
   /** the question box is as tall as what is in it, up to 160 px */
-  function fitChatInput() { const t = $('#chat-input'); if (!t.value) return; t.style.height = 'auto'; t.style.height = Math.min(160, t.scrollHeight + 2) + 'px'; }
+  function growChatInput() { const t = $('#chat-input'); t.style.height = 'auto'; t.style.height = Math.min(160, t.scrollHeight + 2) + 'px'; }
+  function fitChatInput() { if ($('#chat-input').value) growChatInput(); }
   function closeChat() { $('#chat').hidden = true; document.body.classList.remove('chat-open'); }
   /** What an earlier version kept of this paper's conversation, not known of which library: asked about (static/drafts.js). */
   async function askBefore(id) {
@@ -8897,10 +8834,15 @@
       if (e.status === 503) toastErr(e, 'Your last conversation is not shown');  // (its file can't be opened just now)
     }
   }
+  /** an answer is being written, and you are told to wait for it */
+  function answering() {
+    if (S.chatBusy) toast(`Wait for ${ai()} to finish the current answer first.`, 'info');
+    return S.chatBusy;
+  }
   /** Switch the chat to talk about one paper (id), some regions, or back to the whole library (null). Each scope keeps its
    *  own conversation. */
   function setChatScope(id, topics = null, general = false) {
-    if (S.chatBusy) { toast(`Wait for ${ai()} to finish the current answer first.`, 'info'); return false; }
+    if (answering()) return false;
     S.chatGeneral = !!general;
     if (general) { S.chatPaper = null; S.chatTopics = null; }
     else if (id) {
@@ -8915,15 +8857,16 @@
     if (S.chatPaper) askBefore(S.chatPaper.id);
     return true;
   }
+  /** whether Settings allow web search; not when they can't be read */
+  async function readWebAllowed() {
+    try { S.webAllowed = !!(await api('GET', '/api/privacy')).settings.web_search; } catch { S.webAllowed = false; }
+  }
   /** General: ask the agent anything, no library; it may search the web if Settings allow it. */
   async function chatGeneral() {
     if (setChatScope(null, null, true) === false) return;
     openChat();
     renderChat();
-    try {
-      const d = await api('GET', '/api/privacy');
-      S.webAllowed = !!(d && d.settings && d.settings.web_search);
-    } catch { S.webAllowed = false; }
+    await readWebAllowed();
     renderChatScope();
     renderChat();
   }
@@ -8939,7 +8882,7 @@
     const box = $('#cs-chips');
     if (!box) return;
     box.replaceChildren(...S.chatAttach.map((a, i) => h('span', { class: 'cs-chip', title: `${ATTACH_KIND[a.kind] || a.kind}: ${a.title}` },
-      h('span', { class: 'cs-chip-k', text: ATTACH_KIND[a.kind] || a.kind }), truncate(tt(a.title), 38),
+      h('span', { class: 'cs-chip-k', text: ATTACH_KIND[a.kind] || a.kind }), h('span', { class: 'cs-chip-t', text: truncate(tt(a.title), 38) }),
       h('button', { type: 'button', 'aria-label': `Remove ${a.title}`, text: '×', onclick: () => { S.chatAttach.splice(i, 1); saveAttach(); renderAttachChips(); renderChatScope(); } }))));
     const btn = $('#cs-attach');
     if (btn) btn.textContent = S.chatAttach.length ? 'Attach more…' : 'Attach…';
@@ -8992,7 +8935,7 @@
   function chatAboutTopics(topics) {
     if (!topics || !topics.length) return;
     if (setChatScope(null, topics) === false) return;
-    if (window.__rbResearch && window.__rbResearch.setMode) window.__rbResearch.setMode('quick');
+    if (window.__rbResearch) window.__rbResearch.setMode('quick');
     openChat();
     renderChat();
   }
@@ -9049,19 +8992,21 @@
   function chatAboutPaper(id) {
     if (!id) return;
     if (setChatScope(id) === false) return;
-    if (window.__rbResearch && window.__rbResearch.setMode) window.__rbResearch.setMode('quick');
+    if (window.__rbResearch) window.__rbResearch.setMode('quick');
     openChat();
   }
+  /** what the chat asks about: 'general', 'paper', 'topics' or 'library' */
+  const chatKind = () => (S.chatGeneral ? 'general' : S.chatPaper ? 'paper' : S.chatTopics && S.chatTopics.length ? 'topics' : 'library');
   // the globe's choice is kept per kind of chat (General, the library, regions, a paper): off until you turn it on
   S.chatWebBy = {};
   Object.defineProperty(S, 'chatWeb', { configurable: true,
-    get: () => !!S.chatWebBy[S.chatGeneral ? 'general' : S.chatPaper ? 'paper' : S.chatTopics && S.chatTopics.length ? 'topics' : 'library'],
-    set: (v) => { S.chatWebBy[S.chatGeneral ? 'general' : S.chatPaper ? 'paper' : S.chatTopics && S.chatTopics.length ? 'topics' : 'library'] = !!v; } });
+    get: () => !!S.chatWebBy[chatKind()],
+    set: (v) => { S.chatWebBy[chatKind()] = !!v; } });
   function renderChatScope() {
     const bar = $('#chat-scope'), title = $('.chat-title');
     const ta = $('#chat-input');
     if (!bar) return;
-    const mode = S.chatGeneral ? 'general' : (S.chatTopics && S.chatTopics.length && !S.chatPaper) ? 'topics' : S.chatPaper ? 'paper' : 'library';
+    const mode = chatKind();
     for (const b of document.querySelectorAll('.chat-modes button')) { const on = b.dataset.mode === mode; b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); }
     const gen = $('#chat-general');
     if (gen) gen.hidden = mode !== 'general';
@@ -9198,44 +9143,28 @@
     chatDrawnNodes = S.nodes.size;
     const kids = [];
     if (S.chatSummarised && S.chat.length) kids.push(h('div', { class: 'chat-earlier', text: 'Earlier messages in this conversation are kept as a short summary, which goes along with your questions.' }));
-    if (!S.chat.length && S.chatGeneral) {
-      const examples = [
+    if (!S.chat.length) {
+      const [about, examples] = S.chatGeneral ? [S.webAllowed ? `Ask ${ai()} anything. Turn on the globe by the question and it searches the web and links its sources. Your library isn’t sent.`
+          : `Ask ${ai()} anything. Your library isn’t sent. To let it search the web, turn that on in Settings › Library settings › Permissions.`, [
         'Explain the Bohm criterion intuitively, then with the math.',
         'What are good recent review papers on Hall thruster erosion?',
         'Help me plan an outline for a literature review chapter.',
-      ];
-      kids.push(h('div', { class: 'chat-empty' },
-        S.webAllowed ? `Ask ${ai()} anything. Turn on the globe by the question and it searches the web and links its sources. Your library isn’t sent.`
-          : `Ask ${ai()} anything. Your library isn’t sent. To let it search the web, turn that on in Settings › Library settings › Permissions.`,
-        examples.map((x) => h('button', { type: 'button', class: 'ex', text: x, onclick: () => { const ta = $('#chat-input'); ta.value = x; ta.dispatchEvent(new Event('input')); ta.focus(); } }))));
-    } else if (!S.chat.length && !S.chatPaper && S.chatTopics && S.chatTopics.length) {
-      const examples = [
-        'What do these papers agree on, and where do they disagree?',
-        'Summarise the main methods used across these papers.',
-        'What gaps or open questions do these papers leave?',
-      ];
-      kids.push(h('div', { class: 'chat-empty' },
-        `${AI()} reads every paper in ${S.chatTopics.map((t) => '“' + t.name + '”').join(' and ')} (title, your summary or the abstract) and the passages that best match your question, and cites them. Your private notes are never included.`,
-        examples.map((x) => h('button', { type: 'button', class: 'ex', text: x, onclick: () => { const ta = $('#chat-input'); ta.value = x; ta.dispatchEvent(new Event('input')); ta.focus(); } }))));
-    } else if (!S.chat.length && S.chatPaper) {
-      const examples = [
+      ]] : S.chatPaper ? [`${AI()} reads this paper, with your summary and notes on it, and answers with page citations. Private notes and highlights are left out.`, [
         'What is the main result, and what evidence supports it?',
         'Walk me through the key derivation step by step.',
         'What assumptions does this rely on, and where could it break?',
         'How does this compare with what I wrote in my summary?',
-      ];
-      kids.push(h('div', { class: 'chat-empty' },
-        `${AI()} reads this paper, with your summary and notes on it, and answers with page citations. Private notes and highlights are left out.`,
-        examples.map((x) => h('button', { type: 'button', class: 'ex', text: x, onclick: () => { const ta = $('#chat-input'); ta.value = x; ta.dispatchEvent(new Event('input')); ta.focus(); } }))));
-    } else if (!S.chat.length) {
-      const examples = [
+      ]] : S.chatTopics && S.chatTopics.length ? [`${AI()} reads every paper in ${S.chatTopics.map((t) => '“' + t.name + '”').join(' and ')} (title, your summary or the abstract) and the passages that best match your question, and cites them. Your private notes are never included.`, [
+        'What do these papers agree on, and where do they disagree?',
+        'Summarise the main methods used across these papers.',
+        'What gaps or open questions do these papers leave?',
+      ]] : [`${AI()} answers from your papers and notes, and cites the ones it used. Click a citation to open it.`, [
         'Which papers in my library discuss plasma instabilities, and how do their approaches differ?',
         'Summarise what my notes say about attention mechanisms.',
         'What open questions come up repeatedly across my notes?',
-      ];
-      kids.push(h('div', { class: 'chat-empty' },
-        `${AI()} answers from your papers and notes, and cites the ones it used. Click a citation to open it.`,
-        examples.map((x) => h('button', { type: 'button', class: 'ex', text: x, onclick: () => { const ta = $('#chat-input'); ta.value = x; ta.dispatchEvent(new Event('input')); ta.focus(); } }))));
+      ]];
+      kids.push(h('div', { class: 'chat-empty' }, about,
+        examples.map((x) => h('button', { type: 'button', class: 'ex', text: x, onclick: () => fillChat(x).focus() }))));
     }
     for (const m of S.chat) rememberSections(m.passages);
     const fresh = [];  // the messages drawn now (the rest are kept from before, already typeset)
@@ -9333,7 +9262,7 @@
     S.chatQueue.forEach((q, i) => kids.push(h('div', { class: 'msg user queued' },
       h('div', { class: 'msg-queued' }, h('span', { class: 'lbl', text: i ? `Queued (${i + 1})` : `Queued: sends when ${ai()} finishes` }),
         h('button', { class: 'btn btn-text btn-sm', type: 'button', text: 'Edit', title: 'Take it back into the box to change it',
-          onclick: () => { const [x] = S.chatQueue.splice(i, 1); const ta = $('#chat-input'); ta.value = ta.value.trim() ? `${x}\n${ta.value}` : x; ta.dispatchEvent(new Event('input')); ta.focus(); renderChat(); } }),
+          onclick: () => { const [x] = S.chatQueue.splice(i, 1); putBack(x).focus(); renderChat(); } }),
         h('button', { class: 'btn btn-text btn-sm', type: 'button', text: 'Remove', title: 'Don’t send this', onclick: () => { S.chatQueue.splice(i, 1); keepBox(); renderChat(); } })),
       h('div', { class: 'msg-body md', html: renderMD(q) }))));
     const keepTop = chatLog.scrollTop;
@@ -9480,9 +9409,7 @@
     if (!isHint && !isNudge) return null;
     const sendFollow = (text) => {
       if (S.chatBusy) return;
-      const ta = $('#chat-input');
-      if (!ta) return;
-      ta.value = text; ta.dispatchEvent(new Event('input'));
+      fillChat(text);
       sendChat();
     };
     return h('div', { class: 'msg-graded' },
@@ -9500,7 +9427,7 @@
       h('span', { class: 'msg-note', text: `${AI()} suggests a deep literature search for this` }),
       h('button', { class: 'btn btn-sm', type: 'button', text: `Deep research: ${truncate(m.deep, 60)}`,
         title: 'Search every paper index, screen every abstract, follow citations and write a report. You see the searches and choose how deep first.',
-        onclick: () => { if (S.chatBusy) { toast(`Wait for ${ai()} to finish the current answer first.`, 'info'); return; } window.__rbNovelty.send(m.deep, { mode: 'deep' }); } }));
+        onclick: () => { if (answering()) return; window.__rbNovelty.send(m.deep, { mode: 'deep' }); } }));
   }
   /** The papers a web-search answer names, as the same cards Find papers shows On deck (static/finder.js):
    *  Add to library, Open, PDF, a free copy, Dismiss. Each card follows the paper's current state On deck. */
@@ -9725,9 +9652,11 @@
     S.chatStopped = false;
     // Stop (the button, Esc; stopChat) and voice mode cutting in when you talk over the answer (static/voice.js):
     // what was written so far is kept
-    const ctl = window.AbortController ? new AbortController() : null;
+    const ctl = new AbortController();
     let soFar = '';
-    S.chatStop = () => { if (ctl) ctl.abort(); };
+    S.chatStop = () => ctl.abort();
+    /** it was not sent after all: out of the conversation again */
+    const unsend = () => { takeOut(S.chat.indexOf(pending) - 1); S.chatBusy = false; };
     if (!round) chatSent();  // your message glides to the top, and the answer is written below it (chatStartPin)
     renderChat();
     // paint only the live bubble while streaming, and keep the log pinned to the bottom unless scrolled up
@@ -9784,12 +9713,12 @@
           if (!pending.live) { pending.live = ' '; renderChat(); }
           live.push(t);
           if (S.voiceHook) S.voiceHook.live(t);  // t is the answer so far
-        }, ctl && ctl.signal);
+        }, ctl.signal);
         chats.journal(chatKey(), [pending, answerOf(r)]);
         await live.drain();  // the rest is revealed (quickly) before the answer is drawn complete
       } catch (e) {
         live.cancel();
-        if (ctl && ctl.signal.aborted) {
+        if (ctl.signal.aborted) {
           const said = noAskMarkers(noMemoryTag(soFar)).trim();
           r = { answer: S.chatStopped ? closeCutBlock(heldMD(said).trim()) : said, cut: true, stopped: !!S.chatStopped };
         } else if (e.claude || S.chatGeneral || round || pending.web) throw e;
@@ -9821,26 +9750,22 @@
         return;
       }
       if (usageHeld(e)) {  // you chose Stop at the plan warning (or the limit is reached): nothing failed, it wasn't sent
-        takeOut(S.chat.indexOf(pending) - 1);
-        S.chatBusy = false;
+        unsend();
         renderChat();
-        const ta = $('#chat-input');
-        if (ta) { ta.value = ta.value.trim() ? `${question}\n${ta.value}` : question; ta.dispatchEvent(new Event('input')); ta.focus(); }
+        putBack(question).focus();
         toast(usageNote(e), 'info', { ms: 8000 });
         unqueueChat();
         return;
       }
       if (e.status === 409 && e.data && e.data.code === 'compact_required') {  // nearly as long as the AI holds: ask first
-        takeOut(S.chat.indexOf(pending) - 1);
-        S.chatBusy = false;
+        unsend();
         renderChat();
         if (window.__rbCompact) setTimeout(() => window.__rbCompact.required(question, opts, e.data), 0);
         else { const ta = $('#chat-input'); if (ta && !ta.value) ta.value = question; }
         return;
       }
       if (e.status === 409 && (S.chatGeneral || pending.web)) {  // your own writing + web search: confirm once (Settings keep it)
-        takeOut(S.chat.indexOf(pending) - 1);
-        S.chatBusy = false;
+        unsend();
         unqueueChat();
         renderChat();
         const ok = await confirmDialog('Send your own notes along with web search?',
@@ -9851,7 +9776,7 @@
           setTimeout(() => sendChat(question, opts), 0);  // after this call's cleanup (finally) has run
           return;
         }
-        const ta = $('#chat-input'); if (ta && !ta.value) { ta.value = question; ta.dispatchEvent(new Event('input')); }
+        if (!$('#chat-input').value) fillChat(question);
         return;
       }
       userMsg.failed = true;
@@ -9915,7 +9840,7 @@
   }
   /** A question that has no answer, asked again (it is in the conversation once, at its end now). Its images were not kept. */
   async function askAgain(m) {
-    if (S.chatBusy) { toast(`Wait for ${ai()} to finish the current answer first.`, 'info'); return; }
+    if (answering()) return;
     if (claudeBlocked()) return;
     // another window may have it answered by now, or just be at it
     if (await chats.isElsewhere(chatKey(), m)) { renderChat(); return; }
@@ -9924,10 +9849,8 @@
     if (!unanswered(m)) { renderChat(); return; }
     const q = m.sel ? `${m.content}\n\nThis is about the passage on p. ${m.sel.page}: “${m.sel.text}”` : m.content;
     if (!m.imagesDropped) { sendChat(q, { again: m, ...(m.make ? { make: m.make } : {}) }); return; }
-    const ta = $('#chat-input');
-    ta.value = ta.value.trim() ? `${q}\n${ta.value}` : q;
     takeOut(S.chat.indexOf(m), 1);
-    ta.dispatchEvent(new Event('input')); ta.focus();
+    putBack(q).focus();
     persistChat(); renderChat();
     toast(`The question is back in the box. ${m.imagesDropped === 1 ? 'Its image was' : 'Its images were'} not kept: attach ${m.imagesDropped === 1 ? 'it' : 'them'} again, then send.`, 'info');
   }
@@ -9955,7 +9878,7 @@
     sendChat(q, images.length ? { images } : {});
   });
   // LaTeX helper first, so its autocomplete gets Enter before "send" does
-  const chatLE = latex($('#chat-input'), $('#chat-preview'));
+  latex($('#chat-input'), $('#chat-preview'));
   $('#chat-input').addEventListener('input', () => { const p = $('#chat-preview'); if (!/[$\\]/.test($('#chat-input').value)) p.innerHTML = ''; });
   $('#chat-input').addEventListener('keydown', (e) => {
     // Esc while an answer is written stops it (a popup of the LaTeX helper takes Esc first)
@@ -9966,8 +9889,7 @@
   $('#btn-chat-send').addEventListener('click', (e) => {
     if (S.chatBusy && S.chatStop) { e.preventDefault(); e.stopImmediatePropagation(); stopChat(); $('#chat-input').focus(); }
   }, true);
-  void chatLE;
-  $('#chat-input').addEventListener('input', (e) => { const t = e.target; t.style.height = 'auto'; t.style.height = Math.min(160, t.scrollHeight + 2) + 'px'; });
+  $('#chat-input').addEventListener('input', growChatInput);
   // A question being typed (Drafts) is back in the box the next time the app opens, until it is sent or deleted.
   $('#chat-input').addEventListener('input', () => firstStatus.then(keepBox));
   firstStatus.then(async () => {
@@ -10094,7 +10016,7 @@
     const [base, stamp] = t.key.split('~');
     chatPicked = stamp ? '' : base;  // the current conversation of a scope, picked: it opens however old it is
     let ok;
-    if (base === 'general') { ok = setChatScope(null, null, true); if (ok !== false) { try { const d = await api('GET', '/api/privacy'); S.webAllowed = !!(d && d.settings && d.settings.web_search); } catch { S.webAllowed = false; } } }
+    if (base === 'general') { ok = setChatScope(null, null, true); if (ok !== false) { await readWebAllowed(); } }
     else if (base === 'library') ok = setChatScope(null);
     else if (base.startsWith('paper-')) ok = setChatScope(base.slice(6));
     else if (base.startsWith('topics-')) {
@@ -10126,7 +10048,7 @@
   const csWeb = $('#cs-web');
   if (csWeb) csWeb.addEventListener('change', (e) => { S.chatWeb = e.target.checked; renderChatScope(); });
   // web search is offered in every scope when Settings allow it (read at start, and when the setting is changed)
-  api('GET', '/api/privacy').then((d) => { S.webAllowed = !!(d && d.settings && d.settings.web_search); renderChatScope(); }).catch(() => {});
+  readWebAllowed().then(renderChatScope);
   window.addEventListener('rb:privacy-settings', (e) => { S.webAllowed = !!(e.detail && e.detail.web_search); renderChatScope(); });
   $('#cs-related').addEventListener('change', (e) => { S.chatRelated = e.target.checked; });
   // (dictation mic wiring lives in static/dictation.js)
@@ -10325,9 +10247,8 @@
     try {
       const out = await api('POST', `/api/notes/${encodeURIComponent(id)}/refresh-metadata`, { keep_edits: true });
       const m = out.metadata || {};
-      const names = { crossref: 'Crossref', datacite: 'DataCite', arxiv: 'arXiv', pubmed: 'PubMed', openlibrary: 'Open Library', osti: 'OSTI', ntrs: 'NASA NTRS', 'translation-server': 'Zotero translation-server', s2: 'Semantic Scholar', page: 'the article page' };
       if (!m.found) toast('No record found for this paper’s identifiers. You can edit the details by hand.', 'info');
-      else toast(m.changed ? `Metadata updated from ${names[m.source] || m.source}.` : `Metadata already matches ${names[m.source] || m.source}.`, 'ok');
+      else toast(m.changed ? `Metadata updated from ${META_FROM[m.source] || m.source}.` : `Metadata already matches ${META_FROM[m.source] || m.source}.`, 'ok');
       if (S.cur && S.cur.id === id) await reloadCur();
       refreshGraph();
     } catch (e) {
@@ -10708,24 +10629,14 @@
       description: 'Starts a 3-step graded help question: Socratic hint first, then nudge, then full grounded answer.',
       run: () => {
         openChat();
-        const ta = $('#chat-input');
-        if (ta) {
-          const cur = ta.value.trim();
-          ta.value = cur ? `Give me a Socratic hint (step 1/3, do not spoil the full answer yet) for: ${cur}`
-            : 'Give me a Socratic hint (step 1/3, do not spoil the full answer yet) for: ';
-          ta.dispatchEvent(new Event('input')); ta.focus();
-        }
+        fillChat(`Give me a Socratic hint (step 1/3, do not spoil the full answer yet) for: ${$('#chat-input').value.trim()}`).focus();
       } });
     CMD.register({ id: 'study.quiz', title: 'Quiz me on the current paper or library', group: 'Research',
       aliases: ['quiz', 'test me', 'flashcards', 'check understanding', 'questions'],
       description: 'Generates 3 grounded conceptual/quantitative quiz questions from your current scope, one at a time.',
       run: () => {
         openChat();
-        const ta = $('#chat-input');
-        if (ta) {
-          ta.value = 'Quiz me with 3 grounded questions from these papers (mix conceptual and quantitative). Ask question 1 first, wait for my answer, and cite exact pages when grading me.';
-          ta.dispatchEvent(new Event('input')); ta.focus();
-        }
+        fillChat('Quiz me with 3 grounded questions from these papers (mix conceptual and quantitative). Ask question 1 first, wait for my answer, and cite exact pages when grading me.').focus();
       } });
   }
   function toggleReadingFocus(force) {
@@ -10980,17 +10891,17 @@
       if (el && (now === was || !now || !now.matches('input, textarea, select, [contenteditable]'))) el.focus();
     }, ms);
   }
-  window.__rb = { S, cursorTo, renderMD, renderAnswerMD, mdBlocks, partialMD, refreshGraph, openNote, linkGeom, relayout, nodeRadius, drawnRadius, kick, get fg() { return fg; }, get cards() { return cards.map((c) => ({ id: c.id, p: c.p, box: c.L && [c.L.x0, c.L.y0, c.L.w, c.L.h] })); },
+  window.__rb = { S, cursorTo, renderMD, renderAnswerMD, refreshGraph, openNote, linkGeom, relayout, nodeRadius, drawnRadius, kick, get fg() { return fg; }, get cards() { return cards.map((c) => ({ id: c.id, p: c.p, box: c.L && [c.L.x0, c.L.y0, c.L.w, c.L.h] })); },
     // tests: why the map is drawing (it should stop once nothing moves)
     get motionState() { return { level: litLevel(), fade: hold.fade, holding: holding(), seen: hold.seen, since: hold.since, pulses: pulses.length,
       tween: !!motion.tween, floating: floating(), animUntilIn: Math.round(animUntil - performance.now()) }; } };
   // hooks for static/review.js and static/views.js (review mode, critique history, graph views)
   Object.assign(window.__rb, {
-    h, api, toast, toastErr, latex, mdEl, ago, fmtDate, truncate, kick, closeMenus, flushSave, reloadCur, nodeRadius, applyClaude, loadStatus,
+    h, api, toast, toastErr, latex, mdEl, ago, fmtDate, truncate, kick, closeMenus, flushSave, reloadCur, applyClaude, loadStatus,
     setNodeFilter(fn) { S.nodeFilter = typeof fn === 'function' ? fn : null; kick(400); },
     setHidden(set) { S.hidden = set && set.size ? set : null; S.focusCache = null; configureLinkForce(); kick(400); },
-    chatHistory, drewOn, chatKey, chatBusy: () => !!S.chatBusy, stoppable, stopChat,
-    chooseSection, intoSection, renderChat, chatFollowing: () => chatFollow, usageHeld, usageNote, paintLive, paintLiveMD, chatKeep, chatSent, partialMD, streamRenderer, chatPassages, apiStream, openChat, sendChat,
+    chatHistory, drewOn, chatKey, chatBusy: () => !!S.chatBusy, stoppable,
+    chooseSection, intoSection, renderChat, chatFollowing: () => chatFollow, usageHeld, usageNote, paintLiveMD, chatKeep, chatSent, partialMD, streamRenderer, chatPassages, putBack, openChat, sendChat,
     // where you're reading in the chat (static/mobile.js: kept when the window narrows into the phone layout)
     chatPlace: () => (!$('#chat').hidden && !chatFollow ? (chatLastPlace || chatAnchor()) : null),
     chatDone, chatAboutPaper, chatAboutTopics, chatGeneral, setChatScope, nodeType, working, thinkMark, claudeBlocked, confirmDialog, nothing, nothingFound, saveNow, unsaved, askBeforeClose, errText,
@@ -11000,14 +10911,13 @@
     queueSave, centerOn, closePanel, persistChat, saveAsked, answerSaved, unanswered, takeOut, Drafts, offerKept,
     // static/questions.js: a note type with its own panel ({label, render(note) -> nodes}) and the parts it reuses
     registerRenderer(type, r) { (S.renderers || (S.renderers = {}))[type] = r; if (S.cur && S.cur.type === type && !panel.hidden) renderPanel(); },
-    titleField, unreadableNote, changedElsewhere, changedNow, section, renderTags, renderBacklinks, renderLinked, renderDanger, renderMD, autosize, renderPanel,
+    titleField, unreadableNote, changedElsewhere, changedNow, section, renderTags, renderBacklinks, renderLinked, renderDanger, autosize,
     // static/shortcuts.js (keyboard commands, palette actions, tour)
-    openMenu, addById, openChat, closeChat, closeExplain, focusRegion, unfocusRegion, newNote, runCritique, updateSearch, setShowSim, setLines, linkDrawn, linkNotes, unlinkNotes, moveToRegion, offerCreate,
+    openMenu, addById, closeChat, focusRegion, unfocusRegion, newNote, runCritique, updateSearch, setShowSim, setLines, linkDrawn, linkNotes, unlinkNotes, moveToRegion,
     pickPdf: () => $('#pdf-input').click(),
     upload, task,
     zoomFit: () => fg && smoothFit(T(700), 70), mapLabel,
     smoothFit,
-    chooseRegion,
   });
   boot();
   // when started from the app icon, the server stops a few minutes after the last window closes: say we're here

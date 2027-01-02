@@ -12,11 +12,7 @@
   const rb = window.__rb;
   if (!rb) return;
   const { S, h, toast, toastErr, renderMD } = rb;
-  const $ = (sel, root = document) => root.querySelector(sel);
-  const LS = {
-    get(k, d) { try { const v = localStorage.getItem('rb.' + k); return v === null ? d : JSON.parse(v); } catch { return d; } },
-    set(k, v) { try { localStorage.setItem('rb.' + k, JSON.stringify(v)); } catch { /* private window */ } },
-  };
+  const { $, LS, addCSS } = RB.dom;
   const NOTICE = () => `${RB.AIName()} can only read your library here — it can’t browse, click, or touch anything else.`;
 
   const CSS = `
@@ -48,9 +44,7 @@
   .rs-step.error .nt { color: var(--red); white-space: normal; }
   .rs-time { font-variant-numeric: tabular-nums; }
   `;
-  const style = document.createElement('style');
-  style.textContent = CSS;
-  document.head.appendChild(style);
+  addCSS(CSS);
 
   // ====================================================================== mode toggle
   // Novelty (static/novelty.js): what you type is an idea, checked against the published literature
@@ -113,7 +107,7 @@
   /** POST + read the research SSE stream. on(event, data) for step / delta / reset; resolves with `done`. */
   async function stream(body, on, signal) {
     const opt = { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' }, body: JSON.stringify(body) };
-    if (signal) { opt.signal = signal; if (rb.stoppable) rb.stoppable(opt, signal); }  // Stop ends the research on the server too
+    if (signal) { opt.signal = signal; rb.stoppable(opt, signal); }  // Stop ends the research on the server too
     const res = await fetch('/api/research/stream', opt);
     if (!res.ok) {
       let d = null;
@@ -122,32 +116,10 @@
       err.status = res.status; err.data = d;
       throw err;
     }
-    const reader = res.body.getReader();
-    const dec = new TextDecoder();
-    let buf = '', done = null;
-    const handle = (frame) => {
-      let ev = 'message';
-      const data = [];
-      for (const line of frame.split('\n')) {
-        if (line.startsWith('event:')) ev = line.slice(6).trim();
-        else if (line.startsWith('data:')) data.push(line.slice(5).replace(/^ /, ''));
-      }
-      if (!data.length) return;
-      let d;
-      try { d = JSON.parse(data.join('\n')); } catch { return; }
-      if (ev === 'done') done = d;
-      else if (ev === 'error') throw new Error(d.detail || 'Research failed');
-      else on(ev, d);
-    };
-    for (;;) {
-      const { value, done: end } = await reader.read();
-      if (value) buf += dec.decode(value, { stream: true });
-      buf = buf.replace(/\r\n?/g, '\n');
-      let i;
-      while ((i = buf.indexOf('\n\n')) !== -1) { const f = buf.slice(0, i); buf = buf.slice(i + 2); handle(f); }
-      if (end) break;
-    }
-    if (buf.trim()) handle(buf);
+    const done = await window.RB.readEvents(res, (ev, d) => {
+      if (ev === 'error') throw new Error(d.detail || 'Research failed');
+      on(ev, d);
+    });
     if (!done) throw new Error('The research stream ended early');
     if (window.RBBlocks) window.RBBlocks.wrote(done.answer || done.text || '');  // (its blocks may be fixed without a click)
     return done;
@@ -160,7 +132,7 @@
 
   async function send(question, { fast: f } = {}) {
     if (S.chatBusy) return;
-    if (rb.claudeBlocked && rb.claudeBlocked()) return;
+    if (rb.claudeBlocked()) return;
     const history = S.chat.filter((m) => !m.pending && !m.error && !rb.unanswered(m)).map((m) => ({ role: m.role, content: m.content, ...rb.drewOn(m) }));
     const userMsg = { role: 'user', content: question };
     const msg = { role: 'assistant', mode: 'research', pending: true, start: Date.now(), steps: [], live: '', question };
@@ -168,10 +140,10 @@
     rb.saveAsked(question);  // as it is asked (static/app.js)
     S.chatBusy = true;
     // Stop (the button, Esc: app.js stopChat) ends the research; what was written so far stays, marked Stopped
-    const ctl = window.AbortController ? new AbortController() : null;
+    const ctl = new AbortController();
     S.chatStopped = false;
-    S.chatStop = ctl ? () => ctl.abort() : null;
-    if (rb.chatSent) rb.chatSent();  // your message glides to the top; the answer is written below it
+    S.chatStop = () => ctl.abort();
+    rb.chatSent();  // your message glides to the top; the answer is written below it
     rb.renderChat();
     const log = $('#chat-log');
     // revealed at a steady pace (static/app.js streamRenderer); msg.live is what is shown so far
@@ -200,22 +172,21 @@
         } else if (ev === 'reset') {
           text = ''; answering = false; msg.live = ''; live.cancel(); rb.renderChat();
         }
-      }, ctl && ctl.signal);
+      }, ctl.signal);
       await live.drain();
       Object.assign(msg, { pending: false, live: '', saying: '', content: r.answer || text, sources: r.sources || [], passages: r.passages || [], ...(r.given ? { given: r.given } : {}), ...(r.left_out ? { left_out: r.left_out } : {}),
         ...(r.citecheck ? { citecheck: r.citecheck } : {}),  // static/citecheck.js marks what could not be confirmed
         steps: r.steps || msg.steps, timing: r.timing || {}, ended: r.ended, elapsed: Date.now() - msg.start });
     } catch (e) {
       live.cancel();
-      if (ctl && ctl.signal.aborted) {  // stopped: the answer so far is kept
+      if (ctl.signal.aborted) {  // stopped: the answer so far is kept
         Object.assign(msg, { pending: false, live: '', content: text.trim(), cut: true, stopped: !!S.chatStopped,
           steps: msg.steps.map((s) => (s.status === 'running' ? { ...s, status: 'done', note: 'stopped' } : s)), ended: 'stopped', elapsed: Date.now() - msg.start });
         return;
       }
-      if (rb.usageHeld && rb.usageHeld(e)) {  // held back at the plan warning: back in the box, not an error
+      if (rb.usageHeld(e)) {  // held back at the plan warning: back in the box, not an error
         rb.takeOut(S.chat.indexOf(msg) - 1); rb.persistChat();
-        const ta = $('#chat-input');
-        if (ta) { ta.value = ta.value.trim() ? `${question}\n${ta.value}` : question; ta.dispatchEvent(new Event('input')); }
+        rb.putBack(question);
         toast(rb.usageNote(e), 'info', { ms: 8000 });
         return;
       }
@@ -225,7 +196,7 @@
     } finally {
       S.chatBusy = false; S.chatStop = null; S.chatStopped = false;
       rb.renderChat();
-      if (rb.chatDone) rb.chatDone();  // send what was queued meanwhile (static/app.js)
+      rb.chatDone();  // send what was queued meanwhile (static/app.js)
     }
   }
 
@@ -283,7 +254,7 @@
       const lbl = m.live ? `${RB.AIName()}, writing…` : `${RB.AIName()}, researching…`;
       const hd = h('div', { class: 'machine-head' },
         h('span', { class: 'think-lbl', text: lbl }),
-        rb.thinkMark ? rb.thinkMark({ mode: 'research' }) : null);
+        rb.thinkMark({ mode: 'research' }));
       return h('div', { class: 'msg assistant' }, h('div', { class: 'machine streaming', 'aria-live': 'polite' },
         hd, trail(m),
         m.live ? null : h('div', { class: 'rs-saying', text: m.saying || '' }),
