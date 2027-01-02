@@ -17,7 +17,7 @@ import pytest
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from research_brain.agents.base import Backend as _Backend, Detection as _Detection  # noqa: E402
+from fake_ai import FakeAI  # noqa: E402
 from rb_app import load_server  # noqa: E402
 
 PAPER_A = """[[page 1]]
@@ -54,22 +54,16 @@ collisional-radiative model.
 """
 
 
-class FakeAgent(_Backend):
-    """Replies from `reply(prompt)`; records every prompt it is sent."""
+class FakeAgent(FakeAI):
+    """Answers every prompt with `reply`, or with what reply(prompt) gives."""
 
     def __init__(self, reply, id="fakecards", kind="cli", available=True):
-        self.id, self.name, self.kind, self.home, self.cost_note = id, f"Fake {id}", kind, "https://example.invalid", ""
+        super().__init__(id, kind, available=available)
         self.reply = reply
-        self.prompts: list[str] = []
-        self._available = available
-
-    def detect(self):
-        return _Detection(self._available, version="1", path="/fake", signed_in=True)
 
     def ask_stream(self, prompt, *, system="", timeout=180):
         self.prompts.append(prompt)
-        out = self.reply(prompt) if callable(self.reply) else self.reply
-        yield out
+        yield self.reply(prompt) if callable(self.reply) else self.reply
 
 
 def cards_json(*cards):

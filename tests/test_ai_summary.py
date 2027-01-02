@@ -16,28 +16,19 @@ import rb_app
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from research_brain.agents.base import Backend as _Backend, Detection as _Detection  # noqa: E402
+from fake_ai import FakeAI, use as _use  # noqa: E402
 from rb_shared import sse_events as _sse  # noqa: E402,F401
 
 
-class FakeBackend(_Backend):
-    """An agent that records every prompt it was sent and answers from a script."""
-
-    def __init__(self, id="sumfake", kind="cli", script=()):
-        self.id, self.name, self.kind, self.home, self.cost_note = id, f"Fake {id}", kind, "https://example.invalid", ""
-        self.script = list(script)
-        self.prompts: list[str] = []
-
-    def detect(self):
-        return _Detection(True, version="1", path="/fake", signed_in=True)
+class FakeBackend(FakeAI):
+    """Answers in two pieces, so the stream has more than one delta."""
+    otherwise = "## In one paragraph\nA summary."
 
     def ask_stream(self, prompt, *, system="", timeout=180):
-        self.prompts.append(prompt)
-        reply = self.script.pop(0) if self.script else "## In one paragraph\nA summary."
-        # two pieces, so the stream has more than one delta
-        half = len(reply) // 2
-        yield reply[:half]
-        yield reply[half:]
+        for reply in super().ask_stream(prompt):
+            half = len(reply) // 2
+            yield reply[:half]
+            yield reply[half:]
 
 
 @pytest.fixture()
@@ -54,13 +45,6 @@ def server(tmp_path, monkeypatch):
     from fastapi.testclient import TestClient
     with TestClient(srv.app) as c:
         yield srv, c
-
-
-def _use(srv, fb):
-    from research_brain import agents
-    agents.register(fb)
-    agents.set_active(fb.id)
-    return fb
 
 
 PAPER_TEXT = ("[[page 1]]\nAbstract. Breathing mode oscillations in Hall thrusters arise from an ionisation "
@@ -134,7 +118,7 @@ def test_store_roundtrip(tmp_path):
 # ---------------------------------------------------------------- endpoints
 def test_get_post_cache_refresh_delete(server):
     srv, c = server
-    fb = _use(srv, FakeBackend(script=["## In one paragraph\nFirst summary.", "## In one paragraph\nSecond one."]))
+    fb = _use(FakeBackend(script=["## In one paragraph\nFirst summary.", "## In one paragraph\nSecond one."]))
     p = _paper(srv, c)
     nid = p["id"]
     assert c.get(f"/api/notes/{nid}/ai-summary").json() == {"text": ""}
@@ -144,7 +128,7 @@ def test_get_post_cache_refresh_delete(server):
     assert r.status_code == 200, r.text
     d = r.json()
     assert d["text"] == "## In one paragraph\nFirst summary." and d["source"] == "full" and d["at"]
-    assert d["agent"] == "Fake sumfake" and "cached" not in d
+    assert d["agent"] == "Fake pfake" and "cached" not in d
     assert len(fb.prompts) == 1
     sent = fb.prompts[0]
     assert "FULL PAPER TEXT" in sent and "20 kHz" in sent and "Hall thruster oscillations" in sent
@@ -181,7 +165,7 @@ def test_get_post_cache_refresh_delete(server):
 
 def test_stream_emits_delta_and_done_and_stores(server):
     srv, c = server
-    fb = _use(srv, FakeBackend(script=["## In one paragraph\nStreamed summary text."]))
+    fb = _use(FakeBackend(script=["## In one paragraph\nStreamed summary text."]))
     p = _paper(srv, c)
     nid = p["id"]
     r = c.post(f"/api/notes/{nid}/ai-summary/stream")
@@ -206,7 +190,7 @@ def test_stream_emits_delta_and_done_and_stores(server):
 
 def test_stream_empty_answer_is_an_error(server):
     srv, c = server
-    _use(srv, FakeBackend(script=["   "]))
+    _use(FakeBackend(script=["   "]))
     p = _paper(srv, c)
     evs = _sse(c.post(f"/api/notes/{p['id']}/ai-summary/stream").text)
     assert evs[-1][0] == "error" and "empty" in evs[-1][1]["detail"]
@@ -215,7 +199,7 @@ def test_stream_empty_answer_is_an_error(server):
 
 def test_refusals(server):
     srv, c = server
-    fb = _use(srv, FakeBackend())
+    fb = _use(FakeBackend())
     paper = _paper(srv, c)
     frag = c.post("/api/notes", json={"type": "fragment", "parent": paper["id"], "quote": "q", "body": "b",
                                       "private": False}).json()
@@ -237,7 +221,7 @@ def test_refusals(server):
 
 def test_abstract_only(server):
     srv, c = server
-    fb = _use(srv, FakeBackend())
+    fb = _use(FakeBackend())
     p = _paper(srv, c, text=None, abstract="Breathing mode oscillations in Hall thrusters, 20 kHz.")
     d = c.post(f"/api/notes/{p['id']}/ai-summary").json()
     assert d["source"] == "abstract"
@@ -250,7 +234,7 @@ def test_abstract_only(server):
 
 def test_long_paper_is_digested(server, monkeypatch):
     srv, c = server
-    fb = _use(srv, FakeBackend())
+    fb = _use(FakeBackend())
     monkeypatch.setattr(srv, "CLAUDE_CONTEXT_CHARS", 2000)
     text = "OPENINGWORDS " + "middle text. " * 2000 + " CLOSINGWORDS"
     p = _paper(srv, c, text=text)
@@ -263,7 +247,7 @@ def test_long_paper_is_digested(server, monkeypatch):
 
 def test_local_server_agent_gets_no_diagrams(server):
     srv, c = server
-    fb = _use(srv, FakeBackend(id="localfake", kind="local-server"))
+    fb = _use(FakeBackend(id="localfake", kind="local-server"))
     p = _paper(srv, c)
     assert c.post(f"/api/notes/{p['id']}/ai-summary").status_code == 200
     sent = fb.prompts[0]
@@ -272,7 +256,7 @@ def test_local_server_agent_gets_no_diagrams(server):
 
 def test_deleting_the_paper_removes_its_summary(server):
     srv, c = server
-    _use(srv, FakeBackend())
+    _use(FakeBackend())
     p = _paper(srv, c)
     other = _paper(srv, c, title="Another paper")
     c.post(f"/api/notes/{p['id']}/ai-summary")

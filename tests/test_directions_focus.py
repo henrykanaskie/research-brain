@@ -3,6 +3,7 @@ Focus (app/focus.py), which is local only."""
 from __future__ import annotations
 
 from test_questions import FX, Q_ANSWER, Q_TITLE, Recorder, add_question, evidence, library, server  # noqa: F401
+from fake_ai import using
 
 
 def _keep_two(c, q):
@@ -19,15 +20,12 @@ def test_directions_for_questions_and_topics_preview_controls_and_safeguards(ser
     sources and the answer left out unless ticked, logged like every AI call. For a topic: private members
     are left out and an unknown topic is 404."""
     srv, c = server
-    from research_brain import agents, topics as T
+    from research_brain import topics as T
     ids = library(srv, c)
     q = add_question(c)
     c.put(f"/api/notes/{q['id']}", json={"answer": Q_ANSWER})
     kept = _keep_two(c, q)
-    fb = Recorder(replies=["## Gaps\n- None [[%s]] p. 1" % ids["breathing"]])
-    agents.register(fb)
-    agents.set_active(fb.id)
-    try:
+    with using(Recorder(replies=["## Gaps\n- None [[%s]] p. 1" % ids["breathing"]])) as fb:
         # a private question (the default): refused, nothing sent
         r = c.post(f"/api/questions/{q['id']}/directions", json={"dry": True})
         assert r.status_code == 403 and "private" in r.json()["detail"]
@@ -48,7 +46,7 @@ def test_directions_for_questions_and_topics_preview_controls_and_safeguards(ser
         assert FX["notes"]["idea_te"]["body"][:60] not in sent  # a private note's evidence never goes
         assert r.json()["run"]["text"].startswith("## Gaps") and len(r.json()["runs"]) == 1
         # ticking the answer sends it
-        fb.replies = ["ok"]
+        fb.script = ["ok"]
         c.post(f"/api/questions/{q['id']}/directions", json={"include_answer": True})
         assert Q_ANSWER in fb.prompts[-1]
         assert len(c.post(f"/api/questions/{q['id']}/directions", json={"dry": True}).json()["runs"]) == 2
@@ -60,15 +58,13 @@ def test_directions_for_questions_and_topics_preview_controls_and_safeguards(ser
         c.put(f"/api/notes/{ids['breathing']}", json={"summary": "Breathing mode: an ionization instability at 10-30 kHz."})
         secret = c.post("/api/notes", json={"type": "note", "title": "My unpublished idea", "body": "Zanzibar quokka trick for thrusters"}).json()
         t = T.create_topic(srv.store, "Oscillations", members=[ids["breathing"], secret["id"]])
-        fb.replies = ["## Gaps\n- x"]
+        fb.script = ["## Gaps\n- x"]
         pv = c.post(f"/api/topics/{t['slug']}/directions", json={"dry": True}).json()
         assert [s["id"] for s in pv["used"]] == [ids["breathing"]]
         assert any(s["id"] == secret["id"] and s["why"] == "private" for s in pv["left_out"])
         r = c.post(f"/api/topics/{t['slug']}/directions", json={})
         assert r.status_code == 200 and "Zanzibar" not in fb.prompts[-1] and "Oscillations" in fb.prompts[-1]
         assert c.post("/api/topics/nope/directions", json={"dry": True}).status_code == 404
-    finally:
-        agents.unregister(fb.id)
 
 
 def test_focus_finds_the_passages_for_a_question_without_ai(server, monkeypatch):
@@ -90,15 +86,11 @@ def test_focus_finds_the_passages_for_a_question_without_ai(server, monkeypatch)
 
 def test_writing_help_sends_only_what_you_tick(server):
     srv, c = server
-    from research_brain import agents
     ids = library(srv, c)
     secret = c.post("/api/notes", json={"type": "note", "title": "Lab secret", "body": "Zanzibar quokka trick for thrusters"}).json()
     draft = c.post("/api/notes", json={"type": "note", "title": "Chapter 2 draft",
                                        "body": f"The breathing mode [[{ids['breathing']}]] and our trick [[{secret['id']}]]. My private sentence about walrus calibration."}).json()
-    fb = Recorder(replies=["A paragraph [[%s]] p. 1." % ids["breathing"]])
-    agents.register(fb)
-    agents.set_active(fb.id)
-    try:
+    with using(Recorder(replies=["A paragraph [[%s]] p. 1." % ids["breathing"]])) as fb:
         pv = c.post(f"/api/notes/{draft['id']}/write", json={"dry": True, "request": "Turn this into a paragraph"}).json()
         by = {s["id"]: s for s in pv["sources"]}
         assert by[ids["breathing"]]["allowed"] and not by[secret["id"]]["allowed"]
@@ -113,13 +105,11 @@ def test_writing_help_sends_only_what_you_tick(server):
         assert r.json()["text"].startswith("A paragraph")
         # made shareable, and ticked: the draft goes
         c.post(f"/api/notes/{draft['id']}/privacy", json={"private": False})
-        fb.replies = ["ok"]
+        fb.script = ["ok"]
         c.post(f"/api/notes/{draft['id']}/write", json={"request": "Tighten", "include_draft": True, "sources": [ids["breathing"]]})
         assert "walrus" in fb.prompts[-1]
         # not ticked: it doesn't
-        fb.replies = ["ok"]
+        fb.script = ["ok"]
         c.post(f"/api/notes/{draft['id']}/write", json={"request": "Tighten", "include_draft": False, "sources": [ids["breathing"]]})
         assert "walrus" not in fb.prompts[-1]
         assert "writing help" in (srv.store.root / "state" / "ai_log.jsonl").read_text(encoding="utf-8")
-    finally:
-        agents.unregister(fb.id)

@@ -5,21 +5,17 @@ gets that paper whole; chat answers run at the effort the user chose (Answer dep
 item through. Fake agents and a fake CLI only."""
 from __future__ import annotations
 
+import functools
 import json
 import sys
 
 import pytest
 
-from test_privacy import FakeBackend, _library, _sse, _use, server  # noqa: F401  (server: the fixture)
+from fake_ai import ask, FakeAI as FakeBackend, using
+from test_privacy import _library, _sse, server  # noqa: F401  (server: the fixture)
 from test_security import FAKE_CLI
 
-
-def _general(c, q, **more):
-    r = c.post("/api/general/stream", json={"question": q, "history": [], "web": False, **more})
-    assert r.status_code == 200, r.text
-    ev = _sse(r.text)
-    assert ev[-1][0] == "done", ev[-1]
-    return ev[-1][1]
+_general = functools.partial(ask, url="/api/general/stream", web=False)
 
 
 RULES = "MORE THINGS THE APP CAN MAKE"
@@ -44,8 +40,7 @@ def test_the_base_prompt_asks_for_depth_not_brevity(server):  # noqa: F811
 def test_a_plain_question_gets_no_drawing_rules_and_a_short_library_list(server):  # noqa: F811
     srv, c = server
     _many_papers(c)
-    fb = _use(srv, FakeBackend(script=["An answer."] * 6))
-    try:
+    with using(FakeBackend(script=["An answer."] * 6)) as fb:
         _general(c, "Why is the sky blue?")
         p = fb.prompts[-1]
         assert RULES not in p and "```diagram" not in p and "```chart" not in p
@@ -67,9 +62,6 @@ def test_a_plain_question_gets_no_drawing_rules_and_a_short_library_list(server)
         _general(c, "Which of my papers discuss emission spectroscopy?")
         p = fb.prompts[-1]
         assert "THE STUDENT'S LIBRARY (40 papers" in p and "more; ask for one by title" not in p
-    finally:
-        from research_brain import agents
-        agents.unregister(fb.id)
 
 
 def test_a_question_about_one_paper_gets_it_whole_and_private_ones_never(server):  # noqa: F811
@@ -79,8 +71,7 @@ def test_a_question_about_one_paper_gets_it_whole_and_private_ones_never(server)
                                                 + "\n[[page 7]]\nPAGE-SEVEN-MARKER the end.", encoding="utf-8")
     srv.store.text_path(secret["id"]).write_text("[[page 1]]\n" + "Pulsing suppresses it. " * 60 + "SECRET-MARKER",
                                                  encoding="utf-8")
-    fb = _use(srv, FakeBackend(script=["An answer."] * 6))
-    try:
+    with using(FakeBackend(script=["An answer."] * 6)) as fb:
         d = _general(c, "What does the Hall thruster oscillations paper say about the breathing mode?")
         p = fb.prompts[-1]
         assert f"FULL TEXT of [[{paper['id']}]]" in p and "PAGE-SEVEN-MARKER" in p
@@ -98,9 +89,6 @@ def test_a_question_about_one_paper_gets_it_whole_and_private_ones_never(server)
         assert r.status_code == 200 and "SECRET-MARKER" not in fb.prompts[-1]
         for e in c.get("/api/privacy/log").json()["entries"]:
             assert secret["id"] not in e["items"] and not e["private_items"]
-    finally:
-        from research_brain import agents
-        agents.unregister(fb.id)
 
 
 def test_a_region_chat_sends_the_overview_only_for_a_question_about_the_group(server):  # noqa: F811
@@ -109,15 +97,11 @@ def test_a_region_chat_sends_the_overview_only_for_a_question_about_the_group(se
     t = c.post("/api/topics", json={"name": "Thrusters"}).json()
     slug = t.get("slug") or t.get("topic", {}).get("slug")
     assert c.post(f"/api/topics/{slug}/notes", json={"ids": [paper["id"]]}).status_code in (200, 201)
-    fb = _use(srv, FakeBackend(script=["An answer."] * 4))
-    try:
+    with using(FakeBackend(script=["An answer."] * 4)) as fb:
         c.post("/api/chat/stream", json={"question": "Why is a cross section an area?", "history": [], "topics": [slug]})
         assert "PAPERS IN SCOPE (" not in fb.prompts[-1]
         c.post("/api/chat/stream", json={"question": "Compare the papers in this region", "history": [], "topics": [slug]})
         assert "PAPERS IN SCOPE (" in fb.prompts[-1]
-    finally:
-        from research_brain import agents
-        agents.unregister(fb.id)
 
 
 def test_wants_formats():
@@ -193,8 +177,7 @@ def test_a_follow_up_on_an_answer_built_on_one_paper_gets_that_paper(server):  #
     paper, _, secret = _library(c)
     srv.store.text_path(paper["id"]).write_text("[[page 1]]\n" + "The breathing mode is an ionisation cycle. " * 60
                                                 + "\n[[page 6]]\nFIG-SIX-MARKER pressure dependence.", encoding="utf-8")
-    fb = _use(srv, FakeBackend(script=["An answer."] * 4))
-    try:
+    with using(FakeBackend(script=["An answer."] * 4)) as fb:
         cited = f"It oscillates [[{paper['id']}]] p. 1, and the front moves [[{paper['id']}]] p. 6."
         hist = [{"role": "user", "content": "I have three drawbacks on my slide. Anything else?"},
                 {"role": "assistant", "content": cited}]
@@ -210,6 +193,3 @@ def test_a_follow_up_on_an_answer_built_on_one_paper_gets_that_paper(server):  #
         private = [hist[0], {"role": "assistant", "content": f"See [[{secret['id']}]] and [[{secret['id']}]]."}]
         c.post("/api/general/stream", json={"question": "What would be a good figure for this slide?", "history": private})
         assert "SECRET-MARKER" not in fb.prompts[-1] and "FULL TEXT of" not in fb.prompts[-1]
-    finally:
-        from research_brain import agents
-        agents.unregister(fb.id)

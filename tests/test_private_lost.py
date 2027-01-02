@@ -8,7 +8,8 @@ import shutil
 import time
 
 import pytest
-from test_privacy import FakeBackend, _use, server  # noqa: F401  (server is a fixture)
+from fake_ai import FakeAI as FakeBackend, use as _use
+from test_privacy import server  # noqa: F401  (server is a fixture)
 
 IDEA = "Pulse the anode at half the breathing mode so that the quokka plume locks to the drive and stays narrow for hours"
 OTHER = "Coat the channel wall with wolverine carbide because sputtering then falls below what any magnet topology has reached"
@@ -18,6 +19,12 @@ SECOND = "Something else entirely: marmot colonies hibernate underneath granite 
 
 def _add(c, **fields) -> str:
     return c.post("/api/notes", json={"type": "note", "title": "Quokka drive", "body": IDEA, **fields}).json()["id"]
+
+
+def _at_once(server, monkeypatch):  # noqa: F811
+    """The server; the files of the library are looked at again with every check."""
+    monkeypatch.setattr(server[0].privacy, "RECHECK_SECONDS", 0.0)
+    return server
 
 
 def _restart(srv, monkeypatch):
@@ -32,7 +39,7 @@ def _restart(srv, monkeypatch):
 
 
 def _sent(srv, c, text: str) -> bool:
-    fb = _use(srv, FakeBackend())
+    fb = _use(FakeBackend())
     r = c.post("/api/general/stream", json={"question": f"What do you make of this: {text}?"})
     assert r.status_code == 200 or "private notes" in r.text
     return bool(fb.prompts)
@@ -40,8 +47,7 @@ def _sent(srv, c, text: str) -> bool:
 
 @pytest.mark.parametrize("running", [True, False])
 def test_the_words_of_a_private_note_whose_file_is_gone_stay_out(server, monkeypatch, running):  # noqa: F811
-    srv, c = server
-    monkeypatch.setattr(srv.privacy, "RECHECK_SECONDS", 0.0)
+    srv, c = _at_once(server, monkeypatch)
     nid = _add(c)
     shared = _add(c, title="Shared", body=OTHER, private=False)
     assert not _sent(srv, c, IDEA) and _sent(srv, c, OTHER)
@@ -108,8 +114,7 @@ def test_a_file_that_comes_back_in_the_place_of_another_of_its_name_ends_it(serv
 @pytest.mark.parametrize("noticed", ["here", "by another program", "after a crash"])
 def test_a_private_note_deleted_in_the_app_holds_nothing_back(server, monkeypatch, noticed):  # noqa: F811
     """The index may find the file gone before, or without, being told of the deletion."""
-    srv, c = server
-    monkeypatch.setattr(srv.privacy, "RECHECK_SECONDS", 0.0)
+    srv, c = _at_once(server, monkeypatch)
     nid = _add(c)
     assert not _sent(srv, c, IDEA)
     if noticed != "here":
@@ -195,8 +200,7 @@ def _lost(c) -> list[tuple]:
 @pytest.mark.parametrize("warm", [True, False])
 def test_a_rename_seen_in_two_steps_is_no_loss(server, monkeypatch, warm):  # noqa: F811
     """The new name is there, and seen, before the old one goes: what some sync programs do."""
-    srv, c = server
-    monkeypatch.setattr(srv.privacy, "RECHECK_SECONDS", 0.0)
+    srv, c = _at_once(server, monkeypatch)
     old = _by_hand(srv, "Wall", OTHER)
     _by_hand(srv, "Coating", OTHER)
     assert not _sent(srv, c, OTHER)
@@ -216,8 +220,7 @@ def test_a_rename_seen_in_two_steps_is_no_loss(server, monkeypatch, warm):  # no
     ("type: paper", OTHER, False),                             # shareable, but nobody said so of this one
 ])
 def test_a_shareable_note_ends_it_only_when_you_shared_the_same_text(server, monkeypatch, front, body, released):  # noqa: F811
-    srv, c = server
-    monkeypatch.setattr(srv.privacy, "RECHECK_SECONDS", 0.0)
+    srv, c = _at_once(server, monkeypatch)
     old = _by_hand(srv, "Wall", OTHER)
     _by_hand(srv, "Coating", f"---\n{front}\n---\n{body}")
     assert not _sent(srv, c, OTHER)
@@ -226,8 +229,7 @@ def test_a_shareable_note_ends_it_only_when_you_shared_the_same_text(server, mon
 
 
 def test_what_did_not_come_back_with_an_older_copy_stays_out(server, monkeypatch):  # noqa: F811
-    srv, c = server
-    monkeypatch.setattr(srv.privacy, "RECHECK_SECONDS", 0.0)
+    srv, c = _at_once(server, monkeypatch)
     nid = _add(c, body=f"{IDEA}\n\n{OTHER}")
     f = srv.store.note_path(nid)
     early = f.read_bytes()
@@ -255,8 +257,7 @@ def test_what_did_not_come_back_with_an_older_copy_stays_out(server, monkeypatch
 
 
 def test_a_note_that_has_a_part_of_a_lost_one_does_not_stand_in_for_it(server, monkeypatch):  # noqa: F811
-    srv, c = server
-    monkeypatch.setattr(srv.privacy, "RECHECK_SECONDS", 0.0)
+    srv, c = _at_once(server, monkeypatch)
     old = _by_hand(srv, "Wall", f"{OTHER}\n\n{IDEA}\n\n{SECOND}")
     _by_hand(srv, "Coating", f"{OTHER}\n\n{IDEA}")
     assert not _sent(srv, c, SECOND)
@@ -287,8 +288,7 @@ def _rewrite(srv, c, nid: str, how: str) -> None:
 @pytest.mark.parametrize("more", ["", SECOND])
 @pytest.mark.parametrize("how", ["deleted in the app", "rewritten in the app", "rewritten in an editor"])
 def test_a_lost_note_stays_held_when_its_double_goes_too(server, monkeypatch, how, more, restart):  # noqa: F811
-    srv, c = server
-    monkeypatch.setattr(srv.privacy, "RECHECK_SECONDS", 0.0)
+    srv, c = _at_once(server, monkeypatch)
     first, double = _add(c, title="Drive", body=f"{OTHER}\n\n{more}"), _add(c, title="Drive (copy)", body=OTHER)
     srv.store.note_path(first).unlink()
     assert not _sent(srv, c, OTHER) and _lost(c) == ([("Drive", False)] if more else []), "nothing is missing while the double has it all"
@@ -307,8 +307,7 @@ def test_a_lost_note_stays_held_when_its_double_goes_too(server, monkeypatch, ho
 @pytest.mark.parametrize("own_id", [True, False])
 @pytest.mark.parametrize("order", ["before", "after"])
 def test_two_notes_merged_outside_the_app_are_one_note(server, monkeypatch, own_id, looks, order):  # noqa: F811
-    srv, c = server
-    monkeypatch.setattr(srv.privacy, "RECHECK_SECONDS", 0.0)
+    srv, c = _at_once(server, monkeypatch)
     texts = {"Wall": OTHER, "Plan": IDEA}
     for name, text in texts.items():
         _by_hand(srv, name, (f"---\nid: {name.lower()}\ntitle: The {name.lower()} of the thruster\n---\n" if own_id else "") + text)
@@ -325,8 +324,7 @@ def test_two_notes_merged_outside_the_app_are_one_note(server, monkeypatch, own_
 
 
 def test_a_copy_that_grew_may_be_sent_once_you_share_it(server, monkeypatch):  # noqa: F811
-    srv, c = server
-    monkeypatch.setattr(srv.privacy, "RECHECK_SECONDS", 0.0)
+    srv, c = _at_once(server, monkeypatch)
     first = _add(c, body=OTHER)
     copy = _add(c, title="Quokka drive, newer", body=OTHER)
     srv.store.note_path(first).unlink()
@@ -351,8 +349,7 @@ def _told_of_the_list(c) -> list[str]:
 @pytest.mark.parametrize("how", ["missing", "empty", "cut short"])
 @pytest.mark.parametrize("running", [True, False])
 def test_a_lost_note_stays_held_when_the_list_of_them_goes(server, monkeypatch, how, running):  # noqa: F811
-    srv, c = server
-    monkeypatch.setattr(srv.privacy, "RECHECK_SECONDS", 0.0)
+    srv, c = _at_once(server, monkeypatch)
     nid = _add(c)
     srv.store.note_path(nid).unlink()
     assert not _sent(srv, c, IDEA)
@@ -372,8 +369,7 @@ def _forget(srv, monkeypatch):
 
 @pytest.mark.parametrize("how", ["missing", "empty", "cut short"])
 def test_you_are_told_when_the_list_and_its_copy_are_gone(server, monkeypatch, how):  # noqa: F811
-    srv, c = server
-    monkeypatch.setattr(srv.privacy, "RECHECK_SECONDS", 0.0)
+    srv, c = _at_once(server, monkeypatch)
     f, copy = srv.store.root / "state" / "private_lost.json", srv.store.root / ".index" / "private_lost.json"
     assert _sent(srv, c, SECOND) and _told_of_the_list(c) == [] and not f.exists(), "there never was one"
     for title, body in (("Wall", OTHER), ("Quokka drive", IDEA)):
@@ -489,8 +485,7 @@ def test_losses_are_not_forgotten_when_the_other_computers_list_wins(two, tmp_pa
 
 @pytest.mark.skipif(not hasattr(time, "tzset"), reason="the time zone can't be changed here")
 def test_the_newest_loss_is_the_newest_in_any_time_zone(server, monkeypatch):  # noqa: F811
-    srv, c = server
-    monkeypatch.setattr(srv.privacy, "RECHECK_SECONDS", 0.0)
+    srv, c = _at_once(server, monkeypatch)
     try:
         for zone, title, body in (("UTC-9", "Tokyo", OTHER), ("UTC+5", "New York", IDEA)):
             nid = _add(c, title=title, body=body)
@@ -506,8 +501,7 @@ def test_the_newest_loss_is_the_newest_in_any_time_zone(server, monkeypatch):  #
 
 def test_what_may_be_a_rename_is_told_once_the_words_are_gone(server, monkeypatch):  # noqa: F811
     """Two files without an id that say the same: one renamed in two steps, or a copy, and nobody can tell."""
-    srv, c = server
-    monkeypatch.setattr(srv.privacy, "RECHECK_SECONDS", 0.0)
+    srv, c = _at_once(server, monkeypatch)
     old, _new = _by_hand(srv, "Wall", OTHER), _by_hand(srv, "Coating", OTHER)
     old.unlink()
     srv.store.meta.sync(force=True)
@@ -521,8 +515,7 @@ def test_what_may_be_a_rename_is_told_once_the_words_are_gone(server, monkeypatc
 
 def test_a_file_that_goes_while_the_library_is_read_is_not_back(server, monkeypatch):  # noqa: F811
     """The items were read, the file went, and the list of what is gone was compared with what had been read."""
-    srv, c = server
-    monkeypatch.setattr(srv.privacy, "RECHECK_SECONDS", 0.0)
+    srv, c = _at_once(server, monkeypatch)
     f, read = _by_hand(srv, "Wall", OTHER), srv.store.all
     assert not _sent(srv, c, OTHER)
 
@@ -540,8 +533,7 @@ def test_a_file_that_goes_while_the_library_is_read_is_not_back(server, monkeypa
 
 
 def test_what_came_back_before_you_let_it_go_counts_anew(server, monkeypatch):  # noqa: F811
-    srv, c = server
-    monkeypatch.setattr(srv.privacy, "RECHECK_SECONDS", 0.0)
+    srv, c = _at_once(server, monkeypatch)
     f = _by_hand(srv, "Wall", OTHER)
     for _ in range(2):
         f.unlink()
@@ -556,8 +548,7 @@ def test_what_came_back_before_you_let_it_go_counts_anew(server, monkeypatch):  
 
 @pytest.mark.parametrize("own_id", [True, False])
 def test_a_new_note_begun_from_the_old_one_is_no_rename_when_it_has_an_id(server, monkeypatch, own_id):  # noqa: F811
-    srv, c = server
-    monkeypatch.setattr(srv.privacy, "RECHECK_SECONDS", 0.0)
+    srv, c = _at_once(server, monkeypatch)
     old = _by_hand(srv, "Week 1", ("---\nid: week-1\n---\n" if own_id else "") + f"{OTHER}\n\n{IDEA}\n\n{SECOND}")
     with srv.store.meta.lock:  # (the app's own look at the folder doesn't come between the two)
         old.unlink()
@@ -567,8 +558,7 @@ def test_a_new_note_begun_from_the_old_one_is_no_rename_when_it_has_an_id(server
 
 
 def test_many_notes_renamed_at_once_and_then_edited_are_not_lost(server, monkeypatch):  # noqa: F811
-    srv, c = server
-    monkeypatch.setattr(srv.privacy, "RECHECK_SECONDS", 0.0)
+    srv, c = _at_once(server, monkeypatch)
     monkeypatch.setattr(srv.store.meta, "MISSING_CONFIRM_S", 1000.0)
     for i in range(6):
         (srv.store.notes_dir / f"Old {i}.md").write_text(" ".join(f"{w}{i}" for w in OTHER.split()), encoding="utf-8")
@@ -608,8 +598,7 @@ def test_many_lost_notes_do_not_slow_the_app(server, monkeypatch):  # noqa: F811
 @pytest.mark.parametrize("how", ["by hand", "in the app"])
 @pytest.mark.parametrize("looked", [True, False])
 def test_what_you_let_go_counts_anew_once_the_whole_file_was_back(server, monkeypatch, how, looked):  # noqa: F811
-    srv, c = server
-    monkeypatch.setattr(srv.privacy, "RECHECK_SECONDS", 0.0)
+    srv, c = _at_once(server, monkeypatch)
     nid = _add(c, body=f"{IDEA}\n\n{OTHER}")
     f = srv.store.note_path(nid)
     full = f.read_text(encoding="utf-8")
@@ -662,8 +651,7 @@ def test_a_file_on_one_computer_ends_no_loss_on_the_other(two, tmp_path, there_i
 @pytest.mark.parametrize("where", ["state", ".index", "both"])
 @pytest.mark.parametrize("text", ["[1]", '{"a": 5}', '{"a": {"words": null}}', '{"a": {"title": 5, "words": "AAAAAAAAAAA="}}', '{"a": {"in": 5, "words": ""}}'])
 def test_a_list_that_holds_something_else_is_a_damaged_one(server, monkeypatch, where, text):  # noqa: F811
-    srv, c = server
-    monkeypatch.setattr(srv.privacy, "RECHECK_SECONDS", 0.0)
+    srv, c = _at_once(server, monkeypatch)
     nid = _add(c)
     srv.store.note_path(nid).unlink()
     assert not _sent(srv, c, IDEA)
@@ -699,8 +687,7 @@ def test_a_long_damaged_list_does_not_hold_up_the_start(server, monkeypatch):  #
 
 @pytest.mark.parametrize("fields", [{"summary": OTHER, "body": "{}"}, {"summary": "{}", "body": OTHER}])
 def test_a_short_part_counts_when_another_note_has_the_rest(server, monkeypatch, fields):  # noqa: F811
-    srv, c = server
-    monkeypatch.setattr(srv.privacy, "RECHECK_SECONDS", 0.0)
+    srv, c = _at_once(server, monkeypatch)
     short = "the reviewer is secretly professor marmotson"
     first = _add(c, **{k: v.format(short) for k, v in fields.items()})
     rest = _add(c, title="The rest", **{k: v.format("ok") for k, v in fields.items()})
@@ -713,8 +700,7 @@ def test_a_short_part_counts_when_another_note_has_the_rest(server, monkeypatch,
 
 @pytest.mark.parametrize("restart", [False, True])
 def test_the_words_stay_out_when_the_lost_note_was_the_only_private_one(server, monkeypatch, restart):  # noqa: F811
-    srv, c = server
-    monkeypatch.setattr(srv.privacy, "RECHECK_SECONDS", 0.0)
+    srv, c = _at_once(server, monkeypatch)
     srv.privacy.save_settings(private_by_default=[])
     nid = _add(c, body=IDEA + "\n\n" + OTHER, private=True)
     f = srv.store.note_path(nid)
@@ -728,8 +714,7 @@ def test_the_words_stay_out_when_the_lost_note_was_the_only_private_one(server, 
 
 
 def test_a_part_is_said_to_be_missing_also_beside_a_shareable_item(server, monkeypatch):  # noqa: F811
-    srv, c = server
-    monkeypatch.setattr(srv.privacy, "RECHECK_SECONDS", 0.0)
+    srv, c = _at_once(server, monkeypatch)
     _add(c, title="Shared", body=SECOND, private=False)
     nid = _add(c, body=IDEA + "\n\n" + OTHER)
     f = srv.store.note_path(nid)

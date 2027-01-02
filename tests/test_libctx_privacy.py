@@ -4,24 +4,19 @@ log stays accurate (the list is one entry of titles, apart from the items whose 
 with "private items OK for local AI" sees it all."""
 from __future__ import annotations
 
+import functools
 import json
 
-from test_privacy import FakeBackend, _library, _sse, _use, server  # noqa: F401  (server: the fixture)
+from fake_ai import ask, FakeAI as FakeBackend, use as _use, using
+from test_privacy import _library, _sse, server  # noqa: F401  (server: the fixture)
 
-
-def _general(c, q, **more):
-    r = c.post("/api/general/stream", json={"question": q, "history": [], "web": False, **more})
-    assert r.status_code == 200, r.text
-    ev = _sse(r.text)
-    assert ev[-1][0] == "done", ev[-1]
-    return ev[-1][1]
+_general = functools.partial(ask, url="/api/general/stream", web=False)
 
 
 def test_private_papers_stay_out_of_the_list_names_and_reads_for_a_cloud_ai(server):  # noqa: F811
     srv, c = server
     paper, idea, secret = _library(c)
-    fb = _use(srv, FakeBackend(script=["An answer."] * 4 + ["Let me check.\n[[read: My unpublished draft p. 1]]"]))
-    try:
+    with using(FakeBackend(script=["An answer."] * 4 + ["Let me check.\n[[read: My unpublished draft p. 1]]"])) as fb:
         # the list: the shareable paper by title and id, never the private one (or the private-by-default note)
         _general(c, "What is the capital of France?")
         p = fb.prompts[-1]
@@ -52,16 +47,13 @@ def test_private_papers_stay_out_of_the_list_names_and_reads_for_a_cloud_ai(serv
         first = log["entries"][-1]  # oldest first in the file, newest first here: the France question is last
         assert first["items"] == [] and first["library_list"] == [paper["id"]]  # titles only: not an item
         assert log["titles"][paper["id"]] == "Hall thruster oscillations"
-    finally:
-        from research_brain import agents
-        agents.unregister(fb.id)
 
 
 def test_a_local_model_with_the_exception_sees_private_papers(server):  # noqa: F811
     srv, c = server
     paper, idea, secret = _library(c)
     assert c.put("/api/privacy/settings", json={"private_ok_for_local_ai": True}).status_code == 200
-    fb = _use(srv, FakeBackend(id="plocal", kind="local-server", script=["An answer."] * 3))
+    fb = _use(FakeBackend(id="plocal", kind="local-server", script=["An answer."] * 3))
     try:
         _general(c, "What is the capital of France?")
         assert f"[[{secret['id']}]]" in fb.prompts[-1] and "My unpublished draft" in fb.prompts[-1]

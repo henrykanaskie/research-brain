@@ -20,8 +20,9 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).parent))
-from rb_app import load_server  # noqa: E402
-from test_privacy import FakeBackend, _sse, _use  # noqa: E402
+from rb_app import running  # noqa: E402
+from fake_ai import FakeAI as FakeBackend, using
+from test_privacy import _sse  # noqa: E402
 
 CHART_ANSWER = "Here.\n\n```chart\n{\"type\": \"bar\", \"data\": [[\"a\", 1]]}\n```"
 LAST_CHART = [{"role": "user", "content": "Plot the yields"}, {"role": "assistant", "content": CHART_ANSWER}]
@@ -139,10 +140,8 @@ def _paper(srv, c, title, text, **more):
 
 @pytest.fixture()
 def lib(tmp_path, monkeypatch):
-    srv = load_server(monkeypatch, tmp_path, fake_claude=False, RB_DATA_DIR=tmp_path / "data", RB_AGENT=None,
-                      RB_MEMORY_WATCH="0", RB_WATCH="0", RB_LIVE_CHAT=None)
-    from fastapi.testclient import TestClient
-    with TestClient(srv.app) as c:
+    with running(monkeypatch, tmp_path, fake_claude=False, RB_DATA_DIR=tmp_path / "data", RB_AGENT=None,
+                 RB_MEMORY_WATCH="0", RB_WATCH="0", RB_LIVE_CHAT=None) as (srv, c):
         a = _paper(srv, c, "Hall thruster breathing mode oscillations", PAPER_A, abstract="Breathing mode oscillations.")
         b = _paper(srv, c, "Heat in a duct", PAPER_B, abstract="SOR for a heat duct.")
         # a note of yours (private by default) and a private paper, both about the breathing mode
@@ -170,8 +169,7 @@ def _no_private(prompt, ids):
 def test_quick_reading_and_research_send_what_they_should(lib):
     from research_brain import budget, private_notice
     srv, c, ids = lib
-    fb = _use(srv, FakeBackend(script=[]))
-    try:
+    with using(FakeBackend(script=[])) as fb:
         # quick: a chart that names nothing; no level, no whole paper, the chat's own number of passages
         fb.script = [CHART_ANSWER]
         ev = _ask(c, "A chart of the breathing mode frequency against voltage", make="chart")
@@ -232,22 +230,18 @@ def test_quick_reading_and_research_send_what_they_should(lib):
         log = c.get("/api/privacy/log").json()
         assert all(ids["idea"]["id"] not in e["items"] and ids["hidden"]["id"] not in e["items"] for e in log["entries"])
         assert budget.TABLE["make_passages"][1] > budget.TABLE["chat_passages"][1]
-    finally:
-        from research_brain import agents
-        agents.unregister(fb.id)
 
 
 def test_reading_asks_for_more_passages(lib, monkeypatch):
     srv, c, ids = lib
-    fb = _use(srv, FakeBackend(script=[]))
-    seen = []
-    real = srv._chunk_index.search
+    with using(FakeBackend(script=[])) as fb:
+        seen = []
+        real = srv._chunk_index.search
 
-    def search(query, k=8, **kw):
-        seen.append(k)
-        return real(query, k=k, **kw)
-    monkeypatch.setattr(srv._chunk_index, "search", search)
-    try:
+        def search(query, k=8, **kw):
+            seen.append(k)
+            return real(query, k=k, **kw)
+        monkeypatch.setattr(srv._chunk_index, "search", search)
         from research_brain import budget
         fb.script = [CHART_ANSWER]
         _ask(c, "A chart of the breathing mode frequency against voltage", make="chart")
@@ -257,15 +251,11 @@ def test_reading_asks_for_more_passages(lib, monkeypatch):
         _ask(c, "A chart of the voltages in the breathing mode paper", make="chart")
         assert budget.TABLE["make_passages"][1] in seen
         assert budget.get("chat_passages") == budget.TABLE["chat_passages"][1]  # only within the make
-    finally:
-        from research_brain import agents
-        agents.unregister(fb.id)
 
 
 def test_general_with_nothing_attached_is_quick_and_attached_reads(lib):
     srv, c, ids = lib
-    fb = _use(srv, FakeBackend(script=[]))
-    try:
+    with using(FakeBackend(script=[])) as fb:
         fb.script = ["```page\n<html></html>\n```"]
         ev = _ask(c, "Make an interactive page about the breathing mode", url="/api/general/stream", make="page")
         assert "level" not in [e for e, _ in ev]
@@ -275,30 +265,23 @@ def test_general_with_nothing_attached_is_quick_and_attached_reads(lib):
         names = [e for e, _ in ev]
         assert names[1] == "level" and ev[1][1]["level"] == "reading" and "step" not in names
         _no_private(fb.prompts[-1], ids)
-    finally:
-        from research_brain import agents
-        agents.unregister(fb.id)
 
 
 def test_stop_while_gathering_makes_nothing(lib, monkeypatch):
     srv, c, ids = lib
-    fb = _use(srv, FakeBackend(script=['{"action": "answer", "text": "- notes"}', CHART_ANSWER]))
-    from research_brain import cancel
-    calls = {"n": 0}
+    with using(FakeBackend(script=['{"action": "answer", "text": "- notes"}', CHART_ANSWER])) as fb:
+        from research_brain import cancel
+        calls = {"n": 0}
 
-    def stopped():
-        calls["n"] += 1
-        return True
-    try:
+        def stopped():
+            calls["n"] += 1
+            return True
         monkeypatch.setattr(cancel, "cancelled", stopped)
         r = c.post("/api/chat/stream", json={"question": "A chart of thrust", "history": [], "make": "chart",
                                              "mode": "research"})
         names = [e for e, _ in _sse(r.text)]
         assert "done" not in names and calls["n"] >= 1
         assert len(fb.prompts) <= 1  # the make call never went
-    finally:
-        from research_brain import agents
-        agents.unregister(fb.id)
 
 
 # ---------------------------------------------------------------- the same effort at every level (the Claude CLI)
@@ -311,11 +294,9 @@ def test_every_level_asks_at_the_same_effort(tmp_path, monkeypatch):
     exe.write_text(FAKE_CLI.format(py=sys.executable))
     exe.chmod(0o755)
     out = tmp_path / "argv.jsonl"
-    srv = load_server(monkeypatch, tmp_path, fake_claude=False, RB_CLAUDE_BIN=str(exe), FAKE_OUT=str(out),
-                      RB_DATA_DIR=tmp_path / "data", RB_MEMORY_WATCH="0", RB_WATCH="0", RB_AUTO_EXPORT="0",
-                      RB_AGENT="claude", RB_LIVE_CHAT="0", RB_CLAUDE_MODEL=None)
-    from fastapi.testclient import TestClient
-    with TestClient(srv.app) as c:
+    with running(monkeypatch, tmp_path, fake_claude=False, RB_CLAUDE_BIN=str(exe), FAKE_OUT=str(out),
+                 RB_DATA_DIR=tmp_path / "data", RB_MEMORY_WATCH="0", RB_WATCH="0", RB_AUTO_EXPORT="0",
+                 RB_AGENT="claude", RB_LIVE_CHAT="0", RB_CLAUDE_MODEL=None) as (srv, c):
         _paper(srv, c, "Hall thruster breathing mode oscillations", PAPER_A)
 
         def effort():

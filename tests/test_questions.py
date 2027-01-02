@@ -14,10 +14,11 @@ import sys
 from pathlib import Path
 
 import pytest
+from fake_ai import using
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
-from rb_app import load_server  # noqa: E402
+from rb_app import running  # noqa: E402
 
 FX = json.loads((ROOT / "tests" / "fixtures" / "questions" / "plasma_corpus.json").read_text(encoding="utf-8"))
 
@@ -28,10 +29,8 @@ Q_ANSWER = "Zanzibar heuristic: the quokka frequency ratio tracks electron tempe
 
 @pytest.fixture()
 def server(tmp_path, monkeypatch):
-    srv = load_server(monkeypatch, tmp_path, fake_claude=False, RB_DATA_DIR=tmp_path / "data", RB_AGENT=None,
-                      RB_MEMORY_WATCH="0", RB_WATCH="0", RB_CITES_ON_IMPORT="0", RB_QUESTIONS_DEBOUNCE="0.05")
-    from fastapi.testclient import TestClient
-    with TestClient(srv.app) as c:
+    with running(monkeypatch, tmp_path, fake_claude=False, RB_DATA_DIR=tmp_path / "data", RB_AGENT=None,
+                 RB_MEMORY_WATCH="0", RB_WATCH="0", RB_CITES_ON_IMPORT="0", RB_QUESTIONS_DEBOUNCE="0.05") as (srv, c):
         yield srv, c
 
 
@@ -352,30 +351,23 @@ def test_questions_are_not_sources_for_each_other_or_the_passage_index(server):
 
 
 # ---------------------------------------------------------------- privacy
-from research_brain.agents.base import Backend as _Backend, Detection as _Detection  # noqa: E402
+from fake_ai import FakeAI  # noqa: E402
 from rb_shared import sse_events as _sse  # noqa: E402,F401
 
 
-class Recorder(_Backend):
-    """A fake AI backend that records every prompt and answers with a canned reply (no network, no CLI)."""
+class Recorder(FakeAI):
+    """Keeps what it was told to be (`system`) with each prompt."""
+    otherwise = '{"action": "answer", "text": "An answer."}'
 
     def __init__(self, id="qfake", replies=()):
-        self.id, self.name, self.kind, self.home, self.cost_note = id, "Recorder", "cli", "https://example.invalid", ""
-        self.prompts: list[str] = []
-        self.replies = list(replies)
-
-    def detect(self):
-        return _Detection(True, version="1", path="/fake", signed_in=True)
+        super().__init__(id, script=replies)
 
     def ask_stream(self, prompt, *, system="", timeout=180):
-        self.prompts.append(prompt + "\n" + (system or ""))
-        reply = self.replies.pop(0) if self.replies else '{"action": "answer", "text": "An answer."}'
-        yield reply
+        yield from super().ask_stream(prompt + "\n" + (system or ""))
 
 
 def test_privacy_question_never_reaches_an_agent(server):
     srv, c = server
-    from research_brain import agents
     ids = library(srv, c)
     c.put(f"/api/notes/{ids['breathing']}", json={"summary": "Breathing mode: an ionization instability at 10-30 kHz."})
     q = add_question(c)
@@ -384,14 +376,11 @@ def test_privacy_question_never_reaches_an_agent(server):
     ev = evidence(c, q["id"])
     for i in ev["items"][:2]:
         c.put(f"/api/questions/{q['id']}/evidence/{i['id']}", json={"verdict": "supports", "user_note": "quokka margin note"})
-    fb = Recorder(replies=[
+    with using(Recorder(replies=[
         "chat answer", "streamed chat", "critique", "streamed critique", "explained", "- Nothing important missing.",
         '{"action":"search","queries":["breathing mode frequency Kr CRM outputs", "zanzibar quokka"]}',
         '{"action":"read","id":"%s"}' % ids["breathing"],
-        '{"action":"answer","text":"Done [[%s]]."}' % ids["breathing"]] + ["more"] * 20)
-    agents.register(fb)
-    agents.set_active(fb.id)
-    try:
+        '{"action":"answer","text":"Done [[%s]]."}' % ids["breathing"]] + ["more"] * 20)) as fb:
         # typing the private question itself into chat is refused by the privacy backstop: nothing is sent
         r = c.post("/api/chat", json={"question": f"{Q_TITLE} {Q_BODY}", "history": []})
         assert r.status_code == 403 and "private" in r.json()["detail"] and fb.prompts == []
@@ -427,7 +416,7 @@ def test_privacy_question_never_reaches_an_agent(server):
             assert q["id"] not in core.read_text(encoding="utf-8") and Q_TITLE not in core.read_text(encoding="utf-8")
         # once the user marks the question shareable, the summary may use the agent (the check is privacy's)
         c.post(f"/api/notes/{q['id']}/privacy", json={"private": False})
-        fb.replies = ["Two pieces support it."]
+        fb.script = ["Two pieces support it."]
         r = c.post(f"/api/questions/{q['id']}/summarize")
         assert r.status_code == 200 and r.json()["text"] == "Two pieces support it.", r.text
         assert Q_TITLE in fb.prompts[-1]
@@ -437,8 +426,6 @@ def test_privacy_question_never_reaches_an_agent(server):
         sent = srv.privacy.read_log(1)[0]
         assert sent["purpose"] == "research directions" and sent["items"][0] == q["id"] and len(sent["items"]) > 1
         assert FX["notes"]["idea_te"]["body"][:60] not in fb.prompts[-1]  # evidence from a private note stays out
-    finally:
-        agents.unregister(fb.id)
 
 
 # ---------------------------------------------------------------- reach and the scout (app/scout.py)
@@ -605,7 +592,7 @@ def test_agent_search_proposes_papers_with_reasons(server):
     row = next(i for i in ev["items"] if i["kind"] == "external" and i.get("ai"))
     assert row["source"]["found_via"] == "AI search"
     # the next run is told what was already found, and dedupes it anyway
-    fb.replies = ['{"action": "search", "queries": ["breathing mode"]}', '{"action": "read", "paper": "P1"}',
+    fb.script = ['{"action": "search", "queries": ["breathing mode"]}', '{"action": "read", "paper": "P1"}',
                   '{"action": "propose", "paper": "P1", "stance": "supports", "why": "again"}', '{"action": "done"}']
     again = Q.agent_scan(matcher(srv).ctx, q["id"], backend=fb, sources=fake_sources(found, calls), cites=lambda p, d: [])
     second = fb.prompts[7]

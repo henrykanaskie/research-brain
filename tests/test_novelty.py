@@ -5,6 +5,7 @@ import json
 import time
 
 from test_questions import Recorder, add_question, fake_sources, library, paper, server  # noqa: F401
+from fake_ai import using
 
 IDEA_T = "Sparse attention for protein contact map prediction"
 IDEA_B = "Use sparse attention transformers to predict protein residue contact maps without multiple sequence alignments."
@@ -116,7 +117,7 @@ def test_api_private_note_typed_idea_and_shareable_note(server, monkeypatch):
     run can be listed and deleted; an idea typed in Ask is planned by the agent, searched, and its run id is
     kept with the chat message; a shareable note is searched with the edited queries and read by the agent."""
     srv, c = server
-    from research_brain import agents, novelty_api
+    from research_brain import novelty_api
     monkeypatch.setattr(novelty_api.metadata, "enabled", lambda: True)
 
     def boom(q, since):
@@ -141,12 +142,9 @@ def test_api_private_note_typed_idea_and_shareable_note(server, monkeypatch):
     calls = []
     monkeypatch.setattr(novelty_api.ctx, "sources", fake_sources([CLOSE, PART], calls))
     monkeypatch.setattr(novelty_api.ctx, "cites", lambda p, d: [])
-    fb = Recorder(replies=['{"parts": [{"name": "Problem", "text": "protein contact maps"}, {"name": "Method", "text": "sparse attention"}],'
+    with using(Recorder(replies=['{"parts": [{"name": "Problem", "text": "protein contact maps"}, {"name": "Method", "text": "sparse attention"}],'
                            ' "queries": ["sparse attention contact map"]}',
-                           '{"papers": [], "uncovered": "Nothing without alignments.", "verdict": "Partly done."}'])
-    agents.register(fb)
-    agents.set_active(fb.id)
-    try:
+                           '{"papers": [], "uncovered": "Nothing without alignments.", "verdict": "Partly done."}'])) as fb:
         # novelty mode in Ask: no note, the idea is what was typed; the run is kept with the conversation
         assert c.post("/api/novelty/plan", json={"text": "short"}).status_code == 400
         pl = c.post("/api/novelty/plan", json={"text": IDEA_B}).json()
@@ -168,7 +166,7 @@ def test_api_private_note_typed_idea_and_shareable_note(server, monkeypatch):
         c.post(f"/api/notes/{q['id']}/privacy", json={"private": False})
         calls.clear()
         n0 = len(fb.prompts)
-        fb.replies = ['{"parts": [{"name": "Problem", "text": "protein contact maps"}], "queries": ["protein contact map"]}',
+        fb.script = ['{"parts": [{"name": "Problem", "text": "protein contact maps"}], "queries": ["protein contact map"]}',
                       '{"papers": [], "uncovered": "Nothing found does it.", "verdict": "Looks open."}']
         pl = c.post("/api/novelty/plan", json={"note_id": q["id"], "text": IDEA_B}).json()
         assert pl["online"] and pl["ai"] and pl["planned_by_ai"] and pl["queries"] == ["protein contact map"]
@@ -178,8 +176,6 @@ def test_api_private_note_typed_idea_and_shareable_note(server, monkeypatch):
         assert run["status"] == "done" and [x[0] for x in calls] == ["edited words"]
         assert run["uncovered"] == "Nothing found does it." and len(fb.prompts) == n0 + 2
         assert c.post("/api/novelty/plan", json={"note_id": q["id"], "text": "x"}).status_code in (200, 400)
-    finally:
-        agents.unregister(fb.id)
 
 
 def test_private_library_papers_are_compared_but_never_sent_to_the_ai(server):

@@ -12,6 +12,7 @@ from urllib.parse import parse_qs, urlsplit
 import pytest
 
 from rb_app import add_paper as paper, load_server
+from rb_shared import sse_events as _sse
 
 OA = {"results": [
     {"id": "https://openalex.org/W2001", "display_name": "Thermal conductivity of <i>graphene</i>", "publication_year": 2011,
@@ -296,19 +297,9 @@ def server(tmp_path, monkeypatch):
     return srv
 
 
-def _sse(text):
-    out = []
-    for block in text.split("\n\n"):
-        ev = next((l[7:] for l in block.splitlines() if l.startswith("event: ")), None)
-        data = next((l[6:] for l in block.splitlines() if l.startswith("data: ")), None)
-        if ev and data:
-            out.append((ev, json.loads(data)))
-    return out
-
-
 def test_a_chat_with_another_ai_gets_registry_papers_and_nothing_of_the_library_goes_out(server, monkeypatch):
     from fastapi.testclient import TestClient
-    from test_privacy import FakeBackend, _use
+    from fake_ai import FakeAI as FakeBackend, use as _use
     from research_brain import agents, litsearch, netgate, urlfetch
     client = TestClient(server.app)
     monkeypatch.setattr(netgate, "allowed", lambda: True)
@@ -322,7 +313,7 @@ def test_a_chat_with_another_ai_gets_registry_papers_and_nothing_of_the_library_
                                            "body": "quokka zebra unpublished resonance trick about graphene heat flow in my lab"}).json()["id"]
     assert client.get(f"/api/notes/{priv}").json().get("private") is not False
     client.put("/api/privacy/settings", json={"web_search": True})
-    fb = _use(server, FakeBackend(script=["Graphene conducts heat well [Thermal conductivity of graphene](https://doi.org/10.1000/GRAPH.1)."] * 6))
+    fb = _use(FakeBackend(script=["Graphene conducts heat well [Thermal conductivity of graphene](https://doi.org/10.1000/GRAPH.1)."] * 6))
     try:
         for url, scope in (("/api/general/stream", {}), ("/api/chat/stream", {}), ("/api/chat/stream", {"paper": a})):
             del net.calls[:]

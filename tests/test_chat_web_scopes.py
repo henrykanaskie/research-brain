@@ -6,12 +6,11 @@ first (409); the setting has to be on (403); another agent answers without searc
 
 Run:  .venv/bin/python -m pytest -q tests/test_chat_web_scopes.py
 """
-import json
 
 import pytest
 
 from rb_app import add_paper as paper, load_server
-from rb_shared import app_client as client  # noqa: E402,F401
+from rb_shared import app_client as client, sse_events as _sse  # noqa: E402,F401
 
 SECRET = "quokka-zebra unpublished resonance trick"          # in private items only
 OWN = "MY OWN IDEA about presheath ion acoustic turbulence"  # your own writing, marked shareable
@@ -24,16 +23,6 @@ def server(tmp_path, monkeypatch):
     srv = load_server(monkeypatch, tmp_path, RB_CITES_ON_IMPORT="0", RB_RECS_AUTO="0", RB_METADATA="0", RB_LIVE_CHAT="0")
     monkeypatch.setattr(srv.scholar, "lookup", lambda q: None)
     return srv
-
-
-def _sse(text):
-    out = []
-    for block in text.split("\n\n"):
-        ev = next((l[7:] for l in block.splitlines() if l.startswith("event: ")), None)
-        data = next((l[6:] for l in block.splitlines() if l.startswith("data: ")), None)
-        if ev and data:
-            out.append((ev, json.loads(data)))
-    return out
 
 
 def _library(client):
@@ -167,10 +156,10 @@ def test_a_private_text_pasted_into_the_prompt_is_refused_by_the_privacy_check_w
 
 
 def test_another_agent_answers_without_searching_and_says_so(client, server, monkeypatch):
-    from test_privacy import FakeBackend, _use
+    from fake_ai import FakeAI as FakeBackend, use as _use
     L = _library(client)
     client.put("/api/privacy/settings", json={"web_search": True})
-    fb = _use(server, FakeBackend(script=["From the library only."] * 4))
+    fb = _use(FakeBackend(script=["From the library only."] * 4))
     try:
         monkeypatch.setattr(server.claude_cli, "ask_stream", lambda *a, **k: pytest.fail("no web call for another agent"))
         for name, (url, scope) in list(_scopes(L).items())[:4]:

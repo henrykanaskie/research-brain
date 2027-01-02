@@ -12,7 +12,8 @@ import urllib.parse
 
 import pytest
 
-from test_privacy import FakeBackend, lib  # noqa: F401  (lib: a bare library with the check pointed at it)
+from fake_ai import FakeAI as FakeBackend
+from test_privacy import lib  # noqa: F401  (lib: a bare library with the check pointed at it)
 
 IDEA = ("Bombarding the sacrificial graphite collimator with modulated xenon ions reveals a characteristic "
         "fluorescence signature whose amplitude follows the coefficient of secondary emission, efficiently "

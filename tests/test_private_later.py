@@ -10,7 +10,8 @@ import json
 from pathlib import Path
 
 import pytest
-from test_privacy import FakeBackend, _sse, _use, server  # noqa: F401  (server is a fixture)
+from fake_ai import FakeAI as FakeBackend, use as _use
+from test_privacy import _sse, server  # noqa: F401  (server is a fixture)
 
 PAPERS = [{"type": "paper", "title": f"Krypton plume {w}", "abstract": f"The plume {w} was measured."} for w in ("density", "width")]
 
@@ -25,7 +26,7 @@ def _hide(c, nid: str) -> None:
 
 def test_a_region_of_private_papers_only_is_not_named_to_the_ai(server):  # noqa: F811
     srv, c = server
-    fb = _use(srv, FakeBackend(script=['{"topics": []}'] * 9))
+    fb = _use(FakeBackend(script=['{"topics": []}'] * 9))
     ids = [_add(c, **p) for p in PAPERS]
     secret = _add(c, title="Quokka", private=True)
     c.post("/api/topics", json={"name": "Quokka thruster", "members": [secret]})
@@ -60,7 +61,7 @@ def _emptied(c, how: str, slug: str, nid: str) -> None:
 @pytest.mark.parametrize("how", ["taken out", "moved by hand", "moved from the chat", "split", "reorganized", "merged with another paper", "renamed after"])
 def test_a_region_emptied_of_its_private_notes_is_still_not_named(server, how):  # noqa: F811
     srv, c = server
-    fb = _use(srv, FakeBackend(script=['{"topics": []}'] * 9))
+    fb = _use(FakeBackend(script=['{"topics": []}'] * 9))
     ids = [_add(c, title=f"Krypton plume {w}", abstract=f"The krypton plume {w}.") for w in ("density", "width")]
     secret = _add(c, title="Zq9", private=True)
     c.post("/api/topics", json={"name": "Shared region", "members": ids})
@@ -150,7 +151,7 @@ def _named_on_the_map_by_private_titles(srv, c) -> tuple[dict, list[str]]:
                                  "made a subsection and back"])
 def test_a_region_keeps_that_its_name_came_from_private_titles(server, how):  # noqa: F811
     srv, c = server
-    fb = _use(srv, FakeBackend(script=["No idea."] * 60))
+    fb = _use(FakeBackend(script=["No idea."] * 60))
     r, ids = _named_on_the_map_by_private_titles(srv, c)
     everything = [n["id"] for n in srv._graph_data()["nodes"] if n["cluster"] == r["id"]]
     apply = lambda *changes: c.post("/api/regions/changes/apply", json={"changes": list(changes)}).json()
@@ -193,7 +194,7 @@ def test_a_region_keeps_that_its_name_came_from_private_titles(server, how):  # 
 
 def test_a_name_you_write_is_yours_even_if_the_map_uses_it_too(server):  # noqa: F811
     srv, c = server
-    fb = _use(srv, FakeBackend(script=["No idea."] * 60))
+    fb = _use(FakeBackend(script=["No idea."] * 60))
     r, ids = _named_on_the_map_by_private_titles(srv, c)
     c.post("/api/topics", json={"name": r["label"], "members": ids, "written": True})
     assert r["label"].lower() in _told_of_regions(srv, c, fb).lower()
@@ -202,7 +203,7 @@ def test_a_name_you_write_is_yours_even_if_the_map_uses_it_too(server):  # noqa:
 def test_a_region_of_shareable_papers_only_keeps_its_name_for_the_ai(server):  # noqa: F811
     """Also when the name stands in no title: the map takes it from the papers' tags and summaries too."""
     srv, c = server
-    fb = _use(srv, FakeBackend(script=["No idea."] * 60))
+    fb = _use(FakeBackend(script=["No idea."] * 60))
     for w in ("density", "width", "shape"):
         _add(c, title=f"Erosion of the cathode: {w}", abstract="cathode erosion lifetime barium emitter. " * 4)
     for w in ("Sourdough", "Rye", "Crumb"):
@@ -226,7 +227,7 @@ def test_a_name_from_an_ai_that_read_private_items_is_not_told_to_a_hosted_one(s
     secret = _add(c, title="Quokka", private=True)
     c.put("/api/privacy/settings", json={"private_ok_for_local_ai": True})
     change = {"changes": [{"op": "move", "ids": ids, "to": "Quokka plumes"}]}
-    fb = _use(srv, FakeBackend("plocal", kind="local-server", script=[
+    fb = _use(FakeBackend("plocal", kind="local-server", script=[
         json.dumps({"topics": [{"name": "Quokka plumes", "ids": ids + [secret]}]}) if how == "sorted" else
         f"Done.\n```rb-regions\n{json.dumps(change)}\n```"]))
     if how == "sorted":
@@ -235,14 +236,14 @@ def test_a_name_from_an_ai_that_read_private_items_is_not_told_to_a_hosted_one(s
         c.post("/api/chat/stream", json={"question": "Sort my krypton papers into regions", "history": []})
         c.post("/api/regions/changes/apply", json=change)
     assert fb.prompts and "Quokka plumes" in [t["name"] for t in c.get("/api/topics").json()]
-    told = _told_of_regions(srv, c, _use(srv, FakeBackend(script=["No idea."] * 60)))
+    told = _told_of_regions(srv, c, _use(FakeBackend(script=["No idea."] * 60)))
     assert "Krypton plume" in told and "Quokka" not in told
 
 
 def test_the_library_map_an_ai_reads_follows_the_lock_at_once(server):  # noqa: F811
     """The map (memory/core.md) is written again in the background; a question asked before that must not send the old one."""
     srv, c = server
-    fb = _use(srv, FakeBackend(script=['{"action": "answer", "text": "Yes."}'] * 4))
+    fb = _use(FakeBackend(script=['{"action": "answer", "text": "Yes."}'] * 4))
     for p in PAPERS:
         _add(c, **p)
     later = _add(c, title="Krypton quokka", abstract="The plume is quokka shaped.")
@@ -271,7 +272,7 @@ def test_no_finding_is_kept_from_a_private_paper(server):  # noqa: F811
 def test_an_earlier_finding_from_a_paper_made_private_stays_out(server, monkeypatch):  # noqa: F811
     """Old findings are rolled into one line each, with their sources in the line."""
     srv, c = server
-    fb = _use(srv, FakeBackend(script=['{"action": "answer", "text": "Yes."}'] * 4))
+    fb = _use(FakeBackend(script=['{"action": "answer", "text": "Yes."}'] * 4))
     ids = [_add(c, **p) for p in PAPERS]
     srv.memory.remember("The krypton plume is quokka shaped.", [ids[1], ids[0], _add(c, title="Third")])
     srv.memory.remember("The krypton plume is wide.", [ids[1]])
@@ -298,7 +299,7 @@ def _talked(ids: list[str], turns: int = 5) -> list[dict]:
 def test_an_answer_about_a_paper_made_private_leaves_the_conversation(server):  # noqa: F811
     """Everything that sends an earlier conversation: chats, Research, a compaction and its draft, the folded summary."""
     srv, c = server
-    fb = _use(srv, FakeBackend(script=['{"action": "answer", "text": "Yes."}'] * 30))
+    fb = _use(FakeBackend(script=['{"action": "answer", "text": "Yes."}'] * 30))
     ids = [_add(c, **p) for p in PAPERS]
     past = _talked(ids)
     c.put("/api/chats/library", json={"messages": _talked(ids, 30)})  # its first turns are folded into the summary
@@ -328,7 +329,7 @@ def test_a_live_chat_starts_again_once_something_it_was_told_is_private(server, 
     """A live chat holds all that was said in it. Asked again, a new one is started, without what is private now."""
     srv, c = server
     monkeypatch.setenv("RB_LIVE_CHAT", "1")
-    fb = _use(srv, FakeBackend())
+    fb = _use(FakeBackend())
     ids = [_add(c, **p) for p in PAPERS]
     later = _add(c, title="Quokka plume", abstract="The krypton plume is quokka shaped.")
 
@@ -355,7 +356,7 @@ def test_research_stops_when_something_it_read_is_made_private(server):  # noqa:
             yield from super().ask_stream(prompt, system=system, timeout=timeout)
             if len(self.prompts) == 1:
                 _hide(c, later)
-    fb = _use(srv, Slow(script=['{"action": "search", "query": "krypton"}'] * 9))
+    fb = _use(Slow(script=['{"action": "search", "query": "krypton"}'] * 9))
     events = _sse(c.post("/api/research/stream", json={"question": "How wide is the krypton plume?"}).text)
     assert "quokka" in fb.prompts[0].lower() and len(fb.prompts) == 1
     assert events[-1][0] == "error" and "was made private" in events[-1][1]["detail"]
@@ -367,7 +368,7 @@ def test_a_private_idea_card_kept_as_evidence_is_not_sent(server):  # noqa: F811
     """A card has a lock of its own: on a shareable paper it may still be private."""
     from research_brain import questions as Q
     srv, c = server
-    fb = _use(srv, FakeBackend(script=["{}"] * 9))
+    fb = _use(FakeBackend(script=["{}"] * 9))
     ids = [_add(c, **p) for p in PAPERS]
     q = c.post("/api/notes", json={"type": "question", "title": "Is the krypton plume quokka shaped or dense?", "private": False}).json()["id"]
     cards = [c.post(f"/api/papers/{pid}/cards", json={"kind": "claim", "text": text, "private": private}).json()["id"]
@@ -401,7 +402,7 @@ def test_a_private_item_stays_private_when_it_is_gone(server, monkeypatch, how):
     titles were private."""
     srv, c = server
     monkeypatch.setenv("RB_LIVE_CHAT", "1")
-    fb = _use(srv, FakeBackend(script=["It is an answer."] * 30))
+    fb = _use(FakeBackend(script=["It is an answer."] * 30))
     [_add(c, **p) for p in PAPERS]
     later = _add(c, title="Krypton quokka", abstract="The krypton plume is quokka shaped.")
     linked = _add(c, type="note", title="Krypton notes", body="The krypton plume builds on [[Krypton quokka]].", private=False)
@@ -467,7 +468,7 @@ LINKS = ["[[Quoll cathode]]", "[[quoll cathode#Shape|this]]", "[[Second quoll]]"
 def test_any_link_to_a_private_note_is_taken_out(server, tmp_path, link):  # noqa: F811
     """By an alias (Obsidian's front matter), by its file's name, and written as a Markdown link."""
     srv, c = server
-    fb = _use(srv, FakeBackend())
+    fb = _use(FakeBackend())
     nid = _add(c, type="note", title="Secret plan", body="Not for others.", private=True)
     path = srv.store.note_path(nid)
     path.write_text(path.read_text(encoding="utf-8").replace("---\n", "---\naliases:\n  - Quoll cathode\nalias: Second quoll, Other\n", 1), encoding="utf-8", newline="\n")
@@ -497,7 +498,7 @@ def test_a_lock_on_one_idea_card_reaches_what_was_told_of_it(server, monkeypatch
     ids = [_add(c, **p) for p in PAPERS]
     cards = [c.post(f"/api/papers/{ids[0]}/cards", json={"kind": "claim", "text": f"The krypton plume is {w}, see [[{ids[1]}]].", "private": False}).json()["id"]
              for w in ("quokka shaped", "dense")]
-    fb = _use(srv, FakeBackend())
+    fb = _use(FakeBackend())
 
     def ask(q: str, *before: str) -> str:
         history = [m for b in before for m in ({"role": "user", "content": b}, {"role": "assistant", "content": "An answer."})]
@@ -518,7 +519,7 @@ def test_a_lock_on_one_idea_card_reaches_what_was_told_of_it(server, monkeypatch
             yield from super().ask_stream(prompt, system=system, timeout=timeout)
             if len(self.prompts) == 2:
                 lock(True)
-    fb = _use(srv, Slow(script=['{"action": "cards", "query": "krypton plume"}', '{"action": "search", "query": "krypton"}'] * 5))
+    fb = _use(Slow(script=['{"action": "cards", "query": "krypton plume"}', '{"action": "search", "query": "krypton"}'] * 5))
     events = _sse(c.post("/api/research/stream", json={"question": "How wide is the krypton plume?"}).text)
     assert "plume is quokka shaped" in fb.prompts[1] and len(fb.prompts) == 2
     assert events[-1][0] == "error" and "was made private" in events[-1][1]["detail"]
@@ -527,7 +528,7 @@ def test_a_lock_on_one_idea_card_reaches_what_was_told_of_it(server, monkeypatch
 def test_an_answer_that_drew_on_a_private_item_without_citing_it_is_left_out(server):  # noqa: F811
     """Its sources say what it was given (static/app.js sends their ids with the conversation), an idea card too."""
     srv, c = server
-    fb = _use(srv, FakeBackend(script=['{"action": "answer", "text": "Yes."}'] * 40))
+    fb = _use(FakeBackend(script=['{"action": "answer", "text": "Yes."}'] * 40))
     ids = [_add(c, **p) for p in PAPERS]
     card = c.post(f"/api/papers/{ids[1]}/cards", json={"kind": "claim", "text": "The krypton plume is wide.", "private": False}).json()["id"]
     got = c.post("/api/chat", json={"question": "How wide is the krypton plume?", "history": []}).json()
@@ -569,7 +570,7 @@ def test_an_answer_that_drew_on_a_private_item_without_citing_it_is_left_out(ser
 
 def test_you_are_told_when_earlier_answers_were_left_out(server):  # noqa: F811
     srv, c = server
-    _use(srv, FakeBackend(script=['{"action": "answer", "text": "Yes."}'] * 9))
+    _use(FakeBackend(script=['{"action": "answer", "text": "Yes."}'] * 9))
     ids = [_add(c, **p) for p in PAPERS]
     past = _talked(ids)
 

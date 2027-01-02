@@ -3,15 +3,12 @@ private, without a title, an id, a word of them or a number; the page is told ho
 private matches there is no notice; and a local model that may read private notes gets the notes and no notice."""
 from __future__ import annotations
 
-from test_privacy import IDEA, FakeBackend, _library, _sse, _use, server  # noqa: F401  (server: the fixture)
+import functools
 
+from fake_ai import ask, FakeAI as FakeBackend, use as _use, using
+from test_privacy import IDEA, _library, _sse, server  # noqa: F401  (server: the fixture)
 
-def _ask(c, q, url="/api/general/stream", **more):
-    r = c.post(url, json={"question": q, "history": [], **more})
-    assert r.status_code == 200, r.text
-    ev = _sse(r.text)
-    assert ev[-1][0] == "done", ev[-1]
-    return ev[-1][1]
+_ask = functools.partial(ask, url="/api/general/stream")
 
 
 def _nothing_private(prompt, idea, secret):
@@ -31,8 +28,7 @@ def test_a_hosted_ai_is_told_matching_notes_are_private_and_nothing_of_them(serv
     from research_brain import private_notice
     srv, c = server
     paper, idea, secret = _library(c)
-    fb = _use(srv, FakeBackend(script=["An answer."] * 8))
-    try:
+    with using(FakeBackend(script=["An answer."] * 8)) as fb:
         # "my notes": said at the start of the answer; the page learns how many and which
         d = _ask(c, "Make an interactive page from my notes on the pulsed cathode and anomalous electron transport")
         p = fb.prompts[-1]
@@ -63,17 +59,13 @@ def test_a_hosted_ai_is_told_matching_notes_are_private_and_nothing_of_them(serv
         log = c.get("/api/privacy/log").json()
         assert log["entries"] and all(not e["private_items"] for e in log["entries"])
         assert all(idea["id"] not in e["items"] and secret["id"] not in e["items"] for e in log["entries"])
-    finally:
-        from research_brain import agents
-        agents.unregister(fb.id)
 
 
 def test_my_notes_with_only_unrelated_private_notes_still_says_they_are_private(server):  # noqa: F811
     from research_brain import private_notice
     srv, c = server
     paper, idea, secret = _library(c)
-    fb = _use(srv, FakeBackend(script=["An answer."] * 4))
-    try:
+    with using(FakeBackend(script=["An answer."] * 4)) as fb:
         d = _ask(c, "Build a page from my notes on protein folding kinetics")
         # told that the notes are private, and not that any of them matches: none did
         assert private_notice.NOTICE_NONE in fb.prompts[-1] and "that match" not in private_notice.NOTICE_NONE
@@ -91,16 +83,13 @@ def test_my_notes_with_only_unrelated_private_notes_still_says_they_are_private(
         d = _ask(c, "Summarise my notes on the pulsed cathode", url="/api/chat/stream")
         assert "PRIVATE NOTES" not in fb.prompts[-1] and "withheld" not in d
         assert idea["id"] in fb.prompts[-1]
-    finally:
-        from research_brain import agents
-        agents.unregister(fb.id)
 
 
 def test_a_local_model_that_may_read_private_notes_gets_them_and_no_notice(server):  # noqa: F811
     srv, c = server
     paper, idea, secret = _library(c)
     assert c.put("/api/privacy/settings", json={"private_ok_for_local_ai": True}).status_code == 200
-    fb = _use(srv, FakeBackend(id="plocal2", kind="local-server", script=["An answer."] * 3))
+    fb = _use(FakeBackend(id="plocal2", kind="local-server", script=["An answer."] * 3))
     try:
         d = _ask(c, "Summarise my notes on the pulsed cathode", url="/api/chat/stream")
         p = fb.prompts[-1]
@@ -116,14 +105,10 @@ def test_a_local_model_without_the_setting_is_treated_like_a_hosted_one(server):
     from research_brain import private_notice
     srv, c = server
     paper, idea, secret = _library(c)
-    fb = _use(srv, FakeBackend(id="plocal3", kind="local-server", script=["An answer."] * 2))
-    try:
+    with using(FakeBackend(id="plocal3", kind="local-server", script=["An answer."] * 2)) as fb:
         d = _ask(c, "Summarise my notes on the pulsed cathode", url="/api/chat/stream")
         assert private_notice.NOTICE_OWN in fb.prompts[-1] and d["withheld"]["n"] >= 1
         _nothing_private(fb.prompts[-1], idea, secret)
-    finally:
-        from research_brain import agents
-        agents.unregister(fb.id)
 
 
 def test_what_counts_as_the_users_own_writing_and_a_failure_is_silent(capsys):
@@ -183,8 +168,7 @@ def test_the_page_is_told_when_what_you_wrote_on_a_paper_went_with_it(server):  
     paper, _idea, _secret = _library(c)
     c.put(f"/api/notes/{paper['id']}", json={"body": "The numbat remark of mine on this paper.", "summary": ""})
     bare = c.post("/api/notes", json={"type": "paper", "title": "Sourdough hydration", "abstract": "Bread flour and water."}).json()
-    fb = _use(srv, FakeBackend(script=["An answer."] * 9))
-    try:
+    with using(FakeBackend(script=["An answer."] * 9)) as fb:
         for url, more in (("/api/chat/stream", {"paper": paper["id"]}), ("/api/chat/stream", {}), ("/api/general/stream", {"attach": [paper["id"]]})):
             d = _ask(c, "What did I write in my notes on the Hall thruster oscillations?", url=url, **more)
             assert "numbat remark" in fb.prompts[-1], (url, more)
@@ -194,6 +178,3 @@ def test_the_page_is_told_when_what_you_wrote_on_a_paper_went_with_it(server):  
         assert kept["sent"] == {"notes": [paper["id"]]}
         d = _ask(c, "How much water?", url="/api/chat/stream", paper=bare["id"])
         assert "sent" not in d and "numbat remark" not in fb.prompts[-1]
-    finally:
-        from research_brain import agents
-        agents.unregister(fb.id)

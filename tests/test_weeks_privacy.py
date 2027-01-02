@@ -10,9 +10,10 @@ import datetime as dt
 import json
 from pathlib import Path
 
-import pytest
 
-from test_privacy import FakeBackend, _sse, _use, server  # noqa: F401  (server: the fixture)
+from fake_ai import ask as _ask, FakeAI as FakeBackend, using
+from test_privacy import _sse, server  # noqa: F401  (server: the fixture)
+from test_weeks import _clock
 
 WEEK = "2026-W50"
 SECRET_TITLE = "Zebrafish quokka budget plan"
@@ -22,12 +23,6 @@ QUOTE = "wombat plasma sheath collapses under the narwhal electrode at eleven ki
 CANARIES = ("zebrafish", "quokka", "heron committee", "beam time allocation", "cathode supplier", "narwhal", "wombat plasma",
             "AXOLOTL", "salary", "My unpublished draft", "suppression by pulsing", "ocelot")
 DECK = "Here.\n\n```slides\n" + json.dumps({"title": "Status", "slides": [{"title": "Done", "bullets": ["a"]}]}) + "\n```\n"
-
-
-def _clock(monkeypatch, *at):
-    from research_brain import weeks
-    monkeypatch.setattr(weeks, "_now", lambda: dt.datetime(*at))
-    return weeks
 
 
 def _dated(srv, nid, created):
@@ -152,19 +147,10 @@ def test_a_model_on_this_computer_you_allowed_private_notes_gets_them_but_never_
     _clean(block, ids)
 
 
-def _ask(c, q, url="/api/chat/stream", **more):
-    r = c.post(url, json={"question": q, "history": [], **more})
-    assert r.status_code == 200, r.text
-    ev = _sse(r.text)
-    assert ev[-1][0] == "done", ev[-1]
-    return ev[-1][1]
-
-
 def test_a_week_is_sent_only_on_a_request_that_carries_it_and_after_the_dialog(server, monkeypatch):  # noqa: F811
     srv, c = server
     weeks, ids, e = _week(srv, c, monkeypatch)
-    fb = _use(srv, FakeBackend(script=[DECK] * 40))
-    try:
+    with using(FakeBackend(script=[DECK] * 40)) as fb:
         # no week asked for: nothing of it, whatever the question
         d = _ask(c, "what is a breathing mode?")
         assert "WORK LOG" not in fb.prompts[-1] and "week" not in d
@@ -218,17 +204,13 @@ def test_a_week_is_sent_only_on_a_request_that_carries_it_and_after_the_dialog(s
         c.put("/api/weeks/settings", json={"on": False})
         d = _ask(c, "Make my status slides for this week", make="slides", weeks=[WEEK], weeks_ok=True)
         assert "WORK LOG" not in fb.prompts[-1] and "week" not in d
-    finally:
-        from research_brain import agents
-        agents.unregister(fb.id)
 
 
 def test_add_to_this_week_is_stored_and_calls_no_agent(server, monkeypatch):  # noqa: F811
     srv, c = server
     weeks = _clock(monkeypatch, 2026, 12, 9, 12, 0)
     weeks.save_settings(on=True)
-    fb = _use(srv, FakeBackend(script=["An answer."] * 4))
-    try:
+    with using(FakeBackend(script=["An answer."] * 4)) as fb:
         d = _ask(c, "add to this week: we moved the probe 2 mm")
         assert d["week"]["added"]["week"] == WEEK and d["no_ai"] is True
         d = _ask(c, "Add to last week, the order arrived", url="/api/general/stream")
@@ -247,16 +229,12 @@ def test_add_to_this_week_is_stored_and_calls_no_agent(server, monkeypatch):  # 
         c.post("/api/notes", json={"type": "paper", "title": "Hall thruster oscillations", "abstract": "Breathing mode."})
         d = _ask(c, "add to this week: something")
         assert "week" not in d and len(fb.prompts) == 1
-    finally:
-        from research_brain import agents
-        agents.unregister(fb.id)
 
 
 def test_nothing_of_a_week_is_in_a_reading_list_export_or_sent_in_the_background(server, monkeypatch):  # noqa: F811
     srv, c = server
     weeks, ids, e = _week(srv, c, monkeypatch)
-    fb = _use(srv, FakeBackend(script=["An answer."] * 4))
-    try:
+    with using(FakeBackend(script=["An answer."] * 4)) as fb:
         # opening, editing and listing the weeks calls no AI
         c.get("/api/weeks"), c.get(f"/api/weeks/{WEEK}"), c.get(f"/api/weeks/{WEEK}/markdown")
         c.get("/api/weeks/preview", params={"weeks": WEEK})
@@ -265,6 +243,3 @@ def test_nothing_of_a_week_is_in_a_reading_list_export_or_sent_in_the_background
         text = "".join(p.read_text(encoding="utf-8", errors="replace") for p in Path(out["path"]).rglob("*") if p.is_file())
         for w in ("KOOKABURRA", "AXOLOTL", "salary", "heron committee", "how does the breathing mode scale"):
             assert w not in text, w
-    finally:
-        from research_brain import agents
-        agents.unregister(fb.id)

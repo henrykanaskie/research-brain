@@ -10,7 +10,8 @@ from __future__ import annotations
 
 import pytest
 
-from test_privacy import FakeBackend, lib  # noqa: F401
+from fake_ai import FakeAI as FakeBackend
+from test_privacy import lib  # noqa: F401
 
 EXAMPLES = [
     dict(note="Coating the inner channel wall with a thin graphene layer suppresses secondary electron emission, so the sheath stays "

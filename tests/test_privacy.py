@@ -12,31 +12,16 @@ import time
 from pathlib import Path
 
 import pytest
+from fake_ai import FakeAI as FakeBackend, using
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from research_brain.agents.base import Backend as _Backend, Detection as _Detection  # noqa: E402
-from rb_app import load_server  # noqa: E402
+from rb_app import running  # noqa: E402
 from rb_shared import sse_events as _sse  # noqa: E402,F401
 
 IDEA = ("My novel idea is to drive the hollow cathode with a pulsed radio frequency waveform so the plume "
         "oscillation locks to the breathing mode and the anomalous electron transport drops by half")
-
-
-class FakeBackend(_Backend):
-    def __init__(self, id="pfake", kind="cli", script=()):
-        self.id, self.name, self.kind, self.home, self.cost_note = id, f"Fake {id}", kind, "https://example.invalid", ""
-        self.script = list(script)
-        self.prompts: list[str] = []
-
-    def detect(self):
-        return _Detection(True, version="1", path="/fake", signed_in=True)
-
-    def ask_stream(self, prompt, *, system="", timeout=180):
-        self.prompts.append(prompt)
-        reply = self.script.pop(0) if self.script else "An answer."
-        yield reply
 
 
 # ---------------------------------------------------------------- unit: a bare store
@@ -442,18 +427,9 @@ def test_every_way_to_ask_an_agent_checks_every_part_of_the_text(lib):
 # ---------------------------------------------------------------- the server
 @pytest.fixture()
 def server(tmp_path, monkeypatch):
-    srv = load_server(monkeypatch, tmp_path, fake_claude=False, RB_DATA_DIR=tmp_path / "data", RB_AGENT=None,
-                      RB_MEMORY_WATCH="0", RB_WATCH="0")
-    from fastapi.testclient import TestClient
-    with TestClient(srv.app) as c:
+    with running(monkeypatch, tmp_path, fake_claude=False, RB_DATA_DIR=tmp_path / "data", RB_AGENT=None,
+                 RB_MEMORY_WATCH="0", RB_WATCH="0") as (srv, c):
         yield srv, c
-
-
-def _use(srv, fb):
-    from research_brain import agents
-    agents.register(fb)
-    agents.set_active(fb.id)
-    return fb
 
 
 def _library(c):
@@ -511,8 +487,7 @@ def test_ai_paths_refuse_or_filter_private(server):
     refuses a shareable note that copies one, private links are scrubbed, and the log records the sends."""
     srv, c = server
     paper, idea, secret = _library(c)
-    fb = _use(srv, FakeBackend(script=["answer"] * 20))
-    try:
+    with using(FakeBackend(script=["answer"] * 20)) as fb:
         # critique of a private paper's summary: a clear refusal, nothing sent
         r = c.post(f"/api/notes/{secret['id']}/critique")
         assert r.status_code == 403 and "private" in r.json()["detail"] and "My unpublished draft" in r.json()["detail"]
@@ -542,9 +517,6 @@ def test_ai_paths_refuse_or_filter_private(server):
         log = c.get("/api/privacy/log").json()
         assert log["entries"][0]["purpose"] == "chat" and all("text" not in e for e in log["entries"])
         assert any(paper["id"] in e["items"] for e in log["entries"]) and log["titles"]
-    finally:
-        from research_brain import agents
-        agents.unregister(fb.id)
 
 
 def test_a_slides_source_line_names_no_private_item(server):
@@ -561,11 +533,10 @@ def test_research_and_tools_never_see_private(server):
     them out and remember refuses private sources or copied private text."""
     srv, c = server
     paper, idea, secret = _library(c)
-    fb = _use(srv, FakeBackend(script=[
+    with using(FakeBackend(script=[
         '{"action":"search","queries":["pulsed cathode idea", "unpublished draft"]}',
         '{"action":"read","id":"%s"}' % idea["id"],
-        '{"action":"answer","text":"Done [[%s]]."}' % paper["id"]]))
-    try:
+        '{"action":"answer","text":"Done [[%s]]."}' % paper["id"]])) as fb:
         evs = _sse(c.post("/api/research/stream", json={"question": "pulsed cathode breathing mode?"}).text)
         assert evs[-1][0] == "done", evs[-3:]
         sent = "\n".join(fb.prompts)
@@ -588,9 +559,6 @@ def test_research_and_tools_never_see_private(server):
         assert out.startswith("Not saved") and "private" in out
         assert srv.memory.findings()[0] == []
         srv.agent_mod.close_run(run)
-    finally:
-        from research_brain import agents
-        agents.unregister(fb.id)
 
 
 def test_nothing_of_a_private_item_goes_into_memory_whichever_way(server):
@@ -624,8 +592,7 @@ def test_local_ai_exception(server):
     says so."""
     srv, c = server
     paper, idea, secret = _library(c)
-    fb = _use(srv, FakeBackend("plocal", kind="local-server", script=["ok"] * 5))
-    try:
+    with using(FakeBackend("plocal", kind="local-server", script=["ok"] * 5)) as fb:
         c.post("/api/chat", json={"question": "pulsed cathode idea", "history": []})
         assert idea["id"] not in fb.prompts[-1]  # off by default
         c.put("/api/privacy/settings", json={"private_ok_for_local_ai": True})
@@ -634,9 +601,6 @@ def test_local_ai_exception(server):
         assert c.post(f"/api/notes/{secret['id']}/critique").status_code == 200
         entries = c.get("/api/privacy/log").json()["entries"]
         assert entries[0]["private_items"] and entries[0]["kind"] == "local-server"
-    finally:
-        from research_brain import agents
-        agents.unregister(fb.id)
 
 
 @pytest.mark.parametrize("link", ["[Quokka plan] (obsidian://open?vault=v&file=Quokka%20plan)", "[Quokka plan] (Notes/Quokka%20plan)", "[Quokka plan] (quokka-plan)", 

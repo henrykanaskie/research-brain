@@ -5,7 +5,8 @@ from __future__ import annotations
 import pytest
 
 from rb_app import load_server
-from test_privacy import IDEA, FakeBackend, lib  # noqa: F401
+from fake_ai import FakeAI as FakeBackend
+from test_privacy import IDEA, lib  # noqa: F401
 
 QUOTE = ("We measured the erosion rate of the boron nitride channel wall using laser profilometry after two thousand hours "
          "of xenon operation in vacuum")
