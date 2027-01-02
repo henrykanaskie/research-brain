@@ -4466,7 +4466,57 @@ def _history_text(history: list[dict], summary: str = "") -> str:
     return recent
 
 
+def _recent_query(history: list[dict], q: str) -> str:
+    """What a question searches the library for: its words, after those of the question before it."""
+    prev = " ".join(str(h.get("content", "")) for h in history[-2:] if h.get("role") == "user")
+    return f"{prev}\n{q}".strip()
+
+
+def _fitting(blocks, room: int) -> tuple[list[str], int]:
+    """(the blocks up to the first that doesn't fit in `room` characters, the room left)"""
+    out = []
+    for block in blocks:
+        if len(block) > room:
+            break
+        room -= len(block)
+        out.append(block)
+    return out, room
+
+
+def _passage_rows(hits: list[dict], by_id: dict) -> list[dict]:
+    """Passages as the page gets them under an answer; pdf: the note whose PDF holds it ("" if none)."""
+    rows = []
+    for p in hits:
+        n = by_id[p["id"]]
+        owner = by_id.get(n["parent"]) if n["type"] == "fragment" else n
+        rows.append(passage_links({"id": p["id"], "title": n["title"], "page": p["page"], "src": p["src"],
+                                   "text": p["text"], "score": p["score"], "pdf": owner["id"] if owner and owner["has_pdf"] else "",
+                                   **({"section": p["section"], "section_title": p.get("section_title") or p["section"]}
+                                      if p.get("section") else {})}, by_id))
+    return rows
+
+
 TOPIC_OVERVIEW_CHARS = 24000
+
+
+def _overview_rows(by_id: dict, ids: list[str], about, cap: int, others: str) -> list[str]:
+    """One heading per item with what it is about, as many as fit. about(note) -> (what its title follows, what its
+    gist follows, the gist: cut at `cap` characters); others: what to call the ones left out."""
+    rows, room = [], TOPIC_OVERVIEW_CHARS
+    for nid in ids:
+        n = by_id[nid]
+        kind, label, gist = about(n)
+        who = ", ".join(n["authors"][:3]) + (" et al." if len(n["authors"]) > 3 else "")
+        head = f"### [[{nid}]]\n{kind}{n['title']}" + (f" ({n['year']})" if n.get("year") else "") + (f", {who}" if who else "")
+        if len(gist) > cap:
+            gist = gist[:cap].rsplit(" ", 1)[0] + " …"
+        row = head + (f"\n{label}{gist}" if gist else "")
+        if len(row) > room:
+            rows.append(f"(and {len(ids) - len(rows)} more {others})")
+            break
+        room -= len(row)
+        rows.append(row)
+    return rows
 
 
 def _topic_scope(idx: dict, slugs: list[str]) -> tuple[set, list[str], str]:
@@ -4483,23 +4533,11 @@ def _topic_scope(idx: dict, slugs: list[str]) -> tuple[set, list[str], str]:
             names.append(name)
         members += [m for m in t["members"] if m in by_id and m not in members]
     allowed = set(members) | {i for i, n in by_id.items() if _root(n) in set(members)}
-    rows, room = [], TOPIC_OVERVIEW_CHARS
-    for nid in members:
-        n = by_id[nid]
-        who = ", ".join(n["authors"][:3]) + (" et al." if len(n["authors"]) > 3 else "")
-        head = f"### [[{nid}]]\n{n['title']}" + (f" ({n['year']})" if n.get("year") else "") + (f", {who}" if who else "")
+
+    def about(n: dict) -> tuple[str, str, str]:
         gist = (n.get("summary") or "").strip()
-        label = "Student's summary"
-        if not gist:
-            gist, label = (n.get("abstract") or "").strip(), "Abstract"
-        if len(gist) > 600:
-            gist = gist[:600].rsplit(" ", 1)[0] + " …"
-        row = head + (f"\n{label}: {gist}" if gist else "")
-        if room - len(row) < 0:
-            rows.append(f"(and {len(members) - len(rows)} more papers in these regions)")
-            break
-        room -= len(row)
-        rows.append(row)
+        return ("", "Student's summary: ", gist) if gist else ("", "Abstract: ", (n.get("abstract") or "").strip())
+    rows = _overview_rows(by_id, members, about, 600, "papers in these regions")
     overview = (f"PAPERS IN SCOPE ({len(members)} in the region{'s' if len(names) > 1 else ''} "
                 + ", ".join(names) + "):\n\n" + "\n\n".join(rows)) if rows else ""
     return allowed, names, overview
@@ -4719,8 +4757,7 @@ def _chat_context(idx: dict, q: str, history: list[dict], summary: str = "", all
         by_id = {i: n for i, n in by_id.items() if i in allowed}
     if public_only:  # published papers only: their own text and abstract, none of the student's writing
         by_id = {i: n for i, n in by_id.items() if n["type"] == "paper"}
-    prev = " ".join(h.get("content", "") for h in history[-2:] if h.get("role") == "user")
-    query = f"{prev}\n{q}".strip()
+    query = _recent_query(history, q)
     notes: list[tuple[str, float]] = []
     if idx["m"] is not None:
         qv = embedder.embed_query(query)
@@ -4761,25 +4798,15 @@ def _chat_context(idx: dict, q: str, history: list[dict], summary: str = "", all
     if not notes and not hits:  # nothing matched: fall back to the most recent notes
         recent = sorted(by_id.values(), key=lambda n: n["updated"], reverse=True)[:8]
         notes = [(n["id"], 0.0) for n in recent]
-    room, pblocks = 60000, []
-    for p in hits:
-        n = by_id[p["id"]]
-        where = passage_where(p)
+
+    def passage(p: dict) -> str:
         what = {"text": "paper text", "abstract": "abstract", "summary": "student's summary",
                 "notes": "student's notes", "fragment": "student's fragment",
                 "details": "paper details (no PDF text)"}.get(p["src"], p["src"])
-        block = f"### [[{n['id']}]]{where}\nFrom: {n['title']} ({what})\n{p['text']}"
-        if room - len(block) < 0:
-            break
-        room -= len(block)
-        pblocks.append(block)
-    nblocks = []
-    for nid, _ in ([] if public_only else notes):  # whole-note overviews carry the student's summary
-        block = _describe(by_id[nid], with_text=False)
-        if room - len(block) < 0:
-            break
-        room -= len(block)
-        nblocks.append(block)
+        return f"### [[{p['id']}]]{passage_where(p)}\nFrom: {by_id[p['id']]['title']} ({what})\n{p['text']}"
+    pblocks, room = _fitting(map(passage, hits), 60000)
+    nblocks, room = _fitting((_describe(by_id[nid], with_text=False) for nid, _ in ([] if public_only else notes)),
+                             room)  # whole-note overviews carry the student's summary
     # how the top notes are connected on the map (links, mentions, citations, research questions), so "how does
     # X relate to Y" can be answered from what the student linked, not only from similar text
     crow = []
@@ -4822,15 +4849,7 @@ def _chat_context(idx: dict, q: str, history: list[dict], summary: str = "", all
         score[p["id"]] = max(score.get(p["id"], 0.0), p["score"])
     order = list(dict.fromkeys([nid for nid, _ in notes] + [p["id"] for p in hits]))
     sources = [{"id": nid, "title": by_id[nid]["title"], "score": round(score[nid], 4)} for nid in order]
-    def pdf_of(nid: str) -> str:  # the note whose PDF holds this passage ("" if none)
-        n = by_id[nid]
-        owner = by_id.get(n["parent"]) if n["type"] == "fragment" else n
-        return owner["id"] if owner and owner["has_pdf"] else ""
-    passages = [passage_links({"id": p["id"], "title": by_id[p["id"]]["title"], "page": p["page"], "src": p["src"],
-                               "text": p["text"], "score": p["score"], "pdf": pdf_of(p["id"]),
-                               **({"section": p["section"], "section_title": p.get("section_title") or p["section"]}
-                                  if p.get("section") else {})}, by_id) for p in hits]
-    return context, sources, passages
+    return context, sources, _passage_rows(hits, by_id)
 
 
 # ---------------------------------------------------------------- the library in every chat (app/libctx.py)
@@ -5244,8 +5263,7 @@ def _paper_chat_context(idx: dict, pid: str, q: str, history: list[dict], includ
                 related.append(nid)
             if len(related) >= budget.get("related_papers"):
                 break
-    prev = " ".join(h.get("content", "") for h in history[-2:] if h.get("role") == "user")
-    query = f"{prev}\n{q}".strip()
+    query = _recent_query(history, q)
     parts, room = [], 90000
     full_cap = budget.get("paper_full_chars")
     head = _describe(paper, with_text=False)
@@ -5267,13 +5285,7 @@ def _paper_chat_context(idx: dict, pid: str, q: str, history: list[dict], includ
             hits = [p for p in _chunk_index.search(query, k=k, per_note=k, notes=[paper]) if p["id"] == pid]
         except Exception as e:
             print(f"[research_brain] passage search failed: {applog.why(e)}")
-        blocks = []
-        for p in hits:
-            block = f"### [[{pid}]]{passage_where(p)}\n{p['text']}"
-            if room - len(block) < 0:
-                break
-            room -= len(block)
-            blocks.append(block)
+        blocks, room = _fitting((f"### [[{pid}]]{passage_where(p)}\n{p['text']}" for p in hits), room)
         if blocks:
             parts.append("PASSAGES FROM THE FOCUS PAPER (most relevant first; each heading is how to cite it):\n\n"
                          + "\n\n".join(blocks))
@@ -5301,14 +5313,8 @@ def _paper_chat_context(idx: dict, pid: str, q: str, history: list[dict], includ
                         if p["id"] in related]
         except Exception as e:
             print(f"[research_brain] related passage search failed: {applog.why(e)}")
-        blocks = []
-        for p in rel_hits:
-            n = by_id[p["id"]]
-            block = f"### [[{n['id']}]]{passage_where(p)}\nFrom: {n['title']}\n{p['text']}"
-            if room - len(block) < 0:
-                break
-            room -= len(block)
-            blocks.append(block)
+        blocks, room = _fitting((f"### [[{p['id']}]]{passage_where(p)}\nFrom: {by_id[p['id']]['title']}\n{p['text']}"
+                                 for p in rel_hits), room)
         if blocks:
             parts.append("RELATED PAPERS IN THE LIBRARY (for comparison):\n\n" + "\n\n".join(blocks))
     hist = _history_text(history, summary)
@@ -5316,14 +5322,7 @@ def _paper_chat_context(idx: dict, pid: str, q: str, history: list[dict], includ
                + f"\n\n---\nQUESTION: {q}")
     order = [pid] + [r for r in related if any(p["id"] == r for p in rel_hits)]
     sources = [{"id": nid, "title": by_id[nid]["title"], "score": 1.0 if nid == pid else 0.5} for nid in order]
-    def row(p):
-        n = by_id[p["id"]]
-        return passage_links({"id": p["id"], "title": n["title"], "page": p["page"], "src": p["src"], "text": p["text"],
-                              "score": p["score"], "pdf": p["id"] if n.get("has_pdf") else "",
-                              **({"section": p["section"], "section_title": p.get("section_title") or p["section"]}
-                                 if p.get("section") else {})}, by_id)
-    passages = [row(p) for p in hits + rel_hits]
-    return context, sources, passages
+    return context, sources, _passage_rows(hits + rel_hits, by_id)
 
 
 def passage_links(row: dict, by_id: dict) -> dict:
@@ -5982,21 +5981,12 @@ def _general_attached(idx: dict, ids: list[str], slugs: list[str], public_only: 
     own = any(by_id[i]["type"] != "paper" for i in tops)
     if public_only:
         tops = [i for i in tops if by_id[i]["type"] == "paper"]
-    rows, room = [], TOPIC_OVERVIEW_CHARS
-    for nid in tops:
-        n = by_id[nid]
+
+    def about(n: dict) -> tuple[str, str, str]:
         kind = {"paper": "Paper", "question": "Open question", "note": "Note"}.get(n["type"], n["type"].title())
-        who = ", ".join(n["authors"][:3]) + (" et al." if len(n["authors"]) > 3 else "")
-        head = f"### [[{nid}]]\n{kind}: {n['title']}" + (f" ({n['year']})" if n.get("year") else "") + (f", {who}" if who else "")
-        gist = ((n.get("abstract") or "") if public_only else (n.get("summary") or n.get("body") or n.get("abstract") or "")).strip()
-        if len(gist) > 700:
-            gist = gist[:700].rsplit(" ", 1)[0] + " …"
-        row = head + (f"\n{gist}" if gist else "")
-        if room - len(row) < 0:
-            rows.append(f"(and {len(tops) - len(rows)} more attached items)")
-            break
-        room -= len(row)
-        rows.append(row)
+        gist = (n.get("abstract") or "") if public_only else (n.get("summary") or n.get("body") or n.get("abstract") or "")
+        return kind + ": ", "", gist.strip()
+    rows = _overview_rows(by_id, tops, about, 700, "attached items")
     return allowed, (("ATTACHED (" + str(len(tops)) + " items):\n\n" + "\n\n".join(rows)) if rows else ""), own
 
 
@@ -7121,8 +7111,7 @@ def api_agent_tool(name: str, body: AgentToolIn, request: Request):
 
 def _research_seed(q: str, history: list[dict], run) -> tuple[str, list[dict]]:
     """Pre-searched passages + the relevant part of the memory map (and matching findings)."""
-    prev = " ".join(h.get("content", "") for h in history[-2:] if h.get("role") == "user")
-    query = f"{prev}\n{q}".strip()
+    query = _recent_query(history, q)
     try:
         hits = agent_tools._passage_rows(_Lib.passages(query, budget.get("research_seed"), 2))
     except Exception as e:
@@ -7132,7 +7121,7 @@ def _research_seed(q: str, history: list[dict], run) -> tuple[str, list[dict]]:
     ids = list(dict.fromkeys(p["id"] for p in hits))
     mem_map = agent_mod.relevant_map(memory.core(), ids, q)
     finds = memory_mod.for_ai([f for f in memory.search(q, 6) if f["where"] != "map"], _ai_agent())
-    hist = "\n".join(f"{h.get('role', 'user').upper()}: {str(h.get('content', ''))}" for h in budget.trim_history(history))
+    hist = _history_text(history)
     parts = ["PRE-SEARCHED PASSAGES (hybrid search for the question; each heading is how to cite it):\n\n"
              + ("\n\n".join(agent_tools.fmt_passage(p) for p in hits) or "(none matched)")]
     if mem_map:
