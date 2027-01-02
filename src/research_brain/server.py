@@ -13,6 +13,7 @@ import mimetypes
 import os
 import re
 import shutil
+import signal
 import sys
 import tempfile
 import threading
@@ -878,18 +879,21 @@ def _typed(body) -> int:
     return len(str(getattr(body, "question", "") or ""))
 
 
-def _images_sse(instruction: str, context: str, images, finish, purpose: str, sources=None, typed: int = 0):
-    """Like _claude_sse, but the question carries images (agents.stream_images)."""
+def _pieces_sse(pieces, finish, uncounted=None, purpose: str = ""):
+    """Sync generator of SSE text: deltas from `pieces`, then finish(full_text) as `done`. uncounted: the agent, when it
+    isn't one of the agents layer's counted calls, so AI usage is told here what came back for `purpose`."""
     parts: list[str] = []
     try:
-        for piece in agents.stream_images(instruction, context, images, SYSTEM, heartbeat=STREAM_HEARTBEAT,
-                                          purpose=purpose, sources=sources, typed=typed):
+        for piece in pieces:
             if piece:
                 parts.append(piece)
                 yield live.sse("delta", {"text": piece})
             else:
                 yield ": keep-alive\n\n"
-        if cancel_mod.cancelled():  # stopped (app/cancel.py)
+        if uncounted:
+            privacy.log_reply(uncounted, sum(len(p) for p in parts), purpose)
+            uncounted = None
+        if cancel_mod.cancelled():  # stopped (app/cancel.py): no follow-up reads, no paper cards
             return
         yield live.sse("done", finish("".join(parts).strip()))
     except AI_ERRORS as e:
@@ -897,8 +901,37 @@ def _images_sse(instruction: str, context: str, images, finish, purpose: str, so
     except HTTPException as e:
         yield live.sse("error", {"detail": str(e.detail)})
     except Exception as e:  # never leave the page waiting on a silent stream
-        print(f"[research_brain] streaming with images failed: {applog.why(e)}")
+        print(f"[research_brain] streaming failed: {applog.why(e)}")
         yield live.sse("error", {"detail": f"Streaming failed: {e}"})
+    finally:
+        if uncounted and parts:  # stopped mid-answer: what came back before the stop
+            privacy.log_reply(uncounted, sum(len(p) for p in parts), purpose)
+
+
+def _images_sse(instruction: str, context: str, images, finish, purpose: str, sources=None, typed: int = 0):
+    """Like _claude_sse, but the question carries images (agents.stream_images)."""
+    def pieces():  # asked when the stream starts, so that a refusal is told in it
+        yield from agents.stream_images(instruction, context, images, SYSTEM, heartbeat=STREAM_HEARTBEAT,
+                                        purpose=purpose, sources=sources, typed=typed)
+    return _pieces_sse(pieces(), finish)
+
+
+def _claude_web_sse(agent, purpose: str, body, instruction: str, context: str, images, extra: dict, finish):
+    """The answer's stream with web search on: checked and logged like every send (before the stream starts, so a
+    refusal is an HTTP error), then Claude Code with exactly the web tools, and the images if there are any."""
+    try:
+        instruction, context = agents.guard_send(agent, purpose, instruction, context, typed=_typed(body),
+                                                 sources=_sent_whole(extra), pictures=len(images))
+    except privacy.PrivacyError as e:
+        raise HTTPException(403, str(e))
+
+    def pieces():
+        kw = {"heartbeat": STREAM_HEARTBEAT, "tools": list(claude_cli.WEB_TOOLS), "effort": budget.answer_effort()}
+        if images:  # one stream-json message with them (app/claude_cli.py)
+            yield from claude_cli.ask_images_stream(agents.join_parts(instruction, context), images, SYSTEM, **kw)
+        else:
+            yield from claude_cli.ask_stream(instruction, context, SYSTEM, **kw)
+    return _pieces_sse(pieces(), finish, agent, purpose)
 
 
 class S2In(BaseModel):
@@ -1732,18 +1765,21 @@ def api_heartbeat(request: Request, desktop: int = 0):
     return {"ok": True, "idle_exit": IDLE_EXIT}
 
 
+def _stop_server() -> None:
+    try:
+        signal.raise_signal(signal.SIGINT)  # uvicorn's own graceful shutdown
+    except (AttributeError, ValueError, OSError):
+        os._exit(0)
+
+
 def _idle_watch():
-    import signal as _signal
     from . import questions as _q
     while True:
         time.sleep(min(15, max(1, IDLE_EXIT / 4)))
         if time.monotonic() - _last_seen[0] < IDLE_EXIT or _q.AGENT_RUNNING or _viewers_open():
             continue
         print(f"[research_brain] no window open for {IDLE_EXIT}s: stopping (start it again from the app icon)")
-        try:
-            _signal.raise_signal(_signal.SIGINT)  # uvicorn's own graceful shutdown
-        except (AttributeError, ValueError, OSError):
-            os._exit(0)
+        _stop_server()
         return
 
 
@@ -1768,8 +1804,6 @@ def api_quit(body: dict):
     {"window_closed": true}: the app's own window closed (app/macwindow.py, app/winwindow.py). PDF viewers still open
     in your browser keep using the server, so it stays (and stops by itself a while after the last one closes,
     _idle_watch); with none open it stops now, as before."""
-    import signal as _signal
-
     if isinstance(body, dict) and body.get("window_closed") and _viewers_open():
         _last_seen[0] = time.monotonic()
         return {"ok": True, "stopping": False, "viewers": _viewers_open()}
@@ -1777,10 +1811,7 @@ def api_quit(body: dict):
 
     def _stop():
         time.sleep(0.3)  # let this response go out first
-        try:
-            _signal.raise_signal(_signal.SIGINT)
-        except (AttributeError, ValueError, OSError):
-            os._exit(0)
+        _stop_server()
     threading.Thread(target=_stop, daemon=True, name="rb-quit").start()
     return {"ok": True, "stopping": True}
 
@@ -4227,6 +4258,14 @@ def _vision(body, extra: dict, first: int = 1, papers: list[dict] | None = None)
     return out
 
 
+def _pictures(body, extra: dict, context: str, images: list, papers: list[dict] | None = None) -> tuple[str, list, str]:
+    """(the context, the pictures, what the instruction says of yours): yours first, then those of library pages (_vision)."""
+    mine = len(images)
+    vis = _vision(body, extra, first=mine + 1, papers=papers)
+    note = _image_note(mine) + (OWN_FIGURE_NOTE if body.own_figure else "") if mine else ""
+    return context + vis["note"], images + vis["images"], note
+
+
 def _sent_whole(extra: dict) -> list[str]:
     """For "What was sent to AI": the paper asked about, and the library papers whose pages went along (as pictures,
     or their text for an AI that can't see). Their notes name them by title only, so the log can't find them itself."""
@@ -4366,13 +4405,9 @@ def api_chat(body: ChatIn):
     instruction += _show_instruction()
     extra["_thread"] = _memory_conversation(body.thread or "library", body.history)
     context = _routed(body.question, _with_files(context, extra, body.files), extra, body.make, body.mimic, (body.weeks, body.weeks_ok), body.history)
-    mine = len(images)
-    vis = _vision(body, extra, first=mine + 1)
-    context += vis["note"]
-    images = images + vis["images"]
+    context, images, note = _pictures(body, extra, context, images)
     if images:
         _images_ok()
-        note = (_image_note(mine) if mine else "") + (OWN_FIGURE_NOTE if body.own_figure and mine else "")
         try:
             answer = "".join(agents.stream_images(instruction + _extras(body) + note,
                                                   _memory_block() + context, images, SYSTEM, purpose="chat",
@@ -4491,7 +4526,7 @@ def _topic_scope(idx: dict, slugs: list[str]) -> tuple[set, list[str], str]:
 
 # Chat retrieval: the top passages (page-level chunks of paper text + the user's own writing, see
 # app/chunks.py) plus the top whole notes. Shared by any chat endpoint (plain or streaming).
-CHAT_PASSAGES, CHAT_PER_NOTE, CHAT_NOTES = 12, 3, 4
+CHAT_PER_NOTE, CHAT_NOTES = 3, 4
 TOPIC_CHAT_INSTRUCTION = (
     "The student is asking about the papers in their region(s) {names}. THE STUDENT'S LIBRARY lists them, and for a "
     "question about the group as a whole (compare, synthesise, find gaps or disagreements) PAPERS IN SCOPE gives an "
@@ -5715,7 +5750,6 @@ def _end_streams_on_exit():
     """uvicorn waits for every open response to finish before it shuts down, and an /api/events stream never
     finishes by itself, so with the app open in a tab Ctrl+C or SIGTERM (launchd, tests) would hang forever.
     Chain uvicorn's exit-signal handlers: end the event streams first, then let uvicorn shut down."""
-    import signal
     if threading.current_thread() is not threading.main_thread():
         return  # e.g. TestClient: no signals to chain
     for sig in (signal.SIGINT, signal.SIGTERM):
@@ -5753,7 +5787,6 @@ def _claude_sse(instruction: str, context: str, finish, purpose: str = "ask", so
     """Sync generator of SSE text: deltas from the active agent's stream, then finish(full_text) as `done`.
     Starlette runs it in a worker thread, so the blocking CLI read doesn't stall the event loop; if the
     client disconnects, the generator is closed and the agent's process is killed."""
-    import contextlib
     parts: list[str] = []
     try:
         agent = _ai_agent()
@@ -6093,12 +6126,8 @@ def api_general_stream(body: GeneralIn, request: Request):
         instruction, context = _with_regions(q, GENERAL_INSTRUCTION + note, context)  # asked to sort your regions
         instruction += _show_instruction()
         # a page or figure of a library paper you attached or named ("Fig. 2 of Smith 2021"): its pictures
-        mine = len(images)
-        vis = _vision(body, extra, first=mine + 1, papers=_general_vision_papers(body, extra))
-        context += vis["note"]
-        images = images + vis["images"]
+        context, images, img_note = _pictures(body, extra, context, images, _general_vision_papers(body, extra))
         if images:
-            img_note = (_image_note(mine) if mine else "") + (OWN_FIGURE_NOTE if body.own_figure and mine else "")
             return _sse(_images_sse(instruction + img_note, context, images,
                                     lambda text: _chat_out(no_web + text, {"web": False, **extra}), "general",
                                     _sent_whole(extra), typed=_typed(body)), request)
@@ -6115,68 +6144,30 @@ def api_general_stream(body: GeneralIn, request: Request):
 
     # pictures go along with web search: yours (attached to this question, like its text) and the pages and
     # figures of library papers it names (published, and only papers the AI may see)
-    mine = len(images)
-    vis = _vision(body, extra, first=mine + 1, papers=_general_vision_papers(body, extra))
-    context += vis["note"]
-    images = images + vis["images"]
-    img_note = ((_image_note(mine) if mine else "") + (OWN_FIGURE_NOTE if body.own_figure and mine else "")) if images else ""
-    try:  # the same privacy check and "What was sent to AI" log as every other call
-        instruction, context = agents.guard_send(agent, "general-web", GENERAL_WEB_INSTRUCTION + note + img_note, context,
-                                                 sources=_sent_whole(extra), typed=_typed(body), pictures=len(images))
-    except privacy.PrivacyError as e:
-        raise HTTPException(403, str(e))
+    context, images, img_note = _pictures(body, extra, context, images, _general_vision_papers(body, extra))
 
-    def web_stream():
-        if images:  # one stream-json message with the images, the same narrow web tools (app/claude_cli.py)
-            return claude_cli.ask_images_stream(agents.join_parts(instruction, context), images, SYSTEM,
-                                                heartbeat=STREAM_HEARTBEAT, tools=list(claude_cli.WEB_TOOLS),
-                                                effort=budget.answer_effort())
-        return claude_cli.ask_stream(instruction, context, SYSTEM, heartbeat=STREAM_HEARTBEAT,
-                                     tools=list(claude_cli.WEB_TOOLS), effort=budget.answer_effort())
-
-    def gen():
-        parts: list[str] = []
-        counted = False
-        try:
-            for piece in web_stream():
-                if piece:
-                    parts.append(piece)
-                    yield live.sse("delta", {"text": piece})
-                else:
-                    yield ": keep-alive\n\n"
-            privacy.log_reply(agent, sum(len(p) for p in parts), "general-web")  # AI usage: what came back
-            counted = True
-            if cancel_mod.cancelled():  # stopped (app/cancel.py): no follow-up reads, no paper cards
-                return
-            answer, saved = _take_memory("".join(parts).strip(), "general")
-            if saved:
-                extra["remembered"] = saved
-            reads = [] if read_round else libctx.requests(answer, _lib_papers(vis_all))
-            more = _more_wanted(answer, read_round, web_ok=False)
-            answer = _limit_diagrams(libctx.strip(answer), extra)
-            extra.pop("_read_round", None)
-            extra.pop("_papers_for", None)
-            extra.pop("_web_ok", None)
-            if reads:
-                extra["read"] = reads
-            if more:
-                extra["more"] = more
-            papers = None
-            try:  # the papers it names, as On deck cards you can add from (app/finder.py)
-                from . import finder as finder_mod
-                papers = finder_mod.from_answer(store, q, answer)
-            except Exception as e:
-                print(f"[research_brain] papers from the web answer: {applog.why(e)}")
-            yield live.sse("done", {"answer": answer, "web": True, **extra, **({"papers": papers} if papers else {})})
-        except AI_ERRORS as e:
-            yield live.sse("error", {"detail": str(e)})
+    def finish(text: str) -> dict:
+        answer, saved = _take_memory(text, "general")
+        if saved:
+            extra["remembered"] = saved
+        reads = [] if read_round else libctx.requests(answer, _lib_papers(vis_all))
+        more = _more_wanted(answer, read_round, web_ok=False)
+        answer = _limit_diagrams(libctx.strip(answer), extra)
+        for k in ("_read_round", "_papers_for", "_web_ok"):
+            extra.pop(k, None)
+        if reads:
+            extra["read"] = reads
+        if more:
+            extra["more"] = more
+        papers = None
+        try:  # the papers it names, as On deck cards you can add from (app/finder.py)
+            from . import finder as finder_mod
+            papers = finder_mod.from_answer(store, q, answer)
         except Exception as e:
-            print(f"[research_brain] web answer failed: {applog.why(e)}")
-            yield live.sse("error", {"detail": f"Streaming failed: {e}"})
-        finally:
-            if not counted and parts:  # stopped mid-answer: AI usage counts what came back before the stop
-                privacy.log_reply(agent, sum(len(p) for p in parts), "general-web")
-    return _sse(_with_conversation(conv, gen()), request)
+            print(f"[research_brain] papers from the web answer: {applog.why(e)}")
+        return {"answer": answer, "web": True, **extra, **({"papers": papers} if papers else {})}
+    return _sse(_with_conversation(conv, _claude_web_sse(agent, "general-web", body, GENERAL_WEB_INSTRUCTION + note + img_note,
+                                                         context, images, extra, finish)), request)
 
 
 # ---------------------------------------------------------------- web search in a library, region or paper chat
@@ -6235,50 +6226,11 @@ def _library_web(body) -> tuple[bool, str]:
 
 
 def _library_web_sse(body, instruction: str, context: str, images, extra: dict):
-    """The answer's stream with web search on: checked and logged like every send (before the stream starts, so a
-    refusal is an HTTP error), then Claude Code with exactly the web tools. The answer goes through _chat_out
-    like any other, so its [[note]] citations get the same citation check."""
-    agent = _ai_agent()
-    try:
-        instruction, context = agents.guard_send(agent, "chat-web", instruction, context, typed=_typed(body),
-                                                 sources=_sent_whole(extra), pictures=len(images or []))
-    except privacy.PrivacyError as e:
-        raise HTTPException(403, str(e))
+    """A library chat's answer with web search on. It goes through _chat_out like any other, so its [[note]]
+    citations get the same citation check."""
     extra = {**extra, "web": True}
     extra.setdefault("_papers_for", body.question.strip())  # the papers a web answer links, as On deck cards
-
-    def stream():
-        if images:
-            return claude_cli.ask_images_stream(agents.join_parts(instruction, context), images, SYSTEM,
-                                                heartbeat=STREAM_HEARTBEAT, tools=list(claude_cli.WEB_TOOLS),
-                                                effort=budget.answer_effort())
-        return claude_cli.ask_stream(instruction, context, SYSTEM, heartbeat=STREAM_HEARTBEAT,
-                                     tools=list(claude_cli.WEB_TOOLS), effort=budget.answer_effort())
-
-    def gen():
-        parts: list[str] = []
-        counted = False
-        try:
-            for piece in stream():
-                if piece:
-                    parts.append(piece)
-                    yield live.sse("delta", {"text": piece})
-                else:
-                    yield ": keep-alive\n\n"
-            privacy.log_reply(agent, sum(len(p) for p in parts), "chat-web")  # AI usage: what came back
-            counted = True
-            if cancel_mod.cancelled():  # stopped (app/cancel.py)
-                return
-            yield live.sse("done", _chat_out("".join(parts).strip(), extra))
-        except AI_ERRORS as e:
-            yield live.sse("error", {"detail": str(e)})
-        except Exception as e:
-            print(f"[research_brain] web answer in a library chat failed: {applog.why(e)}")
-            yield live.sse("error", {"detail": f"Streaming failed: {e}"})
-        finally:
-            if not counted and parts:  # stopped mid-answer: AI usage counts what came back before the stop
-                privacy.log_reply(agent, sum(len(p) for p in parts), "chat-web")
-    return gen()
+    return _claude_web_sse(_ai_agent(), "chat-web", body, instruction, context, images, extra, lambda text: _chat_out(text, extra))
 
 
 @app.post("/api/chat/stream")
@@ -6311,10 +6263,7 @@ def api_chat_stream(body: ChatIn, request: Request):
     if no_web:  # no web search of its own: research brain searches published papers instead (app/litsearch.py)
         from . import litsearch
         no_web, context = litsearch.apply(body.question, body.history, _ai_agent(), context, extra, no_web)
-    mine = len(images)  # yours first; pictures of library pages after them (app/pdfvision.py)
-    vis = _vision(body, extra, first=mine + 1)
-    context += vis["note"]
-    images = images + vis["images"]
+    context, images, note = _pictures(body, extra, context, images)
     conv = _conv_status(body.thread, body.history, instruction + context, body.question)
     if conv["over_hard"] and body.history and not body.long_ok:  # earlier conversation would be left out: ask
         return _compact_required(conv)
@@ -6325,11 +6274,9 @@ def api_chat_stream(body: ChatIn, request: Request):
         return _own_web_answer(_ai_agent(), body, instruction + LIBRARY_WEB_NOTE + _extras(body), _memory_block() + context,
                                images, extra, conv, request, purpose="chat-web")
     if web:  # the globe is on: the same prompt, checked the same way, with the web tools (above)
-        note = ((_image_note(mine) if mine else "") + (OWN_FIGURE_NOTE if body.own_figure and mine else "")) if images else ""
         return _sse(_with_conversation(conv, _library_web_sse(body, instruction + LIBRARY_WEB_NOTE + _extras(body) + note,
                                                               _memory_block() + context, images, extra)), request)
     if images:
-        note = (_image_note(mine) if mine else "") + (OWN_FIGURE_NOTE if body.own_figure and mine else "")
         return _sse(_images_sse(instruction + _extras(body) + note,
                                 _memory_block() + context, images, lambda text: _chat_out(no_web + text, extra),
                                 "chat", _sent_whole(extra), typed=_typed(body)), request)
