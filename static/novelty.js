@@ -331,7 +331,7 @@
       const b = e.currentTarget; b.disabled = true; b.textContent = 'Resuming…';
       try {
         const res = await api('POST', `/api/novelty/runs/${enc(r.id)}/resume`);
-        if (res && res.run) { RUNS.set(res.run.id, res.run); N.told.delete(res.run.id); paintRun(res.run); pollRun(res.run.id); }
+        if (res && res.run) { RUNS.set(res.run.id, res.run); N.told.delete(res.run.id); paintRun(res.run); poll(); }
       } catch (err) { toastErr(err, 'Could not resume'); b.disabled = false; b.textContent = 'Resume from checkpoint'; }
     } });
   }

@@ -51,7 +51,7 @@
     if (el.dataset.page) { el.dataset.page = String(to); el.textContent = `p.${NBSP}${to}`; el.title = said; return; }
     const last = el.lastChild;
     if (last && last.nodeType === 3 && /p\.[\s ]\d+\s*$/.test(last.nodeValue)) { last.nodeValue = last.nodeValue.replace(/p\.[\s ]\d+\s*$/, `p.${NBSP}${to}`); el.title = said; return; }
-    flag(el, `see p. ${to}`, said, 'moved');
+    note(el, `see p. ${to}`, said);
   }
 
   /** the quoted words, underlined where they stand in the citation's paragraph (when they are plain text there) */
