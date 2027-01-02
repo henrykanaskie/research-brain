@@ -37,9 +37,11 @@ import threading
 import time
 from pathlib import Path
 
-try:
+if __package__:
+    from . import applog, cite, fsio, pdfitems, pdftext
+    from .pdfitems import _pdf
     from .pdfone import alone
-except ImportError:  # in the limited child process, which has one thread
+else:  # a program of its own in the limited child process, which has one thread
     def alone(fn):
         return fn
 
@@ -99,11 +101,8 @@ def _graphics(page, W: float, H: float) -> list[tuple]:
 
 def _segments(L) -> list:
     """The page's lines cut where a column ends (a gap wider than words leave)."""
-    out = []
     gap = max(11.0, 1.15 * L.body)
-    for ln in L.lines:
-        out.extend(ln.segments(gap))
-    return out
+    return [s for ln in L.lines for s in ln.segments(gap)]
 
 
 def _overlap(a0: float, a1: float, b0: float, b1: float) -> float:
@@ -133,9 +132,6 @@ def figures_on(L, graphics: list[tuple], page_no: int) -> list[dict]:
         if any(id(q) in flow and 0 <= q.b - s.t <= 1.1 * max(q.h, s.h) and abs(q.l - s.l) <= 0.08 * col_w for q in segs):
             flow.add(id(s))
 
-    def running(s) -> bool:
-        return id(s) in flow
-
     out = []
     for i, m in caps:
         s = segs[i]
@@ -162,22 +158,15 @@ def figures_on(L, graphics: list[tuple], page_no: int) -> list[dict]:
             zl, zr = min(cl - 4, 0.5 * W), W
         in_block = {id(q) for q in block}
 
-        def barrier_above(y):   # the lowest running text (or another caption's block) above y, in these columns
-            ys = [q.b for k, q in enumerate(segs) if id(q) not in in_block and q.b >= y - 1 and _overlap(q.l, q.r, zl, zr) > 4
-                  and (running(q) or k in cap_ids)]
-            return min(ys) if ys else H
-
-        def barrier_below(y):
-            ys = [q.t for k, q in enumerate(segs) if id(q) not in in_block and q.t <= y + 1 and _overlap(q.l, q.r, zl, zr) > 4
-                  and (running(q) or k in cap_ids)]
-            return max(ys) if ys else 0.0
+        # running text and other captions in these columns, which no figure crosses
+        barriers = [q for k, q in enumerate(segs) if id(q) not in in_block and (id(q) in flow or k in cap_ids) and _overlap(q.l, q.r, zl, zr) > 4]
 
         def drawn(lo, hi):
-            return [g for g in graphics if (g[1] + g[3]) / 2 >= lo and (g[1] + g[3]) / 2 <= hi
+            return [g for g in graphics if lo <= (g[1] + g[3]) / 2 <= hi
                     and _overlap(g[0], g[2], zl, zr) > 0.5 * (g[2] - g[0]) and g[3] <= hi + 2 and g[1] >= lo - 2]
 
-        up_lo, up_hi = ct, barrier_above(ct)
-        dn_hi, dn_lo = cb, barrier_below(cb)
+        up_lo, up_hi = ct, min((q.b for q in barriers if q.b >= ct - 1), default=H)
+        dn_hi, dn_lo = cb, max((q.t for q in barriers if q.t <= cb + 1), default=0.0)
         up, dn = drawn(up_lo, up_hi), drawn(dn_lo, dn_hi)
         side = None
         if up and dn:
@@ -202,7 +191,7 @@ def figures_on(L, graphics: list[tuple], page_no: int) -> list[dict]:
                 l, b, r, t = min(l, g[0]), min(b, g[1]), max(r, g[2]), max(t, g[3])
             # the labels set in and around the drawing (axis numbers and titles, panel letters)
             for q in segs:
-                if id(q) in in_block or running(q) or q.b < lo - 1 or q.t > hi + 1:
+                if id(q) in in_block or id(q) in flow or q.b < lo - 1 or q.t > hi + 1:
                     continue
                 if _overlap(q.l, q.r, l - 46, r + 46) > 0 and _overlap(q.b, q.t, b - 16, t + 16) > 0 \
                         and _overlap(q.l, q.r, zl, zr) > 0.5 * (q.r - q.l):
@@ -290,7 +279,6 @@ def crop_inprocess(pdf: Path, page_no: int, box, long_side: int, scale: float = 
 
 
 def _one(drawn: list[tuple[int, bytes | str | None]]) -> bytes:
-    from . import pdftext
     ((n, got),) = drawn
     if got is None:
         raise IndexError(n)
@@ -300,7 +288,6 @@ def _one(drawn: list[tuple[int, bytes | str | None]]) -> bytes:
 
 
 def _child(args: list[str], stop=None) -> dict:
-    from . import pdftext
     raw = pdftext.run_limited(Path(__file__).resolve(), args, stop)
     try:
         out = json.loads(raw.decode("utf-8"))
@@ -312,7 +299,6 @@ def _child(args: list[str], stop=None) -> dict:
 
 
 def _check_size(pdf: Path) -> None:
-    from . import pdftext
     try:
         size = Path(pdf).stat().st_size
     except OSError as e:
@@ -323,7 +309,6 @@ def _check_size(pdf: Path) -> None:
 
 def locate(pdf: Path, max_pages: int = MAX_PAGES, stop=None) -> dict:
     """locate_inprocess() in the limited child process. Raises pdftext.PdfError."""
-    from . import pdftext
     _check_size(pdf)
     if os.environ.get("RB_PDF_INPROCESS") == "1":
         return locate_inprocess(Path(pdf), max_pages)
@@ -346,7 +331,6 @@ def crops(pdf: Path, page_nos, box=None, long_side: int = CROP_SIDE, stop=None, 
           marks: bool = True) -> list[tuple[int, bytes | str | None]]:
     """The same for several pages, as crops_inprocess gives them: one child draws as many as it has the time for (its
     limits are those of crop), and another goes on from there."""
-    from . import pdftext
     _check_size(pdf)
     todo, out = list(dict.fromkeys(int(n) for n in page_nos)), []
     how = {"box": [float(v) for v in box] if box else None, "long_side": int(long_side), "scale": scale, "marks": marks}
@@ -372,16 +356,7 @@ def sidecar_path(store, nid: str) -> Path:
     return store.text_path(nid).with_name(f"{nid}.figs.json")
 
 
-def _pdf(store, nid: str) -> Path | None:
-    try:
-        p = store.pdf_path(nid)
-    except (KeyError, OSError):
-        return None
-    return p if p.is_file() else None
-
-
 def _load(store, nid: str) -> dict | None:
-    from . import fsio, pdfitems
     try:
         d = fsio.load_made(sidecar_path(store, nid))
     except KeyError:
@@ -398,7 +373,6 @@ def _load(store, nid: str) -> dict | None:
 
 
 def _save(store, nid: str, d: dict) -> None:
-    from . import fsio
     path = sidecar_path(store, nid)
     path.parent.mkdir(parents=True, exist_ok=True)
     fsio.write_atomic(path, json.dumps({**d, "v": VERSION}, ensure_ascii=False) + "\n", path.with_name(f".{path.name}.part"))
@@ -417,7 +391,6 @@ def _lock(nid: str) -> threading.Lock:
 def get(store, nid: str, stop=None) -> dict | None:
     """The paper's figures: what is kept, or read from its PDF now and kept. None when it has no PDF here."""
     global built
-    from . import pdfitems
     d = _load(store, nid)
     if d is not None:
         return d
@@ -435,7 +408,6 @@ def get(store, nid: str, stop=None) -> dict | None:
         try:
             _save(store, nid, d)
         except OSError as e:
-            from . import applog  # (here: this file also runs as a program of its own, outside the package)
             print(f"[research_brain] the figures of {nid} were not kept: {applog.why(e)}")
         return d
 
@@ -492,7 +464,6 @@ def _surname(a) -> str:
 def cite_parts(note: dict) -> dict:
     """What a credit says of a paper: {"who": "Bray et al.", "where": "Nature", "year": "2002", "key": its stable
     citation key (app/cite.py), "reference": the full reference as the Cite list formats it}."""
-    from . import cite
     try:
         item = cite.csl_for(note)
     except Exception:  # noqa: BLE001
@@ -512,7 +483,6 @@ def cite_parts(note: dict) -> dict:
         key = cite.stored_key(note) or cite.base_key(item)
     except Exception:  # noqa: BLE001
         pass
-    ref = ""
     try:
         got = cite.format_items([item], mode="bibliography")
         ref = (got.get("entries") or [{}])[0].get("text") or got.get("text") or ""
@@ -671,10 +641,12 @@ def resolve(store, outline: dict) -> tuple[dict, dict]:
             s2["chart_as"] = "pictures"
         else:
             s2["figure"] = 0
-            s2["figure_ref"] = f"Fig. {pf.get('n')} in {got.get('label') or 'the paper'}" if pf.get("n") else f"a figure of {got.get('label') or 'the paper'}"
+            paper = got.get("label") or "the paper"
+            s2["figure_ref"] = f"Fig. {pf['n']} in {paper}" if pf.get("n") else f"a figure of {paper}"
         if got["status"] != "no_paper":
-            if not any(src in str(c) for c in s2.get("cite") or []):
-                s2["cite"] = list(s2.get("cite") or []) + [src]
+            cited = list(s2.get("cite") or [])
+            if not any(src in str(c) for c in cited):
+                s2["cite"] = cited + [src]
             if got.get("reference"):
                 refs[src] = got["reference"]
         out_slides.append(s2)

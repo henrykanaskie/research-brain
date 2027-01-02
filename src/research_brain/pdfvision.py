@@ -21,9 +21,11 @@ from __future__ import annotations
 import base64
 import hashlib
 import re
+from contextlib import closing
 from pathlib import Path
 
-from . import applog
+from . import applog, fsio, paths
+from .pdflayout import open_pdf
 from .pdfone import alone
 
 MAX_IMAGES = 4          # pictures the app attaches to one question (each costs usage)
@@ -73,12 +75,6 @@ def wants_compare(question: str) -> bool:
 recognised = None
 
 
-def _open(pdf: Path):
-    import pypdfium2 as pdfium
-    p = str(pdf)
-    return pdfium.PdfDocument(Path(p).read_bytes() if p.startswith("\\\\?\\") else p)
-
-
 def _caption_re(kind: str, n: int):
     word = r"(?:fig(?:ure)?\.?|fig\.)" if kind == "figure" else r"(?:table|tab\.)"
     # at the start of a line, then the number and a stop, a colon, a bar or a capital: a caption, not "see Fig. 3"
@@ -106,8 +102,7 @@ def _box_of(tp, start: int, length: int):
 
 def _caption_box(page, kind: str, n: int):
     """The caption's first line on this page, as a box, or None."""
-    tp = page.get_textpage()
-    try:
+    with closing(page.get_textpage()) as tp:
         count = tp.count_chars()
         if count <= 0:
             return None
@@ -121,8 +116,6 @@ def _caption_box(page, kind: str, n: int):
         end = text.find("\n", start)
         end = len(text) if end < 0 else end
         return _box_of(tp, start, min(end - start, 200))
-    finally:
-        tp.close()
 
 
 def _graphics(page):
@@ -156,11 +149,10 @@ def _crop_for(page, kind: str, cap) -> tuple | None:
     # the caption's column: a figure in a two-column paper sits over its caption's column
     col_l, col_r = (0, W) if cr - cl > 0.55 * W else ((0, W / 2 + 10) if cr <= W / 2 + 20 else (W / 2 - 10, W))
     near = 0.75 * H
-    above = [g for g in _graphics(page) if g[1] >= cb - 4 and g[1] <= ct + near and g[2] > col_l and g[0] < col_r]
-    below = [g for g in _graphics(page) if g[3] <= ct + 4 and g[3] >= cb - near and g[2] > col_l and g[0] < col_r]
-    picks = above if kind == "figure" else (below or above)
-    if kind == "figure" and not picks:
-        picks = below
+    beside = [g for g in _graphics(page) if g[2] > col_l and g[0] < col_r]
+    above = [g for g in beside if cb - 4 <= g[1] <= ct + near]
+    below = [g for g in beside if cb - near <= g[3] <= ct + 4]
+    picks = (above or below) if kind == "figure" else (below or above)
     if not picks:
         return None
     # keep the block that touches the caption: walk away from it while the gap stays small
@@ -181,78 +173,48 @@ def _crop_for(page, kind: str, cap) -> tuple | None:
 def find(pdf: Path, kind: str, n: int, max_pages: int = 80):
     """Where figure or table `n` is: (page index, caption box, crop box or None), from its caption; else the first
     page that mentions it, (index, None, None); else None."""
-    doc = _open(pdf)
-    try:
-        mention = None
+    mention = None
+    with closing(open_pdf(pdf)) as doc:
         for i in range(min(len(doc), max_pages)):
-            page = doc[i]
-            try:
+            with closing(doc[i]) as page:
                 cap = _caption_box(page, kind, n)
                 if cap:
                     return i, cap, _crop_for(page, kind, cap)
                 if mention is None:
-                    tp = page.get_textpage()
-                    try:
+                    with closing(page.get_textpage()) as tp:
                         if _mention_re(kind, n).search(tp.get_text_range()):
                             mention = i
-                    finally:
-                        tp.close()
-            finally:
-                page.close()
-        return (mention, None, None) if mention is not None else None
-    finally:
-        doc.close()
+    return (mention, None, None) if mention is not None else None
 
 
 @alone
 def page_count(pdf: Path) -> int:
-    doc = _open(pdf)
-    try:
+    with closing(open_pdf(pdf)) as doc:
         return len(doc)
-    finally:
-        doc.close()
 
 
 @alone
 def page_text(pdf: Path, i: int, limit: int = PAGE_TEXT) -> str:
-    doc = _open(pdf)
-    try:
+    with closing(open_pdf(pdf)) as doc:
         if not 0 <= i < len(doc):
             return ""
-        page = doc[i]
-        tp = page.get_textpage()
-        try:
+        with closing(doc[i]) as page, closing(page.get_textpage()) as tp:
             return " ".join(tp.get_text_range().split())[:limit]
-        finally:
-            tp.close()
-            page.close()
-    finally:
-        doc.close()
 
 
 @alone
 def caption_text(pdf: Path, i: int, cap, limit: int = 900) -> str:
     """The caption: from its first line down (text under the caption's top, in its column)."""
-    doc = _open(pdf)
-    try:
-        page = doc[i]
-        tp = page.get_textpage()
-        try:
-            W, _ = page.get_size()
-            l, b, r, t = cap
-            right = W if r - l > 0.55 * W else max(r, (W / 2 if r <= W / 2 + 20 else W))
-            txt = tp.get_text_bounded(left=l - 2, bottom=max(0, b - 90), right=right, top=t + 2)
-            return " ".join(txt.split())[:limit]
-        finally:
-            tp.close()
-            page.close()
-    finally:
-        doc.close()
+    with closing(open_pdf(pdf)) as doc, closing(doc[i]) as page, closing(page.get_textpage()) as tp:
+        W, _ = page.get_size()
+        l, b, r, t = cap
+        right = W if r - l > 0.55 * W else max(r, (W / 2 if r <= W / 2 + 20 else W))
+        txt = tp.get_text_bounded(left=l - 2, bottom=max(0, b - 90), right=right, top=t + 2)
+        return " ".join(txt.split())[:limit]
 
 
 # ---------------------------------------------------------------- pictures
 def _cache_dir() -> Path:
-    from . import paths
     d = paths.user_data_dir() / "pdfviews"
     d.mkdir(parents=True, exist_ok=True)
     return d
@@ -272,8 +234,7 @@ def render(pdf: Path, i: int, crop=None, long_side: int = LONG_SIDE) -> bytes:
     try:
         tmp = path.with_suffix(".tmp")
         tmp.write_bytes(data)
-        from . import fsio as _fsio  # Windows: retried while a scanner or sync client holds the file
-        _fsio.replace(tmp, path)
+        fsio.replace(tmp, path)
     except OSError:
         pass
     return data
@@ -287,11 +248,14 @@ def _label(kind: str, n: int) -> str:
 def _locate(pdf: Path, r: dict, page: int | None):
     """Where a reference is in one PDF: {"page": index, "cap": caption box or None, "crop": box or None,
     "pages": [more page indexes], "how": a note for the AI or ""}, or None when this PDF hasn't got it."""
+    def at(i, cap=None, crop=None, pages=(), how=""):
+        return {"page": i, "cap": cap, "crop": crop, "pages": list(pages), "how": how}
+
     if r["kind"] == "page":
-        return {"page": r["n"] - 1, "cap": None, "crop": None, "pages": [], "how": ""} if 1 <= r["n"] <= page_count(pdf) else None
+        return at(r["n"] - 1) if 1 <= r["n"] <= page_count(pdf) else None
     f = find(pdf, r["kind"], r["n"])
     if f:
-        return {"page": f[0], "cap": f[1], "crop": f[2], "pages": [], "how": ""}
+        return at(*f)
     if has_text(pdf):
         return None
     # a scan: no text, so no caption to find. A figure is found by position (figures are numbered in order);
@@ -300,16 +264,15 @@ def _locate(pdf: Path, r: dict, page: int | None):
     if r["kind"] == "figure":
         sf = scanned_figure(pdf, r["n"])
         if sf:
-            return {"page": sf[0], "cap": None, "crop": sf[1], "pages": [],
-                    "how": f"This PDF is a scan with no text, so {label} was found by position: the "
-                           f"{_ordinal(r['n'])} figure-like region in the paper. Check it against what the question expects."}
+            return at(sf[0], crop=sf[1],
+                      how=f"This PDF is a scan with no text, so {label} was found by position: the "
+                          f"{_ordinal(r['n'])} figure-like region in the paper. Check it against what the question expects.")
     if page:
-        return {"page": int(page) - 1, "cap": None, "crop": None, "pages": [],
-                "how": f"This PDF is a scan with no text, so {label} couldn't be located; this is the page open in the viewer."}
+        return at(int(page) - 1, how=f"This PDF is a scan with no text, so {label} couldn't be located; this is the page open in the viewer.")
     ps = likely_pages(pdf)
-    return {"page": ps[0], "cap": None, "crop": None, "pages": ps[1:],
-            "how": f"This PDF is a scan with no text, so {label} couldn't be located; these are the pages most likely "
-                   f"to hold it (the ones with figure-like regions). Say which one it is, if it's there."}
+    return at(ps[0], pages=ps[1:],
+              how=f"This PDF is a scan with no text, so {label} couldn't be located; these are the pages most likely "
+                  f"to hold it (the ones with figure-like regions). Say which one it is, if it's there.")
 
 
 def _ordinal(n: int) -> str:
@@ -323,33 +286,17 @@ def auto_pages(pdf: Path, current_page: int | None = None, limit: int = MAX_IMAG
     total = page_count(pdf)
     if total <= 0 or limit <= 0:
         return []
-    out: list[int] = []
-    if current_page and 1 <= int(current_page) <= total:
-        out.append(int(current_page) - 1)
+    out = [int(current_page) - 1] if current_page and 1 <= int(current_page) <= total else []
     if total <= limit:
-        for i in range(total):
-            if i not in out:
-                out.append(i)
-        return out[:limit]
-    if 0 not in out:
-        out.append(0)
-    try:
-        for i in likely_pages(pdf, limit=limit):
-            if 0 <= i < total and i not in out:
-                out.append(i)
-                if len(out) >= limit:
-                    return out[:limit]
-    except Exception:  # noqa: BLE001
-        pass
-    # Fill remaining slots evenly across the PDF so slide decks & multi-page papers get broad visual coverage
-    if len(out) < limit and limit > 1:
-        for k in range(limit):
-            idx = round(k * (total - 1) / (limit - 1))
-            if idx not in out:
-                out.append(idx)
-                if len(out) >= limit:
-                    break
-    return out[:limit]
+        more = range(total)
+    else:
+        try:
+            likely = [i for i in likely_pages(pdf, limit=limit) if 0 <= i < total]
+        except Exception:  # noqa: BLE001
+            likely = []
+        # the rest spread evenly across the PDF, so slide decks & multi-page papers get broad visual coverage
+        more = [0, *likely, *(round(k * (total - 1) / max(1, limit - 1)) for k in range(limit))]
+    return list(dict.fromkeys([*out, *more]))[:limit]
 
 
 def gather(question: str, papers: list[dict], pdf_of, sees: bool, page: int | None = None,
@@ -368,6 +315,18 @@ def gather(question: str, papers: list[dict], pdf_of, sees: bool, page: int | No
     out = {"images": [], "views": [], "note": ""}
     if not papers or room <= 0:
         return out
+    lines: list[str] = []
+
+    def show(p: dict, pdf: Path, j: int, label: str, desc: str, box=None) -> None:
+        try:
+            png = render(pdf, j, box)
+        except Exception as e:  # noqa: BLE001
+            print(f"[research_brain] pdfvision render: {applog.why(e)}")
+            return
+        out["images"].append(("image/png", base64.b64encode(png).decode("ascii")))
+        out["views"].append({"paper": p["id"], "title": p.get("title") or p["id"], "page": j + 1, "label": label, "crop": box is not None})
+        lines.append(f"- Image {first + len(out['images']) - 1}: {desc}.")
+
     if not wanted:
         if not (auto and sees):
             return out
@@ -380,26 +339,14 @@ def gather(question: str, papers: list[dict], pdf_of, sees: bool, page: int | No
         except Exception as e:  # noqa: BLE001
             print(f"[research_brain] pdfvision auto: {p['id']}: {applog.why(e)}")
             return out
-        if not idxs:
-            return out
-        title = p.get("title") or p["id"]
-        lines = []
         for j in idxs:
-            try:
-                png = render(pdf, j, None)
-            except Exception as e:  # noqa: BLE001
-                print(f"[research_brain] pdfvision render: {applog.why(e)}")
-                continue
-            out["images"].append(("image/png", base64.b64encode(png).decode("ascii")))
-            out["views"].append({"paper": p["id"], "title": title, "page": j + 1, "label": f"p. {j + 1}", "crop": False})
-            lines.append(f"- Image {first + len(out['images']) - 1}: p. {j + 1} of “{title}”.")
+            show(p, pdf, j, f"p. {j + 1}", f"p. {j + 1} of “{p.get('title') or p['id']}”")
         if not out["images"]:
             return out
         head = ("PAGES FROM THE PAPER'S PDF, ATTACHED AS IMAGES (the app drew these pages from the PDF alongside the "
                 "text layer; look closely at the visuals, slides, figures, charts, layout and labels, not just the text):")
         out["note"] = "\n\n" + head + "\n" + "\n".join(lines)
         return out
-    lines: list[str] = []
     texts: list[str] = []
     for r in wanted[:MAX_REFS]:
         cands = [p for p in papers if not r.get("paper") or p["id"] == r["paper"]] or papers
@@ -427,25 +374,18 @@ def gather(question: str, papers: list[dict], pdf_of, sees: bool, page: int | No
         if loc["how"]:
             texts.append(loc["how"])
         if sees:
-            shots = []
             if crop and len(out["images"]) < room:
-                shots.append(("crop", crop, i))
-            for j in [i] + loc["pages"]:
-                if len(out["images"]) + len(shots) < room:
-                    shots.append(("page", None, j))
-            for what, box, j in shots:
-                try:
-                    png = render(pdf, j, box)
-                except Exception as e:  # noqa: BLE001
-                    print(f"[research_brain] pdfvision render: {applog.why(e)}")
-                    continue
-                out["images"].append(("image/png", base64.b64encode(png).decode("ascii")))
-                desc = (f"{label} of “{title}”, cropped from p. {j + 1}" if what == "crop"
-                        else (f"p. {j + 1} of “{title}” (where {label} is)" if r["kind"] != "page" else f"p. {j + 1} of “{title}”"))
-                if what == "page" and loc["how"] and not crop and r["kind"] != "page":
-                    desc = f"p. {j + 1} of “{title}” (it may hold {label})"
-                out["views"].append({"paper": p["id"], "title": title, "page": j + 1, "label": label, "crop": what == "crop"})
-                lines.append(f"- Image {first + len(out['images']) - 1}: {desc}.")
+                shots = [(i, crop)]
+            else:
+                shots = []
+            shots += [(j, None) for j in [i, *loc["pages"]]][:max(0, room - len(out["images"]) - len(shots))]
+            for j, box in shots:
+                desc = f"p. {j + 1} of “{title}”"
+                if box:
+                    desc = f"{label} of “{title}”, cropped from p. {j + 1}"
+                elif r["kind"] != "page":
+                    desc += f" (it may hold {label})" if loc["how"] and not crop else f" (where {label} is)"
+                show(p, pdf, j, label, desc, box)
         else:
             out["views"].append({"paper": p["id"], "title": title, "page": i + 1, "label": label, "crop": False, "text": True})
             lines.append(f"- {label} of “{title}” is on p. {i + 1}.")
@@ -482,21 +422,19 @@ SHOW_INSTRUCTION = (
     "for what is already attached.")
 
 
+def _plain(title) -> str:
+    return re.sub(r"\W+", " ", str(title or "").lower()).strip()
+
+
 def show_requests(answer: str, papers: list[dict]) -> list[dict]:
     """What the AI asked to see, matched to library papers: [{"paper", "kind", "n"}] (at most 2)."""
     out = []
     for m in SHOW_RE.finditer(str(answer or "")):
         name, what, n = m.group(1).strip().strip("“”\"'"), m.group(2).lower(), int(m.group(3))
         kind = "page" if what.startswith(("p", "s")) else ("table" if what.startswith("t") else "figure")
-        key = re.sub(r"\W+", " ", name.lower()).strip()
-        pick = None
-        for p in papers:
-            t = re.sub(r"\W+", " ", str(p.get("title") or "").lower()).strip()
-            if p["id"] == name or (key and t and (key in t or t in key)):
-                pick = p
-                break
-        if pick is None and len(papers) == 1:
-            pick = papers[0]
+        key = _plain(name)
+        pick = next((p for p in papers if p["id"] == name or (key and (t := _plain(p.get("title"))) and (key in t or t in key))),
+                    papers[0] if len(papers) == 1 else None)
         if pick is not None:
             r = {"paper": pick["id"], "kind": kind, "n": n}
             if r not in out:
@@ -542,20 +480,12 @@ def named(question: str, papers: list[dict], limit: int = 2) -> list[str]:
 @alone
 def has_text(pdf: Path, pages: int = 3) -> bool:
     """Does the PDF have a text layer (in its first pages)? A scan doesn't, so no caption can be found."""
-    doc = _open(pdf)
-    try:
+    with closing(open_pdf(pdf)) as doc:
         for i in range(min(len(doc), pages)):
-            page = doc[i]
-            tp = page.get_textpage()
-            try:
+            with closing(doc[i]) as page, closing(page.get_textpage()) as tp:
                 if tp.count_chars() > 20:
                     return True
-            finally:
-                tp.close()
-                page.close()
         return False
-    finally:
-        doc.close()
 
 
 @alone
@@ -564,35 +494,16 @@ def figure_blocks(pdf: Path, i: int, dpi: float = 60) -> list[tuple]:
     blank bands, kept when a block holds one tall run of ink (an axis, a photo, a drawing) where text is a stack of
     short lines. Boxes in PDF points (left, bottom, right, top), top of the page first."""
     import numpy as np
-    doc = _open(pdf)
-    try:
-        page = doc[i]
-        try:
-            W, H = page.get_size()
-            g = np.asarray(page.render(scale=min(dpi / 72, LONG_SIDE / max(W, H, 1)), grayscale=True, draw_annots=False).to_pil().convert("L"), dtype=np.uint8)
-        finally:
-            page.close()
-    finally:
-        doc.close()
+    with closing(open_pdf(pdf)) as doc, closing(doc[i]) as page:
+        W, H = page.get_size()
+        g = np.asarray(page.render(scale=min(dpi / 72, LONG_SIDE / max(W, H, 1)), grayscale=True, draw_annots=False).to_pil().convert("L"), dtype=np.uint8)
     ink = g < 160
     h, w = ink.shape
     if h < 20 or w < 20:
         return []
     rows = ink.sum(axis=1) >= 1  # one pixel is enough: a thin axis line is one pixel wide at this size
     line_h = max(2, int(0.022 * h))  # a line of body text is about 1 to 1.5% of a page tall
-    blocks, start, blank = [], None, 0
-    gap = max(3, int(0.018 * h))  # a band this tall with no ink separates blocks
-    for y in range(h + 1):
-        on = y < h and rows[y]
-        if on:
-            if start is None:
-                start = y
-            blank = 0
-        elif start is not None:
-            blank += 1
-            if blank >= gap or y == h:
-                blocks.append((start, y - blank + 1))
-                start, blank = None, 0
+
     def spans(mask, min_gap):
         """(start, end) runs of True, merging gaps shorter than min_gap."""
         res, st, bl = [], None, 0
@@ -608,6 +519,7 @@ def figure_blocks(pdf: Path, i: int, dpi: float = 60) -> list[tuple]:
                     st, bl = None, 0
         return res
 
+    blocks = spans(rows, max(3, int(0.018 * h)))  # a band this tall with no ink separates blocks
     out = []
     s = W / w
     pad = 6
@@ -635,13 +547,8 @@ def figure_blocks(pdf: Path, i: int, dpi: float = 60) -> list[tuple]:
 def scanned_figure(pdf: Path, n: int, max_pages: int = 40):
     """Figure n of a scanned PDF, by position: figures are numbered in order, so the n-th figure-like region in
     reading order. (page index, crop box) or None."""
-    doc = _open(pdf)
-    try:
-        count = min(len(doc), max_pages)
-    finally:
-        doc.close()
     k = 0
-    for i in range(count):
+    for i in range(min(page_count(pdf), max_pages)):
         for box in figure_blocks(pdf, i):
             k += 1
             if k == n:
@@ -652,10 +559,5 @@ def scanned_figure(pdf: Path, n: int, max_pages: int = 40):
 @alone
 def likely_pages(pdf: Path, limit: int = 2, max_pages: int = 40) -> list[int]:
     """Pages of a scan with figure-like regions (the first `limit`), else its first page."""
-    doc = _open(pdf)
-    try:
-        count = min(len(doc), max_pages)
-    finally:
-        doc.close()
-    out = [i for i in range(count) if figure_blocks(pdf, i)][:limit]
+    out = [i for i in range(min(page_count(pdf), max_pages)) if figure_blocks(pdf, i)][:limit]
     return out or [0]
