@@ -11,7 +11,7 @@
  */
 (() => {
   'use strict';
-  const $ = (sel, root = document) => root.querySelector(sel);
+  const { $, el } = window.RB.dom;
   const chat = $('#chat');
   if (!chat) return;
   const svg = (paths, w = 18) => `<svg width="${w}" height="${w}" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths}</svg>`;
@@ -26,6 +26,7 @@
     sigma: svg('<path d="M14.5 6.2V4.5h-9l5 5.5-5 5.5h9v-1.7"/>'),
     clip: svg('<path d="M15.5 9.6 9.9 15.2a3.6 3.6 0 0 1-5.1-5.1l6.4-6.4a2.4 2.4 0 0 1 3.4 3.4L8.2 13.5a1.2 1.2 0 0 1-1.7-1.7l5.6-5.6"/>'),
   };
+  const CHEV = '<svg class="cmp-chev" width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M2.5 6.2 5 3.7l2.5 2.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>';
   function dress(btn, icon, label) {
     if (!btn) return;
     btn.classList.remove('btn-text', 'btn-sm');
@@ -44,8 +45,7 @@
     const ho = $('#btn-chat-handoff');
     if (ho) { ho.classList.add('ch-icon'); ho.innerHTML = ICON.phone; }
     const close = $('#btn-chat-close'); if (close) { close.classList.add('ch-icon'); close.innerHTML = ICON.close; }  // drawn like its neighbours
-    const tools = document.createElement('div');
-    tools.className = 'ch-tools';
+    const tools = el('div', { class: 'ch-tools' });
     for (const id of ['#btn-chat-history', '#btn-chat-clear', '#btn-memory', '#btn-chat-handoff', '#btn-chat-close']) {
       const b = $(id, head) || $(id); if (b) tools.appendChild(b);
     }
@@ -56,16 +56,12 @@
   // ---- composer: one rounded box around the question and its controls
   const form = $('#chat-form'), row = $('.chat-row', form || chat), ta = $('#chat-input');
   if (form && row && ta) {
-    const box = document.createElement('div');
-    box.className = 'composer';
-    const bar = document.createElement('div');
-    bar.className = 'cmp-bar';
-    const left = document.createElement('div'); left.className = 'cmp-left';
-    const right = document.createElement('div'); right.className = 'cmp-right';
+    const left = el('div', { class: 'cmp-left' }), right = el('div', { class: 'cmp-right' });
+    const bar = el('div', { class: 'cmp-bar' }, left, right);
     const mode = $('.rs-mode', form);
     const seg = mode && $('.rs-seg', mode);
     // attach and Symbols sit together; a narrow chat folds them behind one "+" (fitBar below)
-    const plus = document.createElement('span'); plus.className = 'cmp-plus';
+    const plus = el('span', { class: 'cmp-plus' });
     left.appendChild(plus);
     const symbols = $('.le-tools', row); if (symbols) plus.appendChild(symbols);
     // Symbols as an icon (it was squeezed to "S…" once the paperclip joined the bar); its name stays for screen readers
@@ -74,8 +70,8 @@
     // Research's faster-model toggle sits with the other icons (shown only in Research: static/research.js)
     const fast = mode && $('#btn-chat-fast', mode);
     if (fast) { fast.classList.add('ch-icon', 'cmp-fast'); left.appendChild(fast); }
-    const modeWrap = seg && document.createElement('span');
-    if (seg) { modeWrap.className = 'cmp-mode-wrap'; right.appendChild(modeWrap); }
+    const modeWrap = seg && el('span', { class: 'cmp-mode-wrap' });
+    if (seg) right.appendChild(modeWrap);
     for (const id of ['#btn-chat-mic', '#btn-chat-voice', '#btn-chat-send']) { const b = $(id, form); if (b) right.appendChild(b); }
     const send = $('#btn-chat-send', right);
     if (send) {
@@ -84,12 +80,11 @@
       if (!send.title) send.title = 'Ask (Enter)';
       send.innerHTML = ICON.send;
     }
-    bar.append(left, right);
     if (seg) dressMode(seg, modeWrap);
     dressPlus(plus, symBtn);
     fitBar(bar, left, right);
     const preview = $('#chat-preview', form);
-    box.append(ta, bar);
+    const box = el('div', { class: 'composer' }, ta, bar);
     row.replaceWith(box);
     if (preview) form.insertBefore(preview, box);
     // nothing is left above the box: Research's notice goes in the mode menu, under the modes
@@ -103,8 +98,10 @@
     box.addEventListener('mousedown', (e) => { if (e.target === box || e.target === bar || e.target === left || e.target === right) { e.preventDefault(); ta.focus(); } });
   }
   chat.classList.add('chat-v2');
+  window.__rbChatUI = { svg, ICON, CHEV, popMenu, popItem, about };  // static/chatscope.js, chatmodel.js and chatimg.js draw theirs with these
 
-  // ---- small menus that open above the bar (the mode and the "+"), with arrow keys, Esc and click-away
+  // ---- small menus that open above the bar (the mode, the "+", and static/chatscope.js's), with arrow keys, Esc
+  // and click-away; whoever makes one says which click opens it
   function popMenu(btn, menu, items) {
     btn.setAttribute('aria-haspopup', 'true');
     btn.setAttribute('aria-expanded', 'false');
@@ -116,50 +113,51 @@
       if (refocus) btn.focus();
     };
     const show = () => {
-      for (const m of document.querySelectorAll('.cmp-pop')) if (m !== menu && !m.hidden) m.__close();
+      for (const m of document.querySelectorAll('.cmp-pop')) if (m !== menu && !m.hidden && m.__close) m.__close();
       menu.hidden = false; btn.setAttribute('aria-expanded', 'true');
       const list = items();
-      const on = list.find((b) => b.getAttribute('aria-pressed') === 'true') || list[0];
+      const on = list.find((b) => b.classList.contains('on') || b.getAttribute('aria-pressed') === 'true') || list[0];
       if (on) on.focus({ preventScroll: true });
     };
     menu.__close = close; menu.__btn = btn;
     btn.addEventListener('mousedown', (e) => e.preventDefault());  // keep the question focused
-    btn.addEventListener('click', () => (open() ? close() : show()));
     btn.addEventListener('keydown', (e) => { if (e.key === 'ArrowUp' || e.key === 'ArrowDown') { e.preventDefault(); show(); } });
     menu.addEventListener('keydown', (e) => {
       const list = items(), i = list.indexOf(document.activeElement), n = list.length;
       if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
         e.preventDefault();
-        list[i < 0 ? 0 : (i + (e.key === 'ArrowDown' ? 1 : n - 1)) % n].focus();
-      } else if (e.key === 'Home' || e.key === 'End') { e.preventDefault(); list[e.key === 'Home' ? 0 : n - 1].focus(); }
+        if (n) list[i < 0 ? 0 : (i + (e.key === 'ArrowDown' ? 1 : n - 1)) % n].focus();
+      } else if (e.key === 'Home' || e.key === 'End') { e.preventDefault(); if (n) list[e.key === 'Home' ? 0 : n - 1].focus(); }
       else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(true); }
       else if (e.key === 'Tab') close();
     });
     document.addEventListener('pointerdown', (e) => { if (open() && !menu.contains(e.target) && !btn.contains(e.target)) close(); }, true);
-    const C = window.RB && window.RB.commands;
-    if (C && C.layer) C.layer({ id: `composer-${menu.dataset.menu}`, order: 91, isOpen: open, close: () => close(true) });
-    return { close };
+    window.RB.commands.layer({ id: `composer-${menu.dataset.menu}`, order: 91, isOpen: open, close: () => close(true) });
+    return { open, show, close, toggle: () => (open() ? close() : show()) };
   }
+  /** a button of such a menu; `close` closes the menu before the item does its work */
+  function popItem(label, icon, close, run, attrs) {
+    return el('button', { type: 'button', class: 'cmp-pop-item', role: 'menuitem', html: icon, ...attrs,
+      onmousedown: (e) => e.preventDefault(), onclick: () => { close(); run(); } }, el('span', { text: label }));
+  }
+
+  function about(text) { return el('span', { class: 'cmp-mode-about', 'aria-hidden': 'true', text }); }
 
   // the answer mode (Quick / Research / Novelty, static/research.js) as one button showing the current mode; its
   // menu is the original row of buttons (same handlers, aria-pressed), each with a line about what it does
   function dressMode(seg, wrap) {
-    const btn = document.createElement('button');
-    btn.type = 'button'; btn.className = 'cmp-mode'; btn.id = 'btn-chat-mode';
-    btn.innerHTML = '<span class="cmp-mode-lbl"></span><svg class="cmp-chev" width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M2.5 6.2 5 3.7l2.5 2.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>';
-    const menu = document.createElement('div');
-    menu.className = 'cmp-pop cmp-mode-menu'; menu.dataset.menu = 'mode';
-    const head = document.createElement('div'); head.className = 'cmp-pop-h'; head.textContent = 'Answer mode';
-    menu.append(head, seg);
+    const btn = el('button', { type: 'button', class: 'cmp-mode', id: 'btn-chat-mode', html: `<span class="cmp-mode-lbl"></span>${CHEV}` });
+    const menu = el('div', { class: 'cmp-pop cmp-mode-menu', 'data-menu': 'mode' }, el('div', { class: 'cmp-pop-h', text: 'Answer mode' }), seg);
     wrap.append(btn, menu);
     const ABOUT = { Quick: 'One answer from the most relevant passages', Research: 'Searches your library, opens pages, follows citations', Novelty: 'Checks an idea against published work', 'Deep research': 'Every paper index, every abstract screened, a cited report' };
     for (const b of seg.querySelectorAll('button')) {
       const name = b.textContent.trim();
       b.classList.add('cmp-mode-item');
-      if (ABOUT[name]) { const a = document.createElement('span'); a.className = 'cmp-mode-about'; a.setAttribute('aria-hidden', 'true'); a.textContent = ABOUT[name]; b.appendChild(a); }
+      if (ABOUT[name]) b.appendChild(about(ABOUT[name]));
     }
     const items = () => [...seg.querySelectorAll('button')];
-    const { close } = popMenu(btn, menu, items);
+    const { close, toggle } = popMenu(btn, menu, items);
+    btn.addEventListener('click', toggle);
     seg.addEventListener('click', (e) => { if (e.target.closest('button')) close(true); });
     const paint = () => {
       const on = items().find((b) => b.getAttribute('aria-pressed') === 'true') || items()[0];
@@ -176,23 +174,12 @@
   // "+": a narrow chat's attach and Symbols, as a two-item menu (the real buttons stay in place, invisible, so
   // the Symbols palette still opens beside them)
   function dressPlus(plus, symBtn) {
-    const btn = document.createElement('button');
-    btn.type = 'button'; btn.className = 'btn btn-icon cmp-plus-btn'; btn.id = 'btn-chat-plus';
-    btn.setAttribute('aria-label', 'Add images or symbols'); btn.title = 'Add images or symbols';
-    btn.innerHTML = svg('<path d="M10 4.5v11M4.5 10h11"/>');
-    const menu = document.createElement('div');
-    menu.className = 'cmp-pop cmp-plus-menu'; menu.dataset.menu = 'plus'; menu.setAttribute('role', 'menu');
-    const item = (label, icon, run) => {
-      const it = document.createElement('button');
-      it.type = 'button'; it.className = 'cmp-pop-item'; it.setAttribute('role', 'menuitem');
-      it.innerHTML = `${icon}<span></span>`; it.lastChild.textContent = label;
-      it.addEventListener('mousedown', (e) => e.preventDefault());
-      it.addEventListener('click', () => { close(); run(); });
-      menu.appendChild(it);
-    };
-    item('Add images', small(ICON.clip),
-      () => { const c = document.getElementById('btn-chat-image'); if (c) c.click(); });
-    if (symBtn) item('Symbols', small(ICON.sigma), () => symBtn.click());
+    const btn = el('button', { type: 'button', class: 'btn btn-icon cmp-plus-btn', id: 'btn-chat-plus', title: 'Add images or symbols',
+      'aria-label': 'Add images or symbols', html: svg('<path d="M10 4.5v11M4.5 10h11"/>') });
+    const close = (refocus) => menu.__close(refocus);
+    const menu = el('div', { class: 'cmp-pop cmp-plus-menu', 'data-menu': 'plus', role: 'menu' },
+      popItem('Add images', small(ICON.clip), close, () => { const c = document.getElementById('btn-chat-image'); if (c) c.click(); }),
+      symBtn && popItem('Symbols', small(ICON.sigma), close, () => symBtn.click()));
     plus.append(btn, menu);
     // the narrowest chat (.cmp-min, fitBar): web search, the faster model, Make and the model picker fold in here
     // too, as items that work the real buttons (rebuilt on each opening, so they show what is on and only what applies)
@@ -205,24 +192,13 @@
       for (const sel of FOLD) {
         const real = bar.querySelector(sel);
         if (!real || real.hidden) continue;
-        const it = document.createElement('button');
-        it.type = 'button'; it.className = 'cmp-pop-item cmp-min-item';
-        const toggle = real.hasAttribute('aria-pressed');
-        it.setAttribute('role', toggle ? 'menuitemcheckbox' : 'menuitem');
-        if (toggle) it.setAttribute('aria-checked', real.getAttribute('aria-pressed') === 'true' ? 'true' : 'false');
-        const icon = real.querySelector('svg');
-        it.innerHTML = icon ? icon.outerHTML : '';
-        const t = document.createElement('span');
-        const lbl = real.querySelector('.mk-lbl');
-        t.textContent = lbl ? (lbl.textContent.trim() === 'Make' ? 'Make…' : `Making: ${lbl.textContent.trim()}`) : (real.getAttribute('aria-label') || real.title);
-        it.appendChild(t);
-        if (real.title) it.title = real.title;
-        it.addEventListener('mousedown', (e) => e.preventDefault());
-        it.addEventListener('click', () => { close(); real.click(); });
-        menu.appendChild(it);
+        const icon = real.querySelector('svg'), lbl = real.querySelector('.mk-lbl'), pressed = real.getAttribute('aria-pressed');
+        menu.appendChild(popItem(lbl ? (lbl.textContent.trim() === 'Make' ? 'Make…' : `Making: ${lbl.textContent.trim()}`) : (real.getAttribute('aria-label') || real.title),
+          icon ? icon.outerHTML : '', close, () => real.click(), { class: 'cmp-pop-item cmp-min-item', title: real.title || null,
+            ...(pressed === null ? {} : { role: 'menuitemcheckbox', 'aria-checked': String(pressed === 'true') }) }));
       }
     });
-    const { close } = popMenu(btn, menu, () => [...menu.querySelectorAll('.cmp-pop-item')]);
+    btn.addEventListener('click', popMenu(btn, menu, () => [...menu.querySelectorAll('.cmp-pop-item')]).toggle);
   }
 
   // fit the bar to the chat's width without cutting anything short: Make's label and the model's name too when there
@@ -268,11 +244,11 @@
     const later = () => { if (!raf) raf = requestAnimationFrame(fit); };
     // the bar's width changed, or a control's text did (Make's label, the mode's name), or one came or went (hidden)
     // fitted in the observer's own callback (after layout, before paint): waiting a frame showed one frame of the old
-    // fit at the new width, and on a busy machine longer (labels drawn over icons)
-    new ResizeObserver((ents) => { const w = Math.round(ents[ents.length - 1].contentRect.width); if (w !== lastW) { lastW = w; if (raf) { cancelAnimationFrame(raf); raf = 0; } fit(); } }).observe(bar);
-    // a control came or went or changed its text: fit now, in the observer's callback (before the frame is drawn);
-    // waiting a frame drew one frame of the old fit, web search's globe over the mode button when General was picked
-    new MutationObserver((recs) => { if (recs.some((r) => r.type !== 'attributes' || !r.target.closest('.cmp-pop'))) { if (raf) { cancelAnimationFrame(raf); raf = 0; } fit(); } })
+    // fit at the new width (labels drawn over icons; web search's globe over the mode button when General was picked),
+    // and on a busy machine longer
+    const now = () => { if (raf) cancelAnimationFrame(raf); fit(); };
+    new ResizeObserver((ents) => { const w = Math.round(ents[ents.length - 1].contentRect.width); if (w !== lastW) { lastW = w; now(); } }).observe(bar);
+    new MutationObserver((recs) => { if (recs.some((r) => r.type !== 'attributes' || !r.target.closest('.cmp-pop'))) now(); })
       .observe(bar, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['hidden'] });
     later();
     // a web font that arrives after the first fit widens the labels without changing the bar's width or its

@@ -6,6 +6,8 @@
  */
 (() => {
   'use strict';
+  const { el, addCSS } = window.RB.dom;
+  const { api, toast, loadStatus } = window.__rb;
 
   const CSS = `
   .cmp-model-wrap { position: relative; display: inline-flex; }
@@ -49,34 +51,7 @@
   .cmp-model-other input { flex: 1; height: 28px; border: 1px solid var(--rule); border-radius: 6px;
     background: var(--ground); color: var(--ink); padding: 0 8px; font: 12.5px var(--sans); }
   `;
-  const st = document.createElement('style');
-  st.textContent = CSS;
-  document.head.appendChild(st);
-
-  const el = (tag, attrs = {}, ...kids) => {
-    const n = document.createElement(tag);
-    for (const [k, v] of Object.entries(attrs)) {
-      if (v == null || v === false) continue;
-      if (k === 'class') n.className = v;
-      else if (k === 'text') n.textContent = v;
-      else if (k.startsWith('on')) n.addEventListener(k.slice(2), v);
-      else n.setAttribute(k, v === true ? '' : String(v));
-    }
-    for (const c of kids.flat()) if (c != null) n.append(c);
-    return n;
-  };
-
-  const api = async (method, path, body) => {
-    const r = await fetch(path, {
-      method,
-      headers: { 'Content-Type': 'application/json' },
-      body: body ? JSON.stringify(body) : undefined,
-    });
-    const d = await r.json().catch(() => ({}));
-    if (!r.ok) throw new Error(d.detail || `HTTP ${r.status}`);
-    return d;
-  };
-  const toast = (m, k) => (window.__rb && window.__rb.toast ? window.__rb.toast(m, k) : null);
+  addCSS(CSS);
 
   let agentsData = null;
   let depth = 'standard';
@@ -122,7 +97,7 @@
   async function loadData(force = false) {
     try {
       const [ag, bg] = await Promise.all([
-        (!agentsData || force) ? (window.__rbAgents ? window.__rbAgents(force === true) : api('GET', '/api/agents')).catch(() => agentsData) : Promise.resolve(agentsData),
+        (!agentsData || force) ? window.__rbAgents(force === true).catch(() => agentsData) : Promise.resolve(agentsData),
         api('GET', '/api/ai-usage').catch(() => null),
       ]);
       if (ag) agentsData = ag;
@@ -145,7 +120,7 @@
         if (idx >= 0) agentsData.agents[idx] = res.agent;
       }
       updateLabel();
-      if (window.__rb && window.__rb.loadStatus) await window.__rb.loadStatus();
+      await loadStatus();
     } catch (e) {
       toast(`Could not switch model: ${e.message}`, 'error');
       loadData(true);
@@ -166,13 +141,11 @@
   function fillMenu() {
     if (!menu) return;
     const act = activeAgent();
-    const kids = [];
     if (!act) {
-      kids.push(el('div', { class: 'cmp-model-h', text: 'Loading models…' }));
-      menu.replaceChildren(...kids);
+      menu.replaceChildren(el('div', { class: 'cmp-model-h', text: 'Loading models…' }));
       return;
     }
-    kids.push(el('div', { class: 'cmp-model-h', text: `Model · ${act.name}` }));
+    const kids = [el('div', { class: 'cmp-model-h', text: `Model · ${act.name}` })];
     const cur = act.model || '';
     const opts = [''].concat(act.models || []);
     if (cur && !opts.includes(cur)) opts.push(cur);
@@ -220,8 +193,7 @@
 
   function toggleMenu() {
     if (!menu) return;
-    const opening = menu.hidden;
-    if (opening) {
+    if (menu.hidden) {
       menu.hidden = false;
       btn.setAttribute('aria-expanded', 'true');
       fillMenu();
@@ -250,9 +222,7 @@
       + '<circle cx="5.5" cy="4.5" r="1.4" fill="var(--sheet)"/>'
       + '<circle cx="10.5" cy="8" r="1.4" fill="var(--sheet)"/>'
       + '<circle cx="6.5" cy="11.5" r="1.4" fill="var(--sheet)"/></svg>');
-    btn.insertAdjacentHTML('beforeend',
-      '<svg class="cmp-chev" width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">'
-      + '<path d="M2.5 6.2 5 3.7l2.5 2.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>');
+    btn.insertAdjacentHTML('beforeend', window.__rbChatUI.CHEV);
     menu = el('div', { class: 'cmp-pop cmp-model-menu', role: 'menu', hidden: true });
     wrap.append(btn, menu);
     const modeWrap = right.querySelector('.cmp-mode-wrap');

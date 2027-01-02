@@ -17,7 +17,7 @@
   const rb = window.__rb;
   if (!rb) return;
   const { toast } = rb;
-  const $ = (sel, root = document) => root.querySelector(sel);
+  const { $, el } = window.RB.dom;
   const form = $('#chat-form'), ta = $('#chat-input');
   if (!form || !ta) return;
   const box = $('.composer', form) || form;
@@ -34,74 +34,41 @@
   const isPdf = (f) => !!f && (f.type === 'application/pdf' || /\.pdf$/i.test(f.name || ''));
 
   // ---- the tray of thumbnails, above the question
-  const tray = document.createElement('div');
-  tray.className = 'cmp-images';
-  tray.hidden = true;
-  tray.setAttribute('aria-label', 'Images to send with your question');
-  box.insertBefore(tray, box.firstChild);
+  const tray = el('div', { class: 'cmp-images', hidden: true, 'aria-label': 'Images to send with your question' });
+  box.prepend(tray);
 
   // ---- the paperclip
-  const pick = document.createElement('input');
-  pick.type = 'file'; pick.accept = TYPES.join(',') + ',application/pdf,.pdf,.pptx,.potx'; pick.multiple = true; pick.hidden = true;
-  pick.id = 'chat-image-file';
-  const clip = document.createElement('button');
-  clip.type = 'button';
-  clip.id = 'btn-chat-image';
-  clip.className = 'btn btn-icon ch-icon cmp-clip';
-  clip.title = 'Add images or a PDF to ask about, or an old slide deck (.pptx) to mimic (or paste or drop them here)';
-  clip.setAttribute('aria-label', 'Add images, a PDF or a slide deck to mimic');
-  clip.innerHTML = '<svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15.5 9.6 9.9 15.2a3.6 3.6 0 0 1-5.1-5.1l6.4-6.4a2.4 2.4 0 0 1 3.4 3.4L8.2 13.5a1.2 1.2 0 0 1-1.7-1.7l5.6-5.6"/></svg>';
-  clip.addEventListener('mousedown', (e) => e.preventDefault());  // keep the question focused
-  clip.addEventListener('click', () => pick.click());
+  const pick = el('input', { type: 'file', id: 'chat-image-file', accept: TYPES.join(',') + ',application/pdf,.pdf,.pptx,.potx', multiple: true, hidden: true });
+  const clip = el('button', { type: 'button', id: 'btn-chat-image', class: 'btn btn-icon ch-icon cmp-clip',
+    title: 'Add images or a PDF to ask about, or an old slide deck (.pptx) to mimic (or paste or drop them here)',
+    'aria-label': 'Add images, a PDF or a slide deck to mimic', html: window.__rbChatUI.ICON.clip,
+    onmousedown: (e) => e.preventDefault(),  // keep the question focused
+    onclick: () => pick.click() });
   pick.addEventListener('change', () => { add([...pick.files]); pick.value = ''; });
   const host = $('.cmp-plus', form) || left;  // with Symbols, behind the bar's "+" in a narrow chat (static/chatui.js)
   if (host) host.insertBefore(clip, host.firstChild); else box.appendChild(clip);
   form.appendChild(pick);
 
+  /** the × on a chip or a thumbnail */
+  const takeOff = (title, label, run) => el('button', { type: 'button', class: 'cmp-img-x', text: '×', title, 'aria-label': label,
+    onmousedown: (e) => e.preventDefault(), onclick: () => { run(); ta.focus(); } });
+  const many = (n, what) => `${n} ${what}${n === 1 ? '' : 's'}`;
   function paint() {
-    tray.replaceChildren();
     const waiting = docs.filter((d) => !d.sent);
-    for (const d of waiting) {
-      const chip = document.createElement('div');
-      chip.className = 'cmp-doc' + (d.pending ? ' pending' : '') + (d.scanned ? ' scanned' : '');
-      chip.dataset.name = d.name;
-      const nm = document.createElement('span'); nm.className = 'cmp-doc-name'; nm.textContent = d.name;
-      const meta = document.createElement('span'); meta.className = 'cmp-doc-meta';
-      meta.textContent = d.pending ? 'Reading…' : d.scanned ? 'no readable text'
+    tray.replaceChildren(...waiting.map((d) => {
+      const meta = d.pending ? 'Reading…' : d.scanned ? 'no readable text'
         : d.kind === 'pptx'
-          ? `PPTX, ${d.pages} slide${d.pages === 1 ? '' : 's'}${d.figures ? `, ${d.figures} figure${d.figures === 1 ? '' : 's'}` : ''}`
-          : `PDF, ${d.pages} page${d.pages === 1 ? '' : 's'}`;
-      chip.title = d.pending ? `Reading ${d.name}` : d.scanned
+          ? `PPTX, ${many(d.pages, 'slide')}${d.figures ? `, ${many(d.figures, 'figure')}` : ''}`
+          : `PDF, ${many(d.pages, 'page')}`;
+      const title = d.pending ? `Reading ${d.name}` : d.scanned
         ? `${d.name}: no text could be read from it (a scan with no text layer). Add it to your library to have it read as a scan.`
         : `${d.name}: read for this chat only, not added to your library. It goes with your question, and the ones after it until you take it off.`;
-      const x = document.createElement('button');
-      x.type = 'button'; x.className = 'cmp-img-x'; x.textContent = '×';
-      x.title = 'Take this PDF off'; x.setAttribute('aria-label', `Take ${d.name} off`);
-      x.addEventListener('mousedown', (e) => e.preventDefault());
-      x.addEventListener('click', () => { dropDoc(d); ta.focus(); });
-      chip.append(nm, meta, x);
-      tray.appendChild(chip);
-    }
-    for (const it of items) {
-      const cell = document.createElement('div');
-      cell.className = 'cmp-img' + (it.pending ? ' pending' : '');
-      if (it.pending) {
-        cell.textContent = '…';
-        cell.title = `Preparing ${it.name || 'the image'}`;
-      } else {
-        const img = document.createElement('img');
-        img.src = it.thumb; img.alt = it.name || 'Image to send';
-        cell.appendChild(img);
-        cell.title = it.name || 'Image to send';
-      }
-      const x = document.createElement('button');
-      x.type = 'button'; x.className = 'cmp-img-x'; x.textContent = '×';
-      x.title = 'Remove this image'; x.setAttribute('aria-label', `Remove ${it.name || 'this image'}`);
-      x.addEventListener('mousedown', (e) => e.preventDefault());
-      x.addEventListener('click', () => { items = items.filter((y) => y !== it); paint(); ta.focus(); });
-      cell.appendChild(x);
-      tray.appendChild(cell);
-    }
+      return el('div', { class: 'cmp-doc' + (d.pending ? ' pending' : '') + (d.scanned ? ' scanned' : ''), 'data-name': d.name, title },
+        el('span', { class: 'cmp-doc-name', text: d.name }), el('span', { class: 'cmp-doc-meta', text: meta }),
+        takeOff('Take this PDF off', `Take ${d.name} off`, () => dropDoc(d)));
+    }), ...items.map((it) => el('div', { class: 'cmp-img' + (it.pending ? ' pending' : ''), title: it.pending ? `Preparing ${it.name || 'the image'}` : it.name || 'Image to send' },
+      it.pending ? '…' : el('img', { src: it.thumb, alt: it.name || 'Image to send' }),
+      takeOff('Remove this image', `Remove ${it.name || 'this image'}`, () => { items = items.filter((y) => y !== it); paint(); }))));
     tray.hidden = !items.length && !waiting.length;
     box.classList.toggle('has-images', items.length + waiting.length > 0);
   }
@@ -150,11 +117,15 @@
     r.readAsDataURL(blob);
   });
   const b64 = (dataUrl) => dataUrl.slice(dataUrl.indexOf(',') + 1);
-  function hasAlpha(img) {
+  /** a canvas for the picture, its longer side at most `longest` */
+  function canvasFor(img, longest) {
     const c = document.createElement('canvas');
-    const s = Math.min(1, 64 / Math.max(img.naturalWidth, img.naturalHeight));
+    const s = Math.min(1, longest / Math.max(img.naturalWidth, img.naturalHeight));
     c.width = Math.max(1, Math.round(img.naturalWidth * s)); c.height = Math.max(1, Math.round(img.naturalHeight * s));
-    const g = c.getContext('2d');
+    return [c, c.getContext('2d')];
+  }
+  function hasAlpha(img) {
+    const [c, g] = canvasFor(img, 64);
     g.drawImage(img, 0, 0, c.width, c.height);
     try {
       const d = g.getImageData(0, 0, c.width, c.height).data;
@@ -163,10 +134,7 @@
     return false;
   }
   function draw(img, longest, type, quality, white) {
-    const s = Math.min(1, longest / Math.max(img.naturalWidth, img.naturalHeight));
-    const c = document.createElement('canvas');
-    c.width = Math.max(1, Math.round(img.naturalWidth * s)); c.height = Math.max(1, Math.round(img.naturalHeight * s));
-    const g = c.getContext('2d');
+    const [c, g] = canvasFor(img, longest);
     if (white) { g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); }
     g.imageSmoothingQuality = 'high';
     g.drawImage(img, 0, 0, c.width, c.height);

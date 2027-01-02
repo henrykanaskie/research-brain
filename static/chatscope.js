@@ -14,99 +14,51 @@
  */
 (() => {
   'use strict';
-  const $ = (sel, root = document) => root.querySelector(sel);
+  const { $, el } = window.RB.dom;
   const chat = $('#chat'), form = $('#chat-form');
   const box = form && $('.composer', form), bar = form && $('.cmp-bar', form), left = bar && $('.cmp-left', bar);
-  const modes = chat && $('.chat-modes', chat), scope = $('#chat-scope'), gen = $('#chat-general');
+  const modes = chat && $('.chat-modes', chat), scope = $('#chat-scope');
   if (!chat || !form || !box || !bar || !left || !modes) return;
-  const svg = (paths, w = 15) => `<svg width="${w}" height="${w}" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths}</svg>`;
+  const { svg, popMenu, popItem, about } = window.__rbChatUI;
+  const PAPER = '<path d="M5.5 2.5h6l3 3v12h-9z"/><path d="M11.5 2.5v3h3M8 10h4.5M8 13h4.5"/>';
   const ICON = {
-    library: svg('<path d="M4 3.5v13M7.5 3.5v13"/><path d="m11 4.2 3.4-.9 2.6 12.4-3.4.8z"/>'),
-    topics: svg('<circle cx="7" cy="8" r="3.5"/><circle cx="13" cy="12" r="3.5"/>'),
-    paper: svg('<path d="M5.5 2.5h6l3 3v12h-9z"/><path d="M11.5 2.5v3h3M8 10h4.5M8 13h4.5"/>'),
-    general: svg('<path d="M10 3.5a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13z"/><path d="M7.2 8.2c.4-1.4 1.5-2.2 2.9-2.2 1.6 0 2.8 1 2.8 2.4 0 1.9-2.6 2-2.6 3.8"/><path d="M10.3 14.4v.1"/>'),
+    library: svg('<path d="M4 3.5v13M7.5 3.5v13"/><path d="m11 4.2 3.4-.9 2.6 12.4-3.4.8z"/>', 15),
+    topics: svg('<circle cx="7" cy="8" r="3.5"/><circle cx="13" cy="12" r="3.5"/>', 15),
+    paper: svg(PAPER, 15),
+    general: svg('<path d="M10 3.5a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13z"/><path d="M7.2 8.2c.4-1.4 1.5-2.2 2.9-2.2 1.6 0 2.8 1 2.8 2.4 0 1.9-2.6 2-2.6 3.8"/><path d="M10.3 14.4v.1"/>', 15),
     globe: svg('<circle cx="10" cy="10" r="6.75"/><path d="M3.3 10h13.4M10 3.3c1.9 1.9 2.8 4.1 2.8 6.7s-.9 4.8-2.8 6.7c-1.9-1.9-2.8-4.1-2.8-6.7s.9-4.8 2.8-6.7z"/>', 17),
-    papers: svg('<path d="M5.5 2.5h6l3 3v12h-9z"/><path d="M11.5 2.5v3h3M8 10h4.5M8 13h4.5"/>', 16),
+    papers: svg(PAPER, 16),
     image: svg('<rect x="3" y="4" width="14" height="12" rx="1.5"/><circle cx="7.5" cy="8.5" r="1.3"/><path d="m4 15 4.2-4 3 2.8 2.1-1.8L17 15"/>', 16),
   };
 
-  // ---- a small menu that opens above its button: arrow keys, Esc, click-away (as static/chatui.js's)
-  function popMenu(btn, menu, items) {
-    btn.setAttribute('aria-haspopup', 'true');
-    btn.setAttribute('aria-expanded', 'false');
-    menu.hidden = true;
-    const open = () => !menu.hidden;
-    const close = (refocus) => {
-      if (menu.hidden) return;
-      menu.hidden = true; btn.setAttribute('aria-expanded', 'false');
-      if (refocus) btn.focus();
-    };
-    const show = () => {
-      for (const m of document.querySelectorAll('.cmp-pop')) if (m !== menu && !m.hidden && m.__close) m.__close();
-      menu.hidden = false; btn.setAttribute('aria-expanded', 'true');
-      const list = items();
-      const on = list.find((b) => b.classList.contains('on') || b.getAttribute('aria-pressed') === 'true') || list[0];
-      if (on) on.focus({ preventScroll: true });
-    };
-    menu.__close = close; menu.__btn = btn;
-    btn.addEventListener('mousedown', (e) => e.preventDefault());
-    btn.addEventListener('keydown', (e) => { if (e.key === 'ArrowUp' || e.key === 'ArrowDown') { e.preventDefault(); show(); } });
-    menu.addEventListener('keydown', (e) => {
-      const list = items(), i = list.indexOf(document.activeElement), n = list.length;
-      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-        e.preventDefault();
-        if (n) list[i < 0 ? 0 : (i + (e.key === 'ArrowDown' ? 1 : n - 1)) % n].focus();
-      } else if (e.key === 'Home' || e.key === 'End') { e.preventDefault(); if (n) list[e.key === 'Home' ? 0 : n - 1].focus(); }
-      else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(true); }
-      else if (e.key === 'Tab') close();
-    });
-    document.addEventListener('pointerdown', (e) => { if (open() && !menu.contains(e.target) && !btn.contains(e.target)) close(); }, true);
-    const C = window.RB && window.RB.commands;
-    if (C && C.layer) C.layer({ id: `composer-${menu.dataset.menu}`, order: 91, isOpen: open, close: () => close(true) });
-    return { open, show, close };
-  }
-
   // ---- the scope, first in the box's bar; the attached items at the top of the box
-  const ctx = document.createElement('div');
-  ctx.className = 'cmp-context';
-  const wrap = document.createElement('span');
-  wrap.className = 'cmp-scope-wrap';
-  const btn = document.createElement('button');
-  btn.type = 'button'; btn.id = 'btn-chat-scope'; btn.className = 'btn btn-icon ch-icon cmp-scope';
-  btn.innerHTML = '<span class="cmp-scope-ic"></span><span class="cmp-scope-lbl"></span>';
-  const menu = document.createElement('div');
-  menu.className = 'cmp-pop cmp-scope-menu'; menu.dataset.menu = 'scope';
-  menu.setAttribute('role', 'dialog'); menu.setAttribute('aria-label', 'What to ask about');
-  const head = document.createElement('div'); head.className = 'cmp-pop-h'; head.textContent = 'Ask about';
+  const ctx = el('div', { class: 'cmp-context' });
+  const btn = el('button', { type: 'button', id: 'btn-chat-scope', class: 'btn btn-icon ch-icon cmp-scope',
+    html: '<span class="cmp-scope-ic"></span><span class="cmp-scope-lbl"></span>' });
   const ABOUT = { library: 'Your papers and notes', topics: 'The papers in one or more regions', general: 'Anything; your library isn’t sent unless you attach it' };
   for (const b of modes.querySelectorAll('button')) {
     b.classList.add('cmp-scope-item');
-    const ic = document.createElement('span'); ic.className = 'cmp-scope-item-ic'; ic.innerHTML = ICON[b.dataset.mode] || '';
-    b.insertBefore(ic, b.firstChild);
-    const a = document.createElement('span'); a.className = 'cmp-mode-about'; a.setAttribute('aria-hidden', 'true'); a.textContent = ABOUT[b.dataset.mode] || '';
-    b.appendChild(a);
+    b.prepend(el('span', { class: 'cmp-scope-item-ic', html: ICON[b.dataset.mode] || '' }));
+    b.append(about(ABOUT[b.dataset.mode] || ''));
   }
-  menu.append(head, modes);
-  if (scope) menu.appendChild(scope);  // "About <paper or regions>", Whole library, Also use similar papers
-  wrap.append(btn, menu);
+  const menu = el('div', { class: 'cmp-pop cmp-scope-menu', 'data-menu': 'scope', role: 'dialog', 'aria-label': 'What to ask about' },
+    el('div', { class: 'cmp-pop-h', text: 'Ask about' }), modes, scope);  // scope: "About <paper or regions>", Whole library, Also use similar papers
   const chips = $('#cs-chips');
-  left.insertBefore(wrap, left.firstChild);
+  left.prepend(el('span', { class: 'cmp-scope-wrap' }, btn, menu));
   if (chips) { chips.classList.add('cmp-attached'); ctx.appendChild(chips); }
   const ta0 = $('#chat-input', box);
   box.insertBefore(ctx, ta0 && ta0.parentElement === box ? ta0 : box.firstChild);
   const items = () => [...menu.querySelectorAll('button:not([hidden]), input:not([hidden])')].filter((b) => b.offsetParent !== null);
   const sm = popMenu(btn, menu, items);
-  btn.addEventListener('click', () => (sm.open() ? sm.close() : sm.show()));
+  btn.addEventListener('click', sm.toggle);
   // a choice closes the menu (Regions… then opens its own picker)
   modes.addEventListener('click', (e) => { if (e.target.closest('button')) sm.close(); });
   if (scope) scope.addEventListener('click', (e) => { if (e.target.closest('#cs-clear, #cs-open')) sm.close(); });
 
   // ---- web search: a globe in the bar, in every scope
   const cb = $('#cs-web');
-  const web = document.createElement('button');
-  web.type = 'button'; web.id = 'btn-chat-web'; web.className = 'btn btn-icon ch-icon cmp-web';
-  web.innerHTML = ICON.globe; web.setAttribute('aria-pressed', 'false'); web.hidden = true;
-  web.addEventListener('mousedown', (e) => e.preventDefault());
+  const web = el('button', { type: 'button', id: 'btn-chat-web', class: 'btn btn-icon ch-icon cmp-web', 'aria-label': 'Search the web',
+    'aria-pressed': 'false', hidden: true, html: ICON.globe, onmousedown: (e) => e.preventDefault() });
   web.addEventListener('click', async () => {
     if (!cb) return;
     if (cb.disabled) {
@@ -119,28 +71,16 @@
     cb.dispatchEvent(new Event('change', { bubbles: true }));
     paint();
   });
-  const mk = $('.mk-wrap', left);
-  left.insertBefore(web, mk || null);
+  left.insertBefore(web, $('.mk-wrap', left));
 
   // ---- attaching papers or notes (General): the paperclip opens a menu; "+" gets the item too
   const attachBtn = $('#cs-attach');
   const clip = $('#btn-chat-image'), filePick = $('#chat-image-file');
   const plusHost = $('.cmp-plus', left);
-  const am = document.createElement('div');
-  am.className = 'cmp-pop cmp-attach-menu'; am.dataset.menu = 'attach'; am.setAttribute('role', 'menu');
-  const amItem = (label, icon, run) => {
-    const it = document.createElement('button');
-    it.type = 'button'; it.className = 'cmp-pop-item'; it.setAttribute('role', 'menuitem');
-    it.innerHTML = `${icon}<span></span>`; it.lastChild.textContent = label;
-    it.addEventListener('mousedown', (e) => e.preventDefault());
-    it.addEventListener('click', () => { am.__close(); run(); });
-    am.appendChild(it);
-    return it;
-  };
-  const addImages = () => { if (filePick) filePick.click(); };
   const addPapers = () => { if (attachBtn) attachBtn.click(); };
-  amItem('Add images', ICON.image, addImages);
-  amItem('Add papers or notes', ICON.papers, addPapers);
+  const shut = () => am.__close();
+  const am = el('div', { class: 'cmp-pop cmp-attach-menu', 'data-menu': 'attach', role: 'menu' },
+    popItem('Add images', ICON.image, shut, () => { if (filePick) filePick.click(); }), popItem('Add papers or notes', ICON.papers, shut, addPapers));
   let amCtl = null;
   if (clip && plusHost) {
     plusHost.appendChild(am);
@@ -149,19 +89,11 @@
     document.addEventListener('click', (e) => {
       if (!e.target.closest || e.target.closest('#btn-chat-image') !== clip || mode() !== 'general') return;
       e.preventDefault(); e.stopImmediatePropagation();
-      if (amCtl.open()) amCtl.close(); else amCtl.show();
+      amCtl.toggle();
     }, true);
-    clip.title = 'Add images (or paste or drop them here)';
   }
   const plusMenu = $('.cmp-plus-menu', left);
-  let plusPapers = null;
-  if (plusMenu) {
-    plusPapers = document.createElement('button');
-    plusPapers.type = 'button'; plusPapers.className = 'cmp-pop-item'; plusPapers.setAttribute('role', 'menuitem');
-    plusPapers.innerHTML = `${ICON.papers}<span>Add papers or notes</span>`;
-    plusPapers.addEventListener('mousedown', (e) => e.preventDefault());
-    plusPapers.addEventListener('click', () => { if (plusMenu.__close) plusMenu.__close(); addPapers(); });
-  }
+  const plusPapers = plusMenu && popItem('Add papers or notes', ICON.papers, () => plusMenu.__close(), addPapers);
 
   // ---- what the chip says, and what shows, follows static/app.js renderChatScope
   function mode() {
@@ -169,20 +101,7 @@
     if (on) return on.dataset.mode;
     return scope && !scope.hidden ? 'paper' : 'library';
   }
-  // a chip's title truncates on its own, so its × always shows (static/app.js renderAttachChips writes plain text)
-  function tidyChips() {
-    if (!chips) return;
-    for (const c of chips.querySelectorAll('.cs-chip')) {
-      for (const node of [...c.childNodes]) {
-        if (node.nodeType === 3 && node.textContent.trim()) {
-          const t = document.createElement('span'); t.className = 'cs-chip-t'; t.textContent = node.textContent;
-          node.replaceWith(t);
-        }
-      }
-    }
-  }
   function paint() {
-    tidyChips();
     const m = mode();
     const t = scope && $('.cs-title', scope);
     const what = (t && t.textContent.trim()) || '';
@@ -213,7 +132,6 @@
     web.setAttribute('aria-pressed', String(onW));
     web.classList.toggle('on', onW);
     web.classList.toggle('off', !!(cb && cb.disabled));
-    web.setAttribute('aria-label', 'Search the web');
     web.title = cb && cb.disabled ? 'Web search is off: turn it on in Settings › Library settings › Permissions'
       : onW ? (g ? 'Searching the web: on (only your question and this conversation go along). Click to turn off'
         : `Searching the web: on, along with ${m === 'paper' ? 'this paper' : m === 'topics' ? 'these regions' : 'your library'} (private items never go). Click to turn off`)
