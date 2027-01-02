@@ -16,7 +16,6 @@ from .textscan import Closed
 FORMATS: list[dict] = []
 
 
-TIERS = ("rich", "lite")  # rich: capable models get a full brief; lite: small or unchecked local models get the short version
 
 
 def register(lang: str, when: str, how: str, example: str = "", tiers: dict | None = None) -> None:
@@ -317,10 +316,17 @@ def limit_diagrams(text: str, keep: int | None, need: str | None = None) -> tupl
     return out, dropped
 
 
-def repair_instruction(lang: str, tier: str = "rich") -> str:
+def _what_it_is(lang: str, tier) -> str:
+    """When a format is used and how it is written, for this tier ("" for one that isn't known)."""
     f = get(lang)
-    t = ((f or {}).get("tiers") or {}).get(_tier(tier, lang)) or {}
-    rules = f"{f['when']} {t.get('how', f['how'])}" if f else ""
+    if not f:
+        return ""
+    t = (f.get("tiers") or {}).get(_tier(tier, lang)) or {}
+    return f"{f['when']} {t.get('how', f['how'])}"
+
+
+def repair_instruction(lang: str, tier: str = "rich") -> str:
+    rules = _what_it_is(lang, tier)
     if lang == "mermaid":
         rules = ("A Mermaid diagram (flowchart, sequenceDiagram, timeline, mindmap, pie, xychart-beta). Every label "
                  "in double quotes, short and plain.")
@@ -402,9 +408,7 @@ POLISH_CHECK = {
 
 def polish_instruction(lang: str, tier: str = "rich") -> str:
     """For POST /api/blocks/polish: the model sees a picture of how its block was drawn and edits it for clarity."""
-    f = get(lang)
-    t = ((f or {}).get("tiers") or {}).get(_tier(tier, lang)) or {}
-    rules = f"{f['when']} {t.get('how', f['how'])}" if f else ""
+    rules = _what_it_is(lang, tier)
     check = POLISH_CHECK.get(lang, "Is it clear, correct and readable, with nothing clipped, crowded or overlapping?")
     if lang == "page":
         # a page is not a figure to pare down: it is looked at as a designer would look at a screenshot of their
