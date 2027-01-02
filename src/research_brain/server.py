@@ -3477,16 +3477,6 @@ def get_pdf_annotated(nid: str):
 
 
 # ---------------------------------------------------------------- discovery
-def _s2_key(n: dict) -> str:
-    if n["s2_id"]:
-        return n["s2_id"]
-    if n["doi"]:
-        return f"DOI:{n['doi']}"
-    if n["arxiv"]:
-        return f"ARXIV:{n['arxiv']}"
-    return ""
-
-
 @app.get("/api/notes/{nid}/access")
 def api_access(nid: str, refresh: bool = False):
     """Whether a paper is free to read online (arXiv, or OpenAlex by DOI), and where the free copy is."""
@@ -3501,7 +3491,7 @@ def api_discover(nid: str):
     n = _get(nid)
     if n["type"] == "fragment":
         raise HTTPException(400, "Discovery works on papers, not fragments")
-    key = _s2_key(n)
+    key = citations.s2_key(n)
     if not key:
         raise HTTPException(400, "This note has no DOI, arXiv id or Semantic Scholar id to search from")
     if not n["s2_id"]:
@@ -5808,13 +5798,18 @@ def _claude_sse(instruction: str, context: str, finish, purpose: str = "ask", so
         yield live.sse("error", {"detail": f"Streaming failed: {e}"})
 
 
+def _kept_answer(hit: dict) -> StreamingResponse:
+    """An answer that was written before, as the stream it came in."""
+    return StreamingResponse(iter([live.sse("delta", {"text": hit["text"]}), live.sse("done", hit)]),
+                             media_type="text/event-stream", headers=SSE_HEADERS)
+
+
 @app.post("/api/notes/{nid}/critique/stream")
 def api_critique_stream(nid: str, refresh: bool = False):
     n = _get(nid)
     hit = _same_critique(n, refresh)
     if hit:
-        return StreamingResponse(iter([live.sse("delta", {"text": hit["text"]}), live.sse("done", hit)]),
-                                 media_type="text/event-stream", headers=SSE_HEADERS)
+        return _kept_answer(hit)
     instruction, context = _critique_prompt(n)  # 400s happen here, before the stream starts
     return StreamingResponse(_claude_sse(instruction, context, lambda text: _save_critique(nid, n, text),
                                          "critique", [nid]),
@@ -5898,8 +5893,7 @@ def api_ai_summary_stream(nid: str, refresh: bool = False):
     n = _get(nid)
     hit = _same_ai_summary(n, refresh)
     if hit:
-        return StreamingResponse(iter([live.sse("delta", {"text": hit["text"]}), live.sse("done", hit)]),
-                                 media_type="text/event-stream", headers=SSE_HEADERS)
+        return _kept_answer(hit)
     instruction, context, source = _ai_summary_prompt(n)
     return StreamingResponse(_claude_sse(instruction, context, lambda text: _save_ai_summary(nid, text, source),
                                          "ai summary", [nid]),
