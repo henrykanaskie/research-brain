@@ -355,12 +355,7 @@ def load_config(vault) -> dict:
 def save_config(vault, updates: dict) -> dict:
     """Merge `updates` into state/backup.json (None removes a key)."""
     with _cfg_lock:
-        cfg = load_config(vault)
-        for k, v in updates.items():
-            if v is None:
-                cfg.pop(k, None)
-            else:
-                cfg[k] = v
+        cfg = fsio.merge(load_config(vault), updates)
         paths.write_json_atomic(config_path(vault), cfg)
         return cfg
 

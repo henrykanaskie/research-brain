@@ -17,11 +17,13 @@ does it at once. Online-only files are never read in the background (app/acquire
 """
 from __future__ import annotations
 
+import contextlib
 import errno
 import os
 import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 from . import fsio, paths
@@ -170,7 +172,6 @@ def give_back(path: Path, confirm: float = 4.0) -> bool:
     if not ok:
         return False
     from .acquire import cloud_only
-    import time
     end = time.monotonic() + confirm
     while True:
         try:
@@ -218,25 +219,18 @@ def put_file(src: Path, dest: Path, *, online_only: bool = False, copy: bool = F
         ensure_room(dest.parent, size)
     dest.parent.mkdir(parents=True, exist_ok=True)
     part = dest.with_name(f".{dest.name}.part")
-    from . import fsio as _fsio  # Windows: retried while a scanner or sync client holds the file
     try:
-        if copy:
-            shutil.copy2(src, part)
-            _fsio.replace(part, dest)
-        elif same_disk:
-            _fsio.move(src, dest)
+        if same_disk and not copy:
+            fsio.move(src, dest)
         else:
             shutil.copy2(src, part)
-            _fsio.replace(part, dest)
-            try:
-                src.unlink()
-            except OSError:
-                pass
+            fsio.replace(part, dest)
+            if not copy:
+                with contextlib.suppress(OSError):
+                    src.unlink()
     except BaseException:
-        try:
+        with contextlib.suppress(OSError):
             part.unlink()
-        except OSError:
-            pass
         raise
     if online_only:
         keep_online_only(dest)

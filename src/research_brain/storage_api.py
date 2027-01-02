@@ -28,9 +28,11 @@ import json
 import os
 import re
 import shutil
+import secrets
 import signal
 import tempfile
 import threading
+import time
 from pathlib import Path
 from types import SimpleNamespace
 from urllib.parse import unquote, urlsplit
@@ -175,13 +177,10 @@ async def put_ui_state(request: Request):
         raise HTTPException(400, "Expected {\"state\": {...}}")
     with ctx.store.lock:
         cur = _ui_load()
-        for k, v in upd.items():
+        for k in upd:
             if not UI_KEY_RE.match(str(k)):
                 raise HTTPException(400, f"Invalid key {k!r}")
-            if v is None:
-                cur.pop(k, None)
-            else:
-                cur[k] = v
+        fsio.merge(cur, upd)
         if len(json.dumps(cur)) > UI_STATE_MAX:
             raise HTTPException(413, "UI state is too large")
         paths.write_json_atomic(_ui_path(), cur)
@@ -326,6 +325,10 @@ def acquire_now(nid: str):
 
 
 # ---------------------------------------------------------------- PDF bytes from the browser extension
+def _content_type(request: Request) -> str:
+    return (request.headers.get("content-type") or "").split(";")[0].strip().lower()
+
+
 async def _stream_to_temp(request: Request, max_bytes: int, suffix: str, magic: bytes | tuple | None) -> Path:
     tmpdir = Path(tempfile.mkdtemp(prefix="rb_upload_"))
     dest = tmpdir / f"upload{suffix}"
@@ -506,8 +509,7 @@ async def import_pdf_bytes(request: Request, source_url: str = "", doi: str = ""
     ?note=<id>: attach to that paper (upgrades a linked paper; its text is re-extracted from the PDF, page
     markers replace section markers). ?keep_pdf=0: a linked paper from a PDF tab: the text (with [[page N]]
     markers) is kept, the file is not."""
-    ctype = (request.headers.get("content-type") or "").split(";")[0].strip().lower()
-    if ctype != "application/pdf":
+    if _content_type(request) != "application/pdf":
         raise HTTPException(415, "Send the PDF bytes with Content-Type: application/pdf")
     keep = keep_pdf.strip().lower() not in ("0", "false", "no")
     tmp = await _stream_to_temp(request, UPLOAD_MAX_MB << 20, ".pdf", b"%PDF")
@@ -765,8 +767,6 @@ PASS_GONE = "The passphrase step ran out of time. Please try again."
 
 
 def _pass_put(passphrase: str) -> str:
-    import secrets
-    import time
     now = time.monotonic()
     with _pass_lock:
         for k in [k for k, (_p, end) in _pass.items() if end <= now]:
@@ -780,10 +780,17 @@ def _pass_put(passphrase: str) -> str:
 
 def _pass_take(pid: str) -> str | None:
     """The passphrase held under this id, once; None when it is unknown, used or too old."""
-    import time
     with _pass_lock:
         got = _pass.pop(pid, None)
     return got[0] if got and got[1] > time.monotonic() else None
+
+
+def _pass_asked(pid: str) -> str | None:
+    """The passphrase a request names by its id, None when it names none."""
+    got = _pass_take(pid) if pid else None
+    if pid and got is None:
+        raise HTTPException(400, PASS_GONE)
+    return got
 
 
 @router.post("/api/vault/passphrase", status_code=201)
@@ -807,11 +814,7 @@ async def vault_export(pdfs: bool = True, online: bool = False, pass_id: str = "
     the cloud), so exporting doesn't download them; there must be room for the zip and your downloaded copy.
     pass_id (from POST /api/vault/passphrase): the download is the zip encrypted with that passphrase
     (app/vaultcrypt.py). An id that is unknown or too old is refused: never a plain zip instead."""
-    passphrase = None
-    if pass_id:
-        passphrase = _pass_take(pass_id)
-        if passphrase is None:
-            raise HTTPException(400, PASS_GONE)
+    passphrase = _pass_asked(pass_id)
     tmpdir = Path(tempfile.mkdtemp(prefix="rb_export_"))
     stem = f"research_brain-{ctx.resolved.profile or 'library'}-{dt.date.today().isoformat()}"
     name, media = stem + ".zip", "application/zip"
@@ -850,14 +853,9 @@ async def vault_import(request: Request, profile: str, pass_id: str = ""):
         raise HTTPException(400, "Profile names use lowercase letters, digits, - and _ (at most 40 characters)")
     if name in profiles.names() and paths.profile_path(name).exists():
         raise HTTPException(409, f"A profile named {name!r} already exists; pick a new name")
-    ctype = (request.headers.get("content-type") or "").split(";")[0].strip().lower()
-    if ctype not in ("application/zip", "application/x-zip-compressed"):
+    if _content_type(request) not in ("application/zip", "application/x-zip-compressed"):
         raise HTTPException(415, "Send the zip with Content-Type: application/zip")
-    passphrase = None
-    if pass_id:  # taken now: a large upload may take longer than the id lives
-        passphrase = _pass_take(pass_id)
-        if passphrase is None:
-            raise HTTPException(400, PASS_GONE)
+    passphrase = _pass_asked(pass_id)  # taken now: a large upload may take longer than the id lives
     tmp = await _stream_to_temp(request, vaultzip.MAX_TOTAL, ".zip", (b"PK", vaultcrypt.MAGIC))
     target = paths.user_data_dir() / "profiles" / name
     if vaultcrypt.file_is_encrypted(tmp) and passphrase is None:

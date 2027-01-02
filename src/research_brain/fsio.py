@@ -305,6 +305,16 @@ def load_made(path) -> dict:
         return {}
 
 
+def merge(data: dict, updates: dict) -> dict:
+    """`updates` put into `data`: None removes a key."""
+    for k, v in updates.items():
+        if v is None:
+            data.pop(k, None)
+        else:
+            data[k] = v
+    return data
+
+
 def update_json(path, change, indent=None) -> None:
     """change(what the file holds), saved: for notes the app keeps for itself (what it looked up, what it asked). When the
     file can't be opened just now this one is not noted, and the others in it stay."""

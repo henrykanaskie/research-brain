@@ -31,6 +31,8 @@ import struct
 import unicodedata
 from pathlib import Path
 
+from . import fsio
+
 MAGIC = b"RBVAULT\x00"
 VERSION = 1
 KDF_SCRYPT = 1
@@ -132,7 +134,6 @@ def encrypt_file(src: Path, dest: Path, passphrase: str, *, log2n: int = LOG2_N,
                 if last:
                     break
                 i, block = i + 1, nxt
-        from . import fsio  # Windows: retried while a scanner or sync client holds the file
         fsio.replace(tmp, dest)
     except BaseException:
         _unlink(tmp)
@@ -169,7 +170,6 @@ def decrypt_file(src: Path, dest: Path, passphrase: str) -> None:
                     if last:
                         break
                     i, block = i + 1, nxt
-        from . import fsio  # Windows: retried while a scanner or sync client holds the file
         fsio.replace(tmp, dest)
     except BaseException:
         _unlink(tmp)

@@ -27,6 +27,7 @@ from before the readable layout (notes/, pdfs/, topics/): the library is upgrade
 """
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import re
@@ -284,10 +285,8 @@ def export_zip(vault: Path, dest: Path, include_pdfs: bool = True, include_onlin
                         "schema": schema, "created": fsio.now_iso(), "include_pdfs": include_pdfs, **counts}
             z.writestr(MANIFEST, json.dumps(manifest, indent=1))
     except BaseException:
-        try:  # a failed export (the disk filled up meanwhile) leaves no half-written zip behind
+        with contextlib.suppress(OSError):  # a failed export (the disk filled up meanwhile) leaves no half-written zip behind
             tmp.unlink()
-        except OSError:
-            pass
         raise
     fsio.replace(tmp, dest)
     return manifest
@@ -385,7 +384,8 @@ def plan(zf: zipfile.ZipFile) -> tuple[list[tuple[zipfile.ZipInfo, PurePosixPath
                 manifest = {}
             continue
         made = rel.parts[0] == ".index" and rel.parts[1:] in {(n,) for n in stateshape.IN_INDEX}
-        if not made and (len(rel.parts) < 2 or rel.parts[0] not in TOP_DIRS or any(_on_disk(p) in SKIP_DIRS for p in rel.parts)):
+        if not made and (len(rel.parts) < 2 or rel.parts[0] not in TOP_DIRS or any(_on_disk(p) in SKIP_DIRS for p in rel.parts)) \
+                or rel.parts[0] == "state" and not _state_comes_in(rel.parts[1:]):
             skipped.append(info.filename)
             continue
         if rel.parts[0] == "styles":
@@ -393,9 +393,6 @@ def plan(zf: zipfile.ZipFile) -> tuple[list[tuple[zipfile.ZipInfo, PurePosixPath
             if styles > MAX_STYLES or len(rel.parts) > 2:
                 skipped.append(info.filename)
                 continue
-        if rel.parts[0] == "state" and not _state_comes_in(rel.parts[1:]):
-            skipped.append(info.filename)
-            continue
         if info.file_size > MAX_FILE:
             raise ZipImportError(f"{info.filename} is larger than {MAX_FILE >> 20} MB", 413)
         if info.file_size > (1 << 20) and info.compress_size and info.file_size / info.compress_size > MAX_RATIO:

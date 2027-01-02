@@ -23,6 +23,7 @@ is not the documents folder for a normal install (app/store.py).
 """
 from __future__ import annotations
 
+import contextlib
 import os
 import re
 import threading
@@ -136,6 +137,14 @@ class Layout:
 
     def type_dir(self, typ: str) -> Path:
         return self.docs / TYPE_DIRS.get(typ, TYPE_DIRS["note"])
+
+    def _type_folder(self, p) -> str:
+        """The folder of self.docs that `p` is in, or is."""
+        return str(self.docs / str(p)[len(str(self.docs)) + 1:].split(os.sep, 1)[0])
+
+    def _looked_at(self, d: Path) -> None:
+        with contextlib.suppress(OSError):
+            self._dirs[str(d)] = os.stat(d).st_mtime_ns
 
     def ensure(self, last: list[dict] = (), had=()) -> None:
         """Make the folders. last: the notes of the library when it was last open. A folder of theirs that is not there now
@@ -343,16 +352,15 @@ class Layout:
                 nid, i = f"{base}-{i}", i + 1
             found[nid] = (m, sz, p)
             info[str(p)] = (m, sz, nid, p)
-        top = len(str(self.docs)) + 1
         had: dict[str, set[str]] = {}
         for nid, v in found.items():
-            had.setdefault(str(self.docs / str(v[2])[top:].split(os.sep, 1)[0]), set()).add(nid)
+            had.setdefault(self._type_folder(v[2]), set()).add(nid)
         with self.lock:
             for d in gone:  # (what was in it was moved to another folder, or deleted here, and then the empty folder)
                 if self.had.get(str(d), set()) <= found.keys():
                     dirs.pop(str(d))
             gone = [d for d in gone if str(d) in dirs]
-            for d in {str(self.docs / str(p)[top:].split(os.sep, 1)[0]) for p in (*unread, *gone)}:
+            for d in {self._type_folder(p) for p in (*unread, *gone)}:
                 had[d] = had.get(d, set()) | self.had.get(d, set())
             self.had = had
             self._by_id = {nid: v[2] for nid, v in found.items()}
@@ -413,27 +421,19 @@ class Layout:
             return sorted(self._by_id)
 
     def remember(self, nid: str, path: Path) -> None:
-        try:
-            s = path.stat()
-            st = (s.st_mtime_ns, s.st_size)
-        except OSError:
-            st = (0, 0)
+        st = fsio.stamp(path) or (0, 0)
         with self.lock:
             old = self._by_id.get(nid)
             if old is not None:
                 self._info.pop(str(old), None)
             self._by_id[nid] = path
             self._info[str(path)] = (*st, nid, path)
-            self.had.setdefault(str(self.docs / str(path)[len(str(self.docs)) + 1:].split(os.sep, 1)[0]), set()).add(nid)  # (as scan does)
+            self.had.setdefault(self._type_folder(path), set()).add(nid)  # (as scan does)
             # our own write: the folders' new mtimes are known, not a sign of an outside change
             touched = [path.parent, path.parent.parent] + ([old.parent] if old is not None else [])
             for d in touched:
-                ds = str(d)
-                if ds in self._dirs or d == path.parent:
-                    try:
-                        self._dirs[ds] = os.stat(ds).st_mtime_ns
-                    except OSError:
-                        pass
+                if str(d) in self._dirs or d == path.parent:
+                    self._looked_at(d)
 
     def forget(self, nid: str) -> None:
         with self.lock:
@@ -442,11 +442,8 @@ class Layout:
                 ids.discard(nid)
             if p is not None:
                 self._info.pop(str(p), None)
-                try:
-                    if str(p.parent) in self._dirs:
-                        self._dirs[str(p.parent)] = os.stat(p.parent).st_mtime_ns
-                except OSError:
-                    pass
+                if str(p.parent) in self._dirs:
+                    self._looked_at(p.parent)
 
     # ---------------------------------------------------------------- where a note goes
     def paper_folder_name(self, pid: str) -> str:
@@ -490,8 +487,6 @@ class Layout:
                 while t.exists():
                     t, i = dst / f"{p.stem} {i}.md", i + 1
                 fsio.replace(p, t)
-            try:
+            with contextlib.suppress(OSError):
                 src.rmdir()
-            except OSError:
-                pass
         self.scan()
