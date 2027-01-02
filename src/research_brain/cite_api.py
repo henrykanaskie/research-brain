@@ -107,8 +107,8 @@ def _save_exports(vault: Path, lst: list[dict]) -> None:
 
 
 # ---------------------------------------------------------------------------------------------- scopes
-def _notes_by_id() -> dict[str, dict]:
-    return {n["id"]: n for n in ctx.store.all()}
+def _notes_by_id(store=None) -> dict[str, dict]:
+    return {n["id"]: n for n in (store or ctx.store).all()}
 
 
 def resolve_scope(by_id: dict, ids=None, topic: str = "", note: str = "", all_: bool = False) -> list[str]:
@@ -156,12 +156,9 @@ def resolve_scope(by_id: dict, ids=None, topic: str = "", note: str = "", all_: 
     return out
 
 
-def _entries(ids: list[str], by_id: dict, persist: bool = True) -> list[tuple[str, dict]]:
-    """[(citekey, csl item)] sorted by key. persist=True saves keys handed out for the first time."""
-    if persist:
-        keys = cite.ensure_keys(ctx.store, ids, list(by_id.values()))
-    else:
-        keys = {k: v[0] for k, v in cite.assign_keys(list(by_id.values())).items()}
+def _entries(ids: list[str], by_id: dict) -> list[tuple[str, dict]]:
+    """[(citekey, csl item)] sorted by key. Saves keys handed out for the first time."""
+    keys = cite.ensure_keys(ctx.store, ids, list(by_id.values()))
     ents = [(keys[i], cite.csl_for(by_id[i])) for i in ids if i in keys]
     ents.sort(key=lambda e: e[0].lower())
     return ents
@@ -208,9 +205,8 @@ def api_styles():
 
 @router.post("/api/cite/styles", status_code=201)
 def api_style_add(body: StyleIn):
-    raw = body.content.encode("utf-8")
     try:
-        return cite.save_user_style(ctx.vault, body.filename, raw)
+        return cite.save_user_style(ctx.vault, body.filename, body.content.encode("utf-8"))
     except cite.StyleError as e:
         raise HTTPException(400, str(e))
 
@@ -371,9 +367,13 @@ def _filename(request: Request, by_id: dict, ext: str) -> str:
     return f"{base}.{ext}"
 
 
-def _download(text: str, media: str, filename: str, request: Request) -> Response:
+def _export(request: Request, write, media: str, ext: str) -> Response:
+    """The chosen papers as a file: write([(key, item)]) -> its text."""
+    ids, by_id = _scope_from_query(request)
+    text = write(_entries(ids, by_id))
     disp = "inline" if request.query_params.get("inline") in ("1", "true") else "attachment"
-    return Response(text, media_type=media, headers={"Content-Disposition": f'{disp}; filename="{filename}"'})
+    return Response(text, media_type=f"{media}; charset=utf-8",
+                    headers={"Content-Disposition": f'{disp}; filename="{_filename(request, by_id, ext)}"'})
 
 
 @router.get("/api/export/bibtex")
@@ -381,23 +381,17 @@ def api_export_bibtex(request: Request):
     flavor = request.query_params.get("flavor", "biblatex")
     if flavor not in FLAVORS:
         raise HTTPException(400, 'flavor must be "bibtex" or "biblatex"')
-    ids, by_id = _scope_from_query(request)
-    text = bibexport.to_bibtex(_entries(ids, by_id), flavor)
-    return _download(text, "application/x-bibtex; charset=utf-8", _filename(request, by_id, "bib"), request)
+    return _export(request, lambda ents: bibexport.to_bibtex(ents, flavor), "application/x-bibtex", "bib")
 
 
 @router.get("/api/export/ris")
 def api_export_ris(request: Request):
-    ids, by_id = _scope_from_query(request)
-    return _download(bibexport.to_ris(_entries(ids, by_id)), "application/x-research-info-systems; charset=utf-8",
-                     _filename(request, by_id, "ris"), request)
+    return _export(request, bibexport.to_ris, "application/x-research-info-systems", "ris")
 
 
 @router.get("/api/export/csl-json")
 def api_export_csl_json(request: Request):
-    ids, by_id = _scope_from_query(request)
-    return _download(bibexport.to_csl_json(_entries(ids, by_id)), "application/vnd.citationstyles.csl+json; charset=utf-8",
-                     _filename(request, by_id, "json"), request)
+    return _export(request, bibexport.to_csl_json, "application/vnd.citationstyles.csl+json", "json")
 
 
 # ---------------------------------------------------------------------------------------------- auto-export
@@ -412,14 +406,6 @@ def _app_dirs() -> list[Path]:
     except Exception:
         pass
     return out
-
-
-def _inside(p: Path, root: Path) -> bool:
-    try:
-        p.relative_to(root)
-        return True
-    except ValueError:
-        return False
 
 
 def validate_path(raw: str, vault: Path | None = None) -> Path:
@@ -444,13 +430,13 @@ def validate_path(raw: str, vault: Path | None = None) -> Path:
     real_parent = parent.resolve()
     target = real_parent / p.name
     for root in _app_dirs():
-        if _inside(target, root):
+        if target.is_relative_to(root):
             raise PathError("Choose a folder outside research brain's own program folder.")
     if vault is not None:
         vr = Path(vault).resolve()
         for sub in ("notes", "pdfs", "text", ".index", ".trash", "state", "topics", "styles", "memory",
                     "Papers", "Notes", "Questions", "Highlights", "Topics", "PDFs"):
-            if _inside(target, vr / sub):
+            if target.is_relative_to(vr / sub):
                 raise PathError("Choose a folder outside the library's internal folders (the library folder itself is fine).")
     if os.path.islink(p) or os.path.islink(target):
         raise PathError("That path is a symbolic link. Point the export at the real file instead.")
@@ -532,7 +518,6 @@ class AutoExporter:
         self._event.set()
 
     def _topics_sig(self) -> tuple:
-        from . import paths
         from .layout import TOPICS_DIR
         d = paths.documents_dir(self.vault) / TOPICS_DIR
         try:
@@ -561,14 +546,14 @@ class AutoExporter:
         if not exports:
             return []
         with self._lock:
-            by_id = {n["id"]: n for n in self.store.all()}
+            by_id = _notes_by_id(self.store)
             return [self.run_one(e, by_id) for e in exports]
 
     def run_one(self, e: dict, by_id: dict | None = None) -> dict:
         st = self.status.setdefault(e["id"], {})
         try:
             if by_id is None:
-                by_id = {n["id"]: n for n in self.store.all()}
+                by_id = _notes_by_id(self.store)
             target = validate_path(e["path"], self.vault)
             scope = e["scope"]
             if scope == "all":
@@ -648,8 +633,7 @@ def api_auto_export_add(body: AutoExportIn):
     e = {"id": secrets.token_hex(4), "scope": scope, "flavor": body.flavor, "path": str(target)}
     lst.append(e)
     _save_exports(ctx.vault, lst)
-    res = ctx.exporter.run_one(e)  # write it now, so errors show up right away
-    return res
+    return ctx.exporter.run_one(e)  # write it now, so errors show up right away
 
 
 @router.delete("/api/cite/auto-exports/{eid}")
