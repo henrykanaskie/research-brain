@@ -439,19 +439,12 @@ def assign_keys(notes: list[dict]) -> dict[str, tuple[str, bool]]:
 
 def set_citekey(store, nid: str, key: str) -> dict:
     """Write `citekey` into the note's frontmatter without bumping its `updated` time."""
-    from .store import FIELDS_DEFAULTS
     with store.lock:
         note = store.get(nid)
         if note.get("_yaml_error"):
             return note
-        if "citekey" in FIELDS_DEFAULTS:
-            note["citekey"] = key
-        else:
-            note.setdefault("_extra", {})["citekey"] = key
-        try:
-            return store.save(note, touch=False)
-        except TypeError:  # an older Store.save without `touch`
-            return store.save(note)
+        note.setdefault("_extra", {})["citekey"] = key
+        return store.save(note, touch=False)
 
 
 def ensure_keys(store, ids: list[str], notes: list[dict] | None = None) -> dict[str, str]:

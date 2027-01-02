@@ -54,6 +54,7 @@ from urllib.parse import quote, urlencode, urlsplit, unquote
 
 from . import applog, fsio
 from . import urlfetch
+from .cite import CSL_TYPES
 from .htmltext import words
 from .textscan import no_tags
 
@@ -565,13 +566,6 @@ CROSSREF_TYPES = {
     "proceedings": "book", "journal-issue": "periodical", "journal": "periodical", "component": "article",
     "other": "article", "grant": "article", "database": "dataset",
 }
-CSL_TYPES = {"article", "article-journal", "article-magazine", "article-newspaper", "bill", "book", "broadcast",
-             "chapter", "classic", "collection", "dataset", "document", "entry", "entry-dictionary",
-             "entry-encyclopedia", "event", "figure", "graphic", "hearing", "interview", "legal_case",
-             "legislation", "manuscript", "map", "motion_picture", "musical_score", "pamphlet", "paper-conference",
-             "patent", "performance", "periodical", "personal_communication", "post", "post-weblog", "regulation",
-             "report", "review", "review-book", "software", "song", "speech", "standard", "thesis", "treaty",
-             "webpage"}
 
 
 def date_parts(*vals) -> dict | None:
