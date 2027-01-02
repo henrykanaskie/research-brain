@@ -39,8 +39,8 @@ class ReorgGroup(BaseModel):
 
 class ReorgApplyIn(BaseModel):
     groups: list[ReorgGroup]
-    ids: list[str] = []
-    replace: list[str] = []
+    ids: list[str] = []       # every paper being reorganized (those in no group end up in no replaced topic)
+    replace: list[str] = []   # topics these papers are taken out of first
 
 
 class ReorgUndoIn(BaseModel):

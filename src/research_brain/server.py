@@ -17,6 +17,7 @@ import sys
 import tempfile
 import threading
 import time
+from collections import Counter
 from pathlib import Path
 from urllib.parse import unquote
 
@@ -1034,7 +1035,6 @@ def _topic_regions(label: dict[str, int], adj: dict, tops_of: list[dict], by_id:
     one): where regions overlap, a region could otherwise lose all its papers to the others and vanish from the map
     (a library where most papers sit in two regions showed 6 of its 9). Notes and papers in no region go with the
     region most of their group (from label propagation) is in; a group with none of your papers is a suggestion."""
-    from collections import Counter
     if not tops_of:
         return {}
     base = max(label.values(), default=0) + 1
@@ -1103,7 +1103,6 @@ def _every_region_drawn(label: dict[str, int], adj: dict, tops_of: list[dict], t
     at least two, papers in no subsection and with no main region first. A paper you gave another main region is
     moved only when a region would otherwise not be on the map at all, and then one paper. Changes `label` in
     place."""
-    from collections import Counter
     at = {ti: k for k, ti in topic_of.items()}
     size = Counter(label.values())
     in_sub = {m for s in subs for m in (s.get("members") or [])}
@@ -1140,7 +1139,6 @@ def _every_region_drawn(label: dict[str, int], adj: dict, tops_of: list[dict], t
 
 def _drawn(label: dict[str, int], tops_of: list[dict]) -> dict[str, int]:
     """Each topic -> where it's drawn: the label most of its papers have (a group of one doesn't count)."""
-    from collections import Counter
     size = Counter(label.values())
     drawn: dict[str, int] = {}
     for t in tops_of:
@@ -1156,7 +1154,6 @@ def _no_strays(label: dict[str, int], tops_of: list[dict], by_id: dict, subs: li
     drawn off on its own. Each topic is drawn where most of its papers are, and a paper alone at its label joins
     its topic there (its main region first). A paper you put in a subsection is drawn in that subsection's region,
     never outside it. Changes `label` in place."""
-    from collections import Counter
     size = Counter(label.values())
     drawn = _drawn(label, tops_of)
     for i in sorted(label):
@@ -6699,29 +6696,6 @@ class TopicIn(BaseModel):
     written: bool = False  # you typed the name (else it is the app's own when it is one the app has made)
 
 
-class TopicPatch(BaseModel):
-    name: str | None = None
-    description: str | None = None
-
-
-class TopicNotesIn(BaseModel):
-    ids: list[str]
-
-
-class RecIn(BaseModel):
-    s2_id: str = ""
-    title: str = ""
-
-
-class SnoozeIn(BaseModel):
-    key: str
-    days: int = topics_mod.SNOOZE_DAYS
-
-
-class ParkIn(BaseModel):
-    saved_because: str | None = None
-
-
 def _topic_call(fn, *a, **kw):
     try:
         return fn(*a, **kw)
@@ -6973,21 +6947,6 @@ class ReorgPlanIn(BaseModel):
     ids: list[str] = []       # also these papers
     names: list[str] = []     # your own section names: the papers go into these only
     count: int = 0            # how many topics the AI makes (0: it decides; not with `names`)
-
-
-class ReorgGroup(BaseModel):
-    name: str
-    ids: list[str] = []
-
-
-class ReorgApplyIn(BaseModel):
-    groups: list[ReorgGroup]
-    ids: list[str] = []       # every paper being reorganized (those in no group end up in no replaced topic)
-    replace: list[str] = []   # topics these papers are taken out of first
-
-
-class ReorgUndoIn(BaseModel):
-    token: str
 
 
 def _clean_names(names) -> list[str]:
