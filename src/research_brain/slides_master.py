@@ -101,6 +101,7 @@ SLOTS = {
     "ftr": ("ftr", 11, "Footer Placeholder", "", False),
     "sldNum": ("sldNum", 12, "Slide Number Placeholder", "", False),
 }
+FOOT = ("dt", "ftr", "sldNum")
 CENTRED = ("title", "closing")  # their title is PowerPoint's "centred title" (a title slide's)
 
 
@@ -194,7 +195,7 @@ class _Slot:
 
     def ph(self):
         el = etree.Element(_p("ph"), type=self.type)
-        if self.name in ("dt", "ftr", "sldNum"):
+        if self.name in FOOT:
             el.set("sz", "quarter" if self.name != "dt" else "half")
         if self.idx is not None:
             el.set("idx", str(self.idx))
@@ -222,12 +223,26 @@ def _runs(p):
     return [r for r in p if r.tag in (_a("r"), _a("fld"))]
 
 
-def _indents(ppr) -> None:
-    """A paragraph says its indents: a text box's default is none, a placeholder's is the master's hanging indent."""
-    if ppr.get("marL") is None:
-        ppr.set("marL", "0")
-    if ppr.get("indent") is None:
-        ppr.set("indent", "0")
+def _ppr(p):
+    """The paragraph's properties (made when it has none), with its indents said: a text box's default is none, a
+    placeholder's is the master's hanging indent."""
+    ppr = p.find(_a("pPr"))
+    if ppr is None:
+        ppr = etree.Element(_a("pPr"))
+        p.insert(0, ppr)
+    for k in ("marL", "indent"):
+        if ppr.get(k) is None:
+            ppr.set(k, "0")
+    return ppr
+
+
+def _bg(fill):
+    """A background of one fill."""
+    bg = etree.Element(_p("bg"))
+    bgpr = etree.SubElement(bg, _p("bgPr"))
+    bgpr.append(fill)
+    etree.SubElement(bgpr, _a("effectLst"))
+    return bg
 
 
 def _skeleton(name: str, kind_type: str | None, show_master: bool) -> "etree._Element":
@@ -271,11 +286,11 @@ class Template:
         self.faces: dict[str, set[str]] = {}   # every font the deck's text is set in, and in which faces
         self.colours, self.dark = colour_scheme(t)
         names = ("tx1", "bg1", "accent1", "accent2", "tx2", "bg2", "accent3", "accent4", "accent5", "accent6")
-        mapped = {"tx1": "lt1" if self.dark else "dk1", "bg1": "dk1" if self.dark else "lt1",
-                  "tx2": "lt2" if self.dark else "dk2", "bg2": "dk2" if self.dark else "lt2"}
+        self._map = {"tx1": "lt1" if self.dark else "dk1", "bg1": "dk1" if self.dark else "lt1",
+                     "tx2": "lt2" if self.dark else "dk2", "bg2": "dk2" if self.dark else "lt2"}
         self._by_hex: dict[str, str] = {}
         for n in names:  # the first name of a colour wins: Minimal's accent is its ink
-            self._by_hex.setdefault(self.colours[mapped.get(n, n)], n)
+            self._by_hex.setdefault(self.colours[self._map.get(n, n)], n)
         self.layouts: dict[tuple[str, tuple], Layout] = {}
         self._made: dict[str, int] = {}   # how many layouts of a kind there are
         self._D = D
@@ -311,8 +326,7 @@ class Template:
             face = lat.get("typeface")
             ref = "+mj-lt" if (major and face == head) else "+mn-lt" if face == body else "+mj-lt" if face == head else None
             if ref:
-                for k in list(lat.attrib):
-                    del lat.attrib[k]
+                lat.attrib.clear()
                 lat.set("typeface", ref)
 
     # ------------------------------------------------------------------ the theme part
@@ -326,8 +340,7 @@ class Template:
             cs = root.find(f".//{_a('clrScheme')}")
             if cs is not None:
                 cs.set("name", self.name)
-                for child in list(cs):
-                    cs.remove(child)
+                del cs[:]
                 for key in ("dk1", "lt1", "dk2", "lt2", "accent1", "accent2", "accent3", "accent4", "accent5", "accent6",
                             "hlink", "folHlink"):
                     etree.SubElement(etree.SubElement(cs, _a(key)), _a("srgbClr"), val=self.colours[key])
@@ -365,14 +378,11 @@ class Template:
         c.set("id", str(nid))
         c.set("name", f"{SLOTS[slot.name][2]} {nid - 1}")
         cn = nv.find(_p("cNvSpPr"))
-        for k in list(cn.attrib):
-            del cn.attrib[k]
-        for ch in list(cn):
-            cn.remove(ch)
+        cn.attrib.clear()
+        del cn[:]
         etree.SubElement(cn, _a("spLocks"), noGrp="1")
         nvpr = nv.find(_p("nvPr"))
-        for ch in list(nvpr):
-            nvpr.remove(ch)
+        del nvpr[:]
         ph = slot.ph()
         if SLOTS[slot.name][4]:
             ph.set("hasCustomPrompt", "1")
@@ -397,8 +407,7 @@ class Template:
                 sppr.remove(ch)
         tx = sp.find(_p("txBody"))
         body = tx.find(_a("bodyPr"))
-        for ch in list(body):
-            body.remove(ch)
+        del body[:]
         etree.SubElement(body, _a("normAutofit"))  # text typed in PowerPoint that is too long is made smaller
         slot.body = dict(body.attrib)
         lst = tx.find(_a("lstStyle"))
@@ -407,35 +416,25 @@ class Template:
             body.addnext(lst)
         for para, p in zip(q["paras"], tx.findall(_a("p"))):
             lvl = int(para.get("level") or 0)
-            ppr = p.find(_a("pPr"))
-            if ppr is None:
-                ppr = etree.Element(_a("pPr"))
-                p.insert(0, ppr)
-            _indents(ppr)
+            ppr = _ppr(p)
             runs = _runs(p)
             rpr = runs[0].find(_a("rPr")) if runs else None
             if rpr is None:
                 continue
             slot.levels[lvl] = _Level(ppr, rpr)
             lv = etree.SubElement(lst, _a(f"lvl{lvl + 1}pPr"), dict(ppr.attrib))
-            for ch in ppr:
-                lv.append(copy.deepcopy(ch))
+            lv.extend([copy.deepcopy(ch) for ch in ppr])
             d = etree.SubElement(lv, _a("defRPr"), {k: v for k, v in rpr.attrib.items() if k in ("sz", "b", "i")})
-            for ch in rpr:
-                d.append(copy.deepcopy(ch))
+            d.extend([copy.deepcopy(ch) for ch in rpr])
             # the paragraph itself: PowerPoint's words, in the level's own style
-            for k in list(ppr.attrib):
-                del ppr.attrib[k]
-            for ch in list(ppr):
-                ppr.remove(ch)
+            ppr.attrib.clear()
+            del ppr[:]
             if lvl:
                 ppr.set("lvl", str(lvl))
             for r in runs[1:]:
                 p.remove(r)
-            for k in list(rpr.attrib):
-                del rpr.attrib[k]
-            for ch in list(rpr):
-                rpr.remove(ch)
+            rpr.attrib.clear()
+            del rpr[:]
             rpr.set("lang", "en-US")
             if name == "ftr":  # a footer is empty until one is typed
                 p.remove(runs[0])
@@ -514,13 +513,10 @@ class Template:
         self._base = [_sig(p) for p in base[1:]]
         self._bg = _sig(base[0])
         cs = el.find(_p("cSld"))
-        for ch in list(cs):
-            cs.remove(ch)
-        bg = etree.SubElement(cs, _p("bg"))
-        bgpr = etree.SubElement(bg, _p("bgPr"))
-        fill = etree.SubElement(bgpr, _a("solidFill"))
-        etree.SubElement(fill, _a("schemeClr"), val="bg1")
-        etree.SubElement(bgpr, _a("effectLst"))
+        del cs[:]
+        plain = etree.Element(_a("solidFill"))
+        etree.SubElement(plain, _a("schemeClr"), val="bg1")
+        cs.append(_bg(plain))
         tree = etree.SubElement(cs, _p("spTree"))
         tree.append(etree.fromstring(f'<p:nvGrpSpPr xmlns:p="{P}"><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr>'))
         tree.append(etree.fromstring(
@@ -534,8 +530,7 @@ class Template:
         by = dict(slots(proto))
         foot = self._foot(proto, base[0])
         styles = {}
-        for key, prim in ((("title", 0), by.get(("title", 0))), (("body", 0), by.get(("body", 0))),
-                          (("dt", 0), foot["dt"]), (("ftr", 0), foot["ftr"]), (("sldNum", 0), foot["sldNum"])):
+        for key, prim in [((n, 0), by.get((n, 0))) for n in ("title", "body")] + [((n, 0), foot[n]) for n in FOOT]:
             if prim is None:
                 continue
             slot = self._new_slot(lay, key, used)
@@ -543,8 +538,7 @@ class Template:
             if key[0] in ("title", "body"):  # their list style is the master's text style
                 lst = sp.find(_p("txBody")).find(_a("lstStyle"))
                 styles[key[0]] = [copy.deepcopy(ch) for ch in lst]
-                for ch in list(lst):
-                    lst.remove(ch)
+                del lst[:]
                 ph = sp.find(_p("nvSpPr")).find(_p("nvPr")).find(_p("ph"))
                 ph.set("type", key[0])  # the master's own title is a plain title
             tree.append(sp)
@@ -553,23 +547,17 @@ class Template:
         # the colour map: which of the scheme's colours are the text and the background
         cm = el.find(_p("clrMap"))
         if cm is not None:
-            cm.set("bg1", "dk1" if self.dark else "lt1")
-            cm.set("tx1", "lt1" if self.dark else "dk1")
-            cm.set("bg2", "dk2" if self.dark else "lt2")
-            cm.set("tx2", "lt2" if self.dark else "dk2")
+            for key, colour in self._map.items():
+                cm.set(key, colour)
         # the master text styles: the title's, the body's five levels, and plain text boxes
         tx = el.find(_p("txStyles"))
         if tx is None:
             tx = etree.SubElement(el, _p("txStyles"))
-        for ch in list(tx):
-            tx.remove(ch)
-        ts = etree.SubElement(tx, _p("titleStyle"))
-        for ch in styles.get("title") or []:
-            ts.append(ch)
+        del tx[:]
+        etree.SubElement(tx, _p("titleStyle")).extend(styles.get("title") or [])
         bs = etree.SubElement(tx, _p("bodyStyle"))
         levels = styles.get("body") or []
-        for ch in levels:
-            bs.append(ch)
+        bs.extend(levels)
         if len(levels) >= 2:  # deeper levels: the second level's type, each a step further in
             step = int(18 * 12700)
             for n in range(3, 6):
@@ -578,7 +566,8 @@ class Template:
                 lv.set("marL", str(int(lv.get("marL") or 0) + step * (n - 2)))
                 bs.append(lv)
         other = etree.SubElement(tx, _p("otherStyle"))
-        body_pt = (self.master_slots.get(("body", 0)) and self.master_slots[("body", 0)].levels.get(0))
+        body = self.master_slots.get(("body", 0))
+        body_pt = body and body.levels.get(0)
         size = (body_pt.run.get("sz") if body_pt else None) or "1800"
         other.append(etree.fromstring(
             f'<a:lvl1pPr xmlns:a="{A}" marL="0" algn="l"><a:defRPr sz="{size}"><a:solidFill><a:schemeClr val="tx1"/></a:solidFill>'
@@ -630,10 +619,7 @@ class Template:
             shape = self._drawn([bg])[0]
             fill = next((c for c in shape.find(_p("spPr")) if c.tag in (_a("solidFill"), _a("gradFill"))), None)
             if fill is not None:
-                b = etree.Element(_p("bg"))
-                bgpr = etree.SubElement(b, _p("bgPr"))
-                bgpr.append(fill)
-                etree.SubElement(bgpr, _a("effectLst"))
+                b = _bg(fill)
                 self._themed(b)
                 cs.insert(0, b)
         tree = cs.find(_p("spTree"))
@@ -647,7 +633,7 @@ class Template:
         todo = [(k, pr) for k, pr in mine if k[0] not in ("ftr", "sldNum")]
         todo += [(k, pr) for k, pr in slots(proto or []) if k not in have and k[0] not in ("ftr", "sldNum")]
         foot = self._foot(prims, bg)
-        todo += [(("dt", 0), foot["dt"]), (("ftr", 0), foot["ftr"]), (("sldNum", 0), foot["sldNum"])]
+        todo += [((n, 0), foot[n]) for n in FOOT]
         for key, prim in todo:
             slot = self._new_slot(lay, key, used)
             tree.append(self._pic_sp(slot, prim) if key[0] == "pic" else self._slot_sp(slot, prim))
@@ -720,8 +706,7 @@ class Template:
                 sppr.remove(ch)
         tx = sp.find(_p("txBody"))
         body = tx.find(_a("bodyPr"))
-        for ch in list(body):
-            body.remove(ch)
+        del body[:]
         for k, v in list(body.attrib.items()):
             if slot.body.get(k) == v:
                 del body.attrib[k]
@@ -731,11 +716,7 @@ class Template:
             return
         for para, p in zip(paras, ps):
             lvl = int(para.get("level") or 0)
-            ppr = p.find(_a("pPr"))
-            if ppr is None:
-                ppr = etree.Element(_a("pPr"))
-                p.insert(0, ppr)
-            _indents(ppr)
+            ppr = _ppr(p)
             if lvl:
                 ppr.set("lvl", str(lvl))
             L = slot.levels.get(lvl)
@@ -786,8 +767,7 @@ class Template:
         if locks is not None:
             locks.set("noGrp", "1")
         nvpr = nv.find(_p("nvPr"))
-        for ch in list(nvpr):
-            nvpr.remove(ch)
+        del nvpr[:]
         nvpr.append(slot.ph())
 
     def add_slide(self, prims: list[dict], figs: dict, number: int):
