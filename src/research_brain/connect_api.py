@@ -30,7 +30,7 @@ import numpy as np
 from fastapi import HTTPException
 from pydantic import BaseModel
 
-from . import applog
+from . import applog, cancel
 from .textvec import dots
 
 PER_PAPER = 4        # candidate partners per paper
@@ -102,7 +102,6 @@ def install(app, *, store, index, ask, visible, fulltext, pool, publish=None):
 
     @app.post("/api/links/ai-connect/jobs/{jid}/stop")
     def api_connect_stop(jid: str):
-        from . import cancel
         j = _job(jid)
         j["stop"] = True
         cancel.cancel(jid)  # the AI's work on the batch it is on ends now, not when that batch is answered
@@ -168,16 +167,21 @@ def _set(a: str, b: str, v: int) -> bool:
     return True
 
 
+def _connections():
+    """Every pair remembered as a connection: (a, b, what is kept of it)."""
+    with _cache_lock:
+        cache = _load_cache()
+    for k, e in cache.items():
+        if isinstance(e, dict) and e.get("v") == 1:
+            a, _, b = k.partition("|")
+            yield a, b, e
+
+
 def ai_links(by_id: dict) -> list[dict]:
     """Every AI connection between two notes that still exist: [{a, b, why}]. A pair you've linked yourself is
     left out (your link is drawn instead)."""
-    with _cache_lock:
-        cache = _load_cache()
     out = []
-    for k, e in cache.items():
-        if not isinstance(e, dict) or e.get("v") != 1:
-            continue
-        a, _, b = k.partition("|")
+    for a, b, e in _connections():
         if a in by_id and b in by_id and a != b:
             if b in (by_id[a].get("links") or []) or a in (by_id[b].get("links") or []):
                 continue
@@ -189,13 +193,10 @@ def legacy_pairs() -> list[tuple[str, str]]:
     """Links of yours that an earlier version of the connection analysis made (it wrote its answers as your own
     links): pairs it answered yes to, that it was asked about while they weren't linked, and that are linked
     now. Pairs you've confirmed (made your own) are left alone."""
-    with _cache_lock:
-        cache = _load_cache()
     out = []
-    for k, e in cache.items():
-        if not isinstance(e, dict) or e.get("v") != 1 or e.get("new"):
+    for a, b, e in _connections():
+        if e.get("new"):
             continue
-        a, _, b = k.partition("|")
         try:
             na = ctx.store.get(a)
         except KeyError:
@@ -407,14 +408,12 @@ def _context(by_id: dict, pairs: list[tuple[str, str, float]]) -> tuple[str, lis
 # ---------------------------------------------------------------- the job
 def _stopped(job: dict) -> bool:
     """Stopped by its own route, or from the list of running jobs (app/cancel.py job())."""
-    from . import cancel
     if cancel.cancelled():
         job["stop"] = True
     return bool(job.get("stop"))
 
 
 def _run(job: dict) -> None:
-    from . import cancel
     with cancel.job(job["id"], "Looking for connections"), _run_lock:
         if _stopped(job):
             job["state"] = "stopped"
@@ -431,7 +430,6 @@ def _run(job: dict) -> None:
 
 
 def _work(job: dict) -> None:
-    store = ctx.store
     idx = ctx.index()
     by_id = ctx.visible(idx["by_id"])
     ids = [i for i in job["ids"] if i in by_id and by_id[i]["type"] == "paper"]
@@ -467,22 +465,17 @@ def _work(job: dict) -> None:
         made = []
         for l in found:  # AI connections, kept apart from your links: a pair you've linked already stays yours
             try:
-                if l["b"] not in store.get(l["a"])["links"]:
+                if l["b"] not in ctx.store.get(l["a"])["links"]:
                     made.append(l)
             except KeyError:
                 continue
         now = time.time()
         with _cache_lock:
             cache = _load_cache()
-            yes = {_key(l["a"], l["b"]) for l in found}
-            for a, b, _ in batch:
-                k = _key(a, b)
+            yes = {_key(l["a"], l["b"]): {"why": l["why"]} for l in found}
+            for k in [_key(a, b) for a, b, _ in batch] + list(yes):
                 if k not in cache or cache[k].get("v") not in (-1, 2):  # never undo your own answer
-                    cache[k] = {"v": int(k in yes), "at": round(now), "new": True}
-            for l in found:
-                k = _key(l["a"], l["b"])
-                if k not in cache or cache[k].get("v") not in (-1, 2):
-                    cache[k] = {"v": 1, "at": round(now), "why": l["why"], "new": True}
+                    cache[k] = {"v": int(k in yes), "at": round(now), **yes.get(k, {}), "new": True}
             _save_cache(cache)
         REV[0] += 1
         for l in made:

@@ -69,6 +69,16 @@ def _question(qid: str) -> dict:
     return n
 
 
+def _may_send(q: dict) -> None:
+    ok, why = Q.ai_allowed(q)
+    if not ok:
+        raise HTTPException(403, why)
+
+
+def _notes() -> dict:
+    return {n["id"]: n for n in ctx.store.all()}
+
+
 def _where(ref: dict) -> str:
     if ref.get("page"):
         return f"p. {ref['page']}"
@@ -171,7 +181,7 @@ def api_questions_settings_put(body: SettingsIn):
 def api_question_evidence(qid: str):
     q = _question(qid)
     data = Q.load(ctx.store, qid)
-    by_id = {n["id"]: n for n in ctx.store.all()}
+    by_id = _notes()
     items = [_enrich(q, i, by_id) for i in data["items"]]
     items.sort(key=lambda i: (ORDER.index(i["verdict"]), not i["new"], -(i.get("score") or 0)))
     groups = [{"verdict": v, "label": LABELS[v], "count": sum(1 for i in items if i["verdict"] == v)} for v in ORDER]
@@ -207,7 +217,7 @@ def api_question_verdict(qid: str, eid: str, body: VerdictIn):
     except Q.QuestionError as e:
         raise HTTPException(400, str(e))
     safety_api.saved_copy(body.kept_as)
-    by_id = {n["id"]: n for n in ctx.store.all()}
+    by_id = _notes()
     return {"item": _enrich(q, item, by_id), "counts": Q.counts(q, Q.load(ctx.store, qid))}
 
 
@@ -274,13 +284,10 @@ def api_question_agent_search(qid: str):
     q = _question(qid)
     if scout.reach(q) != "agent":
         raise HTTPException(400, "Set this question's reach to Agent first.")
-    ok, why = Q.ai_allowed(q)
-    if not ok:
-        raise HTTPException(403, why)
+    _may_send(q)
     if not metadata.enabled():
         raise HTTPException(503, "Online lookups are turned off (RB_METADATA=0).")
-    started = Q.start_agent_search(ctx.matcher.ctx, qid)
-    return {"started": started, "running": True}
+    return {"started": Q.start_agent_search(ctx.matcher.ctx, qid), "running": True}
 
 
 class DirectionsIn(BaseModel):
@@ -295,11 +302,9 @@ def api_question_directions(qid: str, body: DirectionsIn):
     """Research directions from the question's kept evidence (app/directions.py). dry=true: the preview."""
     from . import directions as D
     q = _question(qid)
-    ok, why = Q.ai_allowed(q)
-    if not ok:
-        raise HTTPException(403, why)
+    _may_send(q)
     data = Q.load(ctx.store, qid)
-    by_id = {n["id"]: n for n in ctx.store.all()}
+    by_id = _notes()
     sources = D.question_sources(q, data, by_id, Q.evidence_allowed)
     if not sources:
         raise HTTPException(400, "Keep some evidence first (supports, against or related): directions are built from it.")
@@ -331,9 +336,7 @@ SUMMARY_INSTRUCTION = (
 @router.post("/api/questions/{qid}/summarize")
 def api_question_summarize(qid: str):
     q = _question(qid)
-    ok, why = Q.ai_allowed(q)
-    if not ok:
-        raise HTTPException(403, why)
+    _may_send(q)
     if ctx.ask is None:
         raise HTTPException(503, "No AI agent is set up")
     data = Q.load(ctx.store, qid)
@@ -341,25 +344,23 @@ def api_question_summarize(qid: str):
     if not kept:
         raise HTTPException(400, "Keep some evidence first (supports, against or related), then summarise it")
     # evidence from private notes (your own notes are private by default) stays out of the prompt
-    by_id = {n["id"]: n for n in ctx.store.all()}
+    by_id = _notes()
     shareable = [i for i in kept if Q.evidence_allowed(i, by_id)]
-    left_out = len(kept) - len(shareable)
     if not shareable:
         raise HTTPException(403, "All the evidence you kept comes from private notes, so there is nothing an AI agent may read.")
-    kept = shareable
     blocks = []
-    for i in kept[:30]:
+    for i in shareable[:30]:
         ref = i.get("ref") or {}
-        where = (" " + _where(ref)) if _where(ref) else ""
         note = f"\nUser's note: {i['user_note']}" if i.get("user_note") else ""
         if i.get("kind") == "external":
             p = i.get("paper") or {}
             cite = f"{i.get('title', '')} ({', '.join((p.get('authors') or [])[:2])} {p.get('year') or ''}; {ref.get('doi') or ref.get('url') or ''}, not in the library)"
             blocks.append(f"### {cite} ({i['verdict']})\nAbstract: {i.get('snippet', '')}{note}")
             continue
+        where = f" {_where(ref)}".rstrip()
         blocks.append(f"### [[{ref.get('note', '')}]]{where} ({i['verdict']})\n{i.get('snippet', '')}{note}")
     context = (f"QUESTION: {q['title']}\n{q.get('body') or ''}\n\nUSER'S CURRENT ANSWER:\n{q.get('answer') or '(none yet)'}"
                f"\n\n---\nEVIDENCE:\n\n" + "\n\n".join(blocks))
     text = ctx.ask(SUMMARY_INSTRUCTION, context, purpose="question summary",
-                   sources=[qid] + [i["ref"]["note"] for i in kept[:30] if (i.get("ref") or {}).get("note")])
-    return {"text": text, "used": len(kept), "left_out": left_out}
+                   sources=[qid] + [i["ref"]["note"] for i in shareable[:30] if (i.get("ref") or {}).get("note")])
+    return {"text": text, "used": len(shareable), "left_out": len(kept) - len(shareable)}
