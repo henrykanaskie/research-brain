@@ -49,6 +49,8 @@ from fastapi import APIRouter, HTTPException
 from fastapi.responses import Response
 from pydantic import BaseModel
 
+from . import paths
+
 SVGNS = "http://www.w3.org/2000/svg"
 XLINK = "http://www.w3.org/1999/xlink"
 MAX_SVG = 15 * 1024 * 1024
@@ -73,7 +75,6 @@ _MONO = ("mono", "courier", "consol", "menlo", "monaco", "sfmono", "source code"
 
 
 def _fonts_dir() -> Path:
-    from . import paths
     return paths.static_dir() / "vendor" / "fonts" / "pdf"
 
 
@@ -164,6 +165,22 @@ def _length(v, ref: float = 0.0, font: float = 16.0, default: float = 0.0) -> fl
 
 def _numbers(s) -> list[float]:
     return [float(x) for x in _NUM.findall(str(s or ""))]
+
+
+def _unit(v: float) -> float:
+    return max(0.0, min(1.0, v))
+
+
+def _fraction(v, default: float | None = 1.0) -> float | None:
+    try:
+        return float(v)
+    except ValueError:
+        return default
+
+
+def _viewbox(e) -> list[float] | None:
+    vb = _numbers(e.attrib.get("viewBox"))
+    return vb if len(vb) == 4 and vb[2] > 0 and vb[3] > 0 else None
 
 
 def _named() -> dict[str, tuple[float, float, float]]:
@@ -284,8 +301,7 @@ def _arc(x1, y1, rx, ry, phi, large, sweep, x2, y2):
     cy = sp * cxp + cp * cyp + (y1 + y2) / 2
 
     def ang(ux, uy, vx, vy):
-        a = math.atan2(ux * vy - uy * vx, ux * vx + uy * vy)
-        return a
+        return math.atan2(ux * vy - uy * vx, ux * vx + uy * vy)
     t1 = ang(1, 0, (x1p - cxp) / rx, (y1p - cyp) / ry)
     dt = ang((x1p - cxp) / rx, (y1p - cyp) / ry, (-x1p - cxp) / rx, (-y1p - cyp) / ry)
     if not sweep and dt > 0:
@@ -308,6 +324,11 @@ def _arc(x1, y1, rx, ry, phi, large, sweep, x2, y2):
     return out
 
 
+def _quad(x, y, cx, cy, ex, ey):
+    """The quadratic curve from (x, y) by the control point (cx, cy) to (ex, ey), as a cubic segment."""
+    return ("C", x + 2 / 3 * (cx - x), y + 2 / 3 * (cy - y), ex + 2 / 3 * (cx - ex), ey + 2 / 3 * (cy - ey), ex, ey)
+
+
 _CMD = re.compile(r"[MmZzLlHhVvCcSsQqTtAa]|[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?")
 
 
@@ -327,6 +348,11 @@ def _path(d: str):
         i += n
         return v
 
+    def points(n):
+        """n coordinates (x, y, x, y...), made absolute."""
+        v = nums(n)
+        return [a + (y if k % 2 else x) for k, a in enumerate(v)] if rel else v
+
     def flag():
         # arc flags may be written without separators ("a1 1 0 00 1 1")
         nonlocal i
@@ -334,7 +360,7 @@ def _path(d: str):
         if t in ("0", "1"):
             i += 1
             return int(t)
-        if re.fullmatch(r"[01]\d*(\.\d*)?", t) and t[0] in "01":
+        if re.fullmatch(r"[01]\d*(\.\d*)?", t):
             toks[i] = t[1:]
             return int(t[0])
         raise ValueError("bad arc flag")
@@ -353,63 +379,42 @@ def _path(d: str):
             raise ValueError("path data starts with a number")
         rel = cmd.islower()
         C = cmd.upper()
+        last_c, last_q, lc, lq = lc, lq, None, None
         if C == "M":
-            a, b = nums(2)
-            x, y = (x + a, y + b) if rel else (a, b)
-            sx, sy = x, y
+            x, y = sx, sy = points(2)
             segs.append(("M", x, y))
             cmd = "l" if rel else "L"
-            lc = lq = None
-        elif C == "L":
-            a, b = nums(2)
-            x, y = (x + a, y + b) if rel else (a, b)
-            segs.append(("L", x, y)); lc = lq = None
-        elif C == "H":
-            (a,) = nums(1)
-            x = x + a if rel else a
-            segs.append(("L", x, y)); lc = lq = None
-        elif C == "V":
-            (a,) = nums(1)
-            y = y + a if rel else a
-            segs.append(("L", x, y)); lc = lq = None
-        elif C == "C":
-            v = nums(6)
-            if rel:
-                v = [v[0] + x, v[1] + y, v[2] + x, v[3] + y, v[4] + x, v[5] + y]
-            segs.append(("C", *v)); lc = (v[2], v[3]); lq = None
+        elif C in "LHV":
+            if C == "L":
+                x, y = points(2)
+            elif C == "H":
+                x = nums(1)[0] + (x if rel else 0.0)
+            else:
+                y = nums(1)[0] + (y if rel else 0.0)
+            segs.append(("L", x, y))
+        elif C in "CS":
+            if C == "C":
+                v = points(6)
+            else:
+                v = [2 * x - last_c[0], 2 * y - last_c[1]] if last_c else [x, y]
+                v += points(4)
+            segs.append(("C", *v))
+            lc = (v[2], v[3])
             x, y = v[4], v[5]
-        elif C == "S":
-            v = nums(4)
-            if rel:
-                v = [v[0] + x, v[1] + y, v[2] + x, v[3] + y]
-            c1 = (2 * x - lc[0], 2 * y - lc[1]) if lc else (x, y)
-            segs.append(("C", c1[0], c1[1], v[0], v[1], v[2], v[3])); lc = (v[0], v[1]); lq = None
-            x, y = v[2], v[3]
         elif C in "QT":
             if C == "Q":
-                v = nums(4)
-                if rel:
-                    v = [v[0] + x, v[1] + y, v[2] + x, v[3] + y]
-                q = (v[0], v[1]); e = (v[2], v[3])
+                *lq, ex, ey = points(4)
             else:
-                v = nums(2)
-                e = (v[0] + x, v[1] + y) if rel else (v[0], v[1])
-                q = (2 * x - lq[0], 2 * y - lq[1]) if lq else (x, y)
-            segs.append(("C", x + 2 / 3 * (q[0] - x), y + 2 / 3 * (q[1] - y),
-                         e[0] + 2 / 3 * (q[0] - e[0]), e[1] + 2 / 3 * (q[1] - e[1]), e[0], e[1]))
-            lq, lc = q, None
-            x, y = e
-        elif C == "A":
+                lq = (2 * x - last_q[0], 2 * y - last_q[1]) if last_q else (x, y)
+                ex, ey = points(2)
+            segs.append(_quad(x, y, *lq, ex, ey))
+            x, y = ex, ey
+        else:  # A
             rx, ry, phi = nums(3)
             la, sw = flag(), flag()
-            a, b = nums(2)
-            ex, ey = (x + a, y + b) if rel else (a, b)
-            for c in _arc(x, y, rx, ry, phi, la, sw, ex, ey):
-                segs.append(("C", *c))
+            ex, ey = points(2)
+            segs += [("C", *c) for c in _arc(x, y, rx, ry, phi, la, sw, ex, ey)]
             x, y = ex, ey
-            lc = lq = None
-        else:
-            raise ValueError("bad path command")
     return segs
 
 
@@ -442,16 +447,14 @@ def _rect(x, y, w, h, rx, ry):
             ("C", x, y + ry - k * ry, x + rx - k * rx, y, x + rx, y), ("Z",)]
 
 
-def _bbox(segs):
-    xs, ys = [], []
-    for s in segs:
-        if s[0] in "ML":
-            xs.append(s[1]); ys.append(s[2])
-        elif s[0] == "C":
-            xs += [s[1], s[3], s[5]]; ys += [s[2], s[4], s[6]]
-    if not xs:
-        return (0.0, 0.0, 0.0, 0.0)
+def _box(points):
+    """The box that holds these points: (x0, y0, x1, y1)."""
+    xs, ys = zip(*points)
     return (min(xs), min(ys), max(xs), max(ys))
+
+
+def _bbox(segs):
+    return _box([(s[i], s[i + 1]) for s in segs for i in range(1, len(s), 2)] or [(0.0, 0.0)])
 
 
 def _vertices(segs):
@@ -494,16 +497,10 @@ def _vertices(segs):
 
 def _emit(p, segs, m=None):
     """Segments into a reportlab path, through matrix m (for clip paths, whose shapes carry their own transform)."""
-    f = (lambda x, y: _apply(m, x, y)) if m else (lambda x, y: (x, y))
+    put = {"M": p.moveTo, "L": p.lineTo, "C": p.curveTo, "Z": p.close}
     for s in segs:
-        if s[0] == "M":
-            p.moveTo(*f(s[1], s[2]))
-        elif s[0] == "L":
-            p.lineTo(*f(s[1], s[2]))
-        elif s[0] == "C":
-            p.curveTo(*f(s[1], s[2]), *f(s[3], s[4]), *f(s[5], s[6]))
-        else:
-            p.close()
+        pts = [(s[i], s[i + 1]) for i in range(1, len(s), 2)]
+        put[s[0]](*(v for pt in pts for v in (_apply(m, *pt) if m else pt)))
 
 
 # ---------------------------------------------------------------- styles
@@ -522,6 +519,10 @@ DEFAULTS = {"fill": "#000000", "fill-opacity": "1", "fill-rule": "nonzero", "str
 
 def _local(tag: str) -> str:
     return tag.rsplit("}", 1)[-1] if isinstance(tag, str) else ""
+
+
+def _href(e) -> str:
+    return e.attrib.get("href") or e.attrib.get(f"{{{XLINK}}}href") or ""
 
 
 def _own_props(e) -> dict[str, str]:
@@ -548,17 +549,13 @@ def _style(parent: dict, e) -> dict:
     s = {k: v for k, v in parent.items() if k in INHERITED}
     own = _own_props(e)
     for k, v in own.items():
-        if v.strip().lower() == "inherit":
-            if k in parent:
-                s[k] = parent[k]
-            continue
-        s[k] = v
+        if v.strip().lower() != "inherit":
+            s[k] = v
+        elif k in parent:
+            s[k] = parent[k]
     # font-size relative to the parent's
-    fs = own.get("font-size")
-    if fs:
-        s["_fs"] = _font_size(fs, parent.get("_fs", 16.0))
-    else:
-        s["_fs"] = parent.get("_fs", 16.0)
+    fs, outer = own.get("font-size"), parent.get("_fs", 16.0)
+    s["_fs"] = _font_size(fs, outer) if fs else outer
     return s
 
 
@@ -609,43 +606,59 @@ class _Drawer:
             s = _style(s, el)
         return s
 
+    def target(self, v: str, tag: str):
+        """The element a url(#id) names, when it is a <tag>."""
+        m = re.match(r"url\(\s*['\"]?#([^'\")\s]+)", v.strip())
+        e = self.ids.get(m.group(1)) if m else None
+        return e if e is not None and _local(e.tag) == tag else None
+
+    def fit(self, vb, w, h):
+        """What is drawn next is in this viewBox's units, which fits in the middle of w x h."""
+        s = min(w / vb[2], h / vb[3])
+        self.c.translate((w - vb[2] * s) / 2, (h - vb[3] * s) / 2)
+        self.c.scale(s, s)
+        self.c.translate(-vb[0], -vb[1])
+
     # ---- painting
     def _alpha(self, base_alpha, opacity, st_key, st):
-        try:
-            o = float(st.get(st_key, "1"))
-        except ValueError:
-            o = 1.0
-        return max(0.0, min(1.0, base_alpha * o * opacity))
+        return _unit(base_alpha * _fraction(st.get(st_key, "1")) * opacity)
+
+    def flat(self, st, key):
+        """The fill or stroke as one colour (a gradient as the mean of its stops), or None."""
+        col = _color(st.get(key), st.get("color"))
+        if col is not None and col[0] == "url":
+            g = self.ids.get(col[1])
+            return self._grad_mean(g) if g is not None else col[2]
+        return col
+
+    def set_paint(self, st, fill, stroke, sw, alpha):
+        if fill:
+            self.c.setFillColorRGB(*fill[:3])
+            self.c.setFillAlpha(self._alpha(fill[3], alpha, "fill-opacity", st))
+        if stroke:
+            self.stroke_style(st, sw, stroke, alpha)
 
     def paint(self, segs, st, alpha: float):
         if not segs:
             return
         c = self.c
         fill = _color(st.get("fill"), st.get("color"))
-        stroke = _color(st.get("stroke"), st.get("color"))
+        stroke = self.flat(st, "stroke")
         sw = _length(st.get("stroke-width"), ref=math.hypot(self.vw, self.vh) / math.sqrt(2), font=st["_fs"], default=1.0)
-        even = st.get("fill-rule", "nonzero").strip() == "evenodd"
         from reportlab.pdfgen.canvas import FILL_EVEN_ODD, FILL_NON_ZERO
-        mode = FILL_EVEN_ODD if even else FILL_NON_ZERO
+        mode = FILL_EVEN_ODD if st.get("fill-rule", "nonzero").strip() == "evenodd" else FILL_NON_ZERO
         if fill is not None and fill[0] == "url":
             self.gradient(segs, fill, st, alpha, mode)
             fill = None
-        if stroke is not None and stroke[0] == "url":
-            g = self.ids.get(stroke[1])
-            stroke = self._grad_mean(g) if g is not None else stroke[2]
-        do_fill = fill is not None and fill[3] > 0
-        do_stroke = stroke is not None and stroke[3] > 0 and sw > 0
-        if not (do_fill or do_stroke):
+        fill = fill if fill and fill[3] > 0 else None
+        stroke = stroke if stroke and stroke[3] > 0 and sw > 0 else None
+        if not (fill or stroke):
             return
         c.saveState()
         p = c.beginPath()
         _emit(p, segs)
-        if do_fill:
-            c.setFillColorRGB(*fill[:3])
-            c.setFillAlpha(self._alpha(fill[3], alpha, "fill-opacity", st))
-        if do_stroke:
-            self.stroke_style(st, sw, stroke, alpha)
-        c.drawPath(p, stroke=1 if do_stroke else 0, fill=1 if do_fill else 0, fillMode=mode)
+        self.set_paint(st, fill, stroke, sw, alpha)
+        c.drawPath(p, stroke=1 if stroke else 0, fill=1 if fill else 0, fillMode=mode)
         c.restoreState()
 
     def stroke_style(self, st, sw, stroke, alpha):
@@ -655,10 +668,9 @@ class _Drawer:
         c.setLineWidth(sw)
         c.setLineCap({"butt": 0, "round": 1, "square": 2}.get(st.get("stroke-linecap", "butt").strip(), 0))
         c.setLineJoin({"miter": 0, "miter-clip": 0, "arcs": 0, "round": 1, "bevel": 2}.get(st.get("stroke-linejoin", "miter").strip(), 0))
-        try:
-            c.setMiterLimit(max(1.0, float(st.get("stroke-miterlimit", "4"))))
-        except ValueError:
-            pass
+        miter = _fraction(st.get("stroke-miterlimit", "4"), None)
+        if miter is not None:
+            c.setMiterLimit(max(1.0, miter))
         da = st.get("stroke-dasharray", "none")
         dash = [abs(_length(x, font=st["_fs"])) for x in re.split(r"[\s,]+", da.strip())] if da and da.strip() != "none" else []
         if dash and sum(dash) > 0:
@@ -672,7 +684,7 @@ class _Drawer:
         """A gradient's stops (following href to the gradient it extends): [(offset, (r, g, b, a)), ...]."""
         seen = set()
         while g is not None and not [ch for ch in g if _local(ch.tag) == "stop"]:
-            href = g.attrib.get("href") or g.attrib.get(f"{{{XLINK}}}href") or ""
+            href = _href(g)
             if not href.startswith("#") or href in seen:
                 break
             seen.add(href)
@@ -685,13 +697,9 @@ class _Drawer:
                 continue
             st = self.style_of(ch)
             off = ch.attrib.get("offset", "0").strip()
-            o = float(off[:-1]) / 100 if off.endswith("%") else float(_numbers(off)[0] if _numbers(off) else 0)
+            o = float(off[:-1]) / 100 if off.endswith("%") else (_numbers(off) or [0.0])[0]
             col = _color(st.get("stop-color", "#000000"), st.get("color")) or (0, 0, 0, 0)
-            try:
-                a = float(st.get("stop-opacity", "1"))
-            except ValueError:
-                a = 1.0
-            out.append((max(0.0, min(1.0, o)), (col[0], col[1], col[2], col[3] * a)))
+            out.append((_unit(o), (*col[:3], col[3] * _fraction(st.get("stop-opacity", "1")))))
         return out
 
     def _grad_mean(self, g):
@@ -714,21 +722,15 @@ class _Drawer:
             return
         c = self.c
         x0, y0, x1, y1 = _bbox(segs)
-        units = g.attrib.get("gradientUnits", "objectBoundingBox")
         gm = _transform(g.attrib.get("gradientTransform"))
-        if units == "userSpaceOnUse":
+        if g.attrib.get("gradientUnits") == "userSpaceOnUse":
             base = gm
             ref_w, ref_h = self.vw, self.vh
         else:
             base = _mul((x1 - x0, 0, 0, y1 - y0, x0, y0), gm)
             ref_w = ref_h = 1.0
-        a = st.get("fill-opacity", "1")
-        try:
-            fo = float(a)
-        except ValueError:
-            fo = 1.0
         mean_a = sum(s[1][3] for s in stops) / len(stops)
-        cols = [Color(s[1][0], s[1][1], s[1][2]) for s in stops]
+        cols = [Color(*s[1][:3]) for s in stops]
         pos = [s[0] for s in stops]
         if len(cols) == 1:
             cols, pos = cols * 2, [0.0, 1.0]
@@ -736,7 +738,7 @@ class _Drawer:
         p = c.beginPath()
         _emit(p, segs)
         c.clipPath(p, stroke=0, fill=0, fillMode=mode)
-        c.setFillAlpha(max(0.0, min(1.0, mean_a * fo * alpha)))
+        c.setFillAlpha(self._alpha(mean_a, alpha, "fill-opacity", st))
         c.transform(*base)
         if _local(g.tag) == "radialGradient":
             cx = _length(g.attrib.get("cx", "50%"), ref=ref_w); cy = _length(g.attrib.get("cy", "50%"), ref=ref_h)
@@ -757,9 +759,8 @@ class _Drawer:
             v = st.get(which)
             if not v or v.strip() == "none":
                 continue
-            m = re.match(r"url\(\s*['\"]?#([^'\")\s]+)", v.strip())
-            mk = self.ids.get(m.group(1)) if m else None
-            if mk is None or _local(mk.tag) != "marker":
+            mk = self.target(v, "marker")
+            if mk is None:
                 continue
             if verts is None:
                 verts = _vertices(segs)
@@ -786,16 +787,15 @@ class _Drawer:
             ang = math.radians(n[0]) if n else 0.0
         units = (mk.attrib.get("markerUnits") or "strokeWidth").strip()
         sw = _length(path_st.get("stroke-width"), font=path_st["_fs"], default=1.0) if units == "strokeWidth" else 1.0
-        mw = _length(mk.attrib.get("markerWidth", "3"), default=3.0)
-        mh = _length(mk.attrib.get("markerHeight", "3"), default=3.0)
-        vb = _numbers(mk.attrib.get("viewBox"))
-        if len(vb) == 4 and vb[2] > 0 and vb[3] > 0:
+        mw = _length(mk.attrib.get("markerWidth"), default=3.0)
+        mh = _length(mk.attrib.get("markerHeight"), default=3.0)
+        vb = _viewbox(mk)
+        if vb:
             s = min(mw / vb[2], mh / vb[3])
             V = _mul((1, 0, 0, 1, (mw - vb[2] * s) / 2, (mh - vb[3] * s) / 2), _mul((s, 0, 0, s, 0, 0), (1, 0, 0, 1, -vb[0], -vb[1])))
         else:
             V = IDENT
-        rx = _length(mk.attrib.get("refX", "0")); ry = _length(mk.attrib.get("refY", "0"))
-        refp = _apply(V, rx, ry)
+        refp = _apply(V, _length(mk.attrib.get("refX")), _length(mk.attrib.get("refY")))
         T = _mul((1, 0, 0, 1, vx, vy), _mul((math.cos(ang), math.sin(ang), -math.sin(ang), math.cos(ang), 0, 0),
                                               _mul((sw, 0, 0, sw, 0, 0), _mul((1, 0, 0, 1, -refp[0], -refp[1]), V))))
         c = self.c
@@ -807,10 +807,9 @@ class _Drawer:
         c.restoreState()
 
     # ---- clip paths
-    def clip(self, ref: str, st):
-        m = re.match(r"url\(\s*['\"]?#([^'\")\s]+)", ref.strip())
-        cp = self.ids.get(m.group(1)) if m else None
-        if cp is None or _local(cp.tag) != "clipPath":
+    def clip(self, ref: str):
+        cp = self.target(ref, "clipPath")
+        if cp is None:
             return
         from reportlab.pdfgen.canvas import FILL_EVEN_ODD, FILL_NON_ZERO
         base = _transform(cp.attrib.get("transform"))
@@ -832,12 +831,9 @@ class _Drawer:
             _emit(p, segs, _mul(base, mtx))
             any_shape = True
             even = even or (_own_props(ch).get("clip-rule", "").strip() == "evenodd")
-        if any_shape:
-            self.c.clipPath(p, stroke=0, fill=0, fillMode=FILL_EVEN_ODD if even else FILL_NON_ZERO)
-        else:
-            # an empty clip path shows nothing
-            q = self.c.beginPath(); q.rect(0, 0, 0, 0)
-            self.c.clipPath(q, stroke=0, fill=0)
+        if not any_shape:
+            p.rect(0, 0, 0, 0)  # an empty clip path shows nothing
+        self.c.clipPath(p, stroke=0, fill=0, fillMode=FILL_EVEN_ODD if even else FILL_NON_ZERO)
 
     # ---- shapes
     def geometry(self, e):
@@ -879,22 +875,18 @@ class _Drawer:
         t = _local(e.tag)
         if t in ("defs", "title", "desc", "metadata", "style", "script", "marker", "clipPath", "mask", "symbol",
                  "linearGradient", "radialGradient", "filter", "pattern", "foreignObject", "stop") or not t:
-            if t in ("foreignObject",):
+            if t == "foreignObject":
                 self.skipped.add("HTML labels")
             return
         st = _style(parent_st, e)
         if st.get("display", "").strip() == "none":
             return
+        shown = st.get("visibility", "visible").strip() not in ("hidden", "collapse")
         self.depth += 1
-        if self.depth > 200:
-            self.depth -= 1
-            raise ValueError("the drawing is nested too deeply")
         try:
-            try:
-                op = float(st.get("opacity", "1"))
-            except ValueError:
-                op = 1.0
-            a2 = alpha * max(0.0, min(1.0, op))
+            if self.depth > 200:
+                raise ValueError("the drawing is nested too deeply")
+            a2 = alpha * _unit(_fraction(st.get("opacity", "1")))
             if a2 <= 0:
                 return
             shadow = self.drop_shadow(st.get("filter", "none"))
@@ -907,7 +899,7 @@ class _Drawer:
                 c.transform(*m)
             cp = st.get("clip-path")
             if cp and cp.strip() != "none":
-                self.clip(cp, st)
+                self.clip(cp)
             if t in ("g", "a", "switch"):
                 for ch in e:
                     self.draw(ch, st, a2)
@@ -916,13 +908,13 @@ class _Drawer:
             elif t == "use":
                 self.use(e, st, a2)
             elif t == "text":
-                if st.get("visibility", "visible").strip() not in ("hidden", "collapse"):
+                if shown:
                     self.text(e, st, a2)
             elif t == "image":
                 self.image(e, a2)
             else:
                 segs = self.geometry(e)
-                if segs and st.get("visibility", "visible").strip() not in ("hidden", "collapse"):
+                if segs and shown:
                     if shadow:
                         self.paint_shadow(segs, shadow, a2)
                     self.paint(segs, st, a2)
@@ -937,39 +929,25 @@ class _Drawer:
         filters aren't drawn (a PDF has no blur)."""
         if not ref or ref.strip() in ("", "none"):
             return None
-        m = re.match(r"url\(\s*['\"]?#([^'\")\s]+)", ref.strip())
-        f = self.ids.get(m.group(1)) if m else None
-        if f is None or _local(f.tag) != "filter":
+        f = self.target(ref, "filter")
+        prims = {_local(ch.tag): ch for ch in f} if f is not None else {}
+        flood, off, gb = prims.get("feDropShadow"), prims.get("feOffset"), prims.get("feGaussianBlur")
+        if flood is not None:
+            off = gb = flood
+            unset, op = 2.0, 1.0  # what an attribute left out stands for
+        elif off is not None or gb is not None:
+            flood = prims.get("feFlood")
+            unset, op = 0.0, 0.35
+        else:
             self.skipped.add("filters")
             return None
-        prims = {_local(ch.tag): ch for ch in f}
-        ds = prims.get("feDropShadow")
-        if ds is not None:
-            dx, dy = _length(ds.attrib.get("dx", "2"), default=2.0), _length(ds.attrib.get("dy", "2"), default=2.0)
-            blur = (_numbers(ds.attrib.get("stdDeviation", "2")) or [2.0])[0]
-            col = _color(ds.attrib.get("flood-color", "black")) or (0, 0, 0, 1)
-            try:
-                op = float(ds.attrib.get("flood-opacity", "1"))
-            except ValueError:
-                op = 1.0
-            return (dx, dy, blur, (col[0], col[1], col[2], col[3] * op))
-        off, gb = prims.get("feOffset"), prims.get("feGaussianBlur")
-        if off is not None or gb is not None:
-            dx = _length(off.attrib.get("dx", "0")) if off is not None else 0.0
-            dy = _length(off.attrib.get("dy", "0")) if off is not None else 0.0
-            blur = (_numbers(gb.attrib.get("stdDeviation", "0")) or [0.0])[0] if gb is not None else 0.0
-            fl = prims.get("feFlood")
-            col = _color(fl.attrib.get("flood-color", "black")) if fl is not None else (0, 0, 0, 1)
-            col = col or (0, 0, 0, 1)
-            op = 0.35
-            if fl is not None:
-                try:
-                    op = float(fl.attrib.get("flood-opacity", "1"))
-                except ValueError:
-                    pass
-            return (dx, dy, blur, (col[0], col[1], col[2], col[3] * op))
-        self.skipped.add("filters")
-        return None
+        dx, dy = (_length(off.attrib.get(k), default=unset) if off is not None else 0.0 for k in ("dx", "dy"))
+        blur = (_numbers(gb.attrib.get("stdDeviation", unset)) or [unset])[0] if gb is not None else 0.0
+        col = (0, 0, 0, 1)
+        if flood is not None:
+            col = _color(flood.attrib.get("flood-color", "black")) or col
+            op = _fraction(flood.attrib.get("flood-opacity", "1"), op)
+        return (dx, dy, blur, (*col[:3], col[3] * op))
 
     def paint_shadow(self, segs, shadow, alpha):
         """A soft drop shadow without blur: the shape, offset, in the shadow colour, faded out in a few rings."""
@@ -998,33 +976,25 @@ class _Drawer:
         x, y = _length(e.attrib.get("x"), ref=self.vw), _length(e.attrib.get("y"), ref=self.vh)
         w = _length(e.attrib.get("width", "100%"), ref=self.vw, default=self.vw)
         h = _length(e.attrib.get("height", "100%"), ref=self.vh, default=self.vh)
-        c = self.c
-        c.translate(x, y)
-        vb = _numbers(e.attrib.get("viewBox"))
-        if len(vb) == 4 and vb[2] > 0 and vb[3] > 0:
-            s = min(w / vb[2], h / vb[3])
-            c.translate((w - vb[2] * s) / 2, (h - vb[3] * s) / 2)
-            c.scale(s, s)
-            c.translate(-vb[0], -vb[1])
+        self.c.translate(x, y)
+        vb = _viewbox(e)
+        if vb:
+            self.fit(vb, w, h)
         for ch in e:
             self.draw(ch, st, alpha)
 
     def use(self, e, st, alpha):
-        href = e.attrib.get("href") or e.attrib.get(f"{{{XLINK}}}href") or ""
+        href = _href(e)
         ref = self.ids.get(href[1:]) if href.startswith("#") else None
         if ref is None or ref is e:
             return
-        c = self.c
-        c.translate(_length(e.attrib.get("x"), ref=self.vw), _length(e.attrib.get("y"), ref=self.vh))
+        self.c.translate(_length(e.attrib.get("x"), ref=self.vw), _length(e.attrib.get("y"), ref=self.vh))
         if _local(ref.tag) == "symbol":
-            vb = _numbers(ref.attrib.get("viewBox"))
+            vb = _viewbox(ref)
             w = _length(e.attrib.get("width") or ref.attrib.get("width"), ref=self.vw, default=0)
             h = _length(e.attrib.get("height") or ref.attrib.get("height"), ref=self.vh, default=0)
-            if len(vb) == 4 and vb[2] > 0 and vb[3] > 0 and w > 0 and h > 0:
-                s = min(w / vb[2], h / vb[3])
-                c.translate((w - vb[2] * s) / 2, (h - vb[3] * s) / 2)
-                c.scale(s, s)
-                c.translate(-vb[0], -vb[1])
+            if vb and w > 0 and h > 0:
+                self.fit(vb, w, h)
             sst = _style(st, ref)
             for ch in ref:
                 self.draw(ch, sst, alpha)
@@ -1032,7 +1002,7 @@ class _Drawer:
             self.draw(ref, st, alpha)
 
     def image(self, e, alpha):
-        href = e.attrib.get("href") or e.attrib.get(f"{{{XLINK}}}href") or ""
+        href = _href(e)
         m = re.match(r"data:image/(png|jpe?g|gif);base64,(.*)$", href.strip(), re.S)
         if not m:
             self.skipped.add("images not inside the file")
@@ -1085,27 +1055,21 @@ class _Drawer:
             if first["y"] is not None:
                 py = first["y"]
             # widths (dx inside the chunk counts)
-            widths = []
+            widths = [_width(r["glyphs"], r["size"], r["spacing"]) for r in ch]
             total = 0.0
             for i, r in enumerate(ch):
-                w = _width(r["glyphs"], r["size"], r["spacing"]) if r["glyphs"] else 0.0
-                widths.append(w)
-                total += w + (r["dx"] if i else 0.0)
+                total += widths[i] + (r["dx"] if i else 0.0)
             anchor = first["anchor"]
             if anchor == "middle":
                 px -= total / 2
             elif anchor == "end":
                 px -= total
-            for i, r in enumerate(ch):
-                if i:
-                    px += r["dx"]
-                    py += r["dy"]
-                else:
-                    px += r["dx"]
-                    py += r["dy"]
+            for r, w in zip(ch, widths):
+                px += r["dx"]
+                py += r["dy"]
                 if r["glyphs"]:
                     self._draw_run(r, px, py + r["shift"], alpha)
-                px += widths[i]
+                px += w
 
     def _collect(self, e, st, runs, top=False):
         """The runs of a text element in order: [{text, x, y, dx, dy, style...}]; tspans recursively."""
@@ -1117,36 +1081,32 @@ class _Drawer:
         size = st["_fs"]
         lens = lambda v, ref: [_length(t, ref=ref, font=size) for t in re.split(r"[\s,]+", v.strip()) if t] if v is not None and v.strip() else None
         xs, ys = lens(a.get("x"), self.vw), lens(a.get("y"), self.vh)
-        dxs, dys = _numbers(a.get("dx")), _numbers(a.get("dy"))
         first = lambda v: re.split(r"[\s,]+", v.strip())[0] if v and v.strip() else None
-        dx0 = _length(first(a.get("dx")), font=size) if dxs else 0.0
-        dy0 = _length(first(a.get("dy")), font=size) if dys else 0.0
-        pending = {"x": xs[0] if xs else None, "y": ys[0] if ys else None, "dx": dx0, "dy": dy0}
+        pending = {"x": xs[0] if xs else None, "y": ys[0] if ys else None,
+                   "dx": _length(first(a.get("dx")), font=size), "dy": _length(first(a.get("dy")), font=size)}
+        nowhere = {"x": None, "y": None, "dx": 0.0, "dy": 0.0}
 
         def add(text, s):
             nonlocal pending
-            if text is None or text == "":
-                return
-            runs.append(self._run(text, s, pending))
-            pending = {"x": None, "y": None, "dx": 0.0, "dy": 0.0}
+            if text:
+                runs.append(self._run(text, s, pending))
+                pending = nowhere
 
         add(e.text, st)
         for ch in e:
             t = _local(ch.tag)
             if t in ("tspan", "a", "textPath"):
-                before = len(runs)
                 sub: list[dict] = []
                 self._collect(ch, st, sub)
-                if sub and (pending["x"] is not None or pending["y"] is not None or pending["dx"] or pending["dy"]):
+                if sub and pending != nowhere:
                     f = sub[0]
                     if f["x"] is None:
                         f["x"] = pending["x"]
                     if f["y"] is None:
                         f["y"] = pending["y"]
                     f["dx"] += pending["dx"]; f["dy"] += pending["dy"]
-                    pending = {"x": None, "y": None, "dx": 0.0, "dy": 0.0}
+                    pending = nowhere
                 runs.extend(sub)
-                del before
             add(ch.tail, st)
 
     def _run(self, text, st, pos):
@@ -1175,17 +1135,9 @@ class _Drawer:
             shift += 0.2 * size
         elif bs and bs != "baseline":
             shift -= _length(bs, ref=size, font=size)
-        fill = _color(st.get("fill"), st.get("color"))
-        if fill is not None and fill[0] == "url":
-            g = self.ids.get(fill[1])
-            fill = self._grad_mean(g) if g is not None else fill[2]
-        stroke = _color(st.get("stroke"), st.get("color"))
-        if stroke is not None and stroke[0] == "url":
-            g = self.ids.get(stroke[1])
-            stroke = self._grad_mean(g) if g is not None else stroke[2]
-        return {"text": text, "x": pos["x"], "y": pos["y"], "dx": pos["dx"], "dy": pos["dy"], "size": size,
+        return {"text": text, **pos, "size": size,
                 "face": face, "bold": bold, "spacing": spacing, "anchor": (st.get("text-anchor") or "start").strip(),
-                "shift": shift, "fill": fill, "stroke": stroke, "st": st,
+                "shift": shift, "fill": self.flat(st, "fill"), "stroke": self.flat(st, "stroke"), "st": st,
                 "preserve": (st.get("xml:space") or "default").strip() == "preserve", "glyphs": None}
 
     def _whitespace(self, runs):
@@ -1218,20 +1170,16 @@ class _Drawer:
         fill, stroke = r["fill"], r["stroke"]
         st = r["st"]
         sw = _length(st.get("stroke-width"), font=r["size"], default=1.0)
-        do_fill = fill is not None and fill[3] > 0
-        do_stroke = stroke is not None and stroke[3] > 0 and sw > 0
-        if not (do_fill or do_stroke):
+        fill = fill if fill and fill[3] > 0 else None
+        stroke = stroke if stroke and stroke[3] > 0 and sw > 0 else None
+        if not (fill or stroke):
             return
         c = self.c
         c.saveState()
         c.translate(x, y)
         c.scale(1, -1)
-        if do_fill:
-            c.setFillColorRGB(*fill[:3])
-            c.setFillAlpha(self._alpha(fill[3], alpha, "fill-opacity", st))
-        if do_stroke:
-            self.stroke_style(st, sw, stroke, alpha)
-        mode = 2 if (do_fill and do_stroke) else 1 if do_stroke else 0
+        self.set_paint(st, fill, stroke, sw, alpha)
+        mode = 2 if (fill and stroke) else 1 if stroke else 0
         # paint-order: stroke first (a halo under its own fill): two passes
         po = (st.get("paint-order") or "normal").strip().lower()
         passes = [1, 0] if (mode == 2 and po.startswith("stroke")) else [mode]
@@ -1251,11 +1199,9 @@ class _Drawer:
 
 def _page_size(root, width_pt, height_pt):
     """The page in points, and the viewBox (or the drawing's own size) it shows."""
-    vb = _numbers(root.attrib.get("viewBox"))
-    w_attr, h_attr = root.attrib.get("width"), root.attrib.get("height")
-    w_px = _length(w_attr, default=0.0) if w_attr and not str(w_attr).strip().endswith("%") else 0.0
-    h_px = _length(h_attr, default=0.0) if h_attr and not str(h_attr).strip().endswith("%") else 0.0
-    if len(vb) == 4 and vb[2] > 0 and vb[3] > 0:
+    vb = _viewbox(root)
+    w_px, h_px = _length(root.attrib.get("width")), _length(root.attrib.get("height"))
+    if vb:
         if not w_px and not h_px:
             w_px, h_px = vb[2], vb[3]
         elif not h_px:
@@ -1311,12 +1257,8 @@ def _draw_on(c, root, W: float, H: float, vb) -> None:
     c.translate(-vb[0], -vb[1])
     d = _Drawer(root, c, vb[2], vb[3])
     st = _style(dict(DEFAULTS, _fs=16.0), root)
-    try:
-        op = float(st.get("opacity", "1"))
-    except ValueError:
-        op = 1.0
     for ch in root:
-        d.draw(ch, st, max(0.0, min(1.0, op)))
+        d.draw(ch, st, _unit(_fraction(st.get("opacity", "1"))))
 
 
 def to_pdf(svg_text: str, width_pt: float | None = None, height_pt: float | None = None, title: str | None = None) -> bytes:
@@ -1440,27 +1382,18 @@ class _Outlines:
                     pts = [pts[-1]] + pts[:-1]
                 else:
                     pts = [((pts[0][0] + pts[-1][0]) / 2, (pts[0][1] + pts[-1][1]) / 2, True)] + pts
-            x0, y0 = pts[0][0], pts[0][1]
-            segs.append(("M", x0, y0))
-            px, py = x0, y0
+            px, py = pts[0][:2]
+            segs.append(("M", px, py))
             ctrl = None
             for x, y, on in pts[1:] + [pts[0]]:
-                if on:
-                    if ctrl is None:
-                        segs.append(("L", x, y))
-                    else:
-                        segs.append(("C", px + 2 / 3 * (ctrl[0] - px), py + 2 / 3 * (ctrl[1] - py),
-                                     x + 2 / 3 * (ctrl[0] - x), y + 2 / 3 * (ctrl[1] - y), x, y))
-                        ctrl = None
-                    px, py = x, y
-                elif ctrl is None:
+                if not on and ctrl is None:
                     ctrl = (x, y)
-                else:  # two control points in a row: a point of the curve halfway between them
-                    mx, my = (ctrl[0] + x) / 2, (ctrl[1] + y) / 2
-                    segs.append(("C", px + 2 / 3 * (ctrl[0] - px), py + 2 / 3 * (ctrl[1] - py),
-                                 mx + 2 / 3 * (ctrl[0] - mx), my + 2 / 3 * (ctrl[1] - my), mx, my))
-                    px, py = mx, my
-                    ctrl = (x, y)
+                    continue
+                # two control points in a row: a point of the curve halfway between them
+                ex, ey = (x, y) if on else ((ctrl[0] + x) / 2, (ctrl[1] + y) / 2)
+                segs.append(_quad(px, py, *ctrl, ex, ey) if ctrl else ("L", x, y))
+                px, py = ex, ey
+                ctrl = None if on else (x, y)
             segs.append(("Z",))
         return segs
 
@@ -1520,19 +1453,15 @@ class _EpsText:
 
 def _ps_path(segs, m) -> tuple[str, tuple[float, float, float, float] | None, bool]:
     """Path segments through matrix m as PostScript, with its bounding box and whether it is a plain upright box."""
-    out, xs, ys = [], [], []
+    out, points = [], []
     for sg in segs:
-        if sg[0] == "Z":
-            out.append("h")
-            continue
         pts = [_apply(m, sg[i], sg[i + 1]) for i in range(1, len(sg), 2)]
-        for x, y in pts:
-            xs.append(x); ys.append(y)
-        out.append(" ".join(_n(v) for pt in pts for v in pt) + {"M": " m", "L": " l", "C": " c"}[sg[0]])
-    box = (min(xs), min(ys), max(xs), max(ys)) if xs else None
+        points += pts
+        out.append(" ".join([*(_n(v) for pt in pts for v in pt), {"M": "m", "L": "l", "C": "c", "Z": "h"}[sg[0]]]))
+    box = _box(points) if points else None
     kinds = [sg[0] for sg in segs if sg[0] != "Z"]
-    upright = bool(box) and kinds in (["M", "L", "L", "L"], ["M", "L", "L", "L", "L"]) and all(
-        min(abs(x - box[0]), abs(x - box[2])) < 0.01 and min(abs(y - box[1]), abs(y - box[3])) < 0.01 for x, y in zip(xs, ys))
+    upright = kinds in (["M", "L", "L", "L"], ["M", "L", "L", "L", "L"]) and all(
+        min(abs(x - box[0]), abs(x - box[2])) < 0.01 and min(abs(y - box[1]), abs(y - box[3])) < 0.01 for x, y in points)
     return " ".join(out), box, upright
 
 
@@ -1612,16 +1541,19 @@ class _EpsCanvas:
         m = self.ctm
         return math.sqrt(abs(m[0] * m[3] - m[1] * m[2]))
 
-    def _solid(self, rgb, alpha, over=(1.0, 1.0, 1.0)):
+    @staticmethod
+    def _fade(rgb, alpha, over=(1.0, 1.0, 1.0)):
         """A see-through colour as the solid one it makes over `over` (the page: white)."""
-        if alpha >= 0.999:
-            return rgb
-        self.flattened += 1
-        return tuple(o + alpha * (v - o) for v, o in zip(rgb, over))
+        return rgb if alpha >= 0.999 else tuple(o + alpha * (v - o) for v, o in zip(rgb, over))
+
+    def _solid(self, rgb, alpha, over=(1.0, 1.0, 1.0)):
+        """The same, counted as one see-through paint made solid."""
+        self.flattened += alpha < 0.999
+        return self._fade(rgb, alpha, over)
 
     @staticmethod
     def _rg(rgb) -> str:
-        return " ".join(_n(max(0.0, min(1.0, v))) for v in rgb) + " rg"
+        return " ".join(_n(_unit(v)) for v in rgb) + " rg"
 
     def _stroke_state(self) -> str:
         g, k = self.gs, self._scale()
@@ -1629,29 +1561,25 @@ class _EpsCanvas:
         return (f"{_n(g['lw'] * k)} w {g['cap']} J {g['join']} j {_n(max(1.0, g['miter']))} M "
                 f"[{' '.join(_n(v * k) for v in dash)}] {_n(phase * k)} d")
 
-    def _add(self, body, box, cover=None, under=None):
-        it = {"body": body, "clip": self.gs["clip"], "box": box, "cover": cover, "under": under is not None}
-        if under is None:
+    def _ground(self, box) -> int:
+        """Where the last solid box that holds this one is in the list (-1: none, the page is its background)."""
+        for i in range(len(self.items) - 1, -1, -1):
+            o = self.items[i]["box"]
+            if self.items[i]["cover"] is not None and o[0] <= box[0] + 0.5 and o[1] <= box[1] + 0.5 \
+                    and o[2] >= box[2] - 0.5 and o[3] >= box[3] - 0.5:
+                return i
+        return -1
+
+    def _add(self, body, box, cover=None, under=False):
+        it = {"body": body, "clip": self.gs["clip"], "box": box, "cover": cover, "under": under}
+        if not under:
             self.items.append(it)
             return
         # a pale tint: beneath what was painted since the last solid box that holds it (its background)
-        at = 0
-        for i in range(len(self.items) - 1, -1, -1):
-            o = self.items[i]
-            if o["cover"] is not None and o["box"] and box and o["box"][0] <= box[0] + 0.5 and o["box"][1] <= box[1] + 0.5 \
-                    and o["box"][2] >= box[2] - 0.5 and o["box"][3] >= box[3] - 0.5:
-                at = i + 1
-                break
+        at = self._ground(box) + 1
         while at < len(self.items) and self.items[at]["under"]:
             at += 1
         self.items.insert(at, it)
-
-    def _backdrop(self, box):
-        for o in reversed(self.items):
-            if o["cover"] is not None and o["box"] and box and o["box"][0] <= box[0] + 0.5 and o["box"][1] <= box[1] + 0.5 \
-                    and o["box"][2] >= box[2] - 0.5 and o["box"][3] >= box[3] - 0.5:
-                return o["cover"]
-        return (1.0, 1.0, 1.0)
 
     def drawPath(self, p, stroke=1, fill=1, fillMode=None):
         from reportlab.pdfgen.canvas import FILL_NON_ZERO
@@ -1663,7 +1591,9 @@ class _EpsCanvas:
             a = g["fa"]
             op = "f" if fillMode == FILL_NON_ZERO else "e"
             if a < 0.5:
-                self._add(f"{self._rg(self._solid(g['fill'], a, self._backdrop(box)))} {d} {op}", box, under=True)
+                i = self._ground(box)
+                rgb = self._solid(g["fill"], a, self.items[i]["cover"]) if i >= 0 else self._solid(g["fill"], a)
+                self._add(f"{self._rg(rgb)} {d} {op}", box, under=True)
             else:
                 rgb = self._solid(g["fill"], a)
                 self._add(f"{self._rg(rgb)} {d} {op}", box, cover=rgb if upright else None)
@@ -1694,15 +1624,13 @@ class _EpsCanvas:
     @staticmethod
     def _ramp(cols, pos, t):
         if t <= pos[0]:
-            c = cols[0]
-            return (c.red, c.green, c.blue)
+            return cols[0].rgb()
         for i in range(1, len(pos)):
             if t <= pos[i]:
                 u = (t - pos[i - 1]) / (pos[i] - pos[i - 1]) if pos[i] > pos[i - 1] else 1.0
                 a, b = cols[i - 1], cols[i]
                 return (a.red + u * (b.red - a.red), a.green + u * (b.green - a.green), a.blue + u * (b.blue - a.blue))
-        c = cols[-1]
-        return (c.red, c.green, c.blue)
+        return cols[-1].rgb()
 
     def _steps(self, cols) -> int:
         far = max(max(abs(a.red - b.red), abs(a.green - b.green), abs(a.blue - b.blue)) for a, b in zip(cols, cols[1:]))
@@ -1727,8 +1655,7 @@ class _EpsCanvas:
         if t1 <= t0 or s1 <= s0:
             return
         a = self.gs["fa"]
-        if a < 0.999:
-            self.flattened += 1
+        self.flattened += a < 0.999
         n = self._steps(cols)
         out = []
 
@@ -1736,9 +1663,8 @@ class _EpsCanvas:
             ta, tb = max(ta, t0), min(tb, t1)
             if tb <= ta:
                 return
-            rgb = tuple(1 + a * (v - 1) for v in rgb) if a < 0.999 else rgb
             q = [_apply(self.ctm, x0 + ux * t + nx * s, y0 + uy * t + ny * s) for t, s in ((ta, s0), (tb, s0), (tb, s1), (ta, s1))]
-            out.append(f"{self._rg(rgb)} " + " ".join(_n(v) for pt in q for v in pt) + " B")  # (B: a filled four-sided shape)
+            out.append(f"{self._rg(self._fade(rgb, a))} " + " ".join(_n(v) for pt in q for v in pt) + " B")  # (B: a filled four-sided shape)
         if t0 < 0:
             band(t0, 0.0, self._ramp(cols, pos, 0.0))
         for i in range(n):
@@ -1750,15 +1676,14 @@ class _EpsCanvas:
 
     def radialGradient(self, cx, cy, r, cols, pos, extend=True):
         a = self.gs["fa"]
-        if a < 0.999:
-            self.flattened += 1
-        fade = (lambda rgb: tuple(1 + a * (v - 1) for v in rgb)) if a < 0.999 else (lambda rgb: rgb)
+        self.flattened += a < 0.999
         bx = self._clip_box()
-        out = [f"{self._rg(fade(self._ramp(cols, pos, 1.0)))} {_n(bx[0])} {_n(bx[1])} m {_n(bx[2])} {_n(bx[1])} l {_n(bx[2])} {_n(bx[3])} l {_n(bx[0])} {_n(bx[3])} l h f"]
+        x0, y0, x1, y1 = (_n(v) for v in bx)
+        out = [f"{self._rg(self._fade(self._ramp(cols, pos, 1.0), a))} {x0} {y0} m {x1} {y0} l {x1} {y1} l {x0} {y1} l h f"]
         n = self._steps(cols)
         for i in range(n, 0, -1):
             d, _, _ = _ps_path(_ellipse(cx, cy, r * i / n, r * i / n), self.ctm)
-            out.append(f"{self._rg(fade(self._ramp(cols, pos, (i - 0.5) / n)))} {d} f")
+            out.append(f"{self._rg(self._fade(self._ramp(cols, pos, (i - 0.5) / n), a))} {d} f")
         self._add("\n".join(out), bx)
 
     def drawImage(self, img, x, y, w, h, mask=None):
@@ -1778,8 +1703,7 @@ class _EpsCanvas:
         body = (f"q [{' '.join(_n(v) if abs(v) >= 1 else f'{v:.6f}' for v in m)}] concat /DeviceRGB setcolorspace\n"
                 f"<< /ImageType 1 /Width {iw} /Height {ih} /BitsPerComponent 8 /Decode [0 1 0 1 0 1] "
                 f"/ImageMatrix [{iw} 0 0 -{ih} 0 {ih}] /DataSource currentfile /ASCII85Decode filter >> image\n{data}\nQ")
-        box = [_apply(m, px, py) for px, py in ((0, 0), (1, 0), (1, 1), (0, 1))]
-        self._add(body, (min(p[0] for p in box), min(p[1] for p in box), max(p[0] for p in box), max(p[1] for p in box)))
+        self._add(body, _box([_apply(m, px, py) for px, py in ((0, 0), (1, 0), (1, 1), (0, 1))]))
 
     def drawText(self, t):
         """Text as its glyphs' outlines: each glyph a procedure in the font's own units, placed by a matrix."""
@@ -1806,8 +1730,8 @@ class _EpsCanvas:
         if not parts:
             return
         path = "n " + " ".join(parts)
-        p0, p1 = _apply(self.ctm, 0, -0.3 * (t.runs[0][2])), _apply(self.ctm, x, t.runs[0][2])
-        box = (min(p0[0], p1[0]), min(p0[1], p1[1]), max(p0[0], p1[0]), max(p0[1], p1[1]))
+        size = t.runs[0][2]
+        box = _box((_apply(self.ctm, 0, -0.3 * size), _apply(self.ctm, x, size)))
         if t.mode in (0, 2) and g["fa"] > 0.004:
             self._add(f"{self._rg(self._solid(g['fill'], g['fa']))} {path} f", box)
         if t.mode in (1, 2) and g["sa"] > 0.004:
@@ -1869,29 +1793,27 @@ class FigurePdfIn(BaseModel):
     title: str | None = None
 
 
+def _drawn(draw, body: FigurePdfIn, kind: str):
+    try:
+        return draw(body.svg, body.width_pt, body.height_pt, body.title)
+    except ValueError as e:
+        raise HTTPException(422, str(e)) from e
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(422, f"the figure could not be drawn as {kind}: {e}") from e
+
+
 @router.post("/api/figures/pdf")
 def figure_pdf(body: FigurePdfIn):
     """The figure as a vector PDF (static/figedit.js exportAs('pdf')); 422 when it can't be drawn (the page then
     saves a picture PDF instead)."""
-    try:
-        pdf = to_pdf(body.svg, body.width_pt, body.height_pt, body.title)
-    except ValueError as e:
-        raise HTTPException(422, str(e)) from e
-    except Exception as e:  # noqa: BLE001
-        raise HTTPException(422, f"the figure could not be drawn as a PDF: {e}") from e
-    return Response(pdf, media_type="application/pdf")
+    return Response(_drawn(to_pdf, body, "a PDF"), media_type="application/pdf")
 
 
 @router.post("/api/figures/eps")
 def figure_eps(body: FigurePdfIn):
     """The figure as a vector EPS (static/figedit.js exportAs('eps')); 422 when it can't be drawn (the page then
     saves an EPS that holds a picture instead). X-RB-Flattened: how many see-through paints were made solid."""
-    try:
-        eps, flat = to_eps(body.svg, body.width_pt, body.height_pt, body.title)
-    except ValueError as e:
-        raise HTTPException(422, str(e)) from e
-    except Exception as e:  # noqa: BLE001
-        raise HTTPException(422, f"the figure could not be drawn as an EPS: {e}") from e
+    eps, flat = _drawn(to_eps, body, "an EPS")
     return Response(eps, media_type="application/postscript", headers={"X-RB-Flattened": str(flat)})
 
 
