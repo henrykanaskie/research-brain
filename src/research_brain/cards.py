@@ -800,8 +800,7 @@ def build_windows(pt: PaperText) -> list[dict]:
 
 
 def pick_windows(wins: list[dict], n: int = MAX_WINDOWS) -> list[dict]:
-    order = sorted(wins, key=lambda w: (-w["priority"], w["index"]))[:n]
-    return order
+    return sorted(wins, key=lambda w: (-w["priority"], w["index"]))[:n]
 
 
 def _qkey(c: dict) -> str:
@@ -814,9 +813,7 @@ def is_duplicate(a: dict, b: dict) -> bool:
     qa, qb = (a.get("locator") or {}).get("quote") or "", (b.get("locator") or {}).get("quote") or ""
     if a["kind"] == "quantity" and a.get("quantity") and b.get("quantity"):
         x, y = a["quantity"], b["quantity"]
-        if same_family(x, y) and x.get("value") == y.get("value") and (x.get("unit") or "") == (y.get("unit") or ""):
-            return True
-        return False
+        return same_family(x, y) and x.get("value") == y.get("value") and (x.get("unit") or "") == (y.get("unit") or "")
     if a["kind"] == "equation" and a.get("latex") and b.get("latex"):
         if _norm(a["latex"], False) == _norm(b["latex"], False):
             return True
@@ -931,17 +928,9 @@ def extract(cs: CardStore, note: dict, fulltext: str, backend, *, job: dict | No
 
         def ask(instruction, context):
             if os.environ.get("RB_FAKE_CLAUDE") and getattr(backend, "id", "") == "claude":
-                try:
-                    agents.guard_send(backend, "card-extraction", instruction, context, sources=[pid])
-                except AttributeError:
-                    pass
+                agents.guard_send(backend, "card-extraction", instruction, context, sources=[pid])
                 return _fake_reply(context)
-            try:
-                return agents.ask_parts(instruction, context, SYSTEM, backend=backend, purpose="card-extraction",
-                                        sources=[pid])
-            except TypeError:  # an agents layer without purpose/sources
-                _log(backend, pid, len(instruction) + len(context))
-                return agents.ask_parts(instruction, context, SYSTEM, backend=backend)
+            return agents.ask_parts(instruction, context, SYSTEM, backend=backend, purpose="card-extraction", sources=[pid])
     t0 = clock()
     accepted: list[dict] = []
     for n, w in enumerate(wins, 1):
@@ -982,12 +971,7 @@ def extract(cs: CardStore, note: dict, fulltext: str, backend, *, job: dict | No
             if not hit or (cand["kind"] == "quantity" and not value_in_quote(cand["quantity"], hit["quote"])):
                 res["dropped"] += 1  # the hallucination guard: no verbatim quote (or its number isn't in it)
                 continue
-            loc = {"quote": hit["quote"], "verified": True}
-            if hit.get("page"):
-                loc["page"] = hit["page"]
-            if hit.get("section"):
-                loc["section"] = hit["section"]
-            cand["locator"] = loc
+            cand["locator"] = {"quote": hit["quote"], "verified": True, **{k: hit[k] for k in ("page", "section") if hit.get(k)}}
             if cand["kind"] == "quantity" and not cand.get("text"):
                 cand["text"] = quantity_text(cand["quantity"])
             if any(is_duplicate(cand, o) for o in existing + accepted):
@@ -1022,14 +1006,6 @@ def extract(cs: CardStore, note: dict, fulltext: str, backend, *, job: dict | No
     return res
 
 
-def _log(backend, pid: str, n: int) -> None:
-    try:
-        from . import privacy
-        privacy.log_send(backend, "card-extraction", [pid], n)
-    except Exception:
-        pass
-
-
 # ====================================================================== embeddings, search, links
 def card_core(c: dict) -> str:
     """What a card says (for meaning): its text, LaTeX and quantity name/symbol/conditions."""
@@ -1058,8 +1034,7 @@ class CardIndex:
         self._links: dict = {}
 
     def kind(self) -> str:
-        k = getattr(self.embedder, "kind", "tfidf") or "tfidf"
-        return k
+        return getattr(self.embedder, "kind", "tfidf") or "tfidf"
 
     def _cache_file(self) -> Path:
         return self.cs.index_dir / f"card-vectors-{self.kind().replace(':', '_').replace('/', '_')}.json"
@@ -1099,14 +1074,17 @@ class CardIndex:
                 live = {c["id"] for c in self.cs.all_cards()}
                 for k in [k for k in cache if k not in live]:
                     cache.pop(k, None)
-                try:
-                    self.cs.index_dir.mkdir(parents=True, exist_ok=True)
-                    tmp = self._cache_file().with_suffix(".tmp")
-                    tmp.write_text(json.dumps(cache), encoding="utf-8", newline="\n")
-                    fsio.replace(tmp, self._cache_file())
-                except OSError:
-                    pass
+                self._keep(self._cache_file(), cache)
             return np.asarray([cache[c["id"]]["v"] for c in cards], np.float32)
+
+    def _keep(self, file: Path, made: dict) -> None:
+        try:
+            self.cs.index_dir.mkdir(parents=True, exist_ok=True)
+            tmp = file.with_suffix(".tmp")
+            tmp.write_text(json.dumps(made, ensure_ascii=False), encoding="utf-8", newline="\n")
+            fsio.replace(tmp, file)
+        except OSError:
+            pass
 
     def _encode_query(self, q: str, mode: str):
         if mode == "dense":
@@ -1127,15 +1105,14 @@ class CardIndex:
         docs = [card_doc(c, titles.get(c["paper"], "")) for c in cards]
         m, mode = self.vectors(cards)
         fused = np.zeros(len(cards), np.float32)
-        hit = np.zeros(len(cards), bool)
+
+        def rank(scores, floor: float) -> None:
+            for r, i in enumerate([i for i in np.argsort(-scores) if scores[i] > floor][:100]):
+                fused[i] += 1.0 / (RRF_K + 1 + r)
         try:
             qv = self._encode_query(query, mode)
             sims = (m @ qv) if mode == "dense" else m.dot_row(qv)
-            floor = 0.3 if mode == "dense" else 0.05
-            order = [i for i in np.argsort(-sims) if sims[i] > floor][:100]
-            for r, i in enumerate(order):
-                fused[i] += 1.0 / (RRF_K + 1 + r)
-                hit[i] = True
+            rank(sims, 0.3 if mode == "dense" else 0.05)
         except Exception as e:
             print(f"[research_brain] card search (dense) failed: {applog.why(e)}")
         bm = ChunkIndex._build_bm25(docs)
@@ -1144,12 +1121,8 @@ class CardIndex:
             qv = vec.transform([query])
             if qv.nnz:
                 qv.data[:] = 1.0
-                lex = w.dot_row(qv)
-                order = [i for i in np.argsort(-lex) if lex[i] > 0][:100]
-                for r, i in enumerate(order):
-                    fused[i] += 1.0 / (RRF_K + 1 + r)
-                    hit[i] = True
-        idx = [i for i in np.argsort(-fused) if hit[i]][:k]
+                rank(w.dot_row(qv), 0)
+        idx = [i for i in np.argsort(-fused) if fused[i]][:k]
         return [(cards[i], float(fused[i])) for i in idx]
 
     # ---- links
@@ -1166,13 +1139,7 @@ class CardIndex:
             return disk["links"]
         out = compute_links([c for c in self.cs.all_cards() if c["status"] != "rejected"], self)
         self._links = {"sig": sig, "links": out}
-        try:
-            self.cs.index_dir.mkdir(parents=True, exist_ok=True)
-            tmp = f.with_suffix(".tmp")
-            tmp.write_text(json.dumps({"sig": sig, "links": out}, ensure_ascii=False), encoding="utf-8", newline="\n")
-            fsio.replace(tmp, f)
-        except OSError:
-            pass
+        self._keep(f, self._links)
         return out
 
 

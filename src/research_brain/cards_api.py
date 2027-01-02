@@ -24,8 +24,7 @@ from fastapi import APIRouter, HTTPException
 from fastapi.responses import Response
 from pydantic import BaseModel
 
-from . import lookup
-from . import applog, cards, units, versions
+from . import applog, cards, lookup, privacy, units, versions
 
 router = APIRouter()
 ctx = SimpleNamespace(store=None, publish=None, article_url=None, keys=(None, {}))
@@ -39,14 +38,6 @@ def install(app, *, store, embedder=None, publish=None, article_url=None) -> Non
 
 
 # ---------------------------------------------------------------- helpers
-def _privacy():
-    try:
-        from . import privacy
-        return privacy
-    except ImportError:  # pragma: no cover
-        return None
-
-
 def _paper(pid: str) -> dict:
     return lookup.paper(ctx.store, pid, "Idea cards belong to papers")
 
@@ -61,19 +52,15 @@ def _fulltext(pid: str) -> str:
 
 def default_private() -> bool:
     """Cards you write are private when the library keeps standalone notes (or cards) private."""
-    pv = _privacy()
-    if pv is None:
-        return False
     try:
-        return bool(pv.is_private({"type": "note"}) or pv.is_private({"type": "card"}))
+        return bool(privacy.is_private({"type": "note"}) or privacy.is_private({"type": "card"}))
     except Exception:
         return True  # couldn't tell: private
 
 
 def paper_private(n: dict) -> bool:
-    pv = _privacy()
     try:
-        return bool(pv and pv.is_private(n))
+        return bool(privacy.is_private(n))
     except Exception:
         return True  # couldn't tell: private, so nothing is sent
 
@@ -110,6 +97,10 @@ def _notes() -> dict:
     return {n["id"]: n for n in ctx.store.all()}
 
 
+def _amount(value, uncertainty, unit="") -> str:
+    return units.fmt(value) + (f" ± {units.fmt(uncertainty)}" if uncertainty else "") + (f" {unit}" if unit else "")
+
+
 def card_out(c: dict, by_id: dict, links_by: dict | None = None, by_card: dict | None = None) -> dict:
     n = by_id.get(c["paper"])
     out = {**c, "rev": cards.rev(c)}
@@ -121,11 +112,10 @@ def card_out(c: dict, by_id: dict, links_by: dict | None = None, by_card: dict |
     if c["kind"] == "quantity" and c.get("quantity"):
         q = c["quantity"]
         out["custom_text"] = bool(c.get("text")) and c.get("text") != cards.quantity_text(q)
-        out["value_text"] = units.fmt(q.get("value")) + (f" ± {units.fmt(q['uncertainty'])}" if q.get("uncertainty") else "")
+        out["value_text"] = _amount(q.get("value"), q.get("uncertainty"))
         if q.get("canonical_unit") is not None and q.get("canonical_unit_value") is not None:
-            out["canonical_text"] = units.fmt(q["canonical_unit_value"]) + (
-                f" ± {units.fmt(q['canonical_uncertainty'])}" if q.get("canonical_uncertainty") else "") + \
-                (f" {q['canonical_unit']}" if q["canonical_unit"] not in ("", "1") else "")
+            out["canonical_text"] = _amount(q["canonical_unit_value"], q.get("canonical_uncertainty"),
+                                            "" if q["canonical_unit"] == "1" else q["canonical_unit"])
     if links_by is not None:
         rows = []
         for ln in links_by.get(c["id"], []):
@@ -133,13 +123,12 @@ def card_out(c: dict, by_id: dict, links_by: dict | None = None, by_card: dict |
             oc = (by_card or {}).get(other)
             if not oc:
                 continue
-            on = by_id.get(oc["paper"])
+            on, oq = by_id.get(oc["paper"]), oc.get("quantity")
             rows.append({"card": other, "paper": oc["paper"], "paper_title": on["title"] if on else oc["paper"],
                          "citekey": _keys().get(oc["paper"], ""), "where": cards.where(oc), "kind": ln["kind"],
                          "conflict": ln["conflict"], "score": ln["score"], "text": oc.get("text") or "",
                          "status": oc["status"], "href": _href(on, oc),
-                         "value_text": (units.fmt(oc["quantity"].get("value")) + (f" ± {units.fmt(oc['quantity']['uncertainty'])}" if oc["quantity"].get("uncertainty") else "")
-                                        + (f" {oc['quantity'].get('unit')}" if oc["quantity"].get("unit") else "")) if oc.get("quantity") else ""})
+                         "value_text": _amount(oq.get("value"), oq.get("uncertainty"), oq.get("unit")) if oq else ""})
         rows.sort(key=lambda r: (not r["conflict"], -r["score"]))
         out["links"] = rows
         out["conflicts"] = sum(1 for r in rows if r["conflict"])
@@ -189,10 +178,10 @@ def _verify(pid: str, quote: str):
 def api_paper_cards(pid: str):
     n = _paper(pid)
     by_id = _notes()
-    links_by, by_card = _link_maps()
     cs = cards.card_store()
     data = cs.load(pid)
-    rows = [card_out(c, by_id, links_by, by_card) for c in data["cards"]]
+    maps = _link_maps()
+    rows = [card_out(c, by_id, *maps) for c in data["cards"]]
     counts = {s: sum(1 for c in data["cards"] if c["status"] == s) for s in cards.STATUSES}
     run = cards.jobs.running(pid)
     return {"paper": {"id": n["id"], "title": n["title"], "has_pdf": n["has_pdf"], "has_text": n["has_text"],
@@ -229,8 +218,7 @@ def api_add_card(pid: str, body: CardIn):
                     loc[k] = hit[k]
             c = cards.card_store().update(c["id"], {"locator": loc, "status": c["status"]})
     _changed(pid)
-    links_by, by_card = _link_maps()
-    return card_out(c, _notes(), links_by, by_card)
+    return card_out(c, _notes(), *_link_maps())
 
 
 class CardPatch(BaseModel):
@@ -255,14 +243,12 @@ def api_patch_card(cid: str, body: CardPatch):
     except ValueError as e:
         raise HTTPException(400, str(e))
     _changed(c["paper"])
-    links_by, by_card = _link_maps()
-    return card_out(c, _notes(), links_by, by_card)
+    return card_out(c, _notes(), *_link_maps())
 
 
 @router.delete("/api/cards/{cid}")
 def api_delete_card(cid: str):
-    if pv := _privacy():
-        pv.private_ids()  # as in api_delete_note
+    privacy.private_ids()  # as in api_delete_note
     try:
         pid = cards.card_store().delete(cid)
     except KeyError:
@@ -308,8 +294,7 @@ def api_extract(pid: str):
     if not det.available:
         raise HTTPException(503, f"{backend.name} isn't available, so ideas can't be suggested now. "
                                  f"{det.note or ''} You can still add cards by hand.".replace("  ", " "))
-    pv = _privacy()
-    if pv is not None and paper_private(n) and not pv.allow_ai(n, backend):
+    if paper_private(n) and not privacy.allow_ai(n, backend):
         raise HTTPException(403, f"This paper is marked private, so its text isn't sent to {backend.name}. "
                                  "Add cards by hand, or mark the paper shareable.")
     have = sum(1 for c in cards.card_store().cards(pid) if c.get("origin") == "ai")
@@ -481,19 +466,15 @@ def for_ai(query: str, agent, k: int = 8, kind: str = "") -> list[dict]:
     except Exception as e:
         print(f"[research_brain] cards search failed: {applog.why(e)}")
         return []
-    pv = _privacy()
     out = []
     for c in rows:
-        if c.get("private"):
-            local_ok = bool(pv and pv.local_exception(agent))
-            if not local_ok:
+        if c.get("private") and not privacy.local_exception(agent):
+            continue
+        try:
+            if not privacy.allow_ai(c["paper"], agent):
                 continue
-        if pv is not None:
-            try:
-                if not pv.allow_ai(c["paper"], agent):
-                    continue
-            except Exception:
-                continue
+        except Exception:
+            continue
         out.append(c)
     return out[:k]
 
@@ -511,7 +492,6 @@ _GIVEN_RE = re.compile(r"^\[\[([^\[\]\n]+)\]\].* \(\w+, (?:the user's own card|c
 def given(text: str) -> set[str]:
     """The ids of the cards that fmt_for_ai put into `text`, as it was sent (without its links to private notes): a card
     has a lock of its own, so what was told of it has to be known by the card and not only by its paper."""
-    from . import privacy
     papers = {m.group(1) for m in _GIVEN_RE.finditer(text or "")}
     return {c["id"] for pid in papers for c in cards.card_store().cards(pid)
             if privacy.scrub(c.get("text") or c.get("latex") or "") in text}
