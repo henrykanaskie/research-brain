@@ -54,6 +54,17 @@ def one_look():
         _look.reset(token)
 
 
+@contextlib.contextmanager
+def _all_or_nothing(conn: sqlite3.Connection, begin: str = "BEGIN"):
+    conn.execute(begin)
+    try:
+        yield
+        conn.execute("COMMIT")
+    except BaseException:
+        conn.execute("ROLLBACK")
+        raise
+
+
 def last_known(index_dir: Path) -> list[dict]:
     """{id, type, title, year, parent, quote} of the notes as the index on the disk last had them, before it is brought up to date."""
     p = Path(index_dir) / "meta.sqlite"
@@ -98,7 +109,8 @@ class MetaIndex:
         self._pdfs_held: bool | None = None  # what was last noted of the papers folder (_note_pdfs)
         self.rebuilds = 0
         self._no_room = False                # the disk is full: kept in memory until the next start
-        self._fields_sig = hashlib.sha1(",".join(sorted(store_fields(store))).encode()).hexdigest()[:12]
+        from .store import FIELDS_DEFAULTS
+        self._fields_sig = hashlib.sha1(",".join(sorted(FIELDS_DEFAULTS)).encode()).hexdigest()[:12]
         self._open()
 
     # ------------------------------------------------------------ open / rebuild
@@ -144,8 +156,7 @@ class MetaIndex:
             return
         if c.execute("PRAGMA quick_check").fetchone()[0] != "ok":
             return
-        c.execute("BEGIN IMMEDIATE")
-        try:
+        with _all_or_nothing(c, "BEGIN IMMEDIATE"):
             c.execute("DROP TABLE notes_fts")
             c.execute(self._FTS_SQL)
             for rid, data in c.execute("SELECT rid, data FROM notes").fetchall():
@@ -154,22 +165,15 @@ class MetaIndex:
                 self._put_words(rid, n)
             c.execute("INSERT OR REPLACE INTO info VALUES ('fields', ?)", (self._fields_sig,))
             c.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
-            c.execute("COMMIT")
-        except BaseException:
-            c.execute("ROLLBACK")
-            raise
 
     def _put_words(self, rid: int, n: dict) -> None:
         self.conn.execute(f"INSERT INTO notes_fts (rowid, {', '.join(FTS_COLUMNS)}) VALUES (?{',?' * len(FTS_COLUMNS)})", (rid, *self._fts(n)))
 
-    def _delete_files(self) -> None:
+    @staticmethod
+    def _delete_files(db: Path) -> None:
         for suffix in ("", "-wal", "-shm", "-journal"):
-            try:
-                Path(str(self.path) + suffix).unlink()
-            except FileNotFoundError:
-                pass
-            except OSError:
-                pass
+            with contextlib.suppress(OSError):
+                Path(str(db) + suffix).unlink()
 
     def _reset_in_place(self) -> None:
         try:
@@ -213,18 +217,14 @@ class MetaIndex:
                     self._load()
                     self.ok = True
                     if self.path == main and alt.exists():  # an earlier fallback copy is no longer needed
-                        for suffix in ("", "-wal", "-shm", "-journal"):
-                            try:
-                                Path(str(alt) + suffix).unlink()
-                            except OSError:
-                                pass
+                        self._delete_files(alt)
                     break
                 except (sqlite3.DatabaseError, json.JSONDecodeError, OSError) as e:
                     self._close()
                     if attempt == 1 and self.path == main and main.exists():
                         print(f"[research_brain] {main.name} is held open elsewhere; rebuilding into {alt.name}")
                         self.path = alt
-                        self._delete_files()
+                        self._delete_files(self.path)
                         self.rebuilds += 1
                         continue
                     if attempt >= 1:
@@ -233,7 +233,7 @@ class MetaIndex:
                         return
                     if self.path.exists():
                         print(f"[research_brain] rebuilding {self.path.name} ({applog.why(e)})")
-                    self._delete_files()
+                    self._delete_files(self.path)
                     if self.path.exists():  # Windows: another connection holds it open, so empty it in place
                         self._reset_in_place()
                     self.rebuilds += 1
@@ -263,7 +263,7 @@ class MetaIndex:
         print(f"[research_brain] metadata index error ({applog.why(err)}); rebuilding")
         with self.lock:
             self._close()
-            self._delete_files()
+            self._delete_files(self.path)
             self.rebuilds += 1
             self.gen += 1
             self._open()
@@ -279,41 +279,26 @@ class MetaIndex:
 
     def _put_rows(self, items: list[tuple[dict, tuple[int, int]]]) -> None:
         c = self.conn
-        c.execute("BEGIN")
-        try:
+        with _all_or_nothing(c):
             for n, st in items:
-                old = c.execute("SELECT rid FROM notes WHERE id=?", (n["id"],)).fetchone()
-                if old:
-                    c.execute("DELETE FROM notes_fts WHERE rowid=?", (old[0],))
-                    c.execute("DELETE FROM notes WHERE rid=?", (old[0],))
+                self._drop_row(n["id"])
                 cur = c.execute("INSERT INTO notes (id, mtime_ns, size, type, title, year, updated, parent, url_norm, "
                                 "doi_l, arxiv_l, s2_id, zotero_key, data) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                                 self._row(n, st))
                 self._put_words(cur.lastrowid, n)
-            c.execute("COMMIT")
-        except BaseException:
-            c.execute("ROLLBACK")
-            raise
+
+    def _drop_row(self, nid: str) -> None:
+        old = self.conn.execute("SELECT rid FROM notes WHERE id=?", (nid,)).fetchone()
+        if old:
+            self.conn.execute("DELETE FROM notes_fts WHERE rowid=?", old)
+            self.conn.execute("DELETE FROM notes WHERE rid=?", old)
 
     def _drop_rows(self, ids: list[str]) -> None:
-        c = self.conn
-        c.execute("BEGIN")
-        try:
+        with _all_or_nothing(self.conn):
             for nid in ids:
-                old = c.execute("SELECT rid FROM notes WHERE id=?", (nid,)).fetchone()
-                if old:
-                    c.execute("DELETE FROM notes_fts WHERE rowid=?", (old[0],))
-                    c.execute("DELETE FROM notes WHERE rid=?", (old[0],))
-            c.execute("COMMIT")
-        except BaseException:
-            c.execute("ROLLBACK")
-            raise
+                self._drop_row(nid)
 
     # ------------------------------------------------------------ sync
-    def _scan(self) -> dict[str, tuple[int, int]]:
-        """{id: (mtime_ns, size)} of every note file (app/layout.py: readable folders, ids from the files)."""
-        return self.store.layout.scan()
-
     def _note_pdfs(self, held: bool) -> None:
         """Remember whether the papers folder has PDFs in it (Store.pdfs_away, paths.check). A folder you chose that is quite
         empty now is not said to have none: a drive that is not connected leaves one."""
@@ -364,7 +349,7 @@ class MetaIndex:
             return []  # this request (or background check) has looked at the folder already
         with self.lock:
             try:
-                disk = self._scan()
+                disk = self.store.layout.scan()  # {id: (mtime_ns, size)} of every note file
                 if only is not None:  # targeted resync (from the file watcher)
                     disk = {k: v for k, v in disk.items() if k in only}
                     known = {k: v for k, v in self.stat.items() if k in only}
@@ -615,11 +600,6 @@ class MetaIndex:
             notes = [n for n in self.notes.values() if fragments or n["type"] != "fragment"]
         notes.sort(key=lambda n: n["updated"] or "", reverse=True)
         return [{"id": n["id"], "title": n["title"], "type": n["type"], "year": n["year"]} for n in notes[:limit]]
-
-
-def store_fields(store) -> list[str]:
-    from .store import FIELDS_DEFAULTS
-    return list(FIELDS_DEFAULTS)
 
 
 def _copy(n: dict) -> dict:
