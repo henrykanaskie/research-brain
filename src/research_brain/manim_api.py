@@ -125,11 +125,12 @@ class _Install:
 
     def start(self, work, name: str) -> dict:
         with self.lock:
-            if self.state["installing"]:
-                return public_status()
-            self.state.update(installing=True, stage="Starting…", log=[], error="", done=False)
-        threading.Thread(target=work, name=name, daemon=True).start()
-        return public_status()
+            busy = self.state["installing"]
+            if not busy:
+                self.state.update(installing=True, stage="Starting…", log=[], error="", done=False)
+        if not busy:
+            threading.Thread(target=work, name=name, daemon=True).start()
+        return public_status()  # (not while the lock is held: it asks how far the install is)
 
     def run(self, cmd: list[str], timeout: float, env: dict | None = None) -> tuple[int, list[str]]:
         """A program to its end, each line it prints logged: (its exit code, the lines)."""

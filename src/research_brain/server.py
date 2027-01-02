@@ -100,7 +100,6 @@ _on_startup: list = []
 _on_shutdown: list = []
 
 
-@asynccontextmanager
 def _sync_extension() -> None:
     from . import extension_sync
     try:
@@ -109,6 +108,7 @@ def _sync_extension() -> None:
         print(f"[research_brain] the extension folder could not be brought up to date: {applog.why(e)}", file=sys.stderr)
 
 
+@asynccontextmanager
 async def _lifespan(_app):
     from . import programs
     programs.adopt_in_background()   # the PATH Terminal has, for every program the app looks for or starts

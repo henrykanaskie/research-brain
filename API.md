@@ -1444,7 +1444,6 @@ The paths the sections above don't describe. Bodies are JSON unless it says othe
 | POST | `/api/slides/export` | `{src, outline, template, figures, charts}` → the .pptx, as a one-time link; `link_note`: what the template links to that was left out of it, as a sentence (also with an added template and in the preview's `theme`) |
 | POST | `/api/slides/open` | The same, opened in PowerPoint |
 | POST | `/api/slides/pdf` | The deck as a PDF, or a handout of it (`handout`) |
-| GET | `/api/slides/file/{token}` | The file behind a one-time link |
 | POST | `/api/slides/revise` | `{src, outline, instruction}` → a changed outline, from the AI |
 | POST | `/api/slides/convert` | `{text, messages, make}` → a figure or table already in the chat as a slide, without the AI; `{}` when it needs the AI |
 | POST | `/api/slides/type` | `{text, current}` → fonts and sizes asked for in words, without the AI; `{}` when it is about something else |

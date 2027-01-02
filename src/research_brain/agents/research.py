@@ -175,7 +175,7 @@ def to_tool(action: dict) -> tuple[str, dict]:
             return "read_note", {"id": nid}
         if not isinstance(pages, list):
             pages = [pages]
-        if not 1 <= len(pages) <= 2:
+        if not 1 <= len(pages) <= 3:  # (each of three pages by its number is understood too)
             raise ValueError('"pages" is [first, last], e.g. [4, 5]')
         return "read_pages", {"id": nid, "start": pages[0], "end": pages[-1]}
     if a == "citations":

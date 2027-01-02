@@ -574,7 +574,7 @@ def _end(error: str, stage: str, **more) -> None:
 
 
 def _first_line(text) -> str:
-    return str(text).strip().splitlines()[0][:180]
+    return next(iter(str(text).strip().splitlines()), "")[:180]
 
 
 def _summarize_stream_line(raw: str) -> tuple[str | None, str | None]:

@@ -153,6 +153,8 @@ def locate(fulltext: str, page: int | None, claim: str) -> dict:
     if not pages or not page or not ct:
         return {"page": page, "quote": "", "score": 0.0, "moved": False, "precision": "page"}
     cand = [p for p in (page, page - 1, page + 1) if p in pages]
+    if not cand:  # a page the paper doesn't have
+        return {"page": page, "quote": "", "score": 0.0, "moved": False, "precision": "page"}
     sents = {p: sentences(pages[p]) for p in cand}
     idf = rarity([s for ss in sents.values() for s in ss])
     scored = {p: _best(ct, sents[p], idf) for p in cand}
