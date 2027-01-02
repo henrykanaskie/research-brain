@@ -390,13 +390,6 @@ def chunk_note(note: dict, fulltext: str = "") -> list[dict]:
         if val:
             for c in split_text(val):
                 out.append({"page": None, "src": src, "text": f"{label}: {c}"})
-    if "[[section " not in (fulltext or ""):
-        for page, ptext in split_pages(fulltext):
-            for c in split_text(ptext):
-                out.append({"page": page, "src": "text", "text": c})
-        if note.get("type") == "paper":  # last, so a paper's passages keep their order (see _details)
-            out.append(_details(note, title))
-        return out
     for page, sec, ptext in split_sections(fulltext):
         for c in split_text(ptext):
             row = {"page": page, "src": "text", "text": c}
@@ -404,7 +397,7 @@ def chunk_note(note: dict, fulltext: str = "") -> list[dict]:
                 row["section"] = section_label(sec)
                 row["section_title"] = sec[:200]
             out.append(row)
-    if note.get("type") == "paper":
+    if note.get("type") == "paper":  # last, so a paper's passages keep their order (see _details)
         out.append(_details(note, title))
     return out
 
@@ -478,8 +471,7 @@ class ChunkIndex:
         if self._kind != "tfidf" and self._m is not None:
             tmpn = nf.with_name(nf.stem + ".tmp.npy")
             np.save(tmpn, self._m.astype(np.float32))
-            from . import fsio as _fsio  # Windows: retried while a scanner or sync client holds the file
-            _fsio.replace(tmpn, nf)
+            fsio.replace(tmpn, nf)  # Windows: retried while a scanner or sync client holds the file
 
     # ---- embedding
     def _encode(self, texts: list[str]) -> np.ndarray:
@@ -598,6 +590,17 @@ class ChunkIndex:
         q.data[:] = 1.0
         return w.dot_row(q)
 
+    def _universe(self, notes: list[dict] | None) -> list[dict] | None:
+        """What the index is refreshed from: the whole library when `notes` are all in it, else just them."""
+        if notes is not None:
+            try:
+                full = self.store.all()
+                if {n["id"] for n in notes} <= {n["id"] for n in full}:
+                    return full
+            except Exception:
+                pass
+        return notes
+
     def search(self, query: str, k: int = 12, per_note: int = 3, notes: list[dict] | None = None) -> list[dict]:
         """Top passages for `query`, at most `per_note` from any one note (diversity).
         Hybrid: dense (embedding) ranks and BM25 (exact terms) ranks fused with reciprocal rank fusion,
@@ -605,16 +608,8 @@ class ChunkIndex:
         first. `notes` limits the results to those notes. The index itself always covers the whole library when
         the store can list it, so callers that hide some notes (private ones from an AI agent) and callers that
         don't (open-question matching) don't make it drop and re-embed passages in turn."""
-        allowed = None
-        universe = notes
-        if notes is not None:
-            allowed = {n["id"] for n in notes}
-            try:
-                full = self.store.all()
-                if allowed <= {n["id"] for n in full}:
-                    universe = full
-            except Exception:
-                universe = notes
+        allowed = None if notes is None else {n["id"] for n in notes}
+        universe = self._universe(notes)
         try:
             self._refresh_safe(universe)
         except Exception as e:  # e.g. embedding model unavailable offline
@@ -648,9 +643,9 @@ class ChunkIndex:
             fused = np.zeros(len(self._rows), dtype=np.float32)
             fused[dense] += 1.0 / (RRF_K + 1 + np.arange(len(dense)))
             lex = self._bm25_scores(wide)
-            if lex is not None and mask is not None:
-                lex = np.where(mask, lex, 0.0)
             if lex is not None:
+                if mask is not None:
+                    lex = np.where(mask, lex, 0.0)
                 hit = np.where(lex > 0)[0]
                 hit = hit[np.argsort(-lex[hit])][:RRF_DEPTH]
                 fused[hit] += 1.0 / (RRF_K + 1 + np.arange(len(hit)))
@@ -668,7 +663,7 @@ class ChunkIndex:
                 if (chs[ci]["src"] == "details" and len(chs) > 1) or per.get(nid, 0) >= per_note:
                     continue
                 per[nid] = per.get(nid, 0) + 1
-                c = self._notes[nid]["chunks"][ci]
+                c = chs[ci]
                 row = {"id": nid, "page": c["page"], "src": c["src"], "text": c["text"], "score": round(s, 4),
                        "sim": round(float(max(0.0, sims[r])), 4)}  # absolute cosine (the fused score is rank-based)
                 if c.get("section"):
@@ -767,13 +762,7 @@ class ChunkIndex:
         out), saturated BM25-style so a long paper doesn't win by length. [{"id", "score", "lead"}] best first:
         score in [0, 1) (1 - 1/(1 + weighted count)), lead the share of the best score the next paper lacks
         ((s1 - s2) / s1, so 0.5 means twice the next one's). `notes` limits it to those notes."""
-        universe = notes
-        try:
-            if notes is not None and {n["id"] for n in notes} <= {n["id"] for n in self.store.all()}:
-                universe = self.store.all()
-        except Exception:
-            pass
-        self._refresh_safe(universe)
+        self._refresh_safe(self._universe(notes))
         with self.lock:
             snap = self._papers
         return self._rank_papers(snap, description, {n["id"] for n in notes} if notes is not None else None, k)
