@@ -10,6 +10,8 @@ The end of the prompt (the question, the task and the output brief) is never cut
 from __future__ import annotations
 
 import re
+import threading
+import time
 
 CHARS_PER_TOKEN = 3.4   # cautious: English prose is about 4.2 per token on llama and qwen tokenizers, text full of numbers 3.3
 KEEP_PASSAGES = 2       # of this turn's passages, the best ranked ones stay as long as anything else can go
@@ -87,19 +89,42 @@ def fit(prompt: str, max_chars: int) -> tuple[str, dict]:
     return prompt, info
 
 
-def notice(info: dict, window: int) -> str:
-    """One line for the user about what was left out ("" when nothing was)."""
-    if not info:
-        return ""
-    k = f"{round(window / 1000)}k tokens" if window >= 1000 else f"{window} tokens"
+class Notice:
+    """For a backend that fits its prompts: what the last one left out, told once."""
+    _notice: tuple[float, str] = (0.0, "")
+    _notice_lock = threading.Lock()
+
+    def take_notice(self) -> str:
+        """What the last request left out to fit, once ("" when nothing, or when it is old)."""
+        with self._notice_lock:
+            at, text = self._notice
+            self._notice = (0.0, "")
+        return text if text and time.monotonic() - at < 900 else ""
+
+    def _note(self, text: str) -> None:
+        with self._notice_lock:
+            self._notice = (time.monotonic(), text)
+
+
+def left_out(info: dict, kept: str) -> list[str]:
+    """What fit() took out, in words; `kept` is said of the passages that stayed."""
     bits = []
     if info.get("passages") and info.get("kept", 0) < info["passages"]:
-        bits.append(f"{info['kept']} of {info['passages']} library passages fit this model's window ({k})")
+        bits.append(f"{info['kept']} of {info['passages']} library passages {kept}")
     if info.get("turns_dropped"):
         n = info["turns_dropped"]
         bits.append(f"the {n} oldest exchange{'s' if n != 1 else ''} of this conversation {'were' if n != 1 else 'was'} left out")
     if info.get("cut"):
         bits.append("the material was cut to fit")
+    return bits
+
+
+def notice(info: dict, window: int) -> str:
+    """One line for the user about what was left out ("" when nothing was)."""
+    if not info:
+        return ""
+    k = f"{round(window / 1000)}k tokens" if window >= 1000 else f"{window} tokens"
+    bits = left_out(info, f"fit this model's window ({k})")
     if not bits:
         return ""
     text = "; ".join(bits)

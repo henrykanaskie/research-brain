@@ -159,6 +159,17 @@ class CliBackend(Backend):
     def find(self) -> str | None:
         return find_executable(self.bin_names, self.extra_paths, self.bin_env)
 
+    def program(self) -> str:
+        path = self.find()
+        if not path:
+            raise AgentError(f"Couldn't find `{self.bin_names[0]}`. {self.install_hint}".strip())
+        return path
+
+    def observe(self, ev: dict) -> None:
+        """What an event says of the plan's use (app/planlimits.py, which never raises)."""
+        from .. import planlimits
+        planlimits.observe(ev, self.id)
+
     def model(self) -> str | None:
         return model_for(self.id) or os.environ.get(f"RB_{self.id.upper().replace('-', '_')}_MODEL", "").strip() or None
 
@@ -226,22 +237,27 @@ class CliBackend(Backend):
         if not self.enabled():
             raise AgentError(f"{self.name} is experimental and off by default. Set RB_EXPERIMENTAL_AGENTS={self.id} "
                              "to enable it (see docs/agents.md for what that means).")
-        path = self.find()
-        if not path:
-            raise AgentError(f"Couldn't find `{self.bin_names[0]}`. {self.install_hint}".strip())
+        path = self.program()
         if self.max_arg_prompt and len(prompt) + len(system) > self.max_arg_prompt:
             raise AgentError(f"This request is too long for {self.name} (it only takes the prompt as a command-line "
                              "argument). Choose another AI agent for long papers.")
+        yield from self.run(lambda workdir: self.command(path, prompt, system or DEFAULT_SYSTEM, self.model(), workdir),
+                            {"emitted": ""}, timeout, effort)
+
+    def run(self, command, state: dict, timeout: float, effort: str | None = None) -> Iterator[str]:
+        """Run command(workdir) -> Invocation in a private folder of its own; yield what parse() makes of its output
+        ("" where it set state["step"]: a step to show, no words yet)."""
         workdir = private_workdir(f"{self.id}_")
         try:
-            inv = self.command(path, prompt, system or DEFAULT_SYSTEM, self.model(), workdir)
+            inv = command(workdir)
             if effort:
                 inv.cmd += self.effort_args(effort)
-            state: dict = {"emitted": ""}
             with StreamProcess(inv.cmd, stdin=inv.stdin, timeout=timeout, cwd=workdir, env=inv.env,
                                label=self.name) as sp:
                 for line in sp.lines():
                     piece = self.parse(line, state)   # raises ToolGuardError -> group killed on exit
+                    if state.pop("step", False):
+                        yield ""
                     if piece:
                         state["emitted"] += piece
                         yield piece

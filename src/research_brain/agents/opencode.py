@@ -142,11 +142,7 @@ class OpenCodeBackend(CliBackend):
             text = str(part.get("text") or "")
             return (("\n\n" if state.get("emitted") else "") + text) if text else ""
         if t == "step_finish":
-            try:
-                from .. import planlimits
-                planlimits.observe(ev, self.id)
-            except Exception:
-                pass
+            self.observe(ev)
             return ""
         if t == "error":
             err = ev.get("error") or {}

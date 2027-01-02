@@ -41,7 +41,7 @@ def messages(prompt: str, system: str) -> list[dict]:
     return msgs + [{"role": "user", "content": prompt}]
 
 
-class OllamaBackend(Backend):
+class OllamaBackend(fit.Notice, Backend):
     id = "ollama"
     name = "Ollama"
     kind = "local-server"
@@ -89,6 +89,13 @@ class OllamaBackend(Backend):
             raise AgentError("Ollama has no models yet. Download one in Terminal, for example `ollama pull llama3.1`.")
         return names[0]
 
+    def _version(self) -> str:
+        try:
+            v = get_json(self.base_url() + "/api/version", timeout=5)
+        except AgentError:
+            return ""
+        return str(v.get("version") or "") if isinstance(v, dict) else ""
+
     def detect(self) -> Detection:
         from .. import programs
         exe = programs.find("ollama")
@@ -100,23 +107,14 @@ class OllamaBackend(Backend):
             except AgentError:
                 continue
         if names is None:
-            try:  # the model list is slow, but the server answers: it is busy, not missing
-                v = get_json(self.base_url() + "/api/version", timeout=5)
-                if isinstance(v, dict) and v.get("version"):
-                    return Detection(True, version=str(v["version"]), path=self.base_url(), signed_in=True,
-                                     note="Ollama is busy (loading a model or answering); it will take the next request.")
-            except AgentError:
-                pass
-        if names is None:
+            version = self._version()
+            if version:  # the model list is slow, but the server answers: it is busy, not missing
+                return Detection(True, version=version, path=self.base_url(), signed_in=True,
+                                 note="Ollama is busy (loading a model or answering); it will take the next request.")
             note = ("Ollama is installed but not running. Open the Ollama app, or run `ollama serve`."
                     if exe else "Install Ollama, then download a model with `ollama pull <model>`.")
             return Detection(False, path=exe, signed_in=None, note=note)
-        version = ""
-        try:
-            v = get_json(self.base_url() + "/api/version", timeout=5)
-            version = str(v.get("version") or "") if isinstance(v, dict) else ""
-        except AgentError:
-            pass
+        version = self._version()
         if not names:
             return Detection(False, version=version, path=exe or self.base_url(), signed_in=None,
                              note="Ollama is running but has no models. Download one, e.g. `ollama pull llama3.1`.")
@@ -129,7 +127,6 @@ class OllamaBackend(Backend):
 
     _limits: dict = {}
     _given: dict = {}
-    _notice: tuple = (0.0, "")
     _wait: dict = {}
     _lock = threading.Lock()
 
@@ -179,13 +176,15 @@ class OllamaBackend(Backend):
         self._limits[key] = out
         return out
 
+    def _cap(self, lim: dict) -> int:
+        """The largest window a model with these limits() may get."""
+        cap = max(self.ceiling(), lim["num_ctx"])  # a window the user set in a Modelfile is theirs to have
+        return min(cap, lim["context_length"]) if lim["context_length"] else cap
+
     def window(self, model: str, need: int) -> int:
         """The num_ctx to ask for: enough for `need` tokens, in steps (a new size makes Ollama load the model
         again, so it never shrinks below what this model was last given), capped by the model and the ceiling."""
-        lim = self.limits(model)
-        cap = max(self.ceiling(), lim["num_ctx"])  # a window the user set in a Modelfile is theirs to have
-        if lim["context_length"]:
-            cap = min(cap, lim["context_length"])
+        cap = self._cap(self.limits(model))
         n = CTX_MIN
         while n < need and n < cap:
             n *= 2
@@ -202,10 +201,7 @@ class OllamaBackend(Backend):
             lim = self.limits(model)
         except AgentError:
             return {}
-        cap = max(self.ceiling(), lim["num_ctx"])
-        if lim["context_length"]:
-            cap = min(cap, lim["context_length"])
-        return {"model": model, "model_limit": lim["context_length"], "window": cap, "ceiling": self.ceiling()}
+        return {"model": model, "model_limit": lim["context_length"], "window": self._cap(lim), "ceiling": self.ceiling()}
 
     def waiting(self) -> dict:
         """While a request has sent no words yet: {"state": "loading" (the model was not in memory when the request began) or
@@ -226,17 +222,6 @@ class OllamaBackend(Backend):
         except (AgentError, AttributeError):
             return True  # an old server, or a busy one: it is reading as far as anyone can tell
         return model in names or model + ":latest" in names
-
-    def take_notice(self) -> str:
-        """What the last request left out to fit the window, once ("" when nothing, or when it is old)."""
-        with self._lock:
-            at, text = self._notice
-            self._notice = (0.0, "")
-        return text if text and time.monotonic() - at < 900 else ""
-
-    def _note(self, text: str) -> None:
-        with self._lock:
-            self._notice = (time.monotonic(), text)
 
     def _chat(self, msgs: list[dict], timeout: float) -> Iterator[str]:
         model = self.model()

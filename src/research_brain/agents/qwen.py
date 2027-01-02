@@ -144,11 +144,7 @@ class QwenBackend(CliBackend):
                     raise tool_guard(self.name, "tool result")
             return ""
         if t == "result":
-            try:
-                from .. import planlimits
-                planlimits.observe(ev, self.id)
-            except Exception:
-                pass
+            self.observe(ev)
             if ev.get("is_error") or ev.get("subtype") not in (None, "success"):
                 res = ev.get("result") if isinstance(ev.get("result"), str) else ""
                 err = ev.get("error")

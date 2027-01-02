@@ -80,23 +80,22 @@ def _request(url: str, body: dict | None, timeout: float):
         raise AgentError(f"Couldn't reach the local model server at {full} ({reason}). Is it running?")
 
 
-def get_json(url: str, timeout: float = 3.0):
-    with _request(url, None, timeout) as r:
-        raw = r.read(4 << 20)
-    try:
-        return json.loads(raw.decode("utf-8", "replace"))
-    except ValueError:
-        raise AgentError("The local model server sent something that isn't JSON.")
-
-
-def post_json(url: str, body: dict, timeout: float = 5.0):
-    """POST JSON, the JSON answer (a short call, e.g. Ollama's /api/show)."""
+def _json(url: str, body: dict | None, timeout: float):
     with _request(url, body, timeout) as r:
         raw = r.read(4 << 20)
     try:
         return json.loads(raw.decode("utf-8", "replace"))
     except ValueError:
         raise AgentError("The local model server sent something that isn't JSON.")
+
+
+def get_json(url: str, timeout: float = 3.0):
+    return _json(url, None, timeout)
+
+
+def post_json(url: str, body: dict, timeout: float = 5.0):
+    """POST JSON, the JSON answer (a short call, e.g. Ollama's /api/show)."""
+    return _json(url, body, timeout)
 
 
 def post_lines(url: str, body: dict, timeout: float, first_wait: float | None = None) -> Iterator[str]:

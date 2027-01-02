@@ -106,13 +106,13 @@ import os
 import re
 import sys
 import threading
-import time
 from pathlib import Path
 from typing import Iterator
 
 from . import fit, register
-from ._cli import CliBackend, Invocation, env_without, json_line, tool_guard, write_private
-from .base import AgentError, private_workdir, run_process
+from .. import fsio
+from ._cli import DEFAULT_SYSTEM, CliBackend, Invocation, env_without, json_line, tool_guard, write_private
+from .base import AgentError, StreamProcess, ToolGuardError, private_workdir, run_process
 
 AGENT = "rb"
 SETTINGS = {
@@ -210,7 +210,7 @@ def agent_file(system: str, web: bool = False) -> str:
     return (AGENT_HEAD_WEB if web else AGENT_HEAD) + "\n".join(lines).strip() + "\n"
 
 
-class AntigravityBackend(CliBackend):
+class AntigravityBackend(fit.Notice, CliBackend):
     id = "antigravity"
     name = "Antigravity CLI"
     home = "https://antigravity.google/docs/getting-started"
@@ -302,7 +302,6 @@ class AntigravityBackend(CliBackend):
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self._models: list[str] = []
-        self._notice: tuple[float, str] = (0.0, "")
 
     # ------------------------------------------------------------ where the program is
     def find(self) -> str | None:
@@ -371,36 +370,14 @@ class AntigravityBackend(CliBackend):
         Like ask_stream it goes through the privacy check every send goes through (app/agents/__init__.py wraps
         it). `steps`: a list that gets {"tool", "query"} for each search as it starts; an empty piece is yielded
         then, so the caller can show it before the answer's first word."""
-        from .. import fsio
         from . import policy
-        from ._cli import DEFAULT_SYSTEM
-        from .base import StreamProcess
         tools = policy.web_tools(self.id)
         if WEB_TOOL not in tools:
             raise AgentError(f"Web search with {self.name} is off: it needs normal mode (Settings, AI agent).")
-        path = self.find()
-        if not path:
-            raise AgentError(f"Couldn't find `{self.bin_names[0]}`. {self.install_hint}".strip())
-        workdir = private_workdir(f"{self.id}_")
-        try:
-            inv = self.command(path, prompt, system or DEFAULT_SYSTEM, self.model(), workdir, tools=tools)
-            state: dict = {"emitted": "", "web": True, "queries": []}
-            seen = 0
-            with StreamProcess(inv.cmd, stdin=inv.stdin, timeout=timeout, cwd=workdir, env=inv.env,
-                               label=self.name) as sp:
-                for line in sp.lines():
-                    piece = self.parse(line, state)   # raises ToolGuardError -> group killed on exit
-                    if len(state["queries"]) > seen:
-                        if steps is not None:
-                            steps.extend({"tool": WEB_TOOL, "query": q} for q in state["queries"][seen:])
-                        seen = len(state["queries"])
-                        yield ""
-                    if piece:
-                        state["emitted"] += piece
-                        yield piece
-            self.finish(state, sp.returncode, sp.stderr)
-        finally:
-            fsio.remove_tree(workdir)
+        path = self.program()
+        yield from self.run(lambda workdir: self.command(path, prompt, system or DEFAULT_SYSTEM, self.model(), workdir,
+                                                         tools=tools),
+                            {"emitted": "", "web": True, "steps": steps}, timeout)
 
     # ------------------------------------------------------------ pictures (the CLI's ACP server, no tool)
     def ask_images(self, prompt: str, images: list[tuple[str, str]], *, system: str = "", timeout: float = 300) -> str:
@@ -412,12 +389,7 @@ class AntigravityBackend(CliBackend):
         """An answer about `images` ([(media type, base64)]) and the text, as it arrives. The pictures go beside
         the text as image blocks of one ACP prompt (see "Pictures" in the module docstring): the model gets no
         tool, and any tool step, permission request or other request from the server kills the process group."""
-        from .. import fsio
-        from ._cli import DEFAULT_SYSTEM
-        from .base import StreamProcess
-        path = self.find()
-        if not path:
-            raise AgentError(f"Couldn't find `{self.bin_names[0]}`. {self.install_hint}".strip())
+        path = self.program()
         workdir = private_workdir(f"{self.id}_")
         try:
             # (`effort` is taken and not used: `agy acp` has no effort flag, its --help checked 2026-12-15; an
@@ -504,21 +476,17 @@ class AntigravityBackend(CliBackend):
         elif ev.get("id") == ACP_PROMPT:
             state["done"] = True
             use = res.get("usage") if isinstance(res.get("usage"), dict) else {}
-            try:   # the same record a print-mode run leaves (app/planlimits.py), from the server's own names
-                from .. import planlimits
-                planlimits.observe({"event": "result", "result": {"status": "SUCCESS", "usage": {
-                    "input_tokens": use.get("inputTokens", 0), "output_tokens": use.get("outputTokens", 0),
-                    "thinking_tokens": use.get("thoughtTokens", 0), "cache_read_tokens": use.get("cachedReadTokens", 0),
-                    "total_tokens": use.get("totalTokens", 0)}}}, self.id)
-            except Exception:
-                pass
+            # the same record a print-mode run leaves, from the server's own names
+            self.observe({"event": "result", "result": {"status": "SUCCESS", "usage": {
+                "input_tokens": use.get("inputTokens", 0), "output_tokens": use.get("outputTokens", 0),
+                "thinking_tokens": use.get("thoughtTokens", 0), "cache_read_tokens": use.get("cachedReadTokens", 0),
+                "total_tokens": use.get("totalTokens", 0)}}})
             if res.get("stopReason") not in (None, "end_turn", "max_tokens"):
                 state["error"] = f"it stopped early ({res.get('stopReason')})"
         return ""
 
     def _web_guard(self, what: str) -> Exception:
         """A web answer did something other than search: said in plain words (the run is killed by the caller)."""
-        from .base import ToolGuardError
         return ToolGuardError(f"Stopped {self.name}: in normal mode it may only search the web, and {what}. "
                               "The answer was stopped at once and nothing else was run. Ask again; if it keeps "
                               "happening, switch back to secure mode in Settings.")
@@ -530,37 +498,15 @@ class AntigravityBackend(CliBackend):
         if size <= MAX_PROMPT_BYTES:
             return prompt
         room = int(MAX_PROMPT_BYTES * len(prompt) / size)   # characters are not bytes: tighten until the bytes fit
-        out, info = fit.fit(prompt, room)
-        for _ in range(8):
+        for _ in range(9):
+            out, info = fit.fit(prompt, room)
             if len(out.encode("utf-8")) <= MAX_PROMPT_BYTES:
                 break
             room = int(room * 0.9)
-            out, info = fit.fit(prompt, room)
-        prompt = out
-        bits = []
-        if info.get("passages") and info.get("kept", 0) < info["passages"]:
-            bits.append(f"{info['kept']} of {info['passages']} library passages were sent")
-        if info.get("turns_dropped"):
-            n = info["turns_dropped"]
-            bits.append(f"the {n} oldest exchange{'s' if n != 1 else ''} of this conversation "
-                        f"{'were' if n != 1 else 'was'} left out")
-        if info.get("cut") or not bits:
-            bits.append("the material was cut to fit")
-        text = "; ".join(bits)
+        text = "; ".join(fit.left_out(info, "were sent") or ["the material was cut to fit"])
         self._note(f"{self.name} takes a request of about {MAX_PROMPT_BYTES // 1000},000 characters at most, and "
                    f"this one was longer: {text}.")
-        return prompt
-
-    def take_notice(self) -> str:
-        """What the last request left out to fit what the CLI takes, once ("" when nothing, or when it is old)."""
-        with self._lock:
-            at, text = self._notice
-            self._notice = (0.0, "")
-        return text if text and time.monotonic() - at < 900 else ""
-
-    def _note(self, text: str) -> None:
-        with self._lock:
-            self._notice = (time.monotonic(), text)
+        return out
 
     # ------------------------------------------------------------ sign-in and models
     def signed_in(self, path: str) -> tuple[bool | None, str]:
@@ -577,7 +523,6 @@ class AntigravityBackend(CliBackend):
         except AgentError:
             return None, self.signin_hint
         finally:
-            from .. import fsio
             fsio.remove_tree(wd)
         rows = [ln.split("\t")[0].strip() for ln in out.splitlines() if "\t" in ln]
         rows = [r for r in rows if r and " " not in r]
@@ -608,12 +553,10 @@ class AntigravityBackend(CliBackend):
         except AgentError:
             return None
         finally:
-            from .. import fsio
             fsio.remove_tree(wd)
         if code != 0 or not out:
             return None
-        rows = parse_usage_output(out)
-        return rows or None
+        return parse_usage_output(out) or None
 
     # ------------------------------------------------------------ output
     def parse(self, line: str, state: dict) -> str:
@@ -653,19 +596,17 @@ class AntigravityBackend(CliBackend):
                 at = st.get("step_index")
                 if at not in state.setdefault("search_steps", []):   # one search, however often it reports
                     state["search_steps"].append(at)
-                    args = info.get("parameters") if isinstance(info.get("parameters"), dict) else {}
-                    query = args.get("query")
-                    state.setdefault("queries", []).append(str(query)[:300] if isinstance(query, str) else "")
                     if len(state["search_steps"]) > WEB_MAX_SEARCHES:
                         raise self._web_guard(f"it searched more than {WEB_MAX_SEARCHES} times for one answer")
+                    args = info.get("parameters") if isinstance(info.get("parameters"), dict) else {}
+                    query = args.get("query")
+                    state["step"] = True
+                    if state.get("steps") is not None:
+                        state["steps"].append({"tool": WEB_TOOL, "query": query[:300] if isinstance(query, str) else ""})
                 return ""
             return str(st.get("text_delta") or "") if step == "agent_response" else ""
         if kind == "result":
-            try:
-                from .. import planlimits
-                planlimits.observe(ev, self.id)
-            except Exception:
-                pass
+            self.observe(ev)
             res = ev.get("result") if isinstance(ev.get("result"), dict) else {}
             if res.get("status") not in (None, "SUCCESS"):
                 state["error"] = str(res.get("error") or res.get("status") or "the run failed")

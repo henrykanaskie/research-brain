@@ -167,11 +167,7 @@ class CodexBackend(CliBackend):
         ev = json_line(line)
         if ev is None:
             return ""
-        try:  # rate limits and token counts, when Codex reports them (app/planlimits.py)
-            from .. import planlimits
-            planlimits.observe(ev, "codex")
-        except Exception:
-            pass
+        self.observe(ev)  # rate limits and token counts, when Codex reports them
         t = ev.get("type")
         if t in ("item.started", "item.updated", "item.completed"):
             item = ev.get("item") or {}
