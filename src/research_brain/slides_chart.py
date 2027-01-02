@@ -28,6 +28,9 @@ import io
 import json
 import math
 import re
+from xml.sax.saxutils import escape
+
+from . import slides_system as G
 
 # static/figures.js PAL.light.cat (tests/test_figure_palette.py): the series' colours after the theme's two accents
 PALETTE = ("#215CBE", "#B4861C", "#86091A", "#478456", "#703E72", "#018ECC", "#6F6E0F", "#1E3E41")
@@ -483,8 +486,9 @@ def read(src) -> dict:
         own_rows = [r for r in rows if not series or (type(r.get(series["field"])) is type(nm) and r.get(series["field"]) == nm)]
         one = {"name": _name(nm) if series else _title(y, _human(yf))}
         if quant_x:
-            pts = sorted(((r[xf], val(r, yf), r) for r in own_rows if val(r, yf) is not None), key=lambda p: p[0]) \
-                if kind != "scatter" else [(r[xf], val(r, yf), r) for r in own_rows if val(r, yf) is not None]
+            pts = [(r[xf], val(r, yf), r) for r in own_rows if val(r, yf) is not None]
+            if kind != "scatter":
+                pts.sort(key=lambda p: p[0])
             one["x"] = [p[0] for p in pts]
             one["values"] = [p[1] for p in pts]
             sp = [spread(p[2], p[1]) for p in pts]
@@ -509,10 +513,8 @@ def read(src) -> dict:
     if kind == "area" and has_err:
         raise NotNative("an area with its uncertainty")
     fit = s.get("fit") or s.get("trend") or s.get("regression")
-    if fit and kind != "scatter":
-        fit = None
     method = ""
-    if fit:
+    if fit and kind == "scatter":
         method = {"linear": "linear", "line": "linear", "true": "linear", "quadratic": "poly", "quad": "poly", "poly": "poly",
                   "exp": "exp", "exponential": "exp", "log": "log", "pow": "power", "power": "power"}.get(str(fit).lower(), "linear")
         if method == "linear":
@@ -529,20 +531,17 @@ def read(src) -> dict:
         "legend": "", "labels": False, "markers": False, "smooth": bool(s.get("smooth")), "fit": method,
     }
     vals = [v for one in out_series for v in one["values"] if v is not None]
-    if m["y_log"] and min(vals) <= 0:
+    if (m["y_log"] and min(vals) <= 0) or (m["x_log"] and min(v for one in out_series for v in one["x"]) <= 0):
         raise NotNative("a log axis with a value at or below zero")
-    if m["x_log"] and min(v for one in out_series for v in one.get("x", [])) <= 0:
-        raise NotNative("a log axis with a value at or below zero")
+    m["legend"] = "top" if series else ""
     if kind in ("bar", "hbar", "grouped", "stacked"):
-        m["legend"] = "top" if series else ""
         if not series and not has_err and len(rows) <= 14:
             m["labels"] = True
             m["label_format"] = m["y_format"] or _label_format(vals)
     elif kind in ("line", "area"):
         m["markers"] = per <= 30
-        m["legend"] = ("ends" if len(names) <= 8 else "top") if series else ""
+        m["legend"] = "ends" if series else ""
     else:
-        m["legend"] = "top" if series else ""
         m["markers"] = True
     # the value axis of a line or a scatter does not start at zero: its ends as the page rounds them
     lo_v = min(v - (mi or 0) for one in out_series for v, mi in zip(one["values"], one.get("minus") or [None] * len(one["values"])) if v is not None)
@@ -584,11 +583,8 @@ def why_not(src) -> str:
 # ---------------------------------------------------------------- the workbook
 def _col(n: int) -> str:
     """Column n (from 1) as Excel names it."""
-    s = ""
-    while n:
-        n, r = divmod(n - 1, 26)
-        s = chr(65 + r) + s
-    return s
+    from xlsxwriter.utility import xl_col_to_name
+    return xl_col_to_name(n - 1)
 
 
 def workbook(m: dict) -> tuple[bytes, dict]:
@@ -601,6 +597,20 @@ def workbook(m: dict) -> tuple[bytes, dict]:
     wb = xlsxwriter.Workbook(buf, {"in_memory": True})
     ws = wb.add_worksheet()
     refs: dict[int, dict] = {}
+
+    def spread(i: int, one: dict, row: int, col: int, n: int) -> int:
+        """The uncertainties of series i under a heading at row, col: one column when they are the same up and down,
+        else two. Returns the next free column."""
+        if one.get("plus"):
+            same = one["plus"] == one["minus"]
+            for which in (("plus",) if same else ("plus", "minus")):
+                ws.write(row, col, ("± " if same else "+ " if which == "plus" else "- ") + one["name"])
+                ws.write_column(row + 1, col, one[which])
+                col += 1
+                refs.setdefault(i, {})[which] = f"Sheet1!${_col(col)}${row + 2}:${_col(col)}${row + n + 1}"
+            refs[i].setdefault("minus", refs[i]["plus"])
+        return col
+
     try:
         if m["xy"]:
             row = 0
@@ -610,17 +620,7 @@ def workbook(m: dict) -> tuple[bytes, dict]:
                 ws.write(row, 1, one["name"])
                 ws.write_column(row + 1, 0, one["x"])
                 ws.write_column(row + 1, 1, one["values"])
-                if one.get("plus"):
-                    same = one["plus"] == one["minus"]
-                    ws.write(row, 2, "± " + one["name"] if same else "+ " + one["name"])
-                    ws.write_column(row + 1, 2, one["plus"])
-                    refs[i] = {"plus": f"Sheet1!$C${row + 2}:$C${row + n + 1}"}
-                    if same:
-                        refs[i]["minus"] = refs[i]["plus"]
-                    else:
-                        ws.write(row, 3, "- " + one["name"])
-                        ws.write_column(row + 1, 3, one["minus"])
-                        refs[i]["minus"] = f"Sheet1!$D${row + 2}:$D${row + n + 1}"
+                spread(i, one, row, 2, n)
                 row += n + 2
         else:
             n = len(m["cats"])
@@ -634,18 +634,9 @@ def workbook(m: dict) -> tuple[bytes, dict]:
             for i, one in enumerate(m["series"]):
                 ws.write(0, 1 + i, one["name"])
                 ws.write_column(1, 1 + i, one["values"])
-            col = 2 + len(m["series"])
+            col = 1 + len(m["series"])
             for i, one in enumerate(m["series"]):
-                if not one.get("plus"):
-                    continue
-                same = one["plus"] == one["minus"]
-                for which in (("plus",) if same else ("plus", "minus")):
-                    ws.write(0, col - 1, ("± " if same else "+ " if which == "plus" else "- ") + one["name"])
-                    ws.write_column(1, col - 1, one[which])
-                    refs.setdefault(i, {})[which] = f"Sheet1!${_col(col)}$2:${_col(col)}${n + 1}"
-                    col += 1
-                if same:
-                    refs[i]["minus"] = refs[i]["plus"]
+                col = spread(i, one, 0, col, n)
     finally:
         wb.close()
     return buf.getvalue(), refs
@@ -669,13 +660,6 @@ def _el(xml: str):
 
 def _hex(c: str) -> str:
     return str(c or "#000000").lstrip("#").upper()[:6]
-
-
-def _lum(c: str) -> float:
-    h = _hex(c)
-    v = [int(h[i:i + 2], 16) / 255 for i in (0, 2, 4)]
-    v = [x / 12.92 if x <= 0.03928 else ((x + 0.055) / 1.055) ** 2.4 for x in v]
-    return 0.2126 * v[0] + 0.7152 * v[1] + 0.0722 * v[2]
 
 
 def colours(look: dict, n: int) -> list[tuple[str, str]]:
@@ -705,21 +689,33 @@ def _ln_xml(c: tuple[str, str] | None, w_pt: float, dash: str = "solid", cap: st
             f'<a:prstDash val="{dash}"/><a:round/></a:ln>')
 
 
-def _txpr(size: float, colour: str, font: str, bold: bool = False, rot: int | None = None) -> str:
-    r = f' rot="{rot}" vert="horz"' if rot is not None else ""
-    return (f"<c:txPr><a:bodyPr{r}/><a:lstStyle/><a:p><a:pPr><a:defRPr sz=\"{int(round(size * 100))}\" b=\"{1 if bold else 0}\">"
-            f'<a:solidFill><a:srgbClr val="{_hex(colour)}"/></a:solidFill><a:latin typeface="{_esc(font)}"/>'
-            f'<a:cs typeface="{_esc(font)}"/></a:defRPr></a:pPr><a:endParaRPr lang="en-US"/></a:p></c:txPr>')
+def _solid(hexc: str) -> str:
+    return f'<a:solidFill><a:srgbClr val="{_hex(hexc)}"/></a:solidFill>'
+
+
+def _plain_ln(w_pt: float, hexc: str) -> str:
+    """A thin line of the axes, the grid and the uncertainties."""
+    return f'<a:ln w="{int(round(w_pt * 12700))}" cap="flat">{_solid(hexc)}<a:round/></a:ln>'
+
+
+def _rpr(size: float, colour: str, font: str, bold: bool) -> str:
+    """The attributes of a run's properties, then what stands inside them."""
+    return (f'sz="{int(round(size * 100))}" b="{1 if bold else 0}">{_solid(colour)}'
+            f'<a:latin typeface="{_esc(font)}"/><a:cs typeface="{_esc(font)}"/>')
+
+
+def _txpr(size: float, colour: str, font: str, bold: bool = False) -> str:
+    return (f"<c:txPr><a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:defRPr {_rpr(size, colour, font, bold)}</a:defRPr></a:pPr>"
+            '<a:endParaRPr lang="en-US"/></a:p></c:txPr>')
 
 
 def _esc(s: str) -> str:
-    return str(s).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace('"', "&quot;")
+    return escape(str(s), {'"': "&quot;"})
 
 
 def _rich(text: str, size: float, colour: str, font: str, bold: bool, rot: int | None = None) -> str:
     r = f' rot="{rot}" vert="horz"' if rot is not None else ""
-    rpr = (f'sz="{int(round(size * 100))}" b="{1 if bold else 0}"><a:solidFill><a:srgbClr val="{_hex(colour)}"/></a:solidFill>'
-           f'<a:latin typeface="{_esc(font)}"/><a:cs typeface="{_esc(font)}"/>')
+    rpr = _rpr(size, colour, font, bold)
     return (f"<c:tx><c:rich><a:bodyPr{r}/><a:lstStyle/><a:p><a:pPr><a:defRPr {rpr}</a:defRPr></a:pPr>"
             f'<a:r><a:rPr lang="en-US" {rpr}</a:rPr><a:t>{_esc(text)}</a:t></a:r></a:p></c:rich></c:tx>')
 
@@ -751,13 +747,12 @@ def _cache(vals: list) -> str:
     return f'<c:numCache><c:formatCode>General</c:formatCode><c:ptCount val="{len(vals)}"/>{pts}</c:numCache>'
 
 
-def _err_bars(one: dict, ref: dict, colour: str, w_pt: float, xy: bool, horiz: bool) -> str:
+def _err_bars(one: dict, ref: dict, colour: str, w_pt: float, xy: bool) -> str:
     plus = f'<c:plus><c:numRef><c:f>{ref["plus"]}</c:f>{_cache(one["plus"])}</c:numRef></c:plus>'
     minus = f'<c:minus><c:numRef><c:f>{ref["minus"]}</c:f>{_cache(one["minus"])}</c:numRef></c:minus>'
     direction = '<c:errDir val="y"/>' if xy else ""
     return (f'<c:errBars>{direction}<c:errBarType val="both"/><c:errValType val="cust"/>'
-            f'<c:noEndCap val="0"/>{plus}{minus}<c:spPr><a:ln w="{int(round(w_pt * 12700))}" cap="flat">'
-            f'<a:solidFill><a:srgbClr val="{_hex(colour)}"/></a:solidFill><a:round/></a:ln></c:spPr></c:errBars>')
+            f'<c:noEndCap val="0"/>{plus}{minus}<c:spPr>{_plain_ln(w_pt, colour)}</c:spPr></c:errBars>')
 
 
 def chart_type(m: dict):
@@ -827,7 +822,7 @@ def add(slide, m: dict, box: tuple[int, int, int, int], look: dict | None = None
             shape = MARKERS[i % len(MARKERS)] if m["has_series"] and (kind == "scatter" or m["markers"]) else "circle"
             size = max(3, min(12, int(round(6.6 * k * 1.25))))
             mk = (f'<c:marker><c:symbol val="{shape}"/><c:size val="{size}"/><c:spPr>{_fill_xml(col)}'
-                  f'<a:ln w="9525"><a:solidFill><a:srgbClr val="{_hex(look["bg"])}"/></a:solidFill></a:ln></c:spPr></c:marker>'
+                  f'<a:ln w="9525">{_solid(look["bg"])}</a:ln></c:spPr></c:marker>'
                   if m["markers"] else '<c:marker><c:symbol val="none"/></c:marker>')
             _replace(ser, "marker", _el(mk), _SER_AFTER_SPPR[3:])
             sm = ser.find(_c("smooth"))
@@ -848,19 +843,17 @@ def add(slide, m: dict, box: tuple[int, int, int, int], look: dict | None = None
             _replace(ser, "dLbls", dl, ("trendline", "errBars", "cat", "val", "xVal", "yVal", "smooth", "extLst"))
         if m["fit"] and kind == "scatter" and first_data is not None:
             tcol = cols[i] if m["has_series"] else colours(look, 3)[2]
-            typ = {"linear": "linear", "exp": "exp", "log": "log", "power": "power", "poly": "poly"}[m["fit"]]
-            order = '<c:order val="2"/>' if typ == "poly" else ""
+            order = '<c:order val="2"/>' if m["fit"] == "poly" else ""
             tl = _el(f'<c:trendline><c:spPr>{_ln_xml(tcol, max(1.0, 2 * k), "dash", cap="flat")}</c:spPr>'
-                     f'<c:trendlineType val="{typ}"/>{order}'
+                     f'<c:trendlineType val="{m["fit"]}"/>{order}'
                      f'<c:dispRSqr val="{0 if m["has_series"] else 1}"/><c:dispEq val="0"/></c:trendline>')
             at = ser.find(_c("errBars"))
             (at if at is not None else first_data).addprevious(tl)
         if one.get("plus") and i in refs and first_data is not None:
-            dark = _lum(look["bg"]) < 0.2
+            dark = G.luminance(_hex(look["bg"])) < 0.2
             ecol = "#" + col[0] if (kind == "line" or (m["xy"] and kind != "scatter")) else look["muted"] if kind == "scatter" \
                 else "#C9CCC8" if dark else "#30363B"
-            first_data.addprevious(_el(_err_bars(one, refs[i], ecol,
-                                                 max(0.75, 1.4 * k), m["xy"], horiz)))
+            first_data.addprevious(_el(_err_bars(one, refs[i], ecol, max(0.75, 1.4 * k), m["xy"])))
     # ---- the plot: gaps, value labels
     if kind in ("bar", "hbar", "grouped", "stacked"):
         plot.gap_width = 34 if kind == "grouped" else 100
@@ -882,10 +875,8 @@ def add(slide, m: dict, box: tuple[int, int, int, int], look: dict | None = None
             mk.set("val", "1")
     # ---- the axes
     cat_ax, val_ax = chart.category_axis, chart.value_axis
-    grid_ln = (f'<c:majorGridlines><c:spPr><a:ln w="{int(round(max(0.5, 1 * k) * 12700))}" cap="flat"><a:solidFill>'
-               f'<a:srgbClr val="{_hex(look["grid"])}"/></a:solidFill><a:round/></a:ln></c:spPr></c:majorGridlines>')
-    dom = (f'<c:spPr><a:ln w="{int(round(max(0.75, 1 * k) * 12700))}" cap="flat"><a:solidFill><a:srgbClr val="{_hex(look["rule"])}"/>'
-           f"</a:solidFill><a:round/></a:ln></c:spPr>")
+    grid_ln = f'<c:majorGridlines><c:spPr>{_plain_ln(max(0.5, k), look["grid"])}</c:spPr></c:majorGridlines>'
+    dom = f'<c:spPr>{_plain_ln(max(0.75, k), look["rule"])}</c:spPr>'
     none = "<c:spPr><a:ln><a:noFill/></a:ln></c:spPr>"
     for ax, is_val, title, fmt in ((cat_ax, bool(m["xy"]), m["x_title"], m["x_format"]), (val_ax, True, m["y_title"], m["y_format"])):
         el = ax._element
