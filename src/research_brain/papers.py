@@ -141,6 +141,20 @@ def _dest(store, new: str) -> Path:
     return dest
 
 
+def _clashes(pdfs: list[Path], dest: Path) -> list[str]:
+    """The names `dest` already has for other files than these."""
+    return [p.name for p in pdfs if (dest / p.name).exists() and _sha(dest / p.name) != _sha(p)]
+
+
+def _other_disk(dest: Path, old: Path) -> bool:
+    """Whether `dest` (or, not made yet, the nearest folder above it) is on another disk than `old`."""
+    try:
+        probe = next(x for x in (dest, *dest.parents) if x.exists())
+        return old.is_dir() and os.stat(probe).st_dev != os.stat(old).st_dev
+    except (OSError, StopIteration):
+        return False
+
+
 def plan_move(store, new: str) -> dict:
     """What moving the papers folder to `new` would do, without doing it: which PDFs move (only the library's
     own), which stay (anything else in either folder), whether there's room, whether it's another disk."""
@@ -148,15 +162,10 @@ def plan_move(store, new: str) -> dict:
     old = Path(store.pdf_dir)
     pdfs = _library_pdfs(store, old)
     size = sum(p.stat().st_size for p in pdfs)
-    others = [p for p in old.glob("*.pdf")] if old.is_dir() else []
-    others = [p.name for p in others if p not in pdfs]
+    others = [p.name for p in old.glob("*.pdf") if p not in pdfs] if old.is_dir() else []
     there = [p.name for p in dest.glob("*.pdf")] if dest.is_dir() else []
-    clash = [p.name for p in pdfs if (dest / p.name).exists() and _sha(dest / p.name) != _sha(p)]
-    try:
-        probe = dest if dest.exists() else next(x for x in dest.parents if x.exists())
-        other_disk = os.stat(probe).st_dev != os.stat(old).st_dev if old.is_dir() else False
-    except (OSError, StopIteration):
-        other_disk = False
+    clash = _clashes(pdfs, dest)
+    other_disk = _other_disk(dest, old)
     from . import diskspace
     room = True
     if other_disk:
@@ -190,14 +199,10 @@ def _move_folder(store, dest: Path) -> dict:
             return {"folder": str(dest), "moved": 0}
         dest.mkdir(parents=True, exist_ok=True)
         pdfs = _library_pdfs(store, old)
-        clash = [p.name for p in pdfs if (dest / p.name).exists() and _sha(dest / p.name) != _sha(p)]
+        clash = _clashes(pdfs, dest)
         if clash:
             raise ValueError(f"{dest} already has different files named like yours (e.g. {clash[0]}). Pick an empty folder.")
-        try:
-            other_disk = os.stat(dest).st_dev != os.stat(old).st_dev if old.is_dir() else False
-        except OSError:
-            other_disk = False
-        if other_disk:  # moving to another disk copies every PDF: there must be room for all of them first
+        if _other_disk(dest, old):  # moving to another disk copies every PDF: there must be room for all of them first
             from . import diskspace
             diskspace.ensure_room(dest, sum(p.stat().st_size for p in pdfs), f"your {len(pdfs)} PDFs")
         twins = [p for p in pdfs if (dest / p.name).exists()]  # the same bytes are already there
@@ -211,7 +216,8 @@ def _move_folder(store, dest: Path) -> dict:
                 if not target.exists():
                     fsio.move(p, target)
                     moved.append((p, target))
-            _write_json(_state(store.root) / CONFIG, {**fsio.load_json(_state(store.root) / CONFIG), "folder": "" if dest == default else str(dest)})
+            cfg = _state(store.root) / CONFIG
+            _write_json(cfg, {**fsio.load_json(cfg), "folder": "" if dest == default else str(dest)})
             keep_places(store.root)
         except OSError:  # the drive filled up or went away: the ones already there come back, and nothing is left to do
             for p, target in moved:
@@ -222,15 +228,14 @@ def _move_folder(store, dest: Path) -> dict:
         from . import privacy
         from .layout import PDFS_DIR
         privacy.note_folder(store.root, PDFS_DIR, any(dest.glob("*.pdf")))
-        moved = len(pdfs)
         store.pdf_dir = dest
         try:  # an emptied default folder can go; a chosen one stays
-            if old.resolve() == default:
-                (old / REMOVED).rmdir() if (old / REMOVED).is_dir() and not any((old / REMOVED).iterdir()) else None
+            if old.resolve() == default and removed.is_dir() and not any(removed.iterdir()):
+                removed.rmdir()
         except OSError:
             pass
-    _log(store, f"papers folder: {old} -> {dest} ({moved} PDFs)")
-    return {"folder": str(dest), "moved": moved}
+    _log(store, f"papers folder: {old} -> {dest} ({len(pdfs)} PDFs)")
+    return {"folder": str(dest), "moved": len(pdfs)}
 
 
 def _log(store, line: str) -> None:
