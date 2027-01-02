@@ -1788,11 +1788,7 @@ async function saveFrag() {
   btn.disabled = true; btn.textContent = "Saving";
   try {
     const n = await api("/api/notes", { method: "POST", body: JSON.stringify(payload) });
-    const f = { id: n.id, title: n.title, quote: n.quote ?? payload.quote, locator: n.locator ?? payload.locator, page: n.page ?? page, body: n.body ?? payload.body,
-                selector: n.selector ?? payload.selector ?? null, color: n.color || "" };
-    S.frags.push(f); sortFrags(); S.activeFrag = f.id; renderFrags();
-    const p = S.pages[(f.page || 0) - 1]; if (p) applyHighlights(p);
-    const el = document.querySelector(`.frag[data-id="${CSS.escape(f.id)}"]`); if (el) el.scrollIntoView({ block: "nearest" });
+    const f = addSavedFrag(n, payload);
     window.getSelection().removeAllRanges();
     closePop();
     toast(f.locator ? `Saved fragment at ${f.locator}` : "Saved fragment");
@@ -2154,20 +2150,13 @@ askLog.addEventListener("click", (e) => {
 
 /* "p. 6" in an answer about this paper: find the sentence on that page (or the one beside it) that backs the
    claim the citation ends, and highlight it. Local text matching (POST /api/locate), no AI. */
-function claimBefore(el) {
-  const block = el.closest("p, li, td, blockquote, .txt") || el.parentNode;
-  const r = document.createRange(); r.setStart(block, 0); r.setEndBefore(el);
-  let c = r.toString().replace(/\s+/g, " ").split(/(?<=[.!?])\s+(?=[A-Z0-9(])/).pop().trim();
-  if (c.length < 30) { const r2 = document.createRange(); r2.setStartAfter(el); r2.setEnd(block, block.childNodes.length); c = (c + " " + r2.toString().replace(/\s+/g, " ").split(/(?<=[.!?])\s/)[0]).trim(); }
-  return c.slice(-600);
-}
 async function citeClick(el) {
   const page = +el.dataset.page;
   if (el.dataset.quote) { flashQuote(+el.dataset.at || page, el.dataset.quote, el.dataset.near === "1"); return; }
   goPage(page, true);
   let res = null;
   try {
-    const r = await netFetch("/api/locate", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ items: [{ id: ID, page, claim: claimBefore(el) }] }) });
+    const r = await netFetch("/api/locate", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ items: [{ id: ID, page, claim: RB.claimBefore(el, ".txt") }] }) });
     if (r.ok) res = ((await r.json()).items || [])[0];
   } catch { }
   if (res && res.quote) {

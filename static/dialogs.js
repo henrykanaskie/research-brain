@@ -10,29 +10,26 @@
   'use strict';
   const rb = window.__rb || (window.__rb = {});
 
-  const css = document.createElement('style');
-  css.textContent = `
+  const { el, addCSS } = window.RB.dom;
+
+  addCSS(`
   .pd-field { display: block; width: 100%; box-sizing: border-box; height: 32px; margin-top: 12px; padding: 0 9px;
     font: 14px var(--sans); color: var(--ink); background: var(--ground); border: 1px solid var(--rule); border-radius: var(--r); }
-  .pd-field:focus { outline: none; border-color: var(--ink-2); }`;
-  document.head.appendChild(css);
+  .pd-field:focus { outline: none; border-color: var(--ink-2); }`);
 
   let n = 0;
   function promptDialog(title, { text = '', value = '', okLabel = 'OK', placeholder = '' } = {}) {
     return new Promise((resolve) => {
       const id = `pd-${++n}`;
-      const mk = (tag, props) => Object.assign(document.createElement(tag), props || {});
-      const input = mk('input', { type: 'text', className: 'pd-field', value: String(value || ''), placeholder, spellcheck: false });
-      input.setAttribute('aria-labelledby', `${id}-title`);
-      const ok = mk('button', { type: 'button', className: 'btn btn-primary', textContent: okLabel });
-      const cancel = mk('button', { type: 'button', className: 'btn', textContent: 'Cancel' });
-      const card = mk('div', { className: 'modal-card' });
-      card.setAttribute('role', 'dialog'); card.setAttribute('aria-modal', 'true'); card.setAttribute('aria-labelledby', `${id}-title`);
-      card.append(mk('div', { className: 'modal-title', id: `${id}-title`, textContent: title }));
-      if (text) { const p = mk('div', { className: 'modal-text', id: `${id}-text`, textContent: text }); card.append(p); input.setAttribute('aria-describedby', p.id); }
-      const acts = mk('div', { className: 'modal-actions' }); acts.append(cancel, ok);
-      card.append(input, acts);
-      const wrap = mk('div', { className: 'modal rb-prompt' }); wrap.append(card);
+      const input = el('input', { type: 'text', class: 'pd-field', placeholder, spellcheck: 'false', 'aria-labelledby': `${id}-title`, 'aria-describedby': text ? `${id}-text` : null });
+      input.value = String(value || '');
+      const wrap = el('div', { class: 'modal rb-prompt', onmousedown: (e) => { if (e.target === wrap) done(null); } },
+        el('div', { class: 'modal-card', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': `${id}-title` },
+          el('div', { class: 'modal-title', id: `${id}-title`, text: title }),
+          text ? el('div', { class: 'modal-text', id: `${id}-text`, text }) : null, input,
+          el('div', { class: 'modal-actions' },
+            el('button', { type: 'button', class: 'btn', text: 'Cancel', onclick: () => done(null) }),
+            el('button', { type: 'button', class: 'btn btn-primary', text: okLabel, onclick: () => done(input.value) }))));
       const prev = document.activeElement;
       const done = (v) => {
         document.removeEventListener('keydown', key, true);
@@ -46,9 +43,6 @@
         else if (e.key === 'Enter' && !e.isComposing && e.target === input) { e.preventDefault(); e.stopPropagation(); done(input.value); }
       }
       document.addEventListener('keydown', key, true);
-      ok.addEventListener('click', () => done(input.value));
-      cancel.addEventListener('click', () => done(null));
-      wrap.addEventListener('mousedown', (e) => { if (e.target === wrap) done(null); });
       document.body.appendChild(wrap);
       setTimeout(() => { input.focus(); input.select(); }, 0);
     });

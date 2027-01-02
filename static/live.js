@@ -57,6 +57,8 @@
     if (!shared) { try { es = new EventSource('/api/events'); } catch { return; } }
     const on = shared ? shared.on : (type, fn) => es.addEventListener(type, fn);
     on('hello', () => { retryMs = 2000; });
+    const onData = (type, fn) => on(type, (e) => { let data; try { data = JSON.parse(e.data); } catch { return; } fn(data); });
+    const pass = (type) => onData(type, (detail) => window.dispatchEvent(new CustomEvent(`rb:${type}`, { detail })));
     on('server-stopped', () => stopped());
     const _macBridge = () => window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.rb;
     const _isDesktop = () => !!(_macBridge() || (window.chrome && window.chrome.webview));
@@ -65,10 +67,8 @@
       pingDesktop();
       setInterval(pingDesktop, 45000);
     }
-    on('desktop-open', (e) => {
+    onData('desktop-open', (data) => {
       if (!_isDesktop()) return;
-      let data = null;
-      try { data = JSON.parse(e.data); } catch { return; }
       const nxt = String((data && data.next) || '/');
       const m = /#note=([^&]+)/.exec(nxt);
       if (m && window.__rb && window.__rb.openNote) {
@@ -78,26 +78,12 @@
       if (mb) try { mb.postMessage(JSON.stringify({ focus: true })); } catch {}
     });
     // a Find papers search finished (app/finder_api.py): static/finder.js tells you to come back
-    on('finder-done', (e) => {
-      let data = null;
-      try { data = JSON.parse(e.data); } catch { return; }
-      window.dispatchEvent(new CustomEvent('rb:finder-done', { detail: data }));
-    });
+    pass('finder-done');
     // a citation clicked in a PDF viewer (app/viewers.py): static/viewerlink.js selects that paper on the map
-    on('viewer-select', (e) => {
-      let data = null;
-      try { data = JSON.parse(e.data); } catch { return; }
-      window.dispatchEvent(new CustomEvent('rb:viewer-select', { detail: data }));
-    });
+    pass('viewer-select');
     // a novelty check finished (app/novelty_api.py): static/novelty.js says so
-    on('novelty-done', (e) => {
-      let data = null;
-      try { data = JSON.parse(e.data); } catch { return; }
-      window.dispatchEvent(new CustomEvent('rb:novelty-done', { detail: data }));
-    });
-    on('notes-changed', (e) => {
-      let data = null;
-      try { data = JSON.parse(e.data); } catch { return; }
+    pass('novelty-done');
+    onData('notes-changed', (data) => {
       (data.ids || []).forEach((i) => pending.add(i));
       if (data.reason === 'library-pdf' && window.__rb && window.__rb.toast) {  // app/libraryget.py found it in Downloads
         window.__rb.toast(`Attached the PDF you downloaded (${data.file || 'from Downloads'}).`, 'ok');
@@ -266,9 +252,13 @@
       });
     } catch { /* not the Windows window */ }
   }
-  function stopped() {
+  /** this tab stops listening; the browser's other tabs carry on */
+  function deaf() {
     if (es) { es.close(); es = null; }
-    if (window.RBEvents) window.RBEvents.close();  // this tab stops listening; the browser's other tabs carry on
+    if (window.RBEvents) window.RBEvents.close();
+  }
+  function stopped() {
+    deaf();
     // stopping to update (static/updates.js): stay open, it says what's happening and reloads when it's back
     if (window.__rbUpdating) return;
     if (appKind === '1') window.close();  // the Mac and Windows windows are closed by app/macwindow.py and app/winwindow.py
@@ -297,8 +287,7 @@
   function other(vault) {
     const d = window.__rbUpdating ? null : cover();
     if (!d) return;
-    if (es) { es.close(); es = null; }
-    if (window.RBEvents) window.RBEvents.close();
+    deaf();
     sayOther(d);
     whenThereAgain(d, vault);
   }

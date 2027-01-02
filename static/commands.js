@@ -44,6 +44,87 @@
   const aiText = (RB.aiText = (s) => String(s || '').replace(/(^|[.!?:]\s+)\{AI\}|\{AI\}/g, (m, start) => (start !== undefined ? start + AIName() : aiName())));
   if (RB.commands) return;
 
+  // ====================================================================== what every script needs (RB.dom)
+  const $ = (sel, root = document) => root.querySelector(sel);
+  const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
+  function el(tag, attrs, ...kids) {
+    const n = document.createElement(tag);
+    for (const [k, v] of Object.entries(attrs || {})) {
+      if (v == null || v === false) continue;
+      if (k === 'class') n.className = v;
+      else if (k === 'text') n.textContent = v;
+      else if (k === 'html') n.innerHTML = v;
+      else if (k.startsWith('on')) n.addEventListener(k.slice(2), v);
+      else n.setAttribute(k, v === true ? '' : v);
+    }
+    for (const c of kids.flat(Infinity)) if (c != null && c !== false) n.append(c instanceof Node ? c : document.createTextNode(String(c)));
+    return n;
+  }
+  /** the styles a script brings along */
+  const addCSS = (css) => { document.head.append(el('style', { text: css })); };
+  /** small settings kept in this browser */
+  const LS = {
+    get(k, d) { try { const v = localStorage.getItem('rb.' + k); return v === null ? d : JSON.parse(v); } catch { return d; } },
+    set(k, v) { try { localStorage.setItem('rb.' + k, JSON.stringify(v)); } catch { /* private window */ } },
+  };
+  /** Put `text` in a text box in place of start..end, in a way the browser's own undo takes back. */
+  function insertText(ta, start, end, text) {
+    ta.focus();
+    ta.setSelectionRange(start, end);
+    let ok = false;
+    try { ok = document.execCommand('insertText', false, text); } catch { /* not supported */ }
+    if (!ok || ta.value.slice(start, start + text.length) !== text) {
+      ta.setRangeText(text, start, end, 'end');
+      ta.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+  }
+  // you type in it
+  const NON_TEXT = new Set(['checkbox', 'radio', 'range', 'button', 'submit', 'reset', 'color', 'file', 'image']);
+  const isTyping = (t) => !!t && ((t.tagName === 'INPUT' && !NON_TEXT.has((t.type || '').toLowerCase())) || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable);
+  RB.dom = { $, $$, el, addCSS, LS, insertText, isTyping };
+
+  /** Read a text/event-stream response: on(event, data) for each event as it comes. Resolves with the data of `done`,
+   *  or null when the stream ended without it. */
+  RB.readEvents = async (res, on) => {
+    const reader = res.body.getReader(), dec = new TextDecoder();
+    let buf = '', done = null;
+    const handle = (frame) => {
+      let ev = 'message';
+      const data = [];
+      for (const line of frame.split('\n')) {
+        if (line.startsWith('event:')) ev = line.slice(6).trim();
+        else if (line.startsWith('data:')) data.push(line.slice(5).replace(/^ /, ''));
+      }
+      if (!data.length) return;
+      let d;
+      try { d = JSON.parse(data.join('\n')); } catch { return; }
+      if (ev === 'done') done = d; else on(ev, d);
+    };
+    for (;;) {
+      const { value, done: end } = await reader.read();
+      if (value) buf += dec.decode(value, { stream: true });
+      buf = buf.replace(/\r\n?/g, '\n');
+      let i;
+      while ((i = buf.indexOf('\n\n')) !== -1) { const frame = buf.slice(0, i); buf = buf.slice(i + 2); handle(frame); }
+      if (end) break;
+    }
+    if (buf.trim()) handle(buf);
+    return done;
+  };
+  /** What the answer says before the citation `a`: the claim it ends. `inside`: the answer, where there is no paragraph. */
+  RB.claimBefore = (a, inside) => {
+    const block = a.closest(`p, li, td, blockquote, ${inside}`) || a.parentNode;
+    const r = document.createRange();
+    r.setStart(block, 0); r.setEndBefore(a);
+    const before = r.toString().replace(/\s+/g, ' ');
+    let claim = before.split(/(?<=[.!?])\s+(?=[A-Z0-9(])/).pop().trim();
+    if (claim.length < 30) { // the citation opens its sentence: use what follows instead
+      const r2 = document.createRange(); r2.setStartAfter(a); r2.setEnd(block, block.childNodes.length);
+      claim = (claim + ' ' + r2.toString().replace(/\s+/g, ' ').split(/(?<=[.!?])\s/)[0]).trim();
+    }
+    return claim.slice(-600);
+  };
+
   // A view drawn again between the press and the release of a click takes the pressed button away, and the browser
   // drops the click. So a view that draws itself again because the server answered (not because of something you
   // did) awaits this first: it resolves at once, or when the button now held down is up and its click is done.
@@ -112,10 +193,6 @@
   const isMac = /Mac|iPhone|iPad|iPod/.test(navigator.platform || navigator.userAgent || '');
   const CHORD_MS = 800;
   const GROUPS = ['General', 'Navigate', 'Library', 'Note', 'Graph', 'Review', 'Research', 'Viewer', 'Extension'];
-  const LS = {
-    get(k, d) { try { const v = localStorage.getItem('rb.' + k); return v === null ? d : JSON.parse(v); } catch { return d; } },
-    set(k, v) { try { localStorage.setItem('rb.' + k, JSON.stringify(v)); } catch { /* private window */ } },
-  };
 
   // ====================================================================== key notation
   const NAMES = {
@@ -278,8 +355,6 @@
   }
 
   // ====================================================================== dispatcher
-  const NON_TEXT = new Set(['checkbox', 'radio', 'range', 'button', 'submit', 'reset', 'color', 'file', 'image']);
-  const isTyping = (t) => !!t && ((t.tagName === 'INPUT' && !NON_TEXT.has((t.type || '').toLowerCase())) || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable);
   const visible = (sel) => Array.from(document.querySelectorAll(sel)).some((el) => !el.hidden && el.offsetParent !== null);
   // a dialog over the page: its keys are its own, and only Esc (the one command that closes things) goes on to it.
   // (review mode covers the page as one, and has shortcuts)
@@ -403,29 +478,8 @@
   .rbk-guide .rbk-row .rbk-rd { font: 14px/1.5 var(--serif); color: var(--ink); }
   @media (max-width: 560px) { .rbk-keys { max-width: 45%; } .rbk-ov { padding-top: 24px; } }
   `;
-  function injectCSS() {
-    if (document.getElementById('rbk-style')) return;
-    const st = document.createElement('style');
-    st.id = 'rbk-style';
-    st.textContent = CSS;
-    (document.head || document.documentElement).appendChild(st);
-  }
-  injectCSS();
+  addCSS(CSS);
 
-  // ====================================================================== DOM helpers
-  function el(tag, attrs, ...kids) {
-    const n = document.createElement(tag);
-    for (const [k, v] of Object.entries(attrs || {})) {
-      if (v == null || v === false) continue;
-      if (k === 'class') n.className = v;
-      else if (k === 'text') n.textContent = v;
-      else if (k === 'html') n.innerHTML = v;
-      else if (k.startsWith('on')) n.addEventListener(k.slice(2), v);
-      else n.setAttribute(k, v === true ? '' : v);
-    }
-    for (const c of kids.flat(Infinity)) if (c != null && c !== false) n.append(c instanceof Node ? c : document.createTextNode(String(c)));
-    return n;
-  }
   function capsEl(seqs) {
     const box = el('span', { class: 'rbk-keys' });
     seqs.forEach((seq, i) => {
@@ -566,12 +620,11 @@
   }
 
   // ---------- palette (and picker)
-  let palList = null, palInput = null;
+  let palList = null;
   function openPalette(q = '') {
     show('palette');
     ov.q = q; ov.idx = 0;
     const [box, inp] = searchBox('Type a command, for example “new note” or “review”', drawPalette);
-    palInput = inp;
     palList = el('div', { class: 'rbk-body', role: 'listbox' });
     const foot = el('div', { class: 'rbk-foot' }, capsEl([parseSeq('Up'), parseSeq('Down')]), el('span', { text: 'to move,' }),
       capsEl([parseSeq('Enter')]), el('span', { text: 'to run' }), el('span', { class: 'rbk-sp' }),
@@ -630,7 +683,6 @@
     show('pick');
     ov.pick = opts; ov.q = ''; ov.idx = 0;
     const [box, inp] = searchBox(opts.placeholder || 'Search', drawPalette);
-    palInput = inp;
     palList = el('div', { class: 'rbk-body', role: 'listbox' });
     ov.root.replaceChildren(el('div', { class: 'rbk-sheet rbk-palette rbk-pick', role: 'dialog', 'aria-modal': 'true', 'aria-label': opts.title || 'Pick' },
       opts.title ? el('div', { class: 'rbk-sec', style: 'padding: 12px 16px 0', text: opts.title }) : null, box, palList,
@@ -765,7 +817,7 @@
 
   RB.commands = {
     register, unregister, annotate, layer, run: (id) => runCmd(cmds.get(id)), get: (id) => cmds.get(id), list: all,
-    available: (id) => !!cmds.get(id) && available(cmds.get(id)), conflicts, keysText, tooltip, scope, isMac, capsEl, stepCaps,
-    openSheet, openPalette, pick, panel, close, isOpen, parseSeq, seqText, score, _cmds: cmds, version: '1.0.0',
+    available: (id) => !!cmds.get(id) && available(cmds.get(id)), conflicts, keysText, tooltip, scope, isMac, capsEl,
+    openSheet, pick, panel, close, isOpen, parseSeq, seqText, score,
   };
 })();

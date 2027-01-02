@@ -13,6 +13,7 @@
 (() => {
   'use strict';
   const rb = () => window.__rb || null;
+  const { el, addCSS } = window.RB.dom;
 
   const CSS = `
   .ns-back { position: fixed; inset: 0; z-index: 90; background: color-mix(in srgb, var(--ground) 70%, transparent); display: flex; align-items: center; justify-content: center; padding: 16px; }
@@ -40,21 +41,8 @@
   .ns-off-list { margin: 4px 0 8px; padding-left: 18px; color: var(--ink-2); font-size: 12.5px; line-height: 1.55; }
   .ns-off-state { font-weight: 600; }
   `;
-  const style = document.createElement('style');
-  style.textContent = CSS;
-  document.head.appendChild(style);
+  addCSS(CSS);
 
-  function el(tag, attrs, ...kids) {
-    const e = document.createElement(tag);
-    for (const [k, v] of Object.entries(attrs || {})) {
-      if (k === 'text') e.textContent = v;
-      else if (k.startsWith('on')) e.addEventListener(k.slice(2), v);
-      else if (v === true) e.setAttribute(k, '');
-      else if (v !== false && v != null) e.setAttribute(k, v);
-    }
-    for (const c of kids.flat(Infinity)) if (c != null) e.append(c);
-    return e;
-  }
   async function call(method, path, body) {
     const r = rb();
     if (r && r.api) return r.api(method, path, body);

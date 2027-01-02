@@ -85,18 +85,6 @@
     return { x, y, h: lh };
   }
 
-  // native-undo-friendly insertion (as in latex-editor.js)
-  function insertAt(ta, start, end, text) {
-    ta.focus();
-    ta.setSelectionRange(start, end);
-    let ok = false;
-    try { ok = document.execCommand && document.execCommand('insertText', false, text); } catch (e) { ok = false; }
-    if (!ok || ta.value.slice(start, start + text.length) !== text) {
-      ta.setRangeText(text, start, end, 'end');
-      ta.dispatchEvent(new Event('input', { bubbles: true }));
-    }
-  }
-
   // ---------- one shared popup for the page ----------
   let pop = null;
   function popEl() {
@@ -278,7 +266,7 @@
       if (ta.value.slice(end, end + 2) === ']]') end += 2; // swallow an existing closer
       const text = linkText(n);
       ed.close();
-      insertAt(ta, start, end, text);
+      window.RB.dom.insertText(ta, start, end, text);
       const p = start + text.length;
       ta.setSelectionRange(p, p);
     }

@@ -20,8 +20,7 @@
   const SKIP = 'iframe, canvas, option, [data-notip]';
   const GAP = 8, EDGE = 6, DELAY = 950, WARM = 320, WARM_FOR = 350;
 
-  const css = document.createElement('style');
-  css.textContent = `
+  window.RB.dom.addCSS(`
   #rb-tip { position: fixed; left: 0; top: 0; z-index: 2147483000; max-width: min(320px, calc(100vw - 12px)); box-sizing: border-box;
     padding: 6px 10px; border-radius: var(--r-md, 10px); background: var(--sheet, #F7F7F4); color: var(--ink, #15181B);
     border: 1px solid color-mix(in srgb, var(--ink, #15181B) 12%, var(--rule, #D5D7D1));
@@ -30,8 +29,7 @@
     pointer-events: none; opacity: 0; transition: opacity .15s ease-out; }
   #rb-tip.on { opacity: 1; }
   #rb-tip[hidden] { display: none; }
-  @media (prefers-reduced-motion: reduce) { #rb-tip { transition: none; } }`;
-  document.head.appendChild(css);
+  @media (prefers-reduced-motion: reduce) { #rb-tip { transition: none; } }`);
 
   const tip = document.createElement('div');
   tip.id = 'rb-tip'; tip.setAttribute('role', 'tooltip'); tip.hidden = true;

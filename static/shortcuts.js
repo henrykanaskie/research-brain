@@ -5,18 +5,13 @@
  */
 (() => {
   // ⌘ on a Mac, Ctrl+ elsewhere, for shortcuts written into text
-  const MOD = (window.RB && window.RB.commands && window.RB.commands.isMac) ? '⌘' : 'Ctrl+';
+  const MOD = window.RB.commands.isMac ? '⌘' : 'Ctrl+';
   'use strict';
   const rb = window.__rb;
   const CMD = window.RB && window.RB.commands;
   if (!rb || !CMD) return;
   const { S } = rb;
-  const $ = (sel, root = document) => root.querySelector(sel);
-  const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
-  const LS = {
-    get(k, d) { try { const v = localStorage.getItem('rb.' + k); return v === null ? d : JSON.parse(v); } catch { return d; } },
-    set(k, v) { try { localStorage.setItem('rb.' + k, JSON.stringify(v)); } catch { /* private window */ } },
-  };
+  const { $, $$, LS, el, addCSS } = RB.dom;
   const reg = (c) => { try { CMD.register(c); } catch (e) { console.error(e); } };
   const panelOpen = () => !!(S.cur && !$('#panel').hidden);
   const curIs = (...types) => panelOpen() && types.includes(S.cur.type || 'note');
@@ -368,7 +363,6 @@
   const regions = () => S.clusters || [];
   const biggest = () => regions().slice().sort((x, y) => (y.size || 0) - (x.size || 0))[0];
   const regionLabel = () => { const r = regions().find((c) => c.id === S.focusCluster); return r ? `“${r.label}”` : 'that region'; };
-  const short = (t) => { t = String(t || 'it'); return t.length > 60 ? t.slice(0, 59) + '…' : t; };
   const needPapers = () => (papers().length ? null : 'This needs your papers: import them in the first steps, or skip this one.');
   const needAI = () => (S.claudeOK ? null : 'This needs an AI agent: connect one in the first step, or skip this one.');
   const needRegions = () => needPapers() || (regions().length ? null : 'Your papers aren’t in regions yet: sort them in the regions step, or skip this one.');
@@ -520,8 +514,10 @@
   .menu-item .menu-kbd { margin-left: auto; }
   .menu-item.has-kbd { flex-direction: row; align-items: center; }
   `;
-  const st = document.createElement('style'); st.textContent = CSS; document.head.appendChild(st);
+  addCSS(CSS);
 
+  const mk = (tag, cls, text) => el(tag, { class: cls, text });
+  const mkBtn = (cls, text, onclick) => el('button', { type: 'button', class: cls, text, onclick });
   let tour = null; // {i, kind, card, ring, shown, sig, + whatever a step's task keeps}
   let chooser = null; // the welcome card: basics or in depth
   function startTour(i = 0, kind = 'quick') {
@@ -559,25 +555,20 @@
     endTour(false);
     closeChooser(false);
     rb.closeMenus();
-    const mk = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text) n.textContent = text; return n; };
-    const card = mk('div', 'rb-coach rb-choose'); card.setAttribute('role', 'dialog'); card.setAttribute('aria-label', 'Tutorials');
     const opt = (kind, name, hint) => {
-      const b = mk('button', 'c-opt'); b.type = 'button'; b.dataset.tour = kind;
+      const b = mkBtn('c-opt', null, () => startTour(0, kind)); b.dataset.tour = kind;
       b.append(mk('b', null, name), mk('span', null, hint));
-      b.onclick = () => startTour(0, kind);
       return b;
     };
-    const opts = mk('div', 'c-opts');
-    opts.append(
+    const opts = el('div', { class: 'c-opts' },
       opt('quick', 'Get me started', `${TOUR.length} steps to a working library: connect your AI, import your papers, sort them into regions, read one, ask a question.`),
       opt('deep', 'Get me up to speed', `The same start, then the rest of the setup on your own library: name your regions, subsections, highlights, finding more papers, open questions, review, citing. ${DEEP.length} steps; skip any.`));
-    const later = mk('button', 'btn btn-text btn-sm', first ? 'Not now' : 'Close'); later.type = 'button'; later.onclick = () => closeChooser();
-    const foot = mk('div', 'c-foot');
-    foot.append(mk('span', null, 'Both stay in Settings › Tutorials.'), mk('span', 'sp'), later);
-    card.append(mk('div', 'c-title', first ? 'Welcome to research brain' : 'Tutorials'),
+    const later = mkBtn('btn btn-text btn-sm', first ? 'Not now' : 'Close', () => closeChooser());
+    const card = el('div', { class: 'rb-coach rb-choose', role: 'dialog', 'aria-label': 'Tutorials' }, mk('div', 'c-title', first ? 'Welcome to research brain' : 'Tutorials'),
       mk('div', 'c-text', first
         ? 'Let’s set up your library for real: your AI, your papers, your regions. Each step is done when you’ve actually done it, and you can skip any.'
-        : 'Both set up your own library, step by step. Skip any step; leave with End tour or Esc.'), opts, foot);
+        : 'Both set up your own library, step by step. Skip any step; leave with End tour or Esc.'), opts,
+      el('div', { class: 'c-foot' }, mk('span', null, 'Both stay in Settings › Tutorials.'), mk('span', 'sp'), later));
     document.body.appendChild(card);
     chooser = card;
     opts.firstChild.focus({ preventScroll: true });
@@ -608,8 +599,7 @@
     if (tour.card) tour.card.remove();
     if (tour.ring) tour.ring.remove();
     tour.ring = null;
-    const mk = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text) n.textContent = text; return n; };
-    const card = mk('div', 'rb-coach'); card.setAttribute('role', 'dialog'); card.setAttribute('aria-label', s.title);
+    const card = el('div', { class: 'rb-coach', role: 'dialog', 'aria-label': s.title });
     if (s.task) card.dataset.task = st.needs ? 'blocked' : st.ok ? 'done' : 'waiting';
     const keys = mk('div', 'c-keys');
     for (const id of s.keys || []) {
@@ -622,31 +612,26 @@
     // buttons that start the step for the user (hidden while it can't be done yet, and once a task is done)
     const acts = mk('div', 'c-acts');
     if (!st.needs && !st.ok) for (const a of s.actions || []) {
-      const b = mk('button', a.primary ? 'btn btn-primary btn-sm' : 'btn btn-sm', a.label); b.type = 'button';
       // after this click has finished (a menu it opens would otherwise see the click as outside it and close)
-      b.onclick = () => { setTimeout(() => { try { a.run(); } catch (e) { console.error(e); } }, 0); };
-      acts.append(b);
+      acts.append(mkBtn(a.primary ? 'btn btn-primary btn-sm' : 'btn btn-sm', a.label, () => { setTimeout(() => { try { a.run(); } catch (e) { console.error(e); } }, 0); }));
     }
     let status = null;
     if (s.task) {
-      status = mk('div', 'c-status' + (st.ok ? ' ok' : ''));
-      status.setAttribute('role', 'status');
-      status.append(mk('span', 'mk', st.ok ? '✓' : st.needs ? '–' : '…'), mk('span', null, RB.aiText(st.msg)));
+      status = el('div', { class: 'c-status' + (st.ok ? ' ok' : ''), role: 'status' },
+        mk('span', 'mk', st.ok ? '✓' : st.needs ? '–' : '…'), mk('span', null, RB.aiText(st.msg)));
     }
-    const back = mk('button', 'btn btn-text btn-sm', 'Back'); back.type = 'button'; back.disabled = tour.i === 0; back.onclick = () => { tour.i--; showStep(); };
-    const skip = mk('button', 'btn btn-text btn-sm', 'End tour'); skip.type = 'button'; skip.onclick = () => endTour();
+    const back = mkBtn('btn btn-text btn-sm', 'Back', () => { tour.i--; showStep(); }); back.disabled = tour.i === 0;
+    const skip = mkBtn('btn btn-text btn-sm', 'End tour', () => endTour());
     const last = tour.i === steps.length - 1;
     const pending = !!s.task && !st.ok; // not done yet: Next skips it
-    const next = mk('button', pending ? 'btn btn-sm' : 'btn btn-primary btn-sm', last ? 'Done' : pending ? 'Skip' : 'Next'); next.type = 'button';
-    next.onclick = () => { if (last) endTour(); else { tour.i++; showStep(); } };
-    const act = mk('div', 'c-act'); act.append(skip, mk('span', 'sp'), back, next);
+    const next = mkBtn(pending ? 'btn btn-sm' : 'btn btn-primary btn-sm', last ? 'Done' : pending ? 'Skip' : 'Next', () => { if (last) endTour(); else { tour.i++; showStep(); } });
     const stepEl = mk('div', 'c-step', `${tour.i + 1} of ${steps.length}`);
     if (s.ch) { // the in-depth tour: its chapter, and a bar for how far along you are
       card.append(mk('div', 'c-ch', s.ch));
-      const bar = mk('span', 'c-bar'), fill = mk('i'); fill.style.width = `${((tour.i + 1) / steps.length) * 100}%`; bar.append(fill);
-      stepEl.append(bar);
+      const fill = mk('i'); fill.style.width = `${((tour.i + 1) / steps.length) * 100}%`;
+      stepEl.append(el('span', { class: 'c-bar' }, fill));
     }
-    card.append(stepEl, mk('div', 'c-title', s.title), mk('div', 'c-text', RB.aiText(s.text)), acts.children.length ? acts : '', status || '', keys.children.length ? keys : '', act);
+    card.append(stepEl, mk('div', 'c-title', s.title), mk('div', 'c-text', RB.aiText(s.text)), acts.children.length ? acts : '', status || '', keys.children.length ? keys : '', el('div', { class: 'c-act' }, skip, mk('span', 'sp'), back, next));
     document.body.appendChild(card);
     tour.card = card;
     const W = window.innerWidth, Hh = window.innerHeight, cw = card.offsetWidth, ch = card.offsetHeight;

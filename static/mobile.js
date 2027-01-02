@@ -15,8 +15,7 @@
   const rb = window.__rb;
   if (!rb) return;
   const { S, h, api, toast, toastErr } = rb;
-  const $ = (sel, root = document) => root.querySelector(sel);
-  const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
+  const { $, $$ } = RB.dom;
   const body = document.body;
   const CMD = window.RB && window.RB.commands;
   const LS = {
@@ -516,5 +515,5 @@
     const sig = S.nodes.size + ':' + [...S.nodes.values()].reduce((a, n) => a + (n.status || '').length, 0);
     if (sig !== relist) { relist = sig; renderLibrary(); }
   }, 1500);
-  window.__rbMobile = { setTab, state: M, renderLibrary, openTips };
+  window.__rbMobile = { setTab, state: M };
 })();

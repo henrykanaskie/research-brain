@@ -163,14 +163,7 @@
 
   // ---------------------------------------------------------------- editing that keeps native undo
   function replace(ta, a, b, text, s, e) {
-    ta.focus();
-    ta.setSelectionRange(a, b);
-    let ok = false;
-    try { ok = document.execCommand && document.execCommand('insertText', false, text); } catch (err) { ok = false; }
-    if (!ok || ta.value.slice(a, a + text.length) !== text) {
-      ta.setRangeText(text, a, b, 'end');
-      ta.dispatchEvent(new Event('input', { bubbles: true }));
-    }
+    window.RB.dom.insertText(ta, a, b, text);
     ta.setSelectionRange(s, e == null ? s : e);
   }
   function apply(ta, r) { if (r && (r.text !== ta.value.slice(r.a, r.b))) replace(ta, r.a, r.b, r.text, r.s != null ? r.s : r.caret, r.e != null ? r.e : r.caret); else if (r) ta.setSelectionRange(r.s != null ? r.s : r.caret, r.e != null ? r.e : r.caret); }
@@ -263,7 +256,7 @@
     { sep: true, needs: 'image' },
     { id: 'img', label: 'Image', title: 'Add a figure or image (or paste one, or drop it here)', needs: 'image', run: (ta, ctl) => ctl.pickImage() },
   ];
-  const isMac = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent || '');
+  const { isMac } = window.RB.commands;
   function makeToolbar(ta, ctl, opts) {
     const bar = document.createElement('div');
     bar.className = 'ne-bar';
@@ -426,5 +419,5 @@
     return ctl;
   }
 
-  window.NotesEditor = { attach, toggleTask, indentText, outdentText, continueList };
+  window.NotesEditor = { attach, toggleTask };
 })();

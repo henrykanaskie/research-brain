@@ -29,7 +29,7 @@
   if (RB.undo) return;
   const MAX = 50;
   let done = [], undone = [], busy = false, shown = null;
-  const isMac = /Mac|iPhone|iPad|iPod/.test(navigator.platform || navigator.userAgent || '');
+  const { isMac } = RB.commands;
 
   function say(msg, opts) {
     const rb = window.__rb;
@@ -84,22 +84,19 @@
     labels: () => ({ undo: done.map((e) => e.label), redo: undone.map((e) => e.label) }),
   };
 
-  if (RB.commands) {
-    const what = 'a dot or a region you dragged, Clean up, Let every dot move freely, a paper moved to another region, a link made or removed, a new note, a deleted note, paper or fragment';
-    RB.commands.register({ id: 'general.undo', title: 'Undo', group: 'General', keys: 'Mod+Z', noRecent: true,
-      aliases: ['undo', 'take back', 'revert', 'go back', 'oops'],
-      description: `Takes back your last action: ${what}. Your last 50 actions in this window; in a text field it undoes typing instead.`,
-      run: () => { RB.undo.undo(); } });
-    RB.commands.register({ id: 'general.redo', title: 'Redo', group: 'General', keys: isMac ? 'Mod+Shift+Z' : ['Mod+Shift+Z', 'Mod+Y'], noRecent: true,
-      aliases: ['redo', 'do again'],
-      description: 'Does again what Undo just took back. A new action clears it.',
-      run: () => { RB.undo.redo(); } });
-  }
+  const what = 'a dot or a region you dragged, Clean up, Let every dot move freely, a paper moved to another region, a link made or removed, a new note, a deleted note, paper or fragment';
+  RB.commands.register({ id: 'general.undo', title: 'Undo', group: 'General', keys: 'Mod+Z', noRecent: true,
+    aliases: ['undo', 'take back', 'revert', 'go back', 'oops'],
+    description: `Takes back your last action: ${what}. Your last 50 actions in this window; in a text field it undoes typing instead.`,
+    run: () => { RB.undo.undo(); } });
+  RB.commands.register({ id: 'general.redo', title: 'Redo', group: 'General', keys: isMac ? 'Mod+Shift+Z' : ['Mod+Shift+Z', 'Mod+Y'], noRecent: true,
+    aliases: ['redo', 'do again'],
+    description: 'Does again what Undo just took back. A new action clears it.',
+    run: () => { RB.undo.redo(); } });
 
   // ---- research brain's Mac window: typing is undone and redone here (see the top of the file)
   const macWindow = () => !!(window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.rb);
-  const NON_TEXT = new Set(['checkbox', 'radio', 'range', 'button', 'submit', 'reset', 'color', 'file', 'image']);
-  const typing = (t) => !!t && ((t.tagName === 'INPUT' && !NON_TEXT.has((t.type || '').toLowerCase())) || t.tagName === 'TEXTAREA' || t.isContentEditable);
+  const typing = (t) => window.RB.dom.isTyping(t) && t.tagName !== 'SELECT';
   document.addEventListener('keydown', (e) => {
     if (e.defaultPrevented || !e.metaKey || e.ctrlKey || e.altKey || (e.key !== 'z' && e.key !== 'Z')) return;
     if (!macWindow() || !typing(e.target)) return;

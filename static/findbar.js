@@ -26,7 +26,7 @@
   const RB = (window.RB = window.RB || {});
   if (RB.findbar) return;
 
-  const isMac = /Mac|iPhone|iPad|iPod/.test(navigator.platform || navigator.userAgent || '');
+  const { isMac } = RB.commands, { addCSS } = RB.dom;
   const useHL = () => !window.__rbFindNoHighlightAPI && typeof CSS !== 'undefined' && !!CSS.highlights && typeof Highlight === 'function';
   const MAX_PAINT = 5000;  // matches painted at most (all are counted)
   const $ = (s, r) => (r || document).querySelector(s);
@@ -412,25 +412,17 @@
   .rbf-btn:disabled { opacity: .4; cursor: default; background: none; }
   .rbf-btn[aria-pressed="true"] { background: color-mix(in srgb, var(--ink) 12%, transparent); color: var(--ink); }
   `;
-  function injectCSS() {
-    if (document.getElementById('rbf-style')) return;
-    const st = document.createElement('style');
-    st.id = 'rbf-style';
-    st.textContent = CSS_TEXT;
-    (document.head || document.documentElement).appendChild(st);
-  }
-
   const UP = '<svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2.5 7.5 6 4l3.5 3.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>';
   const DOWN = '<svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2.5 4.5 6 8l3.5-3.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>';
   const X = '<svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M1 1l8 8M9 1l-8 8" stroke="currentColor" stroke-width="1.3"/></svg>';
-  const keyText = (k) => (RB.commands && RB.commands.seqText ? RB.commands.seqText(RB.commands.parseSeq(k)) : k);
+  const keyText = (k) => RB.commands.seqText(RB.commands.parseSeq(k));
 
   const F = { bar: null, input: null, count: null, caseBtn: null, prevBtn: null, nextBtn: null,
     target: null, matches: [], cur: -1, mc: false, seq: 0, prevFocus: null, typeT: 0, liveT: 0, busy: false, hostMO: null, ro: null, marks: false };
 
   function build() {
     if (F.bar) return;
-    injectCSS();
+    addCSS(CSS_TEXT);
     const bar = document.createElement('div');
     bar.className = 'rbf-bar';
     bar.setAttribute('role', 'search');
@@ -537,7 +529,7 @@
     if (!t) {
       // the map: the library search is its find (pressed again there: the browser's own)
       const s = $('#search-input');
-      if (s && shown(s) && document.activeElement !== s && RB.commands && RB.commands.available && RB.commands.available('nav.search')) {
+      if (s && shown(s) && document.activeElement !== s && RB.commands.available('nav.search')) {
         RB.commands.run('nav.search');
         return true;
       }
@@ -764,30 +756,25 @@
   }
 
   // ------------------------------------------------------------------ commands
-  function register() {
-    const C = RB.commands;
-    if (!C) return;
-    C.register({
-      id: 'find.open', title: 'Find in the chat, note or paper', group: 'General', keys: 'Mod+F', scope: 'any', allowInInput: true, noRecent: true,
-      description: 'Finds words in the open chat (questions and answers, tables, code and math), in the open note, or in every page of a PDF in the viewer. With nothing open it puts the cursor in the library search.',
-      aliases: ['find', 'search', 'find in page', 'search text', 'look for', 'ctrl f', 'cmd f'],
-      run: () => (open() ? undefined : false),
-    });
-    C.register({
-      id: 'find.next', title: 'Next match', group: 'General', keys: 'Mod+G', scope: 'any', allowInInput: true, noRecent: true,
-      description: 'In the find bar: the next match (Enter does the same).', aliases: ['find next', 'next result'],
-      when: isOpen, run: () => { step(1); },
-    });
-    C.register({
-      id: 'find.prev', title: 'Previous match', group: 'General', keys: 'Shift+Mod+G', scope: 'any', allowInInput: true, noRecent: true,
-      description: 'In the find bar: the previous match (Shift+Enter does the same).', aliases: ['find previous', 'previous result'],
-      when: isOpen, run: () => { step(-1); },
-    });
-    // Esc closes the bar before the chat, the panel or a selection under it (menus and dialogs stay above it)
-    C.layer({ id: 'find.bar', order: 75, isOpen: () => isOpen(), close: () => close() });
-  }
-  if (RB.commands) register();
-  else document.addEventListener('DOMContentLoaded', register, { once: true });
+  const C = RB.commands;
+  C.register({
+    id: 'find.open', title: 'Find in the chat, note or paper', group: 'General', keys: 'Mod+F', scope: 'any', allowInInput: true, noRecent: true,
+    description: 'Finds words in the open chat (questions and answers, tables, code and math), in the open note, or in every page of a PDF in the viewer. With nothing open it puts the cursor in the library search.',
+    aliases: ['find', 'search', 'find in page', 'search text', 'look for', 'ctrl f', 'cmd f'],
+    run: () => (open() ? undefined : false),
+  });
+  C.register({
+    id: 'find.next', title: 'Next match', group: 'General', keys: 'Mod+G', scope: 'any', allowInInput: true, noRecent: true,
+    description: 'In the find bar: the next match (Enter does the same).', aliases: ['find next', 'next result'],
+    when: isOpen, run: () => { step(1); },
+  });
+  C.register({
+    id: 'find.prev', title: 'Previous match', group: 'General', keys: 'Shift+Mod+G', scope: 'any', allowInInput: true, noRecent: true,
+    description: 'In the find bar: the previous match (Shift+Enter does the same).', aliases: ['find previous', 'previous result'],
+    when: isOpen, run: () => { step(-1); },
+  });
+  // Esc closes the bar before the chat, the panel or a selection under it (menus and dialogs stay above it)
+  C.layer({ id: 'find.bar', order: 75, isOpen: () => isOpen(), close: () => close() });
 
   RB.findbar = {
     open, close, isOpen, next: () => step(1), prev: () => step(-1),
