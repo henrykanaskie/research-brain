@@ -53,7 +53,7 @@ app = srv.app
 def server(tmp_path_factory):
     tmp = tmp_path_factory.mktemp("reorganize_e2e")
     (tmp / "rb_mock_ai.py").write_text(MOCK.format(root=str(ROOT)))
-    env = {"RB_WATCH": "0", "RB_CITES_ON_IMPORT": "0", "RB_EMBEDDER": "tfidf", "PYTHONPATH": f"{tmp}{os.pathsep}{ROOT}"}
+    env = {"RB_WATCH": "0", "RB_CITES_ON_IMPORT": "0", "RB_EMBEDDER": "tfidf", "PYTHONPATH": f"{tmp}{os.pathsep}{ROOT / 'src'}"}
     with run_server(tmp / "vault", env=env, app="rb_mock_ai:app", cwd=tmp, log_path=tmp / "server.log") as srv:
         yield {"base": srv.base, "vault": tmp / "vault"}
 

@@ -64,7 +64,7 @@ def server(tmp_path_factory):
     tmp = tmp_path_factory.mktemp("cite_prov")
     (tmp / "rb_mock_registry.py").write_text(MOCK.format(root=str(ROOT)), encoding="utf-8")
     env = {"RB_WATCH": "0", "RB_CITES_ON_IMPORT": "0", "RB_METADATA": "1", "RB_DETAILS_AUTO": "0",
-           "PYTHONPATH": f"{tmp}{os.pathsep}{ROOT}"}
+           "PYTHONPATH": f"{tmp}{os.pathsep}{ROOT / 'src'}"}
     with run_server(tmp / "vault", env=env, app="rb_mock_registry:app", cwd=tmp, log_path=tmp / "server.log") as srv:
         yield {"base": srv.base}
 

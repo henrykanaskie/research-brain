@@ -138,11 +138,11 @@ def test_damaged_permissions_on_a_full_disk_do_not_become_the_open_defaults(clie
     privacy = srv.privacy
     monkeypatch.setattr(privacy, "RECHECK_SECONDS", 0.0)
     f = srv.store.root / "state" / "privacy.json"
-    f.write_text('{"private_by_default": ["pap', encoding="utf-8")
     with monkeypatch.context() as m:
         def full(path, data, tmp=None):
             raise OSError(errno.ENOSPC, "No space left on device", str(path))
         m.setattr(fsio, "write_atomic", full)
+        f.write_text('{"private_by_default": ["pap', encoding="utf-8")  # (the disk is full by now: the app may read it at once)
         privacy.configure(srv.store)
         for _ in range(3):
             assert privacy.settings()["private_by_default"] == sorted(privacy.KNOWN_KINDS) and privacy.on_hold()
