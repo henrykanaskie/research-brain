@@ -7,7 +7,9 @@ os.replace never waits.
 """
 from __future__ import annotations
 
+import datetime as dt
 import errno
+import hashlib
 import json
 import math
 import os
@@ -213,6 +215,18 @@ def whole_characters(value):
     if isinstance(value, dict):
         return {whole_characters(k): whole_characters(v) for k, v in value.items()}
     return value
+
+
+def now_iso() -> str:
+    return dt.datetime.now().astimezone().isoformat(timespec="seconds")
+
+
+def sha256(path) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        while chunk := f.read(1 << 20):
+            h.update(chunk)
+    return h.hexdigest()
 
 
 def stamp(path) -> tuple[int, int] | None:

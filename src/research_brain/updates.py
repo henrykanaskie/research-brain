@@ -36,7 +36,6 @@ instead of starting another copy. The next start reads how it went (`last_result
 from __future__ import annotations
 
 import datetime as dt
-import hashlib
 import json
 import os
 import re
@@ -48,7 +47,7 @@ from pathlib import Path
 
 import requests
 
-from . import __version__, paths
+from . import __version__, fsio, paths
 
 REPO = "henrykanaskie/research-brain"
 CHECK_EVERY = dt.timedelta(minutes=50)  # while it stays open (static/updates.js asks every hour)
@@ -192,14 +191,6 @@ def refusal(info: dict) -> str:
     return "" if allow_unsigned() else f"{why} {ALLOW_UNSIGNED}"
 
 
-def sha256_of(path: Path) -> str:
-    h = hashlib.sha256()
-    with open(path, "rb") as f:
-        for chunk in iter(lambda: f.read(1 << 20), b""):
-            h.update(chunk)
-    return h.hexdigest()
-
-
 def check_hash(path: Path, info: dict, name: str) -> None:
     """path must be the file latest.json calls name: the same SHA-256. Raises UpdateError when it isn't, or when a
     signed latest.json doesn't list it. An unsigned release that was allowed is checked when it lists the file."""
@@ -208,7 +199,7 @@ def check_hash(path: Path, info: dict, name: str) -> None:
         if info.get("signed") is True:
             raise UpdateError(f"The signed latest.json has no hash for {name}, so it can't be checked. Nothing was installed.")
         return
-    if sha256_of(path) != want.lower():
+    if fsio.sha256(path) != want.lower():
         raise UpdateError(f"{name} doesn't match the hash in latest.json: it is damaged or was changed. Nothing was installed.")
 
 

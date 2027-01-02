@@ -48,10 +48,6 @@ class SchemaError(RuntimeError):
     """The vault was written by a newer research_brain, or its meta.json is unusable."""
 
 
-def _now() -> str:
-    return dt.datetime.now().astimezone().isoformat(timespec="seconds")
-
-
 def meta_path(vault: Path) -> Path:
     return Path(vault) / "state" / META
 
@@ -335,10 +331,10 @@ def _run(vault: Path, target: int, log) -> dict:
         meta = read_meta(vault)
         have = meta["schema"] if meta else (0 if _has_content(vault) else None)
         if have is None:  # new, empty vault
-            _write_meta(vault, {"schema": target, "app_version": __version__, "created": _now(), "migrations": []})
+            _write_meta(vault, {"schema": target, "app_version": __version__, "created": fsio.now_iso(), "migrations": []})
             return {"from": target, "to": target, "backup": None, "applied": []}
         _openable(vault, meta, target)
-        meta = dict(meta or {"created": _now(), "migrations": []})
+        meta = dict(meta or {"created": fsio.now_iso(), "migrations": []})
         if have == target:
             if meta.get("app_version") != __version__ or meta.get("schema") != target:
                 meta.update(schema=target, app_version=__version__)
@@ -356,7 +352,7 @@ def _run(vault: Path, target: int, log) -> dict:
             fn(vault)
             applied.append(v)
             meta.setdefault("migrations", []).append(
-                {"from": v - 1, "to": v, "at": _now(), "what": desc, "backup": bk.relative_to(vault).as_posix()})
+                {"from": v - 1, "to": v, "at": fsio.now_iso(), "what": desc, "backup": bk.relative_to(vault).as_posix()})
             meta.update(schema=v, app_version=__version__)
             _write_meta(vault, meta)  # after each step, so an interrupted run resumes where it stopped
         return {"from": have, "to": target, "backup": str(bk), "applied": applied}

@@ -29,7 +29,6 @@ their PDFs.
 """
 from __future__ import annotations
 
-import datetime as dt
 import json
 import os
 import sys
@@ -51,10 +50,6 @@ def _inside(rel) -> bool:
         return False
     parts = rel.replace("\\", "/").split("/")
     return not (rel.startswith(("/", "\\")) or (os.name == "nt" and ":" in parts[0]) or ".." in parts)
-
-
-def _now() -> str:
-    return dt.datetime.now().astimezone().isoformat(timespec="seconds")
 
 
 class Links:
@@ -120,7 +115,7 @@ class Links:
                 if b.startswith(a + os.sep) or a.startswith(b + os.sep):
                     raise ValueError(f"That folder overlaps one you already added ({f['path']}). Add the outer "
                                      "folder only: its subfolders come with it.")
-            f = {"id": uuid.uuid4().hex[:10], "path": str(Path(path)), "added": _now(), "names": dict(names)}
+            f = {"id": uuid.uuid4().hex[:10], "path": str(Path(path)), "added": fsio.now_iso(), "names": dict(names)}
             d["folders"].append(f)
             self.save(d)
             return f

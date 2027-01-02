@@ -18,7 +18,6 @@ and settings are never used or changed.
 """
 from __future__ import annotations
 
-import datetime as dt
 import html
 import os
 import shutil
@@ -79,7 +78,7 @@ def snapshot(vault: Path) -> str:
     _git(vault, "add", "-A")
     if _git(vault, "diff", "--cached", "--quiet", check=False).returncode == 0:
         return "No changes since the last snapshot."
-    stamp = dt.datetime.now().astimezone().isoformat(timespec="seconds")
+    stamp = fsio.now_iso()
     _git(vault, "commit", "-q", "--no-verify", "-m", f"library snapshot {stamp}")
     sha = _git(vault, "rev-parse", "--short", "HEAD").stdout.strip()
     return f"Saved snapshot {sha} of {vault}."

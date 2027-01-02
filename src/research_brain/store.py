@@ -31,6 +31,7 @@ from typing import Any
 import yaml
 
 from . import applog, fsio, paths, unfinished
+from .fsio import now_iso
 
 FIELDS_DEFAULTS: dict[str, Any] = {
     "type": "note",
@@ -219,10 +220,6 @@ def yaml_why(e: yaml.YAMLError) -> str:
     if at and what:
         return f"{what} on line {at.line + 2}"  # (counted from 0, after the line of dashes)
     return str(e).splitlines()[0] if str(e) else "invalid YAML"
-
-
-def now_iso() -> str:
-    return dt.datetime.now().astimezone().isoformat(timespec="seconds")
 
 
 def slugify(text: str, max_len: int = 60) -> str:

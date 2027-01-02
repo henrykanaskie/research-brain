@@ -72,6 +72,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import __version__, diskspace, fsio, paths, stateshape
+from .fsio import sha256 as _hash_file
 
 FORMAT = 1
 FOLDER = "research brain backups"
@@ -562,14 +563,6 @@ def _walk(root: Path, others: list[Path], counts: dict, unseen: list[str], skip_
                         counts["temporary"] += 1  # not one the app was writing: it may be yours
                     continue
                 yield sub, e
-
-
-def _hash_file(path) -> str:
-    h = hashlib.sha256()
-    with open(path, "rb") as f:
-        while chunk := f.read(1 << 20):
-            h.update(chunk)
-    return h.hexdigest()
 
 
 def _link(src, dst) -> None:

@@ -27,7 +27,6 @@ from before the readable layout (notes/, pdfs/, topics/): the library is upgrade
 """
 from __future__ import annotations
 
-import datetime as dt
 import json
 import os
 import re
@@ -38,7 +37,7 @@ import unicodedata
 import zipfile
 from pathlib import Path, PurePosixPath
 
-from . import __version__, diskspace, migrate, stateshape, vaultcrypt
+from . import __version__, acquire, diskspace, fsio, migrate, paths, stateshape, vaultcrypt
 from .layout import DOC_DIRS, PDFS_DIR, TYPE_DIRS
 
 MANIFEST = "research_brain-export.json"
@@ -93,10 +92,6 @@ class ExportError(OSError):
                          "again. Nothing was exported.")
 
 
-def _now() -> str:
-    return dt.datetime.now().astimezone().isoformat(timespec="seconds")
-
-
 # ---------------------------------------------------------------- export
 # the per-user data folder's own files (app/paths.py, app/apikeys.py, app/extkeys.py): keys, key hashes, the
 # local access token, logs. Never part of a library, so never part of an export.
@@ -104,7 +99,6 @@ DATA_FILES = ("settings.json", "settings.json.lock", "libraries.json", "local-to
 
 
 def _private_files() -> set[str]:
-    from . import paths
     try:
         d = paths.user_data_dir().resolve()
     except OSError:
@@ -141,7 +135,6 @@ def export_warning(include_pdfs: bool = True, vault: Path | None = None) -> dict
 def iter_files(vault: Path, include_pdfs: bool = True):
     """(file, its name in the zip) of all that belongs in an export. Raises ExportError for a folder that is away or can't
     be listed, paths.FolderGone for one that held notes or regions."""
-    from . import paths
     from .papers import REMOVED, folder_for
     from .snapshots import folders_gone
     vault = Path(vault)
@@ -189,7 +182,6 @@ def left_out(vault: Path) -> dict:
     """What lies in the library's folders and is no part of an export, for the person to know: {"names": files and folders
     beside the library's own, "links": how many links are not followed, "hidden": how many files and folders are left out
     for their name}."""
-    from . import paths
     from .snapshots import SKIP_NAMES, SKIP_TOP
     vault, names, links, hidden = Path(vault), set(), 0, 0
     docs = paths.documents_dir(vault)
@@ -227,15 +219,13 @@ def plan_export(vault: Path, include_pdfs: bool = True, include_online: bool = F
     is downloaded): {"files", "bytes", "online": PDFs that are online only, "online_bytes", "free", "room"}.
     Online-only PDFs are left out unless include_online (then they're downloaded for the zip, and counted).
     `copies`: how many times the zip's size must fit on the disk at once (a download: the zip, then your copy)."""
-    from . import diskspace
-    from .acquire import cloud_only
     files, total, online, online_bytes = 0, 0, 0, 0
     for p, rel in iter_files(vault, include_pdfs):
         try:
             st = p.stat()
         except OSError:
             continue
-        if rel.startswith(f"{PDFS_DIR}/") and cloud_only(st):
+        if rel.startswith(f"{PDFS_DIR}/") and acquire.cloud_only(st):
             online += 1
             online_bytes += st.st_size
             if not include_online:
@@ -255,8 +245,6 @@ def export_zip(vault: Path, dest: Path, include_pdfs: bool = True, include_onlin
     """Write the library to `dest` (a .zip). Returns the manifest. First checks there's room for it (plan_export),
     and raises diskspace.DiskFull with a message if not. include_online=False leaves out PDFs that are online only
     (still safe in the cloud), so the export doesn't download them."""
-    from . import diskspace
-    from .acquire import cloud_only
     vault, dest = Path(vault), Path(dest)
     dest.parent.mkdir(parents=True, exist_ok=True)
     plan = plan_export(vault, include_pdfs, include_online, copies, where=dest.parent)
@@ -278,7 +266,7 @@ def export_zip(vault: Path, dest: Path, include_pdfs: bool = True, include_onlin
                 pdf = rel.startswith(f"{PDFS_DIR}/")
                 if pdf and not include_online:
                     try:
-                        if cloud_only(p.stat()):
+                        if acquire.cloud_only(p.stat()):
                             counts["online_left_out"] = counts.get("online_left_out", 0) + 1
                             continue
                     except OSError:
@@ -293,7 +281,7 @@ def export_zip(vault: Path, dest: Path, include_pdfs: bool = True, include_onlin
                 counts["notes"] += rel.split("/", 1)[0] in NOTE_DIRS and rel.endswith(".md")
                 counts["pdfs"] += pdf
             manifest = {"format": "research_brain-vault", "format_version": 2, "app_version": __version__,
-                        "schema": schema, "created": _now(), "include_pdfs": include_pdfs, **counts}
+                        "schema": schema, "created": fsio.now_iso(), "include_pdfs": include_pdfs, **counts}
             z.writestr(MANIFEST, json.dumps(manifest, indent=1))
     except BaseException:
         try:  # a failed export (the disk filled up meanwhile) leaves no half-written zip behind
@@ -301,8 +289,7 @@ def export_zip(vault: Path, dest: Path, include_pdfs: bool = True, include_onlin
         except OSError:
             pass
         raise
-    from . import fsio as _fsio  # Windows: retried while a scanner or sync client holds the file
-    _fsio.replace(tmp, dest)
+    fsio.replace(tmp, dest)
     return manifest
 
 
@@ -481,10 +468,9 @@ def import_zip(src: Path, target: Path) -> dict:
             confirm_again(tmp / "state")
             if target.exists():
                 target.rmdir()
-            from . import fsio as _fsio  # Windows: retried while a scanner or sync client holds the file
             (tmp / "state").mkdir(exist_ok=True)
-            _fsio.write_atomic(tmp / "state" / migrate.ARRIVING, "")
-            _fsio.replace(tmp, target)
+            fsio.write_atomic(tmp / "state" / migrate.ARRIVING, "")
+            fsio.replace(tmp, target)
         except BaseException:
             shutil.rmtree(tmp, ignore_errors=True)
             raise
@@ -515,7 +501,6 @@ def _searches(target: Path) -> list[str]:
     for published papers once a day, and with your AI once a week (app/questions.py scout_due)."""
     import yaml
 
-    from . import paths
     from .privacy import explicit_flag, settings_in
     from .scout import SCOUTING
     from .store import load_frontmatter
