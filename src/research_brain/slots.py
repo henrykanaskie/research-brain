@@ -348,29 +348,20 @@ def ensure_runtime(dhash: str, wheel_path: Path, constraints_path: Path | None =
             shutil.copyfile(constraints_path, tmp / "_constraints.txt")
             cons_args = ["-c", "_constraints.txt"]
             cons_cwd = str(tmp)
+        venv_dir = tmp / "venv"
+        vpy = str(venv_dir / ("Scripts/python.exe" if os.name == "nt" else "bin/python"))
         if uv_bin:
-            r = _run([uv_bin, "venv", "--python", uv_python, str(tmp / "venv")], timeout=300)
-            if r.returncode != 0:
-                raise SlotError(f"Couldn't create Python runtime: {(r.stderr or r.stdout)[-400:]}")
-            venv_dir = tmp / "venv"
-            vpy = venv_dir / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
-            if reqs:
-                cmd = [uv_bin, "pip", "install", "--python", str(vpy), "--compile-bytecode",
-                       "-r", str(req_file), *cons_args]
-                r = _run(cmd, cwd=cons_cwd, timeout=900)
-                if r.returncode != 0:
-                    raise SlotError(f"Couldn't install dependencies: {(r.stderr or r.stdout)[-400:]}")
+            r = _run([uv_bin, "venv", "--python", uv_python, str(venv_dir)], timeout=300)
+            pip = [uv_bin, "pip", "install", "--python", vpy, "--compile-bytecode"]
         else:
-            venv_dir = tmp / "venv"
             r = _run([sys.executable, "-m", "venv", str(venv_dir)], timeout=180)
+            pip = [vpy, "-m", "pip", "install", "-q"]
+        if r.returncode != 0:
+            raise SlotError(f"Couldn't create Python runtime: {(r.stderr or r.stdout)[-400:]}")
+        if reqs:
+            r = _run([*pip, "-r", str(req_file), *cons_args], cwd=cons_cwd, timeout=900)
             if r.returncode != 0:
-                raise SlotError(f"Couldn't create Python runtime: {(r.stderr or r.stdout)[-400:]}")
-            vpy = venv_dir / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
-            if reqs:
-                cmd = [str(vpy), "-m", "pip", "install", "-q", "-r", str(req_file), *cons_args]
-                r = _run(cmd, cwd=cons_cwd, timeout=900)
-                if r.returncode != 0:
-                    raise SlotError(f"Couldn't install dependencies: {(r.stderr or r.stdout)[-400:]}")
+                raise SlotError(f"Couldn't install dependencies: {(r.stderr or r.stdout)[-400:]}")
         if rdir.exists():
             shutil.rmtree(rdir, ignore_errors=True)
         fsio.replace(venv_dir, rdir)

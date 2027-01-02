@@ -623,8 +623,7 @@ def _download(url: str, dest: Path) -> None:
                     done += len(chunk)
                     if _progress and dest.suffix == ".whl":
                         _progress.update({"done": done, "total": total})
-        from . import fsio as _fsio
-        _fsio.replace(tmp, dest)
+        fsio.replace(tmp, dest)
     except Cancelled:
         tmp.unlink(missing_ok=True)
         raise
@@ -647,49 +646,40 @@ def prepare(info: dict) -> dict:
     name = wheel.rsplit("/", 1)[-1] if "://" in wheel else Path(wheel).name
     if not re.fullmatch(r"research_brain-[\w.+-]+\.whl", name):
         raise UpdateError(f"Unexpected file name in latest.json: {name}")
-    for old in d.glob("*.whl"):
+    local, cons = d / name, d / "constraints.txt"
+    for old in (*d.glob("*.whl"), cons):
         old.unlink(missing_ok=True)
-    local = d / name
-    if "://" in wheel:
-        _download(wheel, local)
-    else:
-        shutil.copyfile(wheel, local)
-    with open(local, "rb") as f:
-        magic = f.read(2)
-    if magic != b"PK":
-        local.unlink(missing_ok=True)
-        raise UpdateError("The downloaded update is damaged. Try again later.")
-    try:
-        check_hash(local, info, name)
-    except UpdateError:
-        local.unlink(missing_ok=True)
-        raise
-    cons = d / "constraints.txt"
-    cons.unlink(missing_ok=True)
     src = info.get("constraints") or ""
     folder = info.get("source") or ""
     # the versions the release was tested with: a release that lists the file isn't installed without it
     listed = bool((info.get("sha256") or {}).get("constraints.txt"))
     try:
-        if src.startswith("https://"):
-            _download(src, cons)
-        elif folder and (Path(folder) / "constraints.txt").is_file():
-            shutil.copyfile(Path(folder) / "constraints.txt", cons)
-    except (UpdateError, OSError) as e:
-        cons.unlink(missing_ok=True)
-        if listed or isinstance(e, Cancelled):
-            local.unlink(missing_ok=True)
-            raise e if isinstance(e, UpdateError) else UpdateError(f"Couldn't read the update's constraints.txt ({e}).") from e
-    if listed and not cons.is_file():
-        local.unlink(missing_ok=True)
-        raise UpdateError("The update's constraints.txt is missing, so it can't be checked. Nothing was installed.")
-    if cons.is_file():
+        if "://" in wheel:
+            _download(wheel, local)
+        else:
+            shutil.copyfile(wheel, local)
+        with open(local, "rb") as f:
+            magic = f.read(2)
+        if magic != b"PK":
+            raise UpdateError("The downloaded update is damaged. Try again later.")
+        check_hash(local, info, name)
         try:
-            check_hash(cons, info, "constraints.txt")
-        except UpdateError:
+            if src.startswith("https://"):
+                _download(src, cons)
+            elif folder and (Path(folder) / "constraints.txt").is_file():
+                shutil.copyfile(Path(folder) / "constraints.txt", cons)
+        except (UpdateError, OSError) as e:
             cons.unlink(missing_ok=True)
-            local.unlink(missing_ok=True)
-            raise
+            if listed or isinstance(e, Cancelled):
+                raise e if isinstance(e, UpdateError) else UpdateError(f"Couldn't read the update's constraints.txt ({e}).") from e
+        if listed and not cons.is_file():
+            raise UpdateError("The update's constraints.txt is missing, so it can't be checked. Nothing was installed.")
+        if cons.is_file():
+            check_hash(cons, info, "constraints.txt")
+    except UpdateError:  # nothing that wasn't checked stays there
+        local.unlink(missing_ok=True)
+        cons.unlink(missing_ok=True)
+        raise
     return {**info, "wheel": str(local), "source": str(d), "constraints_file": str(cons) if cons.is_file() else ""}
 
 
