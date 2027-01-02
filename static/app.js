@@ -8407,24 +8407,6 @@
     };
     requestAnimationFrame(tick);
   }
-  /** Paint the answer so far into its bubble without rebuilding what is already there: only the paragraphs
-   *  that changed (usually just the last one) are replaced, so the math, tables and text above stay the same
-   *  nodes and don't jump while you read them (each repaint used to re-render the whole answer, and the
-   *  paragraphs above you moved as their math was laid out again). Returns the new nodes. */
-  function patchLive(el, html) {
-    const tpl = document.createElement('template');
-    tpl.innerHTML = html;
-    const next = [...tpl.content.childNodes];
-    const cur = [...el.childNodes];
-    const src = (n) => (n.nodeType === 1 ? n.outerHTML : n.textContent);
-    let k = 0;
-    while (k < cur.length && k < next.length && cur[k].__rbSrc !== undefined && cur[k].__rbSrc === src(next[k])) k++;
-    for (let j = cur.length - 1; j >= k; j--) cur[j].remove();
-    const fresh = next.slice(k);
-    for (const n of fresh) n.__rbSrc = src(n);
-    el.append(...fresh);
-    return fresh;
-  }
   /** Following the answer: glide to the bottom over a few frames instead of jumping there, so each new line
    *  slides into view (each line used to snap the log up by its height: 20-60 px a step). A shorter log is
    *  followed at once (nothing to glide). */
@@ -8695,15 +8677,6 @@
     }
     chatJumpSoon();
   }
-  /** One live repaint: patch, draw what's new, then follow the bottom or hold what you're reading. */
-  function paintLive(el, html) {
-    const a = chatFollow || chatPinning ? null : chatAnchor();  // gliding to your message: it is moving the log itself
-    const fresh = patchLive(el, html);
-    if (fresh.length) drawLater(el);
-    if (chatFollow) chatGlide();
-    else if (a) chatToAnchor(a);
-    chatJumpShow();
-  }
   function openChat(opts) {
     // opts.place: open where you were reading (static/mobile.js, the window narrowing into the phone layout), not
     // at the end
@@ -8721,7 +8694,7 @@
   /** put `text` in the question box. Returns the box. */
   function fillChat(text) { const ta = $('#chat-input'); ta.value = text; ta.dispatchEvent(new Event('input')); return ta; }
   /** a question that was not sent goes back in the box, above what is there by now */
-  function putBack(question) { const rest = $('#chat-input').value; return fillChat(rest.trim() ? `${question}\n${rest}` : question); }
+  function questionBack(question) { const rest = $('#chat-input').value; return fillChat(rest.trim() ? `${question}\n${rest}` : question); }
   /** the question box is as tall as what is in it, up to 160 px */
   function growChatInput() { const t = $('#chat-input'); t.style.height = 'auto'; t.style.height = Math.min(160, t.scrollHeight + 2) + 'px'; }
   function fitChatInput() { if ($('#chat-input').value) growChatInput(); }
@@ -9262,7 +9235,7 @@
     S.chatQueue.forEach((q, i) => kids.push(h('div', { class: 'msg user queued' },
       h('div', { class: 'msg-queued' }, h('span', { class: 'lbl', text: i ? `Queued (${i + 1})` : `Queued: sends when ${ai()} finishes` }),
         h('button', { class: 'btn btn-text btn-sm', type: 'button', text: 'Edit', title: 'Take it back into the box to change it',
-          onclick: () => { const [x] = S.chatQueue.splice(i, 1); putBack(x).focus(); renderChat(); } }),
+          onclick: () => { const [x] = S.chatQueue.splice(i, 1); questionBack(x).focus(); renderChat(); } }),
         h('button', { class: 'btn btn-text btn-sm', type: 'button', text: 'Remove', title: 'Don’t send this', onclick: () => { S.chatQueue.splice(i, 1); keepBox(); renderChat(); } })),
       h('div', { class: 'msg-body md', html: renderMD(q) }))));
     const keepTop = chatLog.scrollTop;
@@ -9752,7 +9725,7 @@
       if (usageHeld(e)) {  // you chose Stop at the plan warning (or the limit is reached): nothing failed, it wasn't sent
         unsend();
         renderChat();
-        putBack(question).focus();
+        questionBack(question).focus();
         toast(usageNote(e), 'info', { ms: 8000 });
         unqueueChat();
         return;
@@ -9850,7 +9823,7 @@
     const q = m.sel ? `${m.content}\n\nThis is about the passage on p. ${m.sel.page}: “${m.sel.text}”` : m.content;
     if (!m.imagesDropped) { sendChat(q, { again: m, ...(m.make ? { make: m.make } : {}) }); return; }
     takeOut(S.chat.indexOf(m), 1);
-    putBack(q).focus();
+    questionBack(q).focus();
     persistChat(); renderChat();
     toast(`The question is back in the box. ${m.imagesDropped === 1 ? 'Its image was' : 'Its images were'} not kept: attach ${m.imagesDropped === 1 ? 'it' : 'them'} again, then send.`, 'info');
   }
@@ -10901,7 +10874,7 @@
     setNodeFilter(fn) { S.nodeFilter = typeof fn === 'function' ? fn : null; kick(400); },
     setHidden(set) { S.hidden = set && set.size ? set : null; S.focusCache = null; configureLinkForce(); kick(400); },
     chatHistory, drewOn, chatKey, chatBusy: () => !!S.chatBusy, stoppable,
-    chooseSection, intoSection, renderChat, chatFollowing: () => chatFollow, usageHeld, usageNote, paintLiveMD, chatKeep, chatSent, partialMD, streamRenderer, chatPassages, putBack, openChat, sendChat,
+    chooseSection, intoSection, renderChat, chatFollowing: () => chatFollow, usageHeld, usageNote, paintLiveMD, chatKeep, chatSent, partialMD, streamRenderer, chatPassages, questionBack, openChat, sendChat,
     // where you're reading in the chat (static/mobile.js: kept when the window narrows into the phone layout)
     chatPlace: () => (!$('#chat').hidden && !chatFollow ? (chatLastPlace || chatAnchor()) : null),
     chatDone, chatAboutPaper, chatAboutTopics, chatGeneral, setChatScope, nodeType, working, thinkMark, claudeBlocked, confirmDialog, nothing, nothingFound, saveNow, unsaved, askBeforeClose, errText,

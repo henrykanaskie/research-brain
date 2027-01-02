@@ -203,7 +203,7 @@
 
   // ---- code blocks: a header with the language and a Copy button (static/codeblocks.js copies the code exactly),
   // and the code coloured by highlight.js (static/vendor/highlight). The same text always draws the same HTML, so a
-  // streaming answer's finished blocks are left as they are (static/app.js patchLive compares them).
+  // streaming answer's finished blocks are left as they are (static/app.js paintLiveMD compares them).
   // Diagram blocks (mermaid, svg: static/visuals.js) and region changes (rb-regions: static/regionedit.js) are
   // left as plain <pre><code class="language-…"> for the scripts that turn them into something else.
   const VISUAL_LANGS = /^(mermaid|svg|rb-regions)$/i;

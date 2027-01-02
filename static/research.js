@@ -186,7 +186,7 @@
       }
       if (rb.usageHeld(e)) {  // held back at the plan warning: back in the box, not an error
         rb.takeOut(S.chat.indexOf(msg) - 1); rb.persistChat();
-        rb.putBack(question);
+        rb.questionBack(question);
         toast(rb.usageNote(e), 'info', { ms: 8000 });
         return;
       }
