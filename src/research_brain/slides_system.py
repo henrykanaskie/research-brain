@@ -335,6 +335,18 @@ def _hex(rgb) -> str:
     return "#" + "".join(f"{max(0, min(255, round(v * 255))):02X}" for v in rgb)
 
 
+def mix(a: str, b: str, f: float) -> str:
+    """Colour a moved a fraction f of the way towards b."""
+    x, y = a.lstrip("#"), b.lstrip("#")
+    return "#" + "".join(f"{round(int(x[i:i + 2], 16) * (1 - f) + int(y[i:i + 2], 16) * f):02X}" for i in (0, 2, 4))
+
+
+def brightness(c: str) -> float:
+    """How light a colour looks, from 0 to 1, without WCAG's correction (luminance has it)."""
+    r, g, b = _rgb(c)
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b
+
+
 def luminance(c: str) -> float:
     def lin(v):
         return v / 12.92 if v <= 0.03928 else ((v + 0.055) / 1.055) ** 2.4

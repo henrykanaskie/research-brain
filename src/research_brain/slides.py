@@ -81,6 +81,7 @@ from . import slides_mimic as Mi
 from . import slides_ooxml as X
 from . import slides_paperfig as Pf
 from . import slides_skeleton as Sk
+from . import slides_system as G
 
 router = APIRouter()
 
@@ -1090,12 +1091,6 @@ def split_brand(tid: str) -> tuple[str, bool]:
     return tid or "", False
 
 
-def _mix(a: str, b: str, f: float) -> str:
-    """Colour a moved fraction f of the way towards b."""
-    x, y = a.lstrip("#"), b.lstrip("#")
-    return "#" + "".join(f"{round(int(x[i:i + 2], 16) * (1 - f) + int(y[i:i + 2], 16) * f):02X}" for i in (0, 2, 4))
-
-
 def branded_theme(key: str, style: dict | None = None) -> dict:
     """A built-in theme with your accent colours and fonts on it (app/slides_design.py draws it like any theme)."""
     st = style if style is not None else load_style()
@@ -1103,10 +1098,10 @@ def branded_theme(key: str, style: dict | None = None) -> dict:
     acc, acc2 = st.get("accent"), st.get("accent2")
     if acc:
         t["accent"] = acc
-        t["deep"] = _mix(acc, "#000000", 0.38)  # the field's deeper shade (Lab's title gradient)
+        t["deep"] = G.mix(acc, "#000000", 0.38)  # the field's deeper shade (Lab's title gradient)
         t["on_accent"] = "#FFFFFF" if _lum(acc) < 0.6 else "#141414"
         if key == "minimal":  # Minimal's numerals and rules are its accent: keep them dark enough to read
-            t["accent"] = acc if _lum(acc) < 0.6 else _mix(acc, "#000000", 0.5)
+            t["accent"] = acc if _lum(acc) < 0.6 else G.mix(acc, "#000000", 0.5)
     if acc2:
         t["accent2"] = acc2
     for k in ("head", "body"):
@@ -1137,15 +1132,15 @@ def _brand_prims(planned: list[dict], decks: list, t: dict, style: dict, logo: d
             w = min(widest, tallest * a * 9 / 16)
             h = w / a * 16 / 9
             # at the top right, or left of the slide number (which sits at the bottom right)
-            x, y = (1 - M - w, 0.07) if big else (D.G.col(12) - 0.012 - w, D.G.FOOT_Y + D.G.FOOT_H - h)
+            x, y = (1 - M - w, 0.07) if big else (G.col(12) - 0.012 - w, G.FOOT_Y + G.FOOT_H - h)
             prims.append({"type": "pic", "figure": "logo", "url": logo["url"], "x": x, "y": y, "w": w, "h": h, "role": "logo"})
         if style.get("footer") and not has_cite:
-            size = D.G.LABEL if big else D.G.FOOT
-            y = 0.87 if big else D.G.FOOT_Y
-            wide = D.G.span(1, 5)[1] if bg and bg["w"] < 0.999 else D.G.span(1, 8)[1]
-            prims.append(D._text(M, y, wide, D.G.FOOT_H, [D._para(style["footer"], size, t, color=muted, line=1.05)],
+            size = G.LABEL if big else G.FOOT
+            y = 0.87 if big else G.FOOT_Y
+            wide = G.span(1, 5)[1] if bg and bg["w"] < 0.999 else G.span(1, 8)[1]
+            prims.append(D._text(M, y, wide, G.FOOT_H, [D._para(style["footer"], size, t, color=muted, line=1.05)],
                                  valign="b", role="brand"))
-            D.G.readable(prims, t)  # the footer line too is read against what is under it
+            G.readable(prims, t)  # the footer line too is read against what is under it
 
 
 def _open(src=None):
@@ -1458,10 +1453,7 @@ def _text_style(master, which: str, colors: dict, fonts: dict) -> dict:
 
 
 def _lum(hexc: str | None) -> float:
-    if not hexc:
-        return 1.0
-    r, g, b = (int(hexc[i:i + 2], 16) / 255 for i in (1, 3, 5))
-    return 0.2126 * r + 0.7152 * g + 0.0722 * b
+    return G.brightness(hexc) if hexc else 1.0
 
 
 def theme(tid: str = "") -> dict:

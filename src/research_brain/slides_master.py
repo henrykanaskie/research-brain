@@ -30,10 +30,11 @@ import json
 
 from lxml import etree
 
+from . import slides_system as G
+
 A = "http://schemas.openxmlformats.org/drawingml/2006/main"
 P = "http://schemas.openxmlformats.org/presentationml/2006/main"
 R = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
-NSMAP = {"a": A, "p": P, "r": R}
 
 
 def _a(tag: str) -> str:
@@ -101,7 +102,6 @@ SLOTS = {
     "sldNum": ("sldNum", 12, "Slide Number Placeholder", "", False),
 }
 CENTRED = ("title", "closing")  # their title is PowerPoint's "centred title" (a title slide's)
-FIELD_ID = "{B6F15528-21DE-4FAA-801E-634DDDAF4B2B}"
 
 
 def slot_of(prim: dict) -> str | None:
@@ -146,31 +146,20 @@ def split_deco(prims: list[dict]) -> tuple[dict | None, list[dict]]:
     return deco[at], deco[at + 1:]
 
 
-def _lum(hexc: str) -> float:
-    h = hexc.lstrip("#")
-    r, g, b = (int(h[i:i + 2], 16) / 255 for i in (0, 2, 4))
-    return 0.2126 * r + 0.7152 * g + 0.0722 * b
-
-
-def _mix(a: str, b: str, f: float) -> str:
-    x, y = a.lstrip("#"), b.lstrip("#")
-    return "#" + "".join(f"{round(int(x[i:i + 2], 16) * (1 - f) + int(y[i:i + 2], 16) * f):02X}" for i in (0, 2, 4))
-
-
 def colour_scheme(t: dict) -> tuple[dict, bool]:
     """(the file's colour scheme for a theme: {dk1, lt1, dk2, lt2, accent1..6, hlink, folHlink: "RRGGBB"}, whether the
     theme is a dark one: light text on a dark background, which the master's colour map then says)."""
     ink, bg, muted, surface = t["ink"], t["bg"], t["muted"], t["surface"]
-    dark = _lum(bg) < _lum(ink)
+    dark = G.brightness(bg) < G.brightness(ink)
     acc, acc2 = t["accent"], t.get("accent2") or t["accent"]
     out = {
         "dk1": bg if dark else ink, "lt1": ink if dark else bg,
         "dk2": surface if dark else muted, "lt2": muted if dark else surface,
         "accent1": acc, "accent2": acc2,
-        "accent3": t.get("deep") or t.get("dark") or _mix(acc, "#000000", 0.35),
-        "accent4": t.get("rule") or _mix(ink, bg, 0.8),
-        "accent5": t.get("dark2") or _mix(acc2, "#000000", 0.35),
-        "accent6": t.get("on_dark_muted") or _mix(acc, bg, 0.6),
+        "accent3": t.get("deep") or t.get("dark") or G.mix(acc, "#000000", 0.35),
+        "accent4": t.get("rule") or G.mix(ink, bg, 0.8),
+        "accent5": t.get("dark2") or G.mix(acc2, "#000000", 0.35),
+        "accent6": t.get("on_dark_muted") or G.mix(acc, bg, 0.6),
         "hlink": acc, "folHlink": muted,
     }
     return {k: str(v).lstrip("#").upper()[:6] for k, v in out.items()}, dark
@@ -495,7 +484,7 @@ class Template:
     def _foot(self, prims: list[dict], bg: dict | None) -> dict:
         """The footer's primitives for a layout (the footer line, the slide number and the date): the slide's own
         where it shows them, else as the design sets them on a slide of that background."""
-        D, G = self._D, self._D.G
+        D = self._D
         have = {k[0]: pr for k, pr in slots(prims) if k[0] in ("ftr", "sldNum")}
         dark = bool(bg and bg.get("fill") and D._is_dark(bg["grad"]["to"] if bg.get("grad") else bg["fill"])) if bg else D._is_dark(self.t["bg"])
         made: list[dict] = []
