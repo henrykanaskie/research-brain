@@ -237,7 +237,7 @@ class _Markup(HTMLParser):
             enc = (dict(attrs).get("encoding") or "").lower()
             self.in_ann = enc in _TEX_ENC
             return
-        if loc in ("tex-math",):  # JATS <tex-math>
+        if loc == "tex-math":  # JATS <tex-math>
             self.in_ann = True
             self.math += 1
             self.alt, self.ann, self.mtext = "", [], []
@@ -541,7 +541,6 @@ def ids_from_note(n: dict) -> dict:
     ids = {"doi": n.get("doi") or "", "arxiv": n.get("arxiv") or ""}
     csl = n.get("csl") or {}
     if isinstance(csl, dict):
-        ids.setdefault("doi", "")
         ids["doi"] = ids["doi"] or csl.get("DOI") or ""
         ids["pmid"] = csl.get("PMID") or ""
         ids["pmcid"] = csl.get("PMCID") or ""
@@ -620,52 +619,34 @@ def _first(v) -> str:
     return str(v or "").strip()
 
 
+def _filled(d: dict) -> dict:
+    return {k: v for k, v in d.items() if v not in (None, "", [], {})}
+
+
 def finalize(csl: dict) -> dict:
     """Clean a CSL record: type, title (markup stripped, TeX kept, case untouched), names, DOI lower-case,
     numbers as strings, ISSN/ISBN as one string, empty values dropped."""
-    out: dict[str, Any] = {}
-    for k, v in (csl or {}).items():
-        if v in (None, "", [], {}):
-            continue
-        out[k] = v
+    out: dict[str, Any] = _filled(csl or {})
     t = str(out.get("type") or "article")
     out["type"] = t if t in CSL_TYPES else CROSSREF_TYPES.get(t, "article")
     for k in ("title", "container-title", "container-title-short", "collection-title", "event-title", "publisher",
               "publisher-place", "event-place", "genre", "title-short", "original-title"):
         if k in out:
             out[k] = clean_markup(_first(out[k]))
-            if not out[k]:
-                del out[k]
     if "abstract" in out:
-        out["abstract"] = clean_abstract(out["abstract"])[:20000] or None
-        if not out["abstract"]:
-            del out["abstract"]
+        out["abstract"] = clean_abstract(out["abstract"])[:20000]
     for k in ("author", "editor", "translator", "container-author", "collection-editor", "director"):
         if k in out:
             out[k] = names(out[k])
-            if not out[k]:
-                del out[k]
     for k in ("issued", "accessed", "event-date", "original-date", "submitted"):
         if k in out:
-            d = date_parts(out[k])
-            if d:
-                out[k] = d
-            else:
-                del out[k]
+            out[k] = date_parts(out[k])
     if out.get("DOI"):
-        d = clean_doi(out["DOI"])
-        if d:
-            out["DOI"] = d
-        else:
-            del out["DOI"]
+        out["DOI"] = clean_doi(out["DOI"])
     for k in ("ISSN", "ISBN"):
         if k in out:
             vals = out[k] if isinstance(out[k], list) else re.split(r"[,;\s]+", str(out[k]))
-            vals = list(dict.fromkeys(str(x).strip() for x in vals if str(x).strip()))
-            if vals:
-                out[k] = ", ".join(vals)
-            else:
-                del out[k]
+            out[k] = ", ".join(dict.fromkeys(str(x).strip() for x in vals if str(x).strip()))
     for k in ("volume", "issue", "page", "number", "number-of-pages", "edition", "PMID", "PMCID", "language",
               "URL", "source", "archive", "archive_location", "call-number", "medium", "version", "section",
               "collection-number", "chapter-number", "status", "note", "keyword"):
@@ -674,15 +655,10 @@ def finalize(csl: dict) -> dict:
             out[k] = ", ".join(str(x) for x in v) if isinstance(v, list) else str(v).strip()
             if k == "page":
                 out[k] = out[k].replace("–", "-").replace("—", "-")
-            if not out[k]:
-                del out[k]
-    if isinstance(out.get("custom"), dict):
-        out["custom"] = {str(k): v for k, v in out["custom"].items() if v not in (None, "", [], {})}
-        if not out["custom"]:
-            del out["custom"]
-    elif "custom" in out:
-        del out["custom"]
-    return out
+    if "custom" in out:
+        custom = out["custom"]
+        out["custom"] = _filled({str(k): v for k, v in custom.items()}) if isinstance(custom, dict) else None
+    return _filled(out)
 
 
 def merge(primary: dict, *others: dict) -> dict:
@@ -789,8 +765,6 @@ def csl_from_crossref(m: dict) -> dict:
         if inst and isinstance(inst[0], dict):
             csl["publisher"] = inst[0].get("name") or csl.get("publisher")
         csl["genre"] = m.get("degree") and _first(m.get("degree"))
-    if ctype in ("book-chapter", "book-section", "book-part") and csl["container-title"]:
-        pass
     if ctype == "proceedings-article" and not csl["container-title"] and ev.get("name"):
         csl["container-title"] = ev["name"]
     return finalize(csl)
@@ -800,15 +774,8 @@ def csl_from_negotiated(d: dict) -> dict:
     """A CSL-JSON answer from DOI content negotiation (Crossref transform or DataCite)."""
     csl = {k: v for k, v in (d or {}).items() if k not in ("id", "reference", "license", "link", "funder",
                                                            "deposited", "indexed", "relation", "assertion")}
-    if csl.get("type") and csl["type"] not in CSL_TYPES:
-        csl["type"] = CROSSREF_TYPES.get(csl["type"], "article")
     if csl.get("DOI") and not csl.get("URL"):
         csl["URL"] = f"https://doi.org/{clean_doi(csl['DOI'])}"
-    for k in ("title", "container-title", "container-title-short", "publisher"):
-        if isinstance(csl.get(k), list):
-            csl[k] = _first(csl[k])
-    if isinstance(csl.get("issued"), dict) or isinstance(csl.get("issued"), str):
-        csl["issued"] = date_parts(csl["issued"])
     return finalize(csl)
 
 
@@ -1302,8 +1269,7 @@ class Resolver:
             rec = attempt(self.crossref, doi)
             if rec:
                 return rec, "crossref"
-            neg = attempt(self.negotiate, doi)
-            return neg if neg else None
+            return attempt(self.negotiate, doi)
 
         primary = None
         if ids.get("doi"):
@@ -1325,16 +1291,12 @@ class Resolver:
             ol = attempt(self.openlibrary, ids["isbn"])
             if ol:
                 primary = (ol, "openlibrary")
-        if not primary and ids.get("osti"):
-            o = attempt(self.osti, ids["osti"])
-            if o:
-                primary = (by_doi(o["DOI"]) if o.get("DOI") and not ids.get("doi") else None) or (o, "osti")
-                found.append((o, "osti"))
-        if not primary and ids.get("ntrs"):
-            nt = attempt(self.ntrs, ids["ntrs"])
-            if nt:
-                primary = (by_doi(nt["DOI"]) if nt.get("DOI") and not ids.get("doi") else None) or (nt, "ntrs")
-                found.append((nt, "ntrs"))
+        for kind, ask in (("osti", self.osti), ("ntrs", self.ntrs)):
+            if not primary and ids.get(kind):
+                rec = attempt(ask, ids[kind])
+                if rec:
+                    primary = (by_doi(rec["DOI"]) if rec.get("DOI") and not ids.get("doi") else None) or (rec, kind)
+                    found.append((rec, kind))
         if not primary and not found and url:
             ts = attempt(self.translation_server, url)
             if ts:
@@ -1368,10 +1330,9 @@ class Resolver:
                 cu[k] = ids[k]
         if cu:
             csl["custom"] = cu
-        if ids.get("pmid") and not csl.get("PMID"):
-            csl["PMID"] = ids["pmid"]
-        if ids.get("pmcid") and not csl.get("PMCID"):
-            csl["PMCID"] = ids["pmcid"]
+        for k in ("pmid", "pmcid"):
+            if ids.get(k) and not csl.get(k.upper()):
+                csl[k.upper()] = ids[k]
         return {"csl": finalize(csl), "source": source, "errors": errors, "ids": ids}
 
 
@@ -1411,8 +1372,6 @@ def _csl_set(csl: dict, k: str, v) -> None:
             csl["publisher"] = v
         else:
             csl["container-title"] = v
-            if csl.get("container-title-short") and v != csl.get("container-title"):
-                pass
     elif k == "abstract":
         csl["abstract"] = v
     elif k == "url":
@@ -1517,9 +1476,6 @@ def apply(store, nid: str, res: dict, *, force: bool = False, keep_edits: bool =
 
 
 # ---------------------------------------------------------------------------------------------- refresh, background
-def page_record(page: dict | None) -> dict | None:
-    return csl_from_page(page) if page else None
-
 
 def refresh(store, nid: str, *, ids: dict | None = None, page: dict | None = None, s2: dict | None = None,
             url: str = "", force: bool = False, keep_edits: bool = True, fresh: bool = False,
@@ -1539,7 +1495,7 @@ def refresh(store, nid: str, *, ids: dict | None = None, page: dict | None = Non
         except ValueError:
             pass
     all_ids = {**ids_from_note(n), **normalize_ids(ids)}
-    page_csl = page_record(page)
+    page_csl = csl_from_page(page) if page else None
     title = ""
     if title_search and not all_ids:
         t = (n.get("title") or "").strip()
