@@ -2033,7 +2033,7 @@ def test_find_references_opened_before_the_library_has_loaded_lists_the_papers_w
                                        "doi": "10.1000/kr-demo", "year": 2024})
     held = []
     ctx.route(re.compile(r"/api/graph(\?|$)"), lambda r: held.append(r))
-    page = open_app(ctx, server["base"], "window.__rbRefs || document.getElementById('btn-references')")
+    page = open_when(ctx, server["base"], "window.__rbRefs || document.getElementById('btn-references')")
     page.locator("#btn-references").click()
     ov = page.locator(".rx-ov")
     expect(ov).to_contain_text("No papers with a DOI or arXiv ID")
