@@ -32,15 +32,18 @@ so a paper is looked at again only when they change, or when the AI it needed wa
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
 import threading
+import time
 import unicodedata
+from pathlib import Path
 
 from fastapi import HTTPException
 
-from . import applog
+from . import applog, fsio
 
 PAGE_CHARS = 9000
 PAGES = 3
@@ -241,8 +244,7 @@ def _apply(nid: str, found: dict, fields: dict) -> None:
         if found.get("year") and not m.get("year"):
             upd["year"] = found["year"]
         if upd:
-            for k, v in upd.items():
-                m[k] = v
+            m.update(upd)
             store.save(m)
             fields.update(upd)
 
@@ -321,20 +323,18 @@ _mem_lock = threading.Lock()
 
 
 def _sig(n: dict) -> str:
-    import hashlib
     key = json.dumps([n.get("title") or "", n.get("authors") or [], n.get("doi") or ""], ensure_ascii=False)
     return hashlib.sha1(key.encode("utf-8")).hexdigest()[:16]
 
 
 def _checked_path():
-    from pathlib import Path
     d = Path(ctx.store.root) / "state"
     d.mkdir(parents=True, exist_ok=True)
     return d / CHECKED
 
 
 def _checked() -> dict:
-    from . import fsio
+
     try:
         return fsio.load_json(_checked_path())
     except OSError:
@@ -342,7 +342,7 @@ def _checked() -> dict:
 
 
 def _remember(nid: str) -> None:
-    from . import fsio
+
     with _mem_lock:
         try:
             sig = _sig(ctx.store.get(nid))
@@ -370,9 +370,10 @@ def check_quietly(nid: str, ai: bool = True) -> None:
         print(f"[research_brain] details check skipped for {nid}: {applog.why(e)}")
 
 
-def check_library(delay: float = 0, ai: bool = False) -> dict:
-    """Every paper that looks wrong and hasn't been checked as it is now, queued (one at a time)."""
-    seen = _checked()
+def check_library(delay: float = 0, ai: bool = False, again: bool = False) -> dict:
+    """Every paper that looks wrong and hasn't been checked as it is now (again: checked or not), queued (one at a
+    time)."""
+    seen = {} if again else _checked()
     todo = [n["id"] for n in ctx.store.all() if suspect(n) and seen.get(n["id"]) != _sig(n)]
     for nid in todo:
         later(nid, delay=delay, ai=ai)
@@ -407,14 +408,13 @@ def _ai_allowed_here() -> bool:
 
 def auto() -> bool:
     """Checks after imports are on (RB_DETAILS_AUTO=0 turns them off, as the tests do)."""
-    import os
     return os.environ.get("RB_DETAILS_AUTO", "1") != "0"
 
 
 def later(nid: str, delay: float | None = None, ai: bool | None = None) -> None:
     """Queue one paper's check. ai: may the AI read its first pages (default: yes, unless inside no_ai())."""
     global _worker
-    import time
+
     if not auto():
         return
     ai = _ai_allowed_here() if ai is None else bool(ai)
@@ -432,7 +432,7 @@ def later(nid: str, delay: float | None = None, ai: bool | None = None) -> None:
 
 
 def _work() -> None:
-    import time
+
     while True:
         with _cv:
             while not _queue:
@@ -449,10 +449,7 @@ def _work() -> None:
 
 
 def check_all() -> dict:
-    todo = [n["id"] for n in ctx.store.all() if suspect(n)]
-    for nid in todo:
-        later(nid, delay=0, ai=True)  # you pressed it: the AI reads the pages where it's needed
-    return {"queued": len(todo)}
+    return check_library(ai=True, again=True)  # you pressed it: the AI reads the pages where it's needed
 
 
 # after the app starts: the window, the index and the lookups go first

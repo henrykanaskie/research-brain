@@ -17,12 +17,11 @@ from __future__ import annotations
 import difflib
 import re
 import threading
-import unicodedata
 
 from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
-from . import fsio, privacy
+from . import details, fsio, paths, privacy
 
 TITLE_MIN = 0.92
 _lock = threading.Lock()
@@ -41,23 +40,19 @@ def norm_title(t: str) -> str:
     t = str(t or "")
     t = re.sub(r"\\([A-Za-z]+)", lambda m: " " + _TEX.get(m.group(1), "") + " ", t)  # \vec, \mathrm... go
     t = "".join(_UNI.get(ch, ch) for ch in t)
-    t = unicodedata.normalize("NFKD", t)
-    t = "".join(ch for ch in t if not unicodedata.combining(ch)).lower()
-    t = re.sub(r"[^a-z0-9]+", " ", t)
+    t = re.sub(r"[^a-z0-9]+", " ", details._fold(t))
     t = re.sub(r"\b(\w+?)s\b", r"\1", t)  # "thrusters" and "thruster"
     return " ".join(t.split())
 
 
 def surname(a: str) -> str:
-    a = unicodedata.normalize("NFKD", str(a or ""))
-    a = "".join(ch for ch in a if not unicodedata.combining(ch))
-    a = re.sub(r"[\d*†‡§]+", " ", a).strip()
+    a = re.sub(r"[\d*†‡§]+", " ", details._fold(a)).strip()
     if "," in a:  # "Mandal, Debraj"
         a = a.split(",", 1)[0]
     else:
         parts = a.split()
         a = parts[-1] if parts else ""
-    return re.sub(r"[^a-z]", "", a.lower())
+    return re.sub(r"[^a-z]", "", a)
 
 
 def _nums(t: str) -> list[str]:
@@ -103,8 +98,7 @@ def _pairs(store) -> set[tuple[str, str]]:
 def not_same(store, a: str, b: str) -> None:
     with _lock:
         pairs = _pairs(store) | {tuple(sorted((a, b)))}
-        from .paths import write_json_atomic
-        write_json_atomic(_path(store), {"pairs": sorted(list(p) for p in pairs)})
+        paths.write_json_atomic(_path(store), {"pairs": sorted(list(p) for p in pairs)})
 
 
 def duplicates_of(store, nid: str, notes: list[dict] | None = None) -> list[dict]:
