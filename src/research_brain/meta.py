@@ -454,10 +454,8 @@ class MetaIndex:
         if not self.ok:
             return
         with self.lock:
-            try:
-                s = self.store.note_path(note["id"]).stat()
-                st = (s.st_mtime_ns, s.st_size)
-            except (OSError, KeyError):
+            st = self.store._seen(note["id"])
+            if st is None:
                 return
             self._self_writes[note["id"]] = (time.monotonic(), st)
             self._external.discard(note["id"])
@@ -505,14 +503,7 @@ class MetaIndex:
             for k in [k for k, (t, _) in self._self_writes.items() if now - t > SELF_WRITE_TTL]:
                 del self._self_writes[k]
             hit = self._self_writes.get(nid)
-            if not hit:
-                return False
-            try:
-                s = self.store.note_path(nid).stat()
-                cur = (s.st_mtime_ns, s.st_size)
-            except (OSError, KeyError):
-                cur = None
-            return cur == hit[1]
+            return bool(hit) and self.store._seen(nid) == hit[1]
 
     # ------------------------------------------------------------ queries
     def all(self) -> list[dict]:

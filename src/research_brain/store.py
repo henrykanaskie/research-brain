@@ -262,6 +262,10 @@ def _plain(v):
     return v
 
 
+def _no_fields() -> dict:
+    return {k: list(v) if isinstance(v, list) else v for k, v in FIELDS_DEFAULTS.items()}
+
+
 class Store:
     def __init__(self, root: Path):
         from .layout import Layout, note_name
@@ -484,7 +488,7 @@ class Store:
                     meta = {}
                     yaml_error = yaml_why(e)
                 body = raw[end + 5:]
-        note = {k: (list(v) if isinstance(v, list) else v) for k, v in FIELDS_DEFAULTS.items()}
+        note = _no_fields()
         for k in FIELDS_DEFAULTS:
             if k in meta and meta[k] is not None:
                 note[k] = meta[k]
@@ -643,9 +647,8 @@ class Store:
 
     def _seen(self, nid: str) -> tuple | None:
         try:
-            s = self.note_path(nid).stat()
-            return s.st_mtime_ns, s.st_size
-        except (KeyError, OSError):
+            return fsio.stamp(self.note_path(nid))
+        except KeyError:
             return None
 
     def save(self, note: dict, touch: bool = True, seen: tuple | None = None) -> dict:
@@ -734,7 +737,7 @@ class Store:
 
     def count(self) -> int:
         """How many notes there are, without copying them all (asked every 30 s)."""
-        if self.meta is not None and self.meta.ok:
+        if self._meta_ok():
             self.meta.sync()
             return len(self.meta.notes)
         return len(self.all())
@@ -772,7 +775,7 @@ class Store:
 
     def create(self, fields: dict) -> dict:
         with self.lock:
-            note = {k: (list(v) if isinstance(v, list) else v) for k, v in FIELDS_DEFAULTS.items()}
+            note = _no_fields()
             note["body"] = ""
             for k, v in fields.items():
                 if k in FIELDS_DEFAULTS or k == "body":

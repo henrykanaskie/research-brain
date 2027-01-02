@@ -37,7 +37,7 @@ import threading
 import uuid
 from pathlib import Path
 
-from . import fsio
+from . import fsio, paths
 
 CONFIG = "linked.json"
 SKIP_DIRS = {"Removed from library", "$RECYCLE.BIN", "node_modules", "__MACOSX"}
@@ -70,11 +70,7 @@ class Links:
     # ------------------------------------------------------------ the file
     def data(self) -> dict:
         with self.lock:
-            try:
-                st = self.path.stat()
-                stamp = (st.st_mtime_ns, st.st_size)
-            except OSError:
-                stamp = None
+            stamp = fsio.stamp(self.path)
             if self._data is None or stamp != self._stamp:
                 try:
                     d = fsio.load_json(self.path)
@@ -92,19 +88,13 @@ class Links:
             return self._data
 
     def save(self, d: dict) -> None:
-        from .paths import write_json_atomic
         with self.lock:
             try:
-                write_json_atomic(self.path, d)
+                paths.write_json_atomic(self.path, d)
             except OSError:  # d is the list in use, changed: it goes on as it is on the disk
                 self._data, self._stamp = json.loads(self._saved), None
                 raise
-            self._data, self._saved = d, json.dumps(d)
-            try:
-                st = self.path.stat()
-                self._stamp = (st.st_mtime_ns, st.st_size)
-            except OSError:
-                self._stamp = None
+            self._data, self._saved, self._stamp = d, json.dumps(d), fsio.stamp(self.path)
 
     # ------------------------------------------------------------ folders
     def folders(self) -> list[dict]:

@@ -91,7 +91,7 @@ def write_atomic(path, data, tmp=None) -> None:
     open just before (a cloud file that isn't on this computer yet, one another program holds): what was read from it
     was nothing, and that would take the place of all that is in it."""
     path = long(path)
-    if (odd := ODD.get(str(path))) and _as_it_is(path):  # (one you took away leaves room for a new one)
+    if (odd := ODD.get(str(path))) and stamp(path):  # (one you took away leaves room for a new one)
         raise odd[1]
     if str(path) in _UNREAD:
         raise OSError(errno.EBUSY, "it could not be read", str(path))
@@ -215,7 +215,8 @@ def whole_characters(value):
     return value
 
 
-def _as_it_is(path) -> tuple | None:
+def stamp(path) -> tuple[int, int] | None:
+    """A file's time and size, by which a change of it is seen. None: it can't be looked at, or is not there."""
     try:
         st = os.stat(long(path))
     except OSError:
@@ -225,7 +226,7 @@ def _as_it_is(path) -> tuple | None:
 
 def odd() -> list[str]:
     """What to tell you of the files that hold something else than the app's own do, for as long as they are as they were."""
-    return [str(e) for path, (was, e) in list(ODD.items()) if _as_it_is(path) == was]
+    return [str(e) for path, (was, e) in list(ODD.items()) if stamp(path) == was]
 
 
 def _ours(path, key: str, data, kind) -> bool:
@@ -236,7 +237,7 @@ def _ours(path, key: str, data, kind) -> bool:
         ODD.pop(key, None)
         return True
     if stateshape.shape_at(path) is not None:
-        ODD[key] = _as_it_is(path), paths.Odd(path)
+        ODD[key] = stamp(path), paths.Odd(path)
         raise ODD[key][1]
     return False
 
@@ -339,7 +340,6 @@ def long(path, always: bool = False):
     """The path as Windows opens it however long it is. Past about 260 characters a path can be opened only with the
     "\\\\?\\" prefix, unless the computer has long paths switched on (Windows 11 has them off unless someone changed it).
     always: prefix it even when short (a folder to walk, whose files may be deeper). Elsewhere: the path as it is."""
-    from pathlib import Path
     s = str(path)
     if not WINDOWS or s.startswith("\\\\?\\") or (len(s) < 240 and not always):
         return Path(path)
