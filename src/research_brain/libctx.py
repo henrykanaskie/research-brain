@@ -176,15 +176,16 @@ def resolve(text: str, papers: list[dict], limit: int = MAX_NAMED) -> list[str]:
         if i in out:
             continue
         out.append(i)
-        p = by[i]
-        first = surname((p.get("authors") or [""])[0])
-        for j in order:  # the series: same first author and year (Khakoo 1996 I and II)
-            o = by[j]
-            if j not in out and first and surname((o.get("authors") or [""])[0]) == first and o.get("year") == p.get("year"):
-                out.append(j)
+        out += [j for j in order if j not in out and _series(by[i], by[j])]
         if len(out) >= limit:
             break
     return out[:limit]
+
+
+def _series(p: dict, o: dict) -> bool:
+    """Two parts of a series: the same first author and year (Khakoo 1996 I and II)."""
+    first = surname((p.get("authors") or [""])[0])
+    return bool(first) and o.get("year") == p.get("year") and surname((o.get("authors") or [""])[0]) == first
 
 
 def with_series(ids: list[str], papers: list[dict], limit: int = MAX_NAMED) -> list[str]:
@@ -195,12 +196,7 @@ def with_series(ids: list[str], papers: list[dict], limit: int = MAX_NAMED) -> l
         if i not in by or i in out:
             continue
         out.append(i)
-        p = by[i]
-        first = surname((p.get("authors") or [""])[0])
-        for o in papers:
-            if (o["id"] not in out and first and o.get("year") == p.get("year")
-                    and surname((o.get("authors") or [""])[0]) == first):
-                out.append(o["id"])
+        out += [j for j, o in by.items() if j not in out and _series(by[i], o)]
     return out[:limit]
 
 

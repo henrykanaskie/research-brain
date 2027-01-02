@@ -187,54 +187,43 @@ def heavy_job():
             _heavy.set(False)
 
 
+_TOO_HARD = ("-high", "-xhigh")
+
+
 def _pick_flagship_from_list(backend_id: str, models: list[str], current: str) -> str:
     """Pick the Opus-level model (medium effort, avoiding -high/-xhigh over-thinking) in the user's current pool."""
+    def best(pool: list[str], *preds) -> str:  # the first model that meets the first of preds that one meets
+        return next((m for pred in preds for m in pool if pred(m.lower())), "")
+
+    def named(word: str):
+        return lambda m: word in m and not m.endswith(_TOO_HARD)
+
+    def strong_pro(m: str) -> bool:
+        return "pro" in m and not any(w in m for w in ("flash", "lite", *_TOO_HARD))
+
     if not models:
         return ""
     cur = (current or "").lower()
     if backend_id == "antigravity":
         if "claude" in cur:
             pool = [m for m in models if "claude" in m.lower()]
-            for pred in (
-                lambda m: "opus" in m.lower() and m.lower().endswith("-medium"),
-                lambda m: "opus" in m.lower() and not m.lower().endswith(("-high", "-xhigh")),
-                lambda m: "opus" in m.lower(),
-            ):
-                hit = next((m for m in pool if pred(m)), "")
-                if hit:
-                    return hit
-            return pool[0] if pool else ""
+            return best(pool, lambda m: "opus" in m and m.endswith("-medium"), named("opus"), lambda m: "opus" in m,
+                        lambda m: True)
         if "gpt" in cur or "o3" in cur or "o4" in cur:
             pool = [m for m in models if any(k in m.lower() for k in ("gpt", "o3", "o4"))]
-            hit = next((m for m in pool if not any(w in m.lower() for w in ("mini", "nano", "-high", "-xhigh"))), "")
-            return hit or (pool[0] if pool else "")
+            return best(pool, lambda m: not any(w in m for w in ("mini", "nano", *_TOO_HARD)), lambda m: True)
         # Gemini pool: prefer neon (medium), then hydrogen (medium), then pro — never -high/-xhigh/-flash/-lite
         pool = [m for m in models if "gemini" in m.lower() and "orchestrator" not in m.lower()] or list(models)
-        for pred in (
-            lambda m: "neon" in m.lower() and m.lower().endswith("-medium"),
-            lambda m: "neon" in m.lower() and not m.lower().endswith(("-high", "-xhigh", "-low")),
-            lambda m: "neon" in m.lower() and not m.lower().endswith(("-high", "-xhigh")),
-            lambda m: "hydrogen" in m.lower() and m.lower().endswith("-medium"),
-            lambda m: "hydrogen" in m.lower() and not m.lower().endswith(("-high", "-xhigh", "-low")),
-            lambda m: "hydrogen" in m.lower() and not m.lower().endswith(("-high", "-xhigh")),
-            lambda m: "pro" in m.lower() and not any(w in m.lower() for w in ("flash", "lite", "-high", "-xhigh")),
-            lambda m: m.lower().endswith("-medium"),
-        ):
-            hit = next((m for m in pool if pred(m)), "")
-            if hit:
-                return hit
-        return pool[0]
+        return best(pool,
+                    lambda m: "neon" in m and m.endswith("-medium"),
+                    lambda m: named("neon")(m) and not m.endswith("-low"),
+                    named("neon"),
+                    lambda m: "hydrogen" in m and m.endswith("-medium"),
+                    lambda m: named("hydrogen")(m) and not m.endswith("-low"),
+                    named("hydrogen"), strong_pro, lambda m: m.endswith("-medium"), lambda m: True)
     # Generic CLI providers (codex, copilot, cursor, opencode, qwen): pick strongest non-mini/flash/haiku model
-    for pred in (
-        lambda m: "opus" in m.lower() and not m.lower().endswith(("-high", "-xhigh")),
-        lambda m: "opus" in m.lower(),
-        lambda m: "pro" in m.lower() and not any(w in m.lower() for w in ("flash", "lite", "-high", "-xhigh")),
-        lambda m: not any(w in m.lower() for w in ("mini", "nano", "haiku", "flash", "lite", "small", "-high", "-xhigh")),
-    ):
-        hit = next((m for m in models if pred(m)), "")
-        if hit:
-            return hit
-    return ""
+    return best(models, named("opus"), lambda m: "opus" in m, strong_pro,
+                lambda m: not any(w in m for w in ("mini", "nano", "haiku", "flash", "lite", "small", *_TOO_HARD)))
 
 
 def flagship_model(backend_id: str) -> str:

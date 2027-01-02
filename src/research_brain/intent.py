@@ -137,11 +137,7 @@ CORRECTION = re.compile(
 SEE_DATA = re.compile(r"\b(see|look at|looks? like|plotted|picture|visual(?:ly|i[sz]e)?|side by side|breakdown|"
                       r"together|compar(?:e|ing|ison)|where it (?:peaks|drops|rises)|diverge|jumps? out|spot)\b", re.I)
 
-# a request, not a question: one of these at the start of a sentence, or a polite request anywhere
-ASK_START = (r"(?:please\s+)?(make|create|draw|plot|graph|chart|show|visuali[sz]e|generate|build|sketch|design|"
-             r"produce|render|give|turn|convert|put|lay|map|illustrate|animate|simulate|prepare|write|code|compute|"
-             r"calculate|fit|run|do|estimate|test|outline|walk me through|let me|help me|compare|i want|i need|"
-             r"i'?d like|we need|a |an |the )\b")
+# a request, not a question: a polite one, anywhere
 ASK_ANY = re.compile(r"\b(can you|could you|would you|will you|please|i want|i need|i'?d like|i'?d love|let me|help me|"
                      r"give me|show me|make me|build me|for me|can i see|can we see|could we have|can we have|"
                      r"would (?:be great|help|save)|look like plotted)\b", re.I)
@@ -201,8 +197,7 @@ def figure_again(question: str, history: list[dict] | None) -> dict | None:
     q = " ".join(str(question or "").split())
     if not q or len(q) > 600 or q.endswith("?") or EXPLAIN.match(q) or NEG.search(q):
         return None
-    last = next((h for h in reversed(history or []) if isinstance(h, dict) and h.get("role") == "assistant"), None)
-    if not (last and DRAWN_BLOCK.search(str(last.get("content") or ""))):
+    if not DRAWN_BLOCK.search(_last_answer(history)):
         return None
     if not (CORRECTION.search(q) or DETAIL_WORDS.search(q)):
         return None
@@ -645,8 +640,7 @@ def wants_formats(question: str, make: str | None = None, history: list[dict] | 
         return True
     if figure_again(q, history):
         return True
-    last = next((h for h in reversed(history or []) if isinstance(h, dict) and h.get("role") == "assistant"), None)
-    return bool(last and FIGURE_BLOCK.search(str(last.get("content") or "")) and REFERS_BACK.search(q))
+    return bool(FIGURE_BLOCK.search(_last_answer(history)) and REFERS_BACK.search(q))
 
 
 # ---------------------------------------------------------------- how much to read before making something

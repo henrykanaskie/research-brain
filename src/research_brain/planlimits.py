@@ -759,18 +759,18 @@ def check(provider: str) -> dict | None:
     now = time.time()
     acks = _load()["acks"]
     for w in wins:
-        if w.get("status") == "rejected":  # reached: nothing to ask, it says when it resets
-            return {"code": "usage_buffer", "reached": True, "provider": provider, "name": st["name"], "window": w["window"],
-                    "label": w["label"], "used": w["used"], "resets_at": w.get("resets_at"), "source": w["source"],
-                    "kind": w["kind"], "message": f"Your {st['name']} {w['label'].lower()} limit is reached."}
+        reached = w.get("status") == "rejected"
+        held = {"code": "usage_buffer", "reached": reached, "provider": provider, "name": st["name"], "window": w["window"],
+                "label": w["label"], "used": w["used"], "resets_at": w.get("resets_at"), "source": w["source"],
+                "kind": w["kind"]}
+        if reached:  # nothing to ask, it says when it resets
+            return {**held, "message": f"Your {st['name']} {w['label'].lower()} limit is reached."}
         if buf <= 0 or w["used"] < 1.0 - buf - 1e-9:
             continue
         if (acks.get(_ack_key(provider, w["window"], w.get("resets_at"))) or 0) > now:
             continue
         pct = round(w["used"] * 100)
-        return {"code": "usage_buffer", "reached": False, "provider": provider, "name": st["name"], "window": w["window"],
-                "label": w["label"], "used": w["used"], "resets_at": w.get("resets_at"), "source": w["source"],
-                "kind": w["kind"], "buffer": buf,
+        return {**held, "buffer": buf,
                 "message": (f"You've used {'about ' if w['kind'] == 'estimate' else ''}{pct}% of your {st['name']} "
                             f"{w['label'].lower()}, so this request was held back to keep the rest of it.")}
     return None

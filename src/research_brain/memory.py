@@ -380,12 +380,16 @@ class Memory:
             print(f"[research_brain] memory: couldn't check for private notes: {applog.why(e)}")
             raise MemoryError("research brain can't tell just now whether that comes from a private note, so it was not kept") from e
 
-    def remember(self, text: str, sources) -> dict:
-        """The agent's one write: append a finding. Validates everything first."""
+    def _checked(self, text: str, sources) -> tuple[str, list[dict]]:
         clean = check_text(text)
         srcs = self._validate_sources(sources)
         if self._private(clean, srcs):
             raise MemoryError("that finding comes from a private note; private notes stay out of memory")
+        return clean, srcs
+
+    def remember(self, text: str, sources) -> dict:
+        """The agent's one write: append a finding. Validates everything first."""
+        clean, srcs = self._checked(text, sources)
         with self._locked():
             entries, summary = self.findings()
             if any(_norm(e["text"]) == _norm(clean) for e in entries):
@@ -407,10 +411,7 @@ class Memory:
 
     def propose(self, text: str, sources) -> dict:
         """The agent's one write: a finding, checked like remember(), put with the ones waiting for approval."""
-        clean = check_text(text)
-        srcs = self._validate_sources(sources)
-        if self._private(clean, srcs):
-            raise MemoryError("that finding comes from a private note; private notes stay out of memory")
+        clean, srcs = self._checked(text, sources)
         with self._locked():
             waiting = self.pending()
             if any(_norm(e["text"]) == _norm(clean) for e in [*self.findings()[0], *waiting]):
