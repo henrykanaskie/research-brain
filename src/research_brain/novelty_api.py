@@ -82,13 +82,18 @@ def _asker(nid: str, purpose: str):
     return ask
 
 
-def _subject(note_id: str, text: str) -> tuple[dict | None, str, str]:
+def _subject(body: PlanIn) -> tuple[dict | None, str, str]:
     """(the note or None, title, idea) for a check of a note, the text selected in it, or text typed in Ask."""
-    if note_id:
-        n = _note(note_id)
-        title, idea = novelty.idea_of(n, text)
-        return n, title, idea
-    return None, "", novelty.typed_idea(text)
+    n, title = None, ""
+    if body.note_id:
+        n = _note(body.note_id)
+        title, idea = novelty.idea_of(n, body.text)
+    else:
+        idea = novelty.typed_idea(body.text)
+    if len(f"{title} {idea}".strip()) < 8:
+        raise HTTPException(400, "Describe the subject first: a sentence or two on what you want the literature on." if body.kind == "topic"
+                            else "Describe the idea first: a sentence or two on the problem and how you'd go at it.")
+    return n, title, idea
 
 
 def _family() -> str:
@@ -119,10 +124,7 @@ def _purpose(kind: str, depth: str) -> str:
 
 @router.post("/api/novelty/plan")
 def api_novelty_plan(body: PlanIn):
-    n, title, idea = _subject(body.note_id, body.text)
-    if len(f"{title} {idea}".strip()) < 8:
-        raise HTTPException(400, "Describe the subject first: a sentence or two on what you want the literature on." if body.kind == "topic"
-                            else "Describe the idea first: a sentence or two on the problem and how you'd go at it.")
+    n, title, idea = _subject(body)
     acc = _access(n)
     p, why = None, ""
     if acc["ai"] and body.use_ai:
@@ -139,22 +141,14 @@ def api_novelty_plan(body: PlanIn):
             "plan_error": why, "from_selection": bool(n and body.text.strip()), "typed": n is None, **acc}
 
 
-class StartIn(BaseModel):
-    note_id: str = ""
-    text: str = ""
+class StartIn(PlanIn):
     parts: list = []
     queries: list[str] = []
-    use_ai: bool = True
-    kind: str = "novelty"
-    depth: str = "quick"
 
 
 @router.post("/api/novelty", status_code=202)
 def api_novelty_start(body: StartIn):
-    n, title, idea = _subject(body.note_id, body.text)
-    if len(f"{title} {idea}".strip()) < 8:
-        raise HTTPException(400, "Describe the subject first: a sentence or two on what you want the literature on." if body.kind == "topic"
-                            else "Describe the idea first: a sentence or two on the problem and how you'd go at it.")
+    n, title, idea = _subject(body)
     acc = _access(n)
     parts = body.parts or novelty.plan(title, idea)["parts"]
     nid = n["id"] if n else ""
@@ -184,21 +178,23 @@ def api_novelty_list(note_id: str = ""):
     return {"runs": runs, "running": len(novelty.RUNNING)}
 
 
-@router.get("/api/novelty/runs/{rid}")
-def api_novelty_run(rid: str):
+def _run(rid: str) -> dict:
     r = novelty.get(ctx.store, rid)
     if r is None:
         raise HTTPException(404, "No such novelty check")
     return r
 
 
+@router.get("/api/novelty/runs/{rid}")
+def api_novelty_run(rid: str):
+    return _run(rid)
+
+
 @router.get("/api/novelty/runs/{rid}/record")
 def api_novelty_record(rid: str, format: str = ""):
     """A deep run's record for a methods section: the paragraph, the flow of records and the searches, every
     number read from the stored run (one it did not keep is null, "not recorded" in the prose)."""
-    r = novelty.get(ctx.store, rid)
-    if r is None:
-        raise HTTPException(404, "No such novelty check")
+    r = _run(rid)
     if r.get("status") == "running":
         raise HTTPException(409, "It is still running: the record is ready when it finishes.")
     try:
@@ -218,25 +214,21 @@ def api_novelty_record(rid: str, format: str = ""):
 
 @router.post("/api/novelty/runs/{rid}/stop")
 def api_novelty_stop(rid: str):
-    if novelty.get(ctx.store, rid) is None:
-        raise HTTPException(404, "No such novelty check")
+    _run(rid)
     return {"stopping": novelty.stop(rid)}
 
 
 @router.post("/api/novelty/runs/{rid}/resume", status_code=202)
 def api_novelty_resume(rid: str):
     """Resume an interrupted deep research / novelty run from its last saved checkpoint."""
-    r = novelty.get(ctx.store, rid)
-    if r is None:
-        raise HTTPException(404, "No such novelty check")
+    r = _run(rid)
     nid = r.get("note_id") or ""
     n = _note(nid) if nid else None
     acc = _access(n)
-    use_ai = bool(acc["ai"])
     try:
         row = novelty.resume(
             ctx.store, rid,
-            ask=_asker(nid, _purpose(r.get("kind") or "novelty", r.get("depth") or "thorough")) if use_ai else None,
+            ask=_asker(nid, _purpose(r.get("kind") or "novelty", r.get("depth") or "thorough")) if acc["ai"] else None,
             sim=_sim(), on_done=_announce, sources=ctx.sources, cites=ctx.cites, read=ctx.read,
             online=acc["online"],
         )
