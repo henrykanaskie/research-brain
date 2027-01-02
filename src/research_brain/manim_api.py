@@ -50,7 +50,7 @@ from fastapi import APIRouter, HTTPException
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
-from . import fsio, netgate, paths, procs, programs, renderbox
+from . import budget, fsio, netgate, paths, procs, programs, renderbox
 
 QUALITY_FLAGS = {
     "low": ("-ql", "480p15", 180),
@@ -101,23 +101,48 @@ SCENE_BASES = frozenset({
 
 _VID_RE = re.compile(r"^[a-f0-9]{16}$")
 
-_install_lock = threading.Lock()
-_install_state: dict = {
-    "installing": False,
-    "stage": "",
-    "log": [],
-    "error": "",
-    "done": False,
-}
 
-_latex_lock = threading.Lock()
-_latex_state: dict = {
-    "installing": False,
-    "stage": "",
-    "log": [],
-    "error": "",
-    "done": False,
-}
+class _Install:
+    """An install that runs in the background: how far it is, and what it said, for the page."""
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.state: dict = {"installing": False, "stage": "", "log": [], "error": "", "done": False}
+
+    def set(self, **change) -> None:
+        with self.lock:
+            self.state.update(change)
+
+    def log(self, line: str) -> None:
+        line = line.strip()
+        if line:
+            with self.lock:
+                self.state["log"] = [*self.state["log"], line][-80:]
+
+    def seen(self) -> dict:
+        with self.lock:
+            return {**self.state, "log": self.state["log"][-25:]}
+
+    def start(self, work, name: str) -> dict:
+        with self.lock:
+            if self.state["installing"]:
+                return public_status()
+            self.state.update(installing=True, stage="Starting…", log=[], error="", done=False)
+        threading.Thread(target=work, name=name, daemon=True).start()
+        return public_status()
+
+    def run(self, cmd: list[str], timeout: float, env: dict | None = None) -> tuple[int, list[str]]:
+        """A program to its end, each line it prints logged: (its exit code, the lines)."""
+        proc = subprocess.Popen(cmd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        said = []
+        for line in proc.stdout:
+            self.log(line)
+            said.append(line.strip())
+        return proc.wait(timeout=timeout), said
+
+
+_manim, _latex = _Install(), _Install()
+_install_state, _latex_state = _manim.state, _latex.state
 
 # One TinyTeX release, by platform: (file, SHA-256 as GitHub lists it). A new TeX Live comes out each spring, and
 # tlmgr then installs packages only for the new one: move this to a release of the new year.
@@ -156,18 +181,11 @@ def _augmented_env() -> dict[str, str]:
     """Environment with native Homebrew bin & pkgconfig paths so GUI-launched macOS apps find cairo/pango/brew."""
     env = dict(os.environ)
     if sys.platform == "darwin":
-        extra_bin = []
-        extra_pc = []
         pref = _mac_brew_prefix()
-        for p in ([pref] if pref else [Path("/opt/homebrew"), Path("/usr/local")]):
-            if (p / "bin").exists():
-                extra_bin.append(str(p / "bin"))
-            if (p / "lib" / "pkgconfig").exists():
-                extra_pc.append(str(p / "lib" / "pkgconfig"))
-        if extra_bin:
-            env["PATH"] = os.pathsep.join(extra_bin + ([env["PATH"]] if env.get("PATH") else []))
-        if extra_pc:
-            env["PKG_CONFIG_PATH"] = os.pathsep.join(extra_pc + ([env["PKG_CONFIG_PATH"]] if env.get("PKG_CONFIG_PATH") else []))
+        for key, sub in (("PATH", "bin"), ("PKG_CONFIG_PATH", "lib/pkgconfig")):
+            extra = [str(p / sub) for p in ([pref] if pref else [Path("/opt/homebrew"), Path("/usr/local")]) if (p / sub).exists()]
+            if extra:
+                env[key] = os.pathsep.join(extra + ([env[key]] if env.get(key) else []))
     return env
 
 
@@ -175,6 +193,16 @@ def _venv_python(venv_dir: Path) -> Path:
     if sys.platform == "win32":
         return venv_dir / "Scripts" / "python.exe"
     return venv_dir / "bin" / "python"
+
+
+def venv_homes(venv_dir: Path) -> list[Path]:
+    """The bin folder of the Python a virtual environment was made from (pyvenv.cfg, "home = <its bin folder>")."""
+    try:
+        lines = (venv_dir / "pyvenv.cfg").read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return []
+    pairs = (line.partition("=") for line in lines)
+    return [Path(val.strip()) for key, _, val in pairs if key.strip() == "home" and val.strip()]
 
 
 def _run_probe(cmd: list[str], timeout: float = 8.0) -> tuple[bool, str]:
@@ -197,16 +225,14 @@ def _imageio_ffmpeg_exe(py: Path) -> str:
 
 def _find_latex_bin_dir() -> tuple[str, str]:
     """Return (bin_dir, source) for LaTeX (managed TinyTeX first, then system PATH)."""
-    tdir = managed_tinytex_dir()
-    bin_root = tdir / "bin"
-    exe_names = ("pdflatex.exe", "xelatex.exe", "latex.exe") if sys.platform == "win32" else ("pdflatex", "xelatex", "latex")
+    bin_root = managed_tinytex_dir() / "bin"
+    names = ("pdflatex", "xelatex", "latex")
+    ext = ".exe" if sys.platform == "win32" else ""
     if bin_root.exists():
         for sub in bin_root.iterdir():
-            if sub.is_dir():
-                for name in exe_names:
-                    if (sub / name).exists():
-                        return str(sub), "managed"
-    for cmd in ("pdflatex", "xelatex", "latex"):
+            if sub.is_dir() and any((sub / f"{name}{ext}").exists() for name in names):
+                return str(sub), "managed"
+    for cmd in names:
         found = programs.find(cmd)
         if found:
             return str(Path(found).parent), "system"
@@ -219,31 +245,24 @@ def has_latex() -> bool:
 
 def detect_env() -> dict:
     """Detect whether Manim, ffmpeg, and LaTeX are available locally."""
-    vdir = managed_venv_dir()
-    vpy = _venv_python(vdir)
-    manim_py = ""
+    vpy = _venv_python(managed_venv_dir())
     manim_cmd: list[str] = []
-    manim_version = ""
-    source = ""
-    ffmpeg_exe = ""
+    manim_version = source = ffmpeg_exe = ""
 
-    if vpy.exists():
-        ok, out = _run_probe([str(vpy), "-m", "manim", "--version"], timeout=30.0)
+    def try_cmd(cmd: list[str], src: str) -> bool:
+        nonlocal manim_cmd, manim_version, source
+        ok, out = _run_probe([*cmd, "--version"], timeout=30.0)
         if ok:
-            manim_py = str(vpy)
-            manim_cmd = [str(vpy), "-m", "manim"]
+            manim_cmd, source = cmd, src
             manim_version = out.splitlines()[0].strip() if out else "installed"
-            source = "managed"
-            ffmpeg_exe = _imageio_ffmpeg_exe(vpy)
+        return ok
 
+    if vpy.exists() and try_cmd([str(vpy), "-m", "manim"], "managed"):
+        ffmpeg_exe = _imageio_ffmpeg_exe(vpy)
     if not manim_cmd:
         sys_manim = programs.find("manim")
         if sys_manim:
-            ok, out = _run_probe([sys_manim, "--version"], timeout=30.0)
-            if ok:
-                manim_cmd = [sys_manim]
-                manim_version = out.splitlines()[0].strip() if out else "installed"
-                source = "system"
+            try_cmd([sys_manim], "system")
 
     if not ffmpeg_exe:
         ffmpeg_exe = programs.find("ffmpeg")
@@ -251,25 +270,18 @@ def detect_env() -> dict:
             ffmpeg_exe = _imageio_ffmpeg_exe(vpy)
 
     latex_bin_dir, latex_source = _find_latex_bin_dir()
-    latex_ok = bool(latex_bin_dir)
-    has_manim = bool(manim_cmd)
-    has_ffmpeg = bool(ffmpeg_exe)
-    with _install_lock:
-        inst = dict(_install_state)
-        inst["log"] = list(_install_state["log"][-25:])
-    with _latex_lock:
-        linst = dict(_latex_state)
-        linst["log"] = list(_latex_state["log"][-25:])
+    has_manim, has_ffmpeg = bool(manim_cmd), bool(ffmpeg_exe)
+    inst, linst = _manim.seen(), _latex.seen()
     return {
         "ready": has_manim and has_ffmpeg,
         "has_manim": has_manim,
         "has_ffmpeg": has_ffmpeg,
-        "has_latex": latex_ok,
+        "has_latex": bool(latex_bin_dir),
         "latex_source": latex_source,
         "manim_version": manim_version,
         "source": source,
         "manim_cmd": manim_cmd,
-        "manim_py": manim_py,
+        "manim_py": str(vpy) if source == "managed" else "",
         "ffmpeg_exe": ffmpeg_exe,
         "latex_bin_dir": latex_bin_dir,
         "installing": inst["installing"],
@@ -286,8 +298,7 @@ def detect_env() -> dict:
 
 
 def public_status() -> dict:
-    env = detect_env()
-    return {k: v for k, v in env.items() if k not in ("manim_cmd", "manim_py", "ffmpeg_exe", "latex_bin_dir")}
+    return {k: v for k, v in detect_env().items() if k not in ("manim_cmd", "manim_py", "ffmpeg_exe", "latex_bin_dir")}
 
 
 def check_script(code: str, preferred_scene: str = "") -> tuple[str, list[str]]:
@@ -343,21 +354,6 @@ def check_script(code: str, preferred_scene: str = "") -> tuple[str, list[str]]:
     return chosen, errors
 
 
-def _append_log(line: str) -> None:
-    line = line.strip()
-    if not line:
-        return
-    with _install_lock:
-        _install_state["log"].append(line)
-        if len(_install_state["log"]) > 80:
-            _install_state["log"] = _install_state["log"][-80:]
-
-
-def _set_stage(stage: str) -> None:
-    with _install_lock:
-        _install_state["stage"] = stage
-
-
 def _run_install_worker() -> None:
     vdir = managed_venv_dir()
     vpy = _venv_python(vdir)
@@ -381,17 +377,10 @@ def _run_install_worker() -> None:
                         "Manim needs Cairo and Pango on macOS. Install Homebrew (https://brew.sh), "
                         "run 'brew install cairo pango pkg-config', then click Install Manim again."
                     )
-                _set_stage("Installing Cairo & Pango via Homebrew (one-time)…")
-                _append_log(f"Running {brew} install cairo pango pkg-config")
-                bproc = subprocess.Popen(
-                    [brew, "install", "cairo", "pango", "pkg-config"],
-                    env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-                )
-                assert bproc.stdout is not None
-                for line in bproc.stdout:
-                    _append_log(line)
-                brc = bproc.wait(timeout=600)
-                if brc != 0:
+                _manim.set(stage="Installing Cairo & Pango via Homebrew (one-time)…")
+                _manim.log(f"Running {brew} install cairo pango pkg-config")
+                rc, _ = _manim.run([brew, "install", "cairo", "pango", "pkg-config"], 600, env)
+                if rc != 0:
                     raise RuntimeError("Homebrew could not install cairo/pango/pkg-config. Check your network or run 'brew install cairo pango pkg-config' in Terminal.")
                 env = _augmented_env()
             if pref:
@@ -402,77 +391,36 @@ def _run_install_worker() -> None:
                 ])
                 env["PKG_CONFIG"] = str(pref / "bin" / "pkg-config")
 
-        _set_stage("Creating isolated Manim environment…")
-        _append_log(f"Creating venv at {vdir}")
+        _manim.set(stage="Creating isolated Manim environment…")
+        _manim.log(f"Creating venv at {vdir}")
         vdir.parent.mkdir(parents=True, exist_ok=True)
         r = subprocess.run([sys.executable, "-m", "venv", "--clear", str(vdir)],
                            env=env, capture_output=True, text=True, timeout=120)
         if r.returncode != 0 or not vpy.exists():
             raise RuntimeError((r.stderr or r.stdout or "Failed to create venv").strip())
 
-        _set_stage("Installing Manim and FFmpeg (~250 MB, one-time)…")
-        _append_log("Installing manim and imageio-ffmpeg via pip…")
-        proc = subprocess.Popen(
-            [str(vpy), "-m", "pip", "install", "--no-input", "--no-cache-dir", "--require-hashes", "-r", str(MANIM_REQUIREMENTS)],
-            env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-        )
-        assert proc.stdout is not None
-        err_lines: list[str] = []
-        for line in proc.stdout:
-            _append_log(line)
-            s = line.strip()
-            if s and ("error" in s.lower() or "failed" in s.lower() or "could not" in s.lower()):
-                err_lines.append(s)
-        rc = proc.wait(timeout=900)
+        _manim.set(stage="Installing Manim and FFmpeg (~250 MB, one-time)…")
+        _manim.log("Installing manim and imageio-ffmpeg via pip…")
+        rc, said = _manim.run([str(vpy), "-m", "pip", "install", "--no-input", "--no-cache-dir", "--require-hashes",
+                               "-r", str(MANIM_REQUIREMENTS)], 900, env)
         if rc != 0:
-            detail = err_lines[-1] if err_lines else f"pip install exited with status {rc}"
-            raise RuntimeError(detail[:300])
+            errors = [s for s in said if re.search("error|failed|could not", s.lower())]
+            raise RuntimeError((errors[-1] if errors else f"pip install exited with status {rc}")[:300])
 
-        _set_stage("Verifying Manim and FFmpeg…")
+        _manim.set(stage="Verifying Manim and FFmpeg…")
         ok, ver = _run_probe([str(vpy), "-m", "manim", "--version"], timeout=45.0)
         if not ok:
             raise RuntimeError("Manim installed but failed to start.")
-        _append_log(f"Ready: {ver.splitlines()[0] if ver else 'manim'}")
-        with _install_lock:
-            _install_state["done"] = True
-            _install_state["error"] = ""
-            _install_state["stage"] = "Ready"
+        _manim.log(f"Ready: {ver.splitlines()[0] if ver else 'manim'}")
+        _manim.set(done=True, error="", stage="Ready")
     except Exception as e:
-        with _install_lock:
-            _install_state["error"] = str(e)
-            _install_state["stage"] = "Failed"
+        _manim.set(error=str(e), stage="Failed")
     finally:
-        with _install_lock:
-            _install_state["installing"] = False
+        _manim.set(installing=False)
 
 
 def start_install() -> dict:
-    with _install_lock:
-        if _install_state["installing"]:
-            return public_status()
-        _install_state["installing"] = True
-        _install_state["stage"] = "Starting…"
-        _install_state["log"] = []
-        _install_state["error"] = ""
-        _install_state["done"] = False
-    t = threading.Thread(target=_run_install_worker, name="rb-manim-install", daemon=True)
-    t.start()
-    return public_status()
-
-
-def _append_latex_log(line: str) -> None:
-    line = line.strip()
-    if not line:
-        return
-    with _latex_lock:
-        _latex_state["log"].append(line)
-        if len(_latex_state["log"]) > 80:
-            _latex_state["log"] = _latex_state["log"][-80:]
-
-
-def _set_latex_stage(stage: str) -> None:
-    with _latex_lock:
-        _latex_state["stage"] = stage
+    return _manim.start(_run_install_worker, "rb-manim-install")
 
 
 def _tinytex_asset() -> tuple[str, str]:
@@ -485,23 +433,22 @@ def _tinytex_asset() -> tuple[str, str]:
     return TINYTEX[key]
 
 
-def _safe_extract_tar(archive: Path, dest: Path) -> None:
+def _check_inside(names, dest: Path) -> None:
     dest_res = dest.resolve()
+    for name in names:
+        if not (dest / name).resolve().is_relative_to(dest_res):
+            raise RuntimeError(f"Unsafe archive entry: {name}")
+
+
+def _safe_extract_tar(archive: Path, dest: Path) -> None:
     with tarfile.open(archive, "r:*") as tf:
-        for member in tf.getmembers():
-            target = (dest / member.name).resolve()
-            if not target.is_relative_to(dest_res):
-                raise RuntimeError(f"Unsafe archive entry: {member.name}")
+        _check_inside(tf.getnames(), dest)
         tf.extractall(dest)
 
 
 def _safe_extract_zip(archive: Path, dest: Path) -> None:
-    dest_res = dest.resolve()
     with zipfile.ZipFile(archive, "r") as zf:
-        for name in zf.namelist():
-            target = (dest / name).resolve()
-            if not target.is_relative_to(dest_res):
-                raise RuntimeError(f"Unsafe archive entry: {name}")
+        _check_inside(zf.namelist(), dest)
         zf.extractall(dest)
 
 
@@ -510,8 +457,8 @@ def _run_latex_install_worker() -> None:
     try:
         netgate.check("installing LaTeX")
         asset, sha256 = _tinytex_asset()
-        _set_latex_stage("Downloading TinyTeX (~100 MB, one-time)…")
-        _append_latex_log(f"Downloading {asset}")
+        _latex.set(stage="Downloading TinyTeX (~100 MB, one-time)…")
+        _latex.log(f"Downloading {asset}")
         tdir.parent.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(prefix="rb-tinytex-") as td:
             tpath = Path(td)
@@ -529,13 +476,13 @@ def _run_latex_install_worker() -> None:
                     done += len(chunk)
                     if total and done % (8 * 1024 * 1024) < 256 * 1024:
                         pct = min(100, int(done * 100 / total))
-                        _set_latex_stage(f"Downloading TinyTeX ({pct}%)…")
+                        _latex.set(stage=f"Downloading TinyTeX ({pct}%)…")
 
             if h.hexdigest() != sha256:
                 raise RuntimeError("The TinyTeX download is not the file research brain expects, so it was not installed. Try again.")
 
-            _set_latex_stage("Unpacking TinyTeX…")
-            _append_latex_log("Extracting archive…")
+            _latex.set(stage="Unpacking TinyTeX…")
+            _latex.log("Extracting archive…")
             extract_dir = tpath / "extracted"
             extract_dir.mkdir()
             if asset.endswith(".zip"):
@@ -557,43 +504,21 @@ def _run_latex_install_worker() -> None:
 
         tlmgr = Path(bin_dir) / ("tlmgr.bat" if sys.platform == "win32" else "tlmgr")
         if tlmgr.exists():
-            _set_latex_stage("Installing Manim LaTeX packages (dvisvgm, standalone, preview)…")
-            _append_latex_log("Running tlmgr install " + " ".join(_MANIM_TEX_PKGS))
-            proc = subprocess.Popen(
-                [str(tlmgr), "install", *_MANIM_TEX_PKGS],
-                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-            )
-            assert proc.stdout is not None
-            for line in proc.stdout:
-                _append_latex_log(line)
-            proc.wait(timeout=300)
+            _latex.set(stage="Installing Manim LaTeX packages (dvisvgm, standalone, preview)…")
+            _latex.log("Running tlmgr install " + " ".join(_MANIM_TEX_PKGS))
+            _latex.run([str(tlmgr), "install", *_MANIM_TEX_PKGS], 300)
 
-        _set_latex_stage("Ready")
-        _append_latex_log("TinyTeX ready for Manim MathTex.")
-        with _latex_lock:
-            _latex_state["done"] = True
-            _latex_state["error"] = ""
+        _latex.set(stage="Ready")
+        _latex.log("TinyTeX ready for Manim MathTex.")
+        _latex.set(done=True, error="")
     except Exception as e:
-        with _latex_lock:
-            _latex_state["error"] = str(e)
-            _latex_state["stage"] = "Failed"
+        _latex.set(error=str(e), stage="Failed")
     finally:
-        with _latex_lock:
-            _latex_state["installing"] = False
+        _latex.set(installing=False)
 
 
 def start_latex_install() -> dict:
-    with _latex_lock:
-        if _latex_state["installing"]:
-            return public_status()
-        _latex_state["installing"] = True
-        _latex_state["stage"] = "Starting…"
-        _latex_state["log"] = []
-        _latex_state["error"] = ""
-        _latex_state["done"] = False
-    t = threading.Thread(target=_run_latex_install_worker, name="rb-tinytex-install", daemon=True)
-    t.start()
-    return public_status()
+    return _latex.start(_run_latex_install_worker, "rb-tinytex-install")
 
 
 def _video_dir(vault_root: Path) -> Path:
@@ -610,14 +535,9 @@ def _prepare_ffmpeg_shim(ffmpeg_exe: str, bin_dir: Path) -> None:
     if not src.exists():
         return
     bin_dir.mkdir(parents=True, exist_ok=True)
-    if sys.platform == "win32":
-        dst = bin_dir / "ffmpeg.exe"
-        if not dst.exists():
-            shutil.copy2(src, dst)
-    else:
-        dst = bin_dir / "ffmpeg"
-        if not dst.exists():
-            os.symlink(src, dst)
+    dst = bin_dir / ("ffmpeg.exe" if sys.platform == "win32" else "ffmpeg")
+    if not dst.exists():
+        shutil.copy2(src, dst) if sys.platform == "win32" else os.symlink(src, dst)
 
 
 def _clean_error(stderr: str, stdout: str) -> tuple[str, bool]:
@@ -643,13 +563,8 @@ def _tool_dirs(env_info: dict) -> list[str]:
             continue
         for p in dict.fromkeys((Path(exe).absolute(), Path(exe).resolve())):
             add(p)
-            try:  # a virtual environment: the Python it was made from (pyvenv.cfg, "home = <its bin folder>")
-                for line in (p.parent.parent / "pyvenv.cfg").read_text(encoding="utf-8", errors="replace").splitlines():
-                    key, _, val = line.partition("=")
-                    if key.strip() == "home" and val.strip():
-                        add((Path(val.strip()) / "python").resolve() if sys.platform != "win32" else Path(val.strip()) / "python.exe")
-            except OSError:
-                pass
+            for bin_dir in venv_homes(p.parent.parent):
+                add((bin_dir / "python").resolve() if sys.platform != "win32" else bin_dir / "python.exe")
     if env_info.get("latex_bin_dir"):  # <TeX root>/bin/<platform>
         dirs.append(Path(env_info["latex_bin_dir"]).parent.parent)
     return sorted({str(d.resolve()) for d in dirs if d.resolve() != home and d.resolve() not in home.parents})
@@ -676,17 +591,13 @@ def render_scene(code: str, quality: str, vault_root: Path, *, scene: str = "", 
     vid = hashlib.sha256(f"{q}\n{scene_name}\n{code}".encode("utf-8")).hexdigest()[:16]
     out_dir = _video_dir(vault_root)
     out_mp4 = out_dir / f"{vid}.mp4"
+
+    def rendered(seconds: float, cached: bool) -> dict:
+        return {"ok": True, "id": vid, "url": f"/api/manim/video/{vid}.mp4", "scene": scene_name, "quality": q,
+                "duration_s": seconds, "size_bytes": out_mp4.stat().st_size, "cached": cached}
+
     if out_mp4.exists() and out_mp4.stat().st_size > 0 and not force:
-        return {
-            "ok": True,
-            "id": vid,
-            "url": f"/api/manim/video/{vid}.mp4",
-            "scene": scene_name,
-            "quality": q,
-            "duration_s": 0.0,
-            "size_bytes": out_mp4.stat().st_size,
-            "cached": True,
-        }
+        return rendered(0.0, True)
 
     t0 = time.monotonic()
     tpath = Path(tempfile.mkdtemp(prefix="rb-manim-"))
@@ -697,19 +608,10 @@ def render_scene(code: str, quality: str, vault_root: Path, *, scene: str = "", 
         bin_dir = tpath / "bin"
         _prepare_ffmpeg_shim(env_info["ffmpeg_exe"], bin_dir)
 
-        path_parts = []
-        if bin_dir.exists():
-            path_parts.append(str(bin_dir))
-        if env_info.get("latex_bin_dir"):
-            path_parts.append(env_info["latex_bin_dir"])
-        if os.environ.get("PATH"):
-            path_parts.append(os.environ["PATH"])
+        path_parts = [str(bin_dir) if bin_dir.exists() else "", env_info.get("latex_bin_dir"), os.environ.get("PATH")]
         run_env = {
-            "PATH": os.pathsep.join(path_parts),
-            "HOME": str(tpath),
-            "TMPDIR": str(tpath),
-            "TEMP": str(tpath),
-            "TMP": str(tpath),
+            "PATH": os.pathsep.join(p for p in path_parts if p),
+            **dict.fromkeys(("HOME", "TMPDIR", "TEMP", "TMP"), str(tpath)),
             "PYTHONUTF8": "1",
             "MPLBACKEND": "Agg",
         }
@@ -729,9 +631,8 @@ def render_scene(code: str, quality: str, vault_root: Path, *, scene: str = "", 
             scene_name,
         ]
         cmd = renderbox.wrap(cmd, tpath, _tool_dirs(env_info), [paths.user_data_dir(), vault_root, *private])
-        kw: dict = {"cwd": str(tpath), "env": run_env, "stdout": subprocess.PIPE, "stderr": subprocess.PIPE, "text": True,
-                    **procs.popen_kwargs()}
-        proc = subprocess.Popen(cmd, **kw)
+        proc = subprocess.Popen(cmd, cwd=str(tpath), env=run_env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                                **procs.popen_kwargs())
         try:
             stdout, stderr = proc.communicate(timeout=timeout_s)
         except subprocess.TimeoutExpired:
@@ -750,29 +651,15 @@ def render_scene(code: str, quality: str, vault_root: Path, *, scene: str = "", 
             return {"ok": False, "error": err_msg, "latex_hint": hint}
 
         # Find the rendered mp4 inside media_dir/videos/scene/<quality>/<SceneName>.mp4
-        candidates = sorted(
-            (p for p in media_dir.rglob("*.mp4") if "partial_movie_files" not in p.parts),
-            key=lambda p: p.stat().st_mtime,
-            reverse=True,
-        )
+        candidates = [p for p in media_dir.rglob("*.mp4") if "partial_movie_files" not in p.parts]
         if not candidates:
             err_msg, _ = _clean_error(stderr, stdout)
             return {"ok": False, "error": f"Manim finished without producing an .mp4 file.\n{err_msg}"}
 
         tmp_out = out_dir / f".{vid}.tmp.mp4"
-        shutil.copy2(candidates[0], tmp_out)
+        shutil.copy2(max(candidates, key=lambda p: p.stat().st_mtime), tmp_out)
         fsio.replace(tmp_out, out_mp4)
-        elapsed = time.monotonic() - t0
-        return {
-            "ok": True,
-            "id": vid,
-            "url": f"/api/manim/video/{vid}.mp4",
-            "scene": scene_name,
-            "quality": q,
-            "duration_s": round(elapsed, 2),
-            "size_bytes": out_mp4.stat().st_size,
-            "cached": False,
-        }
+        return rendered(round(time.monotonic() - t0, 2), False)
     finally:
         fsio.remove_tree(tpath)  # (on Windows a program just stopped holds its folder for a moment)
 
@@ -797,43 +684,26 @@ class VerifyRequest(BaseModel):
 _UNTYPESET_MATH_RE = re.compile(r"(\$[^$]+\$|\\[a-zA-Z]+|[A-Za-z\u0370-\u03ff\u0307]_[A-Za-z0-9{])")
 
 
-def find_untypeset_math(code: str) -> list[str]:
-    """Find Text(...) calls that contain raw math subscripts (e.g. I_e, L_eff, E_R) or LaTeX syntax."""
+def _text_calls(code: str, names: tuple[str, ...]) -> list[list]:
+    """The arguments of each call to one of `names` in a script: the text of a string, None for anything else."""
     try:
         tree = ast.parse(code or "")
     except SyntaxError:
         return []
-    bad: list[str] = []
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Call):
-            fn = node.func
-            name = fn.id if isinstance(fn, ast.Name) else (fn.attr if isinstance(fn, ast.Attribute) else "")
-            if name == "Text" and node.args and isinstance(node.args[0], ast.Constant) and isinstance(node.args[0].value, str):
-                s = node.args[0].value
-                if _UNTYPESET_MATH_RE.search(s):
-                    bad.append(s[:80])
-    return bad
+    return [[a.value if isinstance(a, ast.Constant) and isinstance(a.value, str) else None for a in node.args]
+            for node in ast.walk(tree) if isinstance(node, ast.Call)
+            and (getattr(node.func, "id", "") or getattr(node.func, "attr", "")) in names]
+
+
+def find_untypeset_math(code: str) -> list[str]:
+    """Find Text(...) calls that contain raw math subscripts (e.g. I_e, L_eff, E_R) or LaTeX syntax."""
+    return [args[0][:80] for args in _text_calls(code, ("Text",)) if args and args[0] and _UNTYPESET_MATH_RE.search(args[0])]
 
 
 def extract_equations(code: str) -> list[str]:
     """Extract MathTex / Tex string literals from a Manim script for physics/equation verification."""
-    try:
-        tree = ast.parse(code or "")
-    except SyntaxError:
-        return []
-    eqs: list[str] = []
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Call):
-            fn = node.func
-            name = fn.id if isinstance(fn, ast.Name) else (fn.attr if isinstance(fn, ast.Attribute) else "")
-            if name in ("MathTex", "Tex"):
-                parts = []
-                for arg in node.args:
-                    if isinstance(arg, ast.Constant) and isinstance(arg.value, str):
-                        parts.append(arg.value)
-                if parts:
-                    eqs.append(" ".join(parts))
-    return eqs
+    texts = ([a for a in args if a is not None] for args in _text_calls(code, ("MathTex", "Tex")))
+    return [" ".join(parts) for parts in texts if parts]
 
 
 def _verify_prompt(eqs: list[str]) -> str:
@@ -864,8 +734,7 @@ def extract_keyframes(vid: str, vault_root: Path, count: int = 4) -> list[tuple[
     mp4 = _video_dir(vault_root) / f"{vid}.mp4"
     if not mp4.exists():
         return []
-    env_info = detect_env()
-    ffmpeg = env_info.get("ffmpeg_exe") or programs.find("ffmpeg")
+    ffmpeg = detect_env()["ffmpeg_exe"]  # (the one on the PATH included)
     if not ffmpeg:
         return []
     try:
@@ -923,6 +792,12 @@ def _elevate_prompt(has_images: bool, latex_ok: bool, note: str) -> str:
     )
 
 
+def _unfenced(text: str) -> str:
+    """The script in the first ```manim or ```python block, or the whole text."""
+    m = re.search(r"```[ \t]*(?:manim|python)[^\n]*\n(.*?)\n?```", text, re.S | re.I)
+    return (m.group(1) if m else text).strip()
+
+
 def install(app, *, root_of, ask=None, ai_agent=None, system_prompt: str = "", protect_of=None) -> None:
     """protect_of() -> the folders, besides the library, that a script must not read (its documents and papers)."""
     router = APIRouter()
@@ -963,8 +838,7 @@ def install(app, *, root_of, ask=None, ai_agent=None, system_prompt: str = "", p
             )
         context = f"MANIM SCRIPT TO AUDIT:\n```manim\n{src}\n```"
         try:
-            from . import budget as budget_mod
-            with budget_mod.heavy_job():
+            with budget.heavy_job():
                 text = str(ask(prompt, context, "verify manim physics", "manim") or "").strip()
         except Exception as e:
             raise HTTPException(502, f"Could not verify script: {e}")
@@ -979,21 +853,19 @@ def install(app, *, root_of, ask=None, ai_agent=None, system_prompt: str = "", p
             parsed = json.loads(raw_json)
         except Exception:
             return {"ok": False, "error": "Verifier returned an unreadable response. Try again."}
-        verified = bool(parsed.get("verified"))
         issues = [str(x).strip() for x in (parsed.get("issues") or []) if str(x).strip()]
+        verified = bool(parsed.get("verified")) and not issues
         summary = str(parsed.get("summary") or "").strip()
         fixed_code = str(parsed.get("fixed_code") or "").strip()
         if fixed_code:
-            fm = re.search(r"```[ \t]*(?:manim|python)[^\n]*\n(.*?)\n?```", fixed_code, re.S | re.I)
-            if fm:
-                fixed_code = fm.group(1).strip()
+            fixed_code = _unfenced(fixed_code)
             _, ferrs = check_script(fixed_code)
             if ferrs:
                 fixed_code = ""
         return {
             "ok": True,
-            "verified": verified and not issues,
-            "summary": summary or ("All equations passed dimensional and limiting-case checks." if (verified and not issues) else "Found equation issues to review."),
+            "verified": verified,
+            "summary": summary or ("All equations passed dimensional and limiting-case checks." if verified else "Found equation issues to review."),
             "issues": issues,
             "equations_checked": len(eqs),
             "fixed_code": fixed_code,
@@ -1007,13 +879,12 @@ def install(app, *, root_of, ask=None, ai_agent=None, system_prompt: str = "", p
         agent = ai_agent() if callable(ai_agent) else None
         if agent is None and not callable(ask):
             raise HTTPException(503, "No AI agent is connected.")
-        sees = bool(agent is not None and getattr(agent, "reads_images", False))
+        sees = bool(getattr(agent, "reads_images", False))
         frames = extract_keyframes(body.vid, Path(root_of()), count=4) if (sees and body.vid) else []
         prompt = _elevate_prompt(bool(frames), has_latex(), body.note)
         context = f"CURRENT MANIM SCRIPT:\n```manim\n{src}\n```"
         try:
-            from . import budget as budget_mod
-            with budget_mod.heavy_job():
+            with budget.heavy_job():
                 if frames:
                     from . import agents as agents_mod
                     text = "".join(agents_mod.stream_images(prompt, context, frames, system_prompt,
@@ -1026,8 +897,7 @@ def install(app, *, root_of, ask=None, ai_agent=None, system_prompt: str = "", p
             raise
         except Exception as e:
             raise HTTPException(502, f"Could not elevate script: {e}")
-        m = re.search(r"```[ \t]*(?:manim|python)[^\n]*\n(.*?)\n?```", text, re.S | re.I)
-        upgraded = (m.group(1) if m else text).strip()
+        upgraded = _unfenced(text)
         _, errs = check_script(upgraded)
         if errs:
             return {"ok": False, "error": "\n".join(errs), "used_vision": bool(frames)}
