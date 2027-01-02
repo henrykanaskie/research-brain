@@ -90,6 +90,12 @@ def _site(path: str) -> str:
     return m.group(1) if m else ""
 
 
+def _file_id(q: dict) -> str:
+    """The file's id ({guid}) a link's query names it by, or ""."""
+    guid = (q.get("sourcedoc") or q.get("uniqueid") or "").strip("{}")
+    return guid if re.fullmatch(r"[0-9a-fA-F-]{32,36}", guid) else ""
+
+
 def parse(url: str) -> Link | None:
     """What a dropped OneDrive or SharePoint link points at, or None if it isn't one."""
     url = (url or "").strip()
@@ -109,9 +115,9 @@ def parse(url: str) -> Link | None:
         link.site = _site(re.sub(r"^/:[a-z]:/[a-z]", "", raw, flags=re.I))
         # an Office file open in the browser has the same start and names the file itself:
         # /:p:/r/personal/u/_layouts/15/Doc.aspx?sourcedoc={guid}&file=Deck.pptx
-        guid = (q.get("sourcedoc") or q.get("uniqueid") or "").strip("{}")
-        if re.fullmatch(r"[0-9a-fA-F-]{32,36}", guid):
-            link.unique_id, link.name = guid, q.get("file", "")
+        link.unique_id = _file_id(q)
+        if link.unique_id:
+            link.name = q.get("file", "")
             return link
         link.share = True
         link.kind_hint = parts.path[2:3].lower()  # /:p:/ PowerPoint, /:b:/ a PDF or another file
@@ -120,9 +126,7 @@ def parse(url: str) -> Link | None:
     if ident.startswith("/"):  # onedrive.aspx?id=/personal/u/Documents/x.pdf, AllItems.aspx?id=..., /my?id=...
         link.path = ident
     elif q.get("sourcedoc") or q.get("uniqueid"):  # Doc.aspx?sourcedoc={guid}&file=x.pdf
-        guid = (q.get("sourcedoc") or q.get("uniqueid") or "").strip("{}")
-        if re.fullmatch(r"[0-9a-fA-F-]{32,36}", guid):
-            link.unique_id = guid
+        link.unique_id = _file_id(q)
         link.name = q.get("file", "")
     elif "/_layouts/" not in raw.lower() and re.search(r"\.[a-z0-9]{2,5}$", raw, re.I):  # the file's own address
         link.path = raw
@@ -210,10 +214,6 @@ _CHUNK_JS = ("(function(i,n){var b=window.__rbCF.bytes.subarray(i,i+n),s='';"
              "for(var k=0;k<b.length;k+=32768)s+=String.fromCharCode.apply(null,b.subarray(k,k+32768));"
              "return btoa(s);})(%d,%d)")
 
-
-def _signing_in(host: str, site_host: str) -> bool:
-    """On a page that isn't the OneDrive site: Microsoft's sign-in, or your organization's own login."""
-    return bool(host) and host != site_host
 
 
 def _multipart(name: str, data: bytes, ctype: str = "application/pdf") -> tuple[bytes, str]:
@@ -336,7 +336,7 @@ class Fetcher:
                 if shown:
                     win.hide()
                 return
-            if _signing_in(host_of(cur), link.host):
+            if host_of(cur) not in ("", link.host):  # Microsoft's sign-in, or your organization's own login
                 away = away or time.monotonic()
                 if not shown and time.monotonic() - away > 1.5:  # a quick hop through the login (still signed in) shows nothing
                     win.show()

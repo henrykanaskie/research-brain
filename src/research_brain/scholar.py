@@ -137,14 +137,9 @@ def s2_paper(paper_id: str) -> dict | None:
 
 
 def s2_title_search(title: str) -> dict | None:
-    r = _get(f"{S2}/paper/search/match", {"query": title[:300], "fields": FIELDS})
-    if r.status_code == 200:
-        data = (r.json() or {}).get("data") or []
-        if data:
-            return _paper_from_s2(data[0])
-    r = _get(f"{S2}/paper/search", {"query": title[:300], "fields": FIELDS, "limit": 1})
-    if r.status_code == 200:
-        data = (r.json() or {}).get("data") or []
+    for path, more in (("search/match", {}), ("search", {"limit": 1})):
+        r = _get(f"{S2}/paper/{path}", {"query": title[:300], "fields": FIELDS, **more})
+        data = (r.json() or {}).get("data") if r.status_code == 200 else None
         if data:
             return _paper_from_s2(data[0])
     return None

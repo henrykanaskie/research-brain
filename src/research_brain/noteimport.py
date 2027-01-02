@@ -212,7 +212,7 @@ class _HTML(HTMLParser):
             self._pending_word = True
             self._nl(1)
             return
-        if tag in ("table",):
+        if tag == "table":
             self._nl(2)
             self.table = []
             return
@@ -516,7 +516,8 @@ def docx_to_markdown(data: bytes) -> tuple[str, str]:
                 href = rels.get(el.get(R + "id") or "", "")
                 out.append(link(inner, href) if inner.strip() and href.startswith(("http://", "https://", "mailto:")) else inner)
             elif el.tag in (W + "ins", W + "smartTag", W + "sdt", W + "sdtContent", W + "fldSimple"):
-                out.append(runs(el) if el.tag != W + "sdt" else runs(el.find(W + "sdtContent") if el.find(W + "sdtContent") is not None else el))
+                inside = el.find(W + "sdtContent") if el.tag == W + "sdt" else None
+                out.append(runs(el if inside is None else inside))
         return "".join(out)
 
     def run(r) -> str:
@@ -528,8 +529,7 @@ def docx_to_markdown(data: bytes) -> tuple[str, str]:
                 text.append(" ")
             elif el.tag in (W + "br", W + "cr"):
                 text.append("\n")
-            elif el.tag == W + "sym":
-                text.append("")
+
         s = "".join(text)
         if not s.strip():
             return s
@@ -589,7 +589,7 @@ def docx_to_markdown(data: bytes) -> tuple[str, str]:
                 continue
             lines += ["", "# " + text, ""]
         elif m:
-            lines += ["", "#" * min(6, int(m.group(1)) + (0 if title else 0)) + " " + text, ""]
+            lines += ["", "#" * min(6, int(m.group(1))) + " " + text, ""]
         elif num_id is not None or style.lower().startswith("list"):
             lvl = min(ilvl or 0, MAX_LEVEL)
             kind = fmt.get(num_id or "", {}).get(lvl, "bullet")

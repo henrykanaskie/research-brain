@@ -106,19 +106,12 @@ def read(url: str) -> dict:
         out["journal"] = (path.split("/article/")[0].rstrip("/").rsplit("/", 1)[-1] or "").lower()
         if m.group(4):
             out["title"] = _slug_title(m.group(4))
-    if "title" not in out:
-        t = ""
-        if h.endswith("researchgate.net"):
-            m = re.search(r"/publication/\d+_([^/?#]+)", path)
-            t = _slug_title(m.group(1)) if m else ""
-        elif h.endswith("cambridge.org"):
-            m = re.search(r"/article/(?:abs/)?([^/?#]+)/[0-9A-F]{20,40}\b", path)
-            t = _slug_title(m.group(1)) if m else ""
-        elif h.endswith("semanticscholar.org"):
-            m = re.search(r"/paper/([^/]+)/[0-9a-f]{40}", path)
-            t = _slug_title(m.group(1)) if m else ""
-        if t:
-            out["title"] = t
+    for site, where in (("researchgate.net", r"/publication/\d+_([^/?#]+)"),
+                        ("cambridge.org", r"/article/(?:abs/)?([^/?#]+)/[0-9A-F]{20,40}\b"),
+                        ("semanticscholar.org", r"/paper/([^/]+)/[0-9a-f]{40}")):
+        m = re.search(where, path) if h.endswith(site) else None
+        if m:
+            out["title"] = _slug_title(m.group(1))
     return {k: v for k, v in out.items() if v}
 
 

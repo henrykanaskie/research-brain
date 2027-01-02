@@ -222,7 +222,7 @@ def citation_context(
     if surname and yr:
         ay_re = re.compile(
             r"\b" + re.escape(surname) + r"(?:\s+(?:et\s+al\.?|and\s+[A-Z][A-Za-z\-]+|&\s*[A-Z][A-Za-z\-]+))?"
-            r"[\s,(\[]+(?:19|20)?\d{0,0}" + re.escape(yr) + r"[a-z]?\b",
+            r"[\s,(\[]+(?:19|20)?" + re.escape(yr) + r"[a-z]?\b",
             re.I,
         )
         for p, ptxt in body_pages:
@@ -352,8 +352,7 @@ def foundations(
 
     lookupable = [p for p in papers if p.get("doi") or p.get("arxiv") or p.get("s2_id")][:MAX_SCAN_PAPERS]
     cache = _load_cache(store)
-    dirty = False
-    per_paper_refs: list[tuple[dict, list[dict]]] = []
+
 
     def _fetch_one(p: dict) -> tuple[dict, list[dict], bool]:
         try:
@@ -369,22 +368,13 @@ def foundations(
         except Exception:
             return p, [], False
 
-    if len(lookupable) > 1:
-        with ThreadPoolExecutor(max_workers=min(6, len(lookupable))) as pool:
-            for p, refs, changed in pool.map(_fetch_one, lookupable):
-                per_paper_refs.append((p, refs))
-                dirty = dirty or changed
-    else:
-        for p in lookupable:
-            _, refs, changed = _fetch_one(p)
-            per_paper_refs.append((p, refs))
-            dirty = dirty or changed
-
-    if dirty:
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        fetched = list(pool.map(_fetch_one, lookupable))
+    if any(changed for _, _, changed in fetched):
         _save_cache(store, cache)
 
     agg: dict[str, dict] = {}
-    for src_paper, refs in per_paper_refs:
+    for src_paper, refs, _ in fetched:
         seen_in_paper: set[str] = set()
         for r in refs:
             rk = _ref_key(r)
@@ -473,10 +463,9 @@ def lineage(
 
     refs = [{**c, "in_library": _match_library(c, idx)} for c in (res.get("references") or [])]
     cites = [{**c, "in_library": _match_library(c, idx)} for c in (res.get("citations") or [])]
-    seed_in_lib = seed.get("id") or _match_library(seed, idx)
     return {
         "paper": seed,
-        "in_library": seed_in_lib,
+        "in_library": seed.get("id") or _match_library(seed, idx),
         "references": refs,
         "citations": cites,
         "source": res.get("source") or "",
