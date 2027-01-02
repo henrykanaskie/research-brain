@@ -8,7 +8,7 @@ ORDER is used. RB_AGENT (environment) overrides the saved choice, e.g. for tests
 from __future__ import annotations
 
 import contextlib
-
+import functools
 import importlib
 import logging
 import os
@@ -130,64 +130,45 @@ def _counted_stream(b: Backend, gen, purpose: str | None = None):
 def _guard_backend(b: Backend) -> None:
     if getattr(b, "_rb_privacy_wrapped", False):
         return
-    import functools
 
-    def wrap_plain(fn):
+    def answer(fn, stream: bool, purpose, *a, **kw):
+        if stream:
+            return _counted_stream(b, iter(fn(*a, **kw)), purpose)
+        return _counted_call(b, fn, *a, purpose=purpose, **kw)
+
+    # the check is made before the process starts, not when a stream is first read
+    def wrap_prompt(fn, stream):
         @functools.wraps(fn)
         def ask(prompt, *a, **kw):
             p = _take_purpose()
             (prompt,) = guard_send(b, "other", prompt)
-            return _counted_call(b, fn, prompt, *a, purpose=p, **kw)
+            return answer(fn, stream, p, prompt, *a, **kw)
         return ask
 
-    def wrap_stream(fn):
-        @functools.wraps(fn)
-        def ask_stream(prompt, *a, **kw):
-            p = _take_purpose()
-            (prompt,) = guard_send(b, "other", prompt)  # before the process starts, not at first read
-            return _counted_stream(b, iter(fn(prompt, *a, **kw)), p)
-        return ask_stream
-
-    def wrap_parts(fn):
+    def wrap_parts(fn, stream):
         @functools.wraps(fn)
         def parts(instruction, context="", system="", *a, **kw):
             p = _take_purpose()
             instruction, context = guard_send(b, "other", instruction, context)
-            return _counted_call(b, fn, instruction, context, system, *a, purpose=p, **kw)
+            return answer(fn, stream, p, instruction, context, system, *a, **kw)
         return parts
 
-    def wrap_stream_parts(fn):
+    def wrap_images(fn, stream):  # the text is checked like any other; the pictures can't be (they are what you attached)
         @functools.wraps(fn)
-        def parts(instruction, context="", system="", *a, **kw):
-            p = _take_purpose()
-            instruction, context = guard_send(b, "other", instruction, context)
-            return _counted_stream(b, iter(fn(instruction, context, system, *a, **kw)), p)
-        return parts
-
-    def wrap_images(fn):  # the text is checked like any other; the pictures can't be (they are what you attached)
-        @functools.wraps(fn)
-        def ask_images(prompt, images, *a, **kw):
+        def images(prompt, images, *a, **kw):
             p = _take_purpose()
             (prompt,) = guard_send(b, "other", prompt, pictures=len(images))
-            return _counted_call(b, fn, prompt, images, *a, purpose=p, **kw)
-        return ask_images
+            return answer(fn, stream, p, prompt, images, *a, **kw)
+        return images
 
-    def wrap_stream_images(fn):
-        @functools.wraps(fn)
-        def stream_images(prompt, images, *a, **kw):
-            p = _take_purpose()
-            (prompt,) = guard_send(b, "other", prompt, pictures=len(images))
-            return _counted_stream(b, iter(fn(prompt, images, *a, **kw)), p)
-        return stream_images
-
-    for name, wrap in (("ask", wrap_plain), ("ask_stream", wrap_stream), ("ask_web_stream", wrap_stream),
-                       ("ask_parts", wrap_parts),
-                       ("stream_parts", wrap_stream_parts), ("ask_images", wrap_images),
-                       ("stream_images", wrap_stream_images)):
+    for name, wrap, stream in (("ask", wrap_prompt, False), ("ask_stream", wrap_prompt, True),
+                               ("ask_web_stream", wrap_prompt, True), ("ask_parts", wrap_parts, False),
+                               ("stream_parts", wrap_parts, True), ("ask_images", wrap_images, False),
+                               ("stream_images", wrap_images, True)):
         fn = getattr(b, name, None)
         if callable(fn):
             try:
-                setattr(b, name, wrap(fn))
+                setattr(b, name, wrap(fn, stream))
             except (AttributeError, TypeError):  # pragma: no cover (a backend with __slots__)
                 pass
     try:
@@ -338,7 +319,6 @@ _det_locks: dict[str, threading.Lock] = {}
 
 def detection(b: Backend, fresh: bool = False) -> Detection:
     """b.detect(), cached for DETECT_TTL seconds (CLIs are probed with `--version`). Never raises."""
-    import time
     asked = time.monotonic()
     hit = _det_cache.get(b.id)
     if hit and not fresh and asked - hit[0] < DETECT_TTL:
@@ -408,22 +388,16 @@ def describe(b: Backend, fresh: bool = False) -> dict:
             out["trouble"] = [[str(x) for x in row[:2]] for row in trouble()]
         except Exception:
             pass
-    if b.kind != "local-server":
-        out["model"] = model_for(b.id)
-        # suggested models, only where listing them is free (no process start, no network)
-        if getattr(b, "lists_models_cheaply", False) and det.available:
-            try:
-                out["models"] = b.models()
-            except Exception:
-                out["models"] = []
-        else:
-            out["models"] = []
-    if b.kind == "local-server":
-        out["model"] = model_for(b.id)
+    local = b.kind == "local-server"
+    out["model"] = model_for(b.id)
+    out["models"] = []
+    # suggested models, only where listing them is free (no process start, no network away from this computer)
+    if det.available and (local or getattr(b, "lists_models_cheaply", False)):
         try:
-            out["models"] = b.models() if det.available else []
+            out["models"] = b.models()
         except Exception:
-            out["models"] = []
+            pass
+    if local:
         if hasattr(b, "base_url"):
             try:
                 out["url"] = b.base_url()
