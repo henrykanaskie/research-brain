@@ -6,6 +6,7 @@ Run:  python -m pytest -q tests/e2e/test_ocr_e2e.py        (RB_E2E_SHOTS=<folder
 """
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import sys
@@ -16,13 +17,13 @@ import pytest
 
 pytest.importorskip("playwright.sync_api")
 pytest.importorskip("reportlab")
-from playwright.sync_api import expect, sync_playwright  # noqa: E402
+from playwright.sync_api import expect  # noqa: E402
 
 from rb_testserver import run_server  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from ocr_fixture import LEFT, RIGHT, TITLE, make_scanned_pdf  # noqa: E402
-from rb_shared import call as _call  # noqa: E402,F401
+from rb_shared import app_page, call as _call, send_pdf  # noqa: E402
 
 ENGINES = ["chromium", "webkit"]
 SHOTS = os.environ.get("RB_E2E_SHOTS")
@@ -32,12 +33,9 @@ PAGE2 = "Section two describes the vacuum chamber and the turbomolecular pumps t
 
 def _paper(srv, root: Path, name: str, title: str) -> str:
     """A paper with a scanned PDF attached (through the API; the page then opens it)."""
-    import requests
     nid = _call(srv.base, "POST", "/api/notes", {"type": "paper", "title": title, "abstract": "A scanned paper."})["id"]
     pdf = make_scanned_pdf(root / name)
-    r = requests.post(srv.base + f"/api/notes/{nid}/pdf", files={"file": (name, pdf.read_bytes(), "application/pdf")},
-                      headers=srv.headers(), timeout=60)
-    assert r.ok, r.text
+    send_pdf(srv.base, f"/api/notes/{nid}/pdf", pdf.read_bytes(), name)
     return nid
 
 
@@ -75,17 +73,10 @@ def bare(tmp_path_factory):
         yield s
 
 
-def _open(pw, engine, srv):
-    try:
-        b = getattr(pw, engine).launch()
-    except Exception as e:  # noqa: BLE001
-        pytest.skip(f"no {engine} for Playwright: {str(e).splitlines()[0]}")
-    page = b.new_context(viewport={"width": 1400, "height": 900}, service_workers="block").new_page()
-    page.errors = []
-    page.on("pageerror", lambda e: page.errors.append(str(e)))
-    page.goto(srv.base + "/")
-    page.wait_for_function("!!(window.__rb && window.__rb.openNote && window.__rbOcr && window.__rbSettings)", timeout=30000)
-    return b, page
+@contextlib.contextmanager
+def _open(engine, srv):
+    with app_page(engine, srv.base, "window.__rb && window.__rb.openNote && window.__rbOcr && window.__rbSettings", 30_000) as page:
+        yield page
 
 
 def _shot(page, name):
@@ -102,8 +93,7 @@ def _clean(text: str):
 def test_a_late_answer_to_an_earlier_change_does_not_undo_the_switch_you_just_pressed(srv, engine):
     """Saving the languages and pressing the switch right after: the answer to the first save (which still says "on")
     arrives after the press and must not put the switch back. (A slow runner showed this: the switch looked unpressed.)"""
-    with sync_playwright() as pw:
-        b, page = _open(pw, engine, srv)
+    with _open(engine, srv) as page:
         page.evaluate("window.__rbSettings.open('scans')")
         sec = page.locator("#ls-ocr")
         sw = sec.locator("#ocr-auto")
@@ -137,13 +127,11 @@ def test_a_late_answer_to_an_earlier_change_does_not_undo_the_switch_you_just_pr
         assert st["auto"] is False and st["languages"] == ["fr"], st
         _call(srv.base, "PUT", "/api/ocr", {"languages": []})
         assert not page.errors, page.errors
-        b.close()
 
 
 @pytest.mark.parametrize("engine", ENGINES)
 def test_settings_has_the_switch_off_until_you_turn_it_on(srv, engine):
-    with sync_playwright() as pw:
-        b, page = _open(pw, engine, srv)
+    with _open(engine, srv) as page:
         page.evaluate("window.__rbSettings.open('scans')")
         sec = page.locator("#ls-ocr")
         expect(sec).to_be_visible()
@@ -170,14 +158,12 @@ def test_settings_has_the_switch_off_until_you_turn_it_on(srv, engine):
         expect(sec.locator("#ocr-state")).to_contain_text("Off")
         assert _call(srv.base, "PUT", "/api/ocr", {"languages": []})["auto"] is False
         assert not page.errors, page.errors
-        b.close()
 
 
 @pytest.mark.parametrize("engine", ENGINES)
 def test_a_scanned_paper_offers_recognise_text_and_then_says_what_was_recognised(srv, engine):
     nid = _paper(srv, srv.root, f"scan-{engine}.pdf", f"Bench scan for {engine}")
-    with sync_playwright() as pw:
-        b, page = _open(pw, engine, srv)
+    with _open(engine, srv) as page:
         page.evaluate("(id) => window.__rb.openNote(id)", nid)
         line = page.locator("#ocr-line")
         expect(line).to_be_visible()
@@ -210,14 +196,12 @@ def test_a_scanned_paper_offers_recognise_text_and_then_says_what_was_recognised
         assert st["recognised"] == [1, 2] and st["low"] == [2]
         assert _call(srv.base, "GET", f"/api/notes/{nid}")["has_text"]
         assert not page.errors, page.errors
-        b.close()
 
 
 @pytest.mark.parametrize("engine", ENGINES)
 def test_stop_keeps_the_pages_read_and_offers_the_rest(srv, slow_second_page, engine):
     nid = _paper(srv, srv.root, f"stop-{engine}.pdf", f"Stopped scan for {engine}")
-    with sync_playwright() as pw:
-        b, page = _open(pw, engine, srv)
+    with _open(engine, srv) as page:
         page.evaluate("(id) => window.__rb.openNote(id)", nid)
         line = page.locator("#ocr-line")
         line.locator("[data-act=ocr-start]").click()
@@ -231,7 +215,6 @@ def test_stop_keeps_the_pages_read_and_offers_the_rest(srv, slow_second_page, en
         expect(page.locator("#ocr-line")).to_contain_text("One page still has no text")
         assert _call(srv.base, "GET", f"/api/ocr/paper/{nid}")["missing"] == [2]
         assert not page.errors, page.errors
-        b.close()
 
 
 @pytest.mark.parametrize("engine", ENGINES)
@@ -245,8 +228,7 @@ def test_a_page_the_recogniser_refused_can_be_tried_again(srv, engine):
     spec.write_text(json.dumps(bad))
     try:
         nid = _paper(srv, srv.root, f"refused-{engine}.pdf", f"Refused scan for {engine}")
-        with sync_playwright() as pw:
-            b, page = _open(pw, engine, srv)
+        with _open(engine, srv) as page:
             page.evaluate("(id) => window.__rb.openNote(id)", nid)
             page.locator("#ocr-line [data-act=ocr-start]").click()
             line = page.locator("#ocr-line")
@@ -257,7 +239,6 @@ def test_a_page_the_recogniser_refused_can_be_tried_again(srv, engine):
             expect(line).to_contain_text("pp. 1 to 2", timeout=30000)
             expect(line).not_to_contain_text("It stopped")
             assert not page.errors, page.errors
-            b.close()
     finally:
         spec.write_text(was)
 
@@ -267,8 +248,7 @@ def test_stop_pressed_as_the_progress_changes_still_stops(srv, slow_second_page,
     """The line is drawn again every 700 ms while pages are read. Drawn again between the press and the release of
     a click on Stop, it took the pressed button away, and the click was lost."""
     nid = _paper(srv, srv.root, f"press-{engine}.pdf", f"Pressed scan for {engine}")
-    with sync_playwright() as pw:
-        b, page = _open(pw, engine, srv)
+    with _open(engine, srv) as page:
         page.evaluate("(id) => window.__rb.openNote(id)", nid)
         page.locator("#ocr-line [data-act=ocr-start]").click()
         expect(page.locator("#ocr-line")).to_contain_text("Page 2 of 2", timeout=30000)
@@ -280,14 +260,12 @@ def test_stop_pressed_as_the_progress_changes_still_stops(srv, slow_second_page,
         expect(page.locator("#ocr-line [data-act=ocr-start]")).to_have_text("Recognise the rest", timeout=15000)
         assert _call(srv.base, "GET", f"/api/ocr/paper/{nid}")["missing"] == [2]
         assert not page.errors, page.errors
-        b.close()
 
 
 @pytest.mark.parametrize("engine", ENGINES)
 def test_the_progress_goes_on_after_an_answer_that_failed(srv, slow_second_page, engine):
     nid = _paper(srv, srv.root, f"blip-{engine}.pdf", f"Interrupted scan for {engine}")
-    with sync_playwright() as pw:
-        b, page = _open(pw, engine, srv)
+    with _open(engine, srv) as page:
         page.evaluate("(id) => window.__rb.openNote(id)", nid)
         page.locator("#ocr-line [data-act=ocr-start]").click()
         expect(page.locator("#ocr-line")).to_contain_text("Page 2 of 2", timeout=30000)
@@ -298,7 +276,6 @@ def test_the_progress_goes_on_after_an_answer_that_failed(srv, slow_second_page,
             page.unroute(url)
         page.locator("#ocr-line [data-act=ocr-stop]").click()
         expect(page.locator("#ocr-line [data-act=ocr-start]")).to_have_text("Recognise the rest", timeout=15000)
-        b.close()
 
 
 @pytest.mark.parametrize("engine", ENGINES)
@@ -306,8 +283,7 @@ def test_a_button_pressed_as_the_papers_page_is_drawn_again_still_works(srv, eng
     """The whole page of a paper is drawn again when the paper changed (its text was recognised). The same as Stop
     above, for every button on it."""
     nid = _paper(srv, srv.root, f"redraw-{engine}.pdf", f"Redrawn paper for {engine}")
-    with sync_playwright() as pw:
-        b, page = _open(pw, engine, srv)
+    with _open(engine, srv) as page:
         page.evaluate("(id) => window.__rb.openNote(id)", nid)
         ask = page.get_by_role("button", name="Ask about this paper")
         expect(ask).to_be_visible()
@@ -320,14 +296,12 @@ def test_a_button_pressed_as_the_papers_page_is_drawn_again_still_works(srv, eng
         page.mouse.up()
         page.wait_for_function("(id) => window.__rb.chatKey() === 'paper-' + id", arg=nid, timeout=5000)
         assert not page.errors, page.errors
-        b.close()
 
 
 @pytest.mark.parametrize("engine", ENGINES)
 def test_adding_a_scan_offers_to_recognise_it(srv, engine):
     pdf = make_scanned_pdf(srv.root / f"dropped-{engine}.pdf", pages=2 if engine == "chromium" else 3)
-    with sync_playwright() as pw:
-        b, page = _open(pw, engine, srv)
+    with _open(engine, srv) as page:
         page.locator("#pdf-input").set_input_files(str(pdf))
         toast = page.locator("#toasts .toast", has_text="is a scan with no text")
         expect(toast).to_be_visible(timeout=30000)
@@ -348,7 +322,6 @@ def test_adding_a_scan_offers_to_recognise_it(srv, engine):
         assert st["job"]["state"] == "done" and st["missing"] == [] and st["recognised"][:2] == [1, 2]
         expect(page.locator("#ocr-line")).to_contain_text("Recognised text.", timeout=15000)
         assert not page.errors, page.errors
-        b.close()
 
 
 @pytest.mark.parametrize("engine", ENGINES)
@@ -356,15 +329,13 @@ def test_with_the_setting_on_a_scan_is_recognised_as_it_is_added(srv, engine):
     pdf = make_scanned_pdf(srv.root / f"auto-{engine}.pdf", pages=4 if engine == "chromium" else 5)
     _call(srv.base, "PUT", "/api/ocr", {"auto": True})
     try:
-        with sync_playwright() as pw:
-            b, page = _open(pw, engine, srv)
+        with _open(engine, srv) as page:
             page.locator("#pdf-input").set_input_files(str(pdf))
             toast = page.locator("#toasts .toast", has_text="its text is being recognised on this computer")
             expect(toast).to_be_visible(timeout=30000)
             expect(page.locator("#toasts .toast", has_text="Recognise its text")).to_have_count(0)
             expect(page.locator("#ocr-line")).to_contain_text("Recognised text.", timeout=40000)
             assert not page.errors, page.errors
-            b.close()
     finally:
         _call(srv.base, "PUT", "/api/ocr", {"auto": False})
 
@@ -372,8 +343,7 @@ def test_with_the_setting_on_a_scan_is_recognised_as_it_is_added(srv, engine):
 @pytest.mark.parametrize("engine", ENGINES)
 def test_a_computer_with_no_recogniser_says_so_and_offers_nothing(bare, engine):
     nid = _paper(bare, bare.root, f"scan-{engine}.pdf", f"Scan nobody can read {engine}")
-    with sync_playwright() as pw:
-        b, page = _open(pw, engine, bare)
+    with _open(engine, bare) as page:
         page.evaluate("window.__rbSettings.open('scans')")
         sec = page.locator("#ls-ocr")
         expect(sec.locator("#ocr-state")).to_have_text("Not available.")
@@ -391,4 +361,3 @@ def test_a_computer_with_no_recogniser_says_so_and_offers_nothing(bare, engine):
         page.wait_for_timeout(800)
         expect(page.locator("#toasts .toast", has_text="scan")).to_have_count(0)
         assert not page.errors, page.errors
-        b.close()

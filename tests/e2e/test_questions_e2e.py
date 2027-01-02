@@ -23,14 +23,13 @@ import pytest
 from rb_testserver import run_server
 
 from research_brain import fsio
-from rb_shared import call as _call, any_chromium as browser  # noqa: E402,F401
+from rb_shared import any_chromium as browser, call as _call, watch_errors  # noqa: E402,F401
 
 ROOT = Path(__file__).resolve().parents[2]
 FIXTURE = json.loads((ROOT / "tests" / "fixtures" / "questions" / "plasma_corpus.json").read_text(encoding="utf-8"))
 
 try:
-    from playwright.sync_api import Error as PWError
-    from playwright.sync_api import expect, sync_playwright
+    from playwright.sync_api import expect
 except ImportError:  # pragma: no cover
     pytest.skip("playwright is not installed", allow_module_level=True)
 
@@ -105,8 +104,7 @@ def test_novelty_mode_in_ask_and_full_report(server, browser):
         _add_paper(server, key)
     shots = os.environ.get("RB_E2E_SHOTS")
     page = browser.new_page(viewport={"width": 1400, "height": 900}, bypass_csp=True)
-    errors = []
-    page.on("pageerror", lambda e: errors.append(str(e)))
+    errors = watch_errors(page)
     page.set_default_timeout(15_000)
     page.goto(base + "/")
     page.wait_for_function("window.__rb && window.__rb.S.nodes.size >= 3 && window.__rbNovelty")
@@ -229,8 +227,7 @@ def test_question_evidence_triage_badge_list(server, browser):
         _add_paper(server, key)
     shots = os.environ.get("RB_E2E_SHOTS")
     page = browser.new_page(viewport={"width": 1400, "height": 900}, bypass_csp=True)
-    errors = []
-    page.on("pageerror", lambda e: errors.append(str(e)))
+    errors = watch_errors(page)
     page.set_default_timeout(15_000)
     page.goto(base + "/")
     page.wait_for_function("window.__rb && window.__rb.S.nodes.size >= 2 && window.__rbQuestions")
@@ -349,8 +346,7 @@ def test_question_reach_and_scouted_papers(server, browser):
     q = _call(base, "POST", "/api/notes", {"type": "question", "title": "Does wall erosion change the breathing mode?",
                                            "body": "Boron nitride erosion over long tests."})
     page = browser.new_page(viewport={"width": 1400, "height": 900}, bypass_csp=True)
-    errors = []
-    page.on("pageerror", lambda e: errors.append(str(e)))
+    errors = watch_errors(page)
     page.set_default_timeout(15_000)
 
     def with_external(route):

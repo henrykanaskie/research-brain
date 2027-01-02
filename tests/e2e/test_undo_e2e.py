@@ -11,7 +11,7 @@ import json
 import pytest
 
 from test_e2e import api, clear_vault
-from rb_shared import both_engines as browser  # noqa: E402,F401
+from rb_shared import both_engines as browser, open_app, watch_errors  # noqa: E402,F401
 
 pw_api = pytest.importorskip("playwright.sync_api", reason="playwright is not installed")
 
@@ -71,8 +71,7 @@ def _open(ctx, server, init=None):
         route.fulfill(response=resp, json=g)
 
     page = ctx.new_page()
-    page.errors = []
-    page.on("pageerror", lambda e: page.errors.append(str(e)))
+    watch_errors(page)
     if init:
         page.add_init_script(init)
     page.route("**/api/graph", three_regions)
@@ -322,8 +321,7 @@ def test_a_paper_moved_to_another_region_and_a_link_made_or_removed_are_taken_ba
     was = _regions(server, a)
     assert was == ([thr], None, ["Erosion"])
     page = ctx.new_page()
-    page.errors = []
-    page.on("pageerror", lambda e: page.errors.append(str(e)))
+    watch_errors(page)
     page.goto(server["base"] + "/")
     page.wait_for_function("(n) => window.__rb && window.__rb.fg && window.__rb.S.nodes.size >= n && window.RB && window.RB.undo", arg=6)
     _still(page)
@@ -385,11 +383,7 @@ def _exists(server, nid):
 def test_a_new_note_is_taken_back_at_once_while_empty_and_asks_once_you_have_written_in_it(ctx, server):
     clear_vault(server)
     api(server, "POST", "/api/notes", {"type": "paper", "title": "Hall thruster wall erosion", "abstract": "A study."})
-    page = ctx.new_page()
-    page.errors = []
-    page.on("pageerror", lambda e: page.errors.append(str(e)))
-    page.goto(server["base"] + "/")
-    page.wait_for_function("() => window.__rb && window.__rb.fg && window.__rb.S.nodes.size >= 1 && window.RB && window.RB.undo")
+    page = open_app(ctx, server["base"], "() => window.__rb && window.__rb.fg && window.__rb.S.nodes.size >= 1 && window.RB && window.RB.undo")
     _still(page)
 
     def new_note():
@@ -457,11 +451,7 @@ def test_a_deleted_note_comes_back_with_its_text_highlight_link_and_region(ctx, 
 
     before = state()
     assert before[1:] == ([fid], True, [slug])
-    page = ctx.new_page()
-    page.errors = []
-    page.on("pageerror", lambda e: page.errors.append(str(e)))
-    page.goto(server["base"] + "/")
-    page.wait_for_function("() => window.__rb && window.__rb.fg && window.__rb.S.nodes.size >= 2 && window.RB && window.RB.undo")
+    page = open_app(ctx, server["base"], "() => window.__rb && window.__rb.fg && window.__rb.S.nodes.size >= 2 && window.RB && window.RB.undo")
     _still(page)
     page.evaluate("(id) => window.__rb.openNote(id)", nid)
     page.wait_for_selector("#panel .danger-zone .btn-danger")
@@ -529,11 +519,7 @@ def test_undo_of_a_delete_opens_the_note_while_a_map_refresh_is_under_way(ctx, s
     clear_vault(server)
     nid = api(server, "POST", "/api/notes", {"type": "note", "title": "Sheath entry condition", "body": "Ions at the sound speed."})["id"]
     api(server, "POST", "/api/notes", {"type": "paper", "title": "Hall thruster wall erosion", "abstract": "A study."})
-    page = ctx.new_page()
-    page.errors = []
-    page.on("pageerror", lambda e: page.errors.append(str(e)))
-    page.goto(server["base"] + "/")
-    page.wait_for_function("() => window.__rb && window.__rb.fg && window.__rb.S.nodes.size >= 2 && window.RB && window.RB.undo")
+    page = open_app(ctx, server["base"], "() => window.__rb && window.__rb.fg && window.__rb.S.nodes.size >= 2 && window.RB && window.RB.undo")
     _still(page)
     page.evaluate("(id) => window.__rb.openNote(id)", nid)
     page.wait_for_selector("#panel .danger-zone .btn-danger")
@@ -600,11 +586,7 @@ def test_a_fragment_deleted_in_the_panel_comes_back_and_a_pdf_in_the_computers_t
     fid = api(server, "POST", "/api/notes", {"type": "fragment", "parent": pid, "title": "Rate", "quote": "erosion rate of 1 micron per hour", "body": "check this"})["id"]
     api(server, "POST", f"/api/notes/{other}/link", {"target": fid})
     frag0 = api(server, "GET", f"/api/notes/{fid}")
-    page = ctx.new_page()
-    page.errors = []
-    page.on("pageerror", lambda e: page.errors.append(str(e)))
-    page.goto(server["base"] + "/")
-    page.wait_for_function("() => window.__rb && window.__rb.fg && window.__rb.S.nodes.size >= 2 && window.RB && window.RB.undo")
+    page = open_app(ctx, server["base"], "() => window.__rb && window.__rb.fg && window.__rb.S.nodes.size >= 2 && window.RB && window.RB.undo")
     _still(page)
 
     # ---- the fragment, opened in the panel and deleted there

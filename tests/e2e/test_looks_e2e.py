@@ -13,7 +13,7 @@ import pytest
 
 pytest.importorskip("playwright.sync_api")
 from playwright.sync_api import expect  # noqa: E402
-from rb_shared import both_engines as browser  # noqa: E402,F401
+from rb_shared import both_engines as browser, open_app, show_answer  # noqa: E402,F401
 
 
 CHART = {"title": "Thrust vs power", "x": "power", "y": "thrust", "series": "gas",
@@ -46,10 +46,7 @@ SPY = """
 
 
 def _open(ctx, server, look="presentation"):
-    page = ctx.new_page()
-    page.add_init_script(SPY)
-    page.goto(server["base"] + "/")
-    page.wait_for_function("window.__rb && window.__rb.S && window.RBLooks && window.RBFigEdit")
+    page = open_app(ctx, server["base"], "window.__rb && window.__rb.S && window.RBLooks && window.RBFigEdit", init=SPY)
     page.evaluate("(l) => window.RBLooks.setDefault(l)", look)
     page.wait_for_function("(l) => window.RBLooks.current() === l", arg=look)
     page.evaluate("document.querySelector('#btn-chat').click()")
@@ -59,7 +56,7 @@ def _open(ctx, server, look="presentation"):
 
 
 def _show(page, content):
-    page.evaluate("(c) => { window.__rb.S.chat = [{ role: 'user', content: 'Make these' }, { role: 'assistant', content: c }]; window.__rb.renderChat(); }", content)
+    show_answer(page, content, "Make these")
     page.wait_for_function("document.querySelectorAll('#chat-log .msg.assistant .md-visual-diagram svg, #chat-log .msg.assistant .md-visual-chart svg').length >= 2", timeout=30000)
 
 
@@ -153,8 +150,7 @@ def test_saying_so_restyles_without_asking_the_ai(ctx, server):
 
 def test_slides_pick_a_theme_within_the_look(ctx, server):
     page = _open(ctx, server, "paper")
-    page.evaluate("(c) => { window.__rb.S.chat = [{ role: 'user', content: 'Slides' }, { role: 'assistant', content: c }]; window.__rb.renderChat(); }",
-                  "```slides\n" + json.dumps(SLIDES) + "\n```")
+    show_answer(page, "```slides\n" + json.dumps(SLIDES) + "\n```", "Slides")
     # the look button names the theme ("Look: " in front of it is hidden when the toolbar is narrow)
     label = page.locator("#chat-log .md-visual-slides .sl-look").first
     expect(label).to_contain_text("Nature", timeout=30000)
@@ -233,8 +229,7 @@ def test_each_style_redraws_a_drawing_and_not_only_its_type(ctx, server):
     assert not grey(expr["beam"]) and not grey(expr["panelFill"]) and expr["rx"] == "4"
 
     # under the drawing in the chat: picking a style changes the picture that is shown
-    page.evaluate("(c) => { window.__rb.S.chat = [{ role: 'user', content: 'Draw it' }, { role: 'assistant', content: c }]; window.__rb.renderChat(); }",
-                  "```svg\n" + DRAWING + "\n```")
+    show_answer(page, "```svg\n" + DRAWING + "\n```", "Draw it")
     img = page.locator("#chat-log .md-visual-svg .md-visual-fig img")
     expect(img).to_be_visible()
     before = img.get_attribute("src")

@@ -26,13 +26,14 @@ import pytest
 
 pytest.importorskip("playwright.sync_api")
 pytest.importorskip("pptx")
-from playwright.sync_api import expect, sync_playwright  # noqa: E402
+from playwright.sync_api import expect  # noqa: E402
 from pptx import Presentation  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from rb_testserver import run_server  # noqa: E402
 import slide_template_fixtures as FX  # noqa: E402
 from test_slide_template_fidelity import TEMPLATES, build_template  # noqa: E402
+from rb_shared import SLIDES_READY, app_page, library_server, show_answer
+from test_slide_template_fidelity_e2e import _rgb  # noqa: E402
 
 SHOTS = os.environ.get("RB_SLIDE_SHOTS")
 LONG = 90_000
@@ -74,34 +75,18 @@ def _office_font_dir(tmp: Path) -> Path:
 
 @pytest.fixture(scope="module")
 def server(tmp_path_factory):
-    vault = tmp_path_factory.mktemp("vault")
     fonts = _office_font_dir(tmp_path_factory.mktemp("office"))
-    with run_server(vault, env={"RB_WATCH": "0", "RB_CITES_ON_IMPORT": "0", "RB_POWERPOINT": "0",
-                                "RB_OFFICE_FONTS": str(fonts)}) as s:
+    with library_server(tmp_path_factory, RB_POWERPOINT="0", RB_OFFICE_FONTS=str(fonts)) as s:
         yield {"srv": s, "base": s.base, "decks": {}}
 
 
 @pytest.fixture(scope="module", params=["chromium", "webkit"])
 def page(request, server):
-    with sync_playwright() as pw:
-        try:
-            b = getattr(pw, request.param).launch()
-        except Exception as e:  # noqa: BLE001
-            pytest.skip(f"no {request.param} for Playwright: {str(e).splitlines()[0]}")
-        ctx = b.new_context(viewport={"width": 1400, "height": 1000}, service_workers="block", accept_downloads=True)
-        ctx.set_default_timeout(30_000)
-        server["srv"].sign_in(ctx)
-        p = ctx.new_page()
-        p.engine = request.param
-        p.errors = []
-        p.on("pageerror", lambda e: p.errors.append(str(e)))
-        p.goto(server["base"] + "/")
-        p.wait_for_function("window.__rb && window.__rb.S && window.RBBlocks && window.RBBlocks.get('slides')")
+    with app_page(request.param, server["base"], SLIDES_READY, timeout=30_000, height=1000) as p:
         p.evaluate("document.querySelector('#btn-chat').click()")
         p.evaluate("document.querySelector('#chat').style.width = '860px'")
         yield p
         assert not p.errors, p.errors
-        b.close()
 
 
 def _template(page, server, name: str, raw: bytes) -> str:
@@ -118,9 +103,7 @@ def _template(page, server, name: str, raw: bytes) -> str:
 
 def _show(page, deck: dict):
     answer = f"A figure:\n\n```svg\n{SVG}\n```\n\nThe deck:\n\n```slides\n{json.dumps(deck)}\n```\n"
-    page.evaluate("""(a) => { const rb = window.__rb;
-      rb.S.chat = [{ role: 'user', content: 'Slides please' }, { role: 'assistant', content: a, sources: [], passages: [] }];
-      rb.renderChat(); }""", answer)
+    show_answer(page, answer, "Slides please")
     box = page.locator("#chat-log .msg.assistant .md-visual-slides")
     # read back from the file (not the approximate drawing)
     expect(box.locator(".sl-th").first.locator(".sl-slide.sl-ox")).to_have_count(1, timeout=LONG)
@@ -176,11 +159,6 @@ def _pixels(page, box, i: int, at: list) -> list:
 def _mix(a: str, b: str, t: float) -> tuple:
     t = min(1.0, max(0.0, t))
     return tuple(round(int(a[i:i + 2], 16) * (1 - t) + int(b[i:i + 2], 16) * t) for i in (0, 2, 4))
-
-
-def _rgb(hexc: str) -> str:
-    h = hexc.lstrip("#")
-    return f"rgb({int(h[0:2], 16)}, {int(h[2:4], 16)}, {int(h[4:6], 16)})"
 
 
 def _first_family(css: str) -> str:

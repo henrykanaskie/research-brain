@@ -21,7 +21,7 @@ pytest.importorskip("playwright.sync_api")
 from playwright.sync_api import expect  # noqa: E402
 
 from rb_testserver import run_server  # noqa: E402
-from rb_shared import call as _call  # noqa: E402,F401
+from rb_shared import call as _call, watch_errors  # noqa: E402
 
 SHOTS = os.environ.get("RB_E2E_SHOTS")
 PDF = b"%PDF-1.4\n" + b"research brain backup test " * 4000
@@ -66,8 +66,7 @@ def _shot(page, name):
 
 def _page(ctx, server):
     page = ctx.new_page()
-    page.errors = []
-    page.on("pageerror", lambda e: page.errors.append(str(e)))
+    watch_errors(page)
     seen = page.seen = []  # for _until's message
     page.on("request", lambda r: seen.append(f"{r.method} {r.url.split('/api/')[-1]} asked") if "/api/backup" in r.url else None)
     page.on("requestfailed", lambda r: seen.append(f"{r.method} {r.url.split('/api/')[-1]} failed: {r.failure}") if "/api/backup" in r.url else None)

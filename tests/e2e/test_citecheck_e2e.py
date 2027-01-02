@@ -12,9 +12,7 @@ Run:  python -m pytest -q tests/e2e/test_citecheck_e2e.py   (RB_E2E_SHOTS=<dir> 
 from __future__ import annotations
 
 import base64
-import json
 import os
-import urllib.request
 
 import pytest
 
@@ -23,6 +21,7 @@ pytest.importorskip("reportlab")
 from playwright.sync_api import expect  # noqa: E402
 
 from test_passages_citations import make_long_pdf  # noqa: E402
+from rb_shared import open_app, quick_chat, send_pdf, watch_errors
 
 SHOTS = os.environ.get("RB_E2E_SHOTS")
 Q = "What resonance frequency did they measure with the quokka effect from cathode coupling? "
@@ -34,23 +33,12 @@ def _ask(md: str) -> str:
 
 @pytest.fixture(scope="module")
 def paper(server):
-    b = "rbcitechecktest"
-    body = (f"--{b}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"hall.pdf\"\r\n"
-            "Content-Type: application/pdf\r\n\r\n").encode() + make_long_pdf() + f"\r\n--{b}--\r\n".encode()
-    req = urllib.request.Request(server["base"] + "/api/import/pdf", method="POST", data=body,
-                                 headers={"Content-Type": f"multipart/form-data; boundary={b}"})
-    with urllib.request.urlopen(req, timeout=60) as r:
-        return json.load(r)
+    return send_pdf(server["base"], "/api/import/pdf", make_long_pdf())
 
 
 def _open_chat(ctx, server):
-    page = ctx.new_page()
-    page.errors = []
-    page.on("pageerror", lambda e: page.errors.append(str(e)))
-    page.goto(server["base"] + "/")
-    page.wait_for_function("window.__rb && window.__rb.S && window.RBCiteCheck")
-    page.evaluate("localStorage.setItem('rb.chatMode', JSON.stringify('quick'))")
-    page.locator("#btn-chat").click()
+    page = open_app(ctx, server["base"], "window.__rb && window.__rb.S && window.RBCiteCheck")
+    quick_chat(page)
     return page
 
 
@@ -151,8 +139,7 @@ def test_a_wrong_page_shows_unverified_and_a_right_one_does_not(ctx, server, pap
 def test_the_viewers_ask_panel_marks_them_too(ctx, server, paper):
     pid = paper["id"]
     page = ctx.new_page()
-    errors = []
-    page.on("pageerror", lambda e: errors.append(str(e)))
+    errors = watch_errors(page)
     page.goto(f"{server['base']}/viewer/{pid}")
     page.locator("#tabAsk").click()
     md = (f"They measured a peculiar quokka resonance at 23.7 kHz caused by cathode coupling [[{pid}]] p. 9. "
@@ -180,8 +167,7 @@ def test_a_deep_research_report_marks_an_unknown_handle_and_an_unsupported_numbe
     done = {**DONE, "report": report, "report_check": citecheck.check_report(report, citecheck.paper_texts(DONE["papers"]))}
     assert done["report_check"]["unknown"] == ["P99"] and [c["g"] for c in done["report_check"]["claims"]] == [1]
     page = ctx.new_page()
-    errors = []
-    page.on("pageerror", lambda e: errors.append(str(e)))
+    errors = watch_errors(page)
     state = {"run": RUNNING}
 
     def start(route):
@@ -198,8 +184,7 @@ def test_a_deep_research_report_marks_an_unknown_handle_and_an_unsupported_numbe
     page.route("**/api/novelty/runs/run1", lambda r: r.fulfill(json=state["run"]))
     page.goto(server["base"] + "/")
     page.wait_for_function("window.__rb && window.__rb.S && window.__rbNovelty")
-    page.evaluate("localStorage.setItem('rb.chatMode', JSON.stringify('quick'))")
-    page.locator("#btn-chat").click()
+    quick_chat(page)
     page.locator("#btn-chat-mode").click()
     page.locator(".cmp-mode-menu button", has_text="Deep research").click()
     page.locator("#chat-input").fill("Breathing mode in Hall thrusters")

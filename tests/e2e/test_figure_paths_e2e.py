@@ -31,7 +31,6 @@ import json
 import os
 import re
 import struct
-import time
 import urllib.request
 from pathlib import Path
 
@@ -40,7 +39,7 @@ import pytest
 pytest.importorskip("playwright.sync_api")
 
 from rb_testserver import run_server  # noqa: E402
-from rb_shared import both_engines as browser  # noqa: E402,F401
+from rb_shared import both_engines as browser, no_repairs, own_server as srv, show_answer, wait_true, watch_errors  # noqa: E402,F401
 
 HERE = Path(__file__).parent
 EXPORT = {c["id"]: c for c in json.loads((HERE / "figure_export_cases.json").read_text(encoding="utf-8"))}
@@ -103,11 +102,7 @@ SAVE_PNG = r"""async ([src, target]) => {
 
 
 def _wait(page, expr, timeout=40_000):
-    end = time.monotonic() + timeout / 1000
-    while not page.evaluate(f"() => !!({expr})"):
-        if time.monotonic() > end:
-            raise AssertionError(f"timed out waiting for: {expr}")
-        page.wait_for_timeout(150)
+    wait_true(page, expr, timeout)
 
 
 def _png(b):
@@ -118,22 +113,13 @@ def _png(b):
     return w, h, (round(struct.unpack(">I", b[i + 4:i + 8])[0] * 0.0254) if i > 0 else None)
 
 
-@pytest.fixture(scope="module")
-def srv(tmp_path_factory):
-    vault = tmp_path_factory.mktemp("figpaths") / "vault"
-    with run_server(vault, env={"RB_WATCH": "0", "RB_CITES_ON_IMPORT": "0"}) as s:
-        yield s
-
-
 def _open(browser, srv, *, init=None, bypass=True, width=1400):
-    ctx = browser.new_context(viewport={"width": width, "height": 1000}, service_workers="block", bypass_csp=bypass)
-    ctx.route("**/api/blocks/repair", lambda r: r.fulfill(json={"src": ""}))
-    ctx.route("**/api/blocks/polish", lambda r: r.fulfill(status=409, json={"detail": "off"}))
+    ctx = browser.new_context(viewport={"width": width, "height": 1000}, bypass_csp=bypass)
+    no_repairs(ctx)
     if init:
         ctx.add_init_script(init)
     p = ctx.new_page()
-    p.errors = []
-    p.on("pageerror", lambda e: p.errors.append(str(e)))
+    watch_errors(p)
     p.goto(srv.base + "/")
     _wait(p, READY)
     return p
@@ -159,9 +145,7 @@ def _look(page, look, target=None):
 def _draw(page, cases, width=620):
     """The blocks drawn in the chat: the locator of their boxes."""
     md = "\n\n".join(f"Figure {i + 1}\n\n```{c['lang']}\n{c['src']}\n```" for i, c in enumerate(cases)) + "\n\nEnd."
-    page.evaluate("""([md, w]) => { document.documentElement.style.setProperty('--chat-w', w + 'px');
-      const rb = window.__rb; rb.S.chat = [{ role: 'user', content: 'Figures' }, { role: 'assistant', content: md }];
-      if (document.querySelector('#chat').hidden) rb.openChat(); rb.renderChat(); }""", [md, width])
+    show_answer(page, md, "Figures", width=width)
     last = "[...document.querySelectorAll('#chat-log .msg.assistant')].pop()"
     _wait(page, f"{last} && {last}.querySelectorAll('.md-visual').length === {len(cases)} && !{last}.querySelector('.md-visual-wait, .md-visual-pending')")
     # (a Mermaid drawing is measured and given its chip a frame after it is drawn)
@@ -384,8 +368,7 @@ def pypage(browser, pysrv):
 
 
 def _run(page, code):
-    page.evaluate("""(a) => { const rb = window.__rb; if (document.querySelector('#chat').hidden) rb.openChat();
-      rb.S.chat = [{ role: 'user', content: 'code please' }, { role: 'assistant', content: a }]; rb.renderChat(); }""", f"```python\n{code}\n```")
+    show_answer(page, f"```python\n{code}\n```", "code please")
     page.locator("#chat-log .code-run").first.click()
     _wait(page, "document.querySelectorAll('#chat-log .rc-time').length >= 1", 300_000)
     out = page.locator("#chat-log .rc-out").first

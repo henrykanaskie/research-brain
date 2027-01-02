@@ -30,7 +30,7 @@ def srv(tmp_path_factory):
 def page(srv):
     with sync_playwright() as pw:
         b = pw.chromium.launch()
-        ctx = b.new_context(viewport={"width": 1400, "height": 900}, service_workers="block")
+        ctx = b.new_context(viewport={"width": 1400, "height": 900})
         srv.sign_in(ctx)
         yield ctx.new_page()
         b.close()

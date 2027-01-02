@@ -15,6 +15,7 @@ import pytest
 
 pytest.importorskip("playwright.sync_api")
 from playwright.sync_api import expect  # noqa: E402
+from rb_shared import open_app
 
 ONEDRIVE = ("https://contoso-my.sharepoint.com/personal/ann_contoso_edu/_layouts/15/onedrive.aspx"
             "?id=%2Fpersonal%2Fann_contoso_edu%2FDocuments%2FPapers%2Fsheath.pdf")
@@ -44,9 +45,7 @@ DROP = """([types, target]) => {
 
 
 def _page(ctx, server):
-    page = ctx.new_page()
-    page.goto(server["base"] + "/")
-    page.wait_for_function("window.__rb && window.__rbLive")
+    page = open_app(ctx, server["base"], "window.__rb && window.__rbLive")
     return page
 
 

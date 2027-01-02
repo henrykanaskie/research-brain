@@ -8,6 +8,7 @@ import pytest
 
 pytest.importorskip("playwright.sync_api")
 from playwright.sync_api import expect  # noqa: E402
+from rb_shared import watch_errors
 
 
 def _listing(srt="", chosen=""):
@@ -41,8 +42,7 @@ def test_settings_lists_programs_and_locate_check_again_and_stop_work(ctx, serve
     ctx.route("**/api/programs/srt", put)
 
     page = ctx.new_page()
-    errors = []
-    page.on("pageerror", lambda e: errors.append(str(e)))
+    errors = watch_errors(page)
     page.goto(server["base"])
     page.wait_for_function("window.__rb && window.__rbSettings && window.__rbSetup")
     page.evaluate("window.__rbSettings.open('setup')")

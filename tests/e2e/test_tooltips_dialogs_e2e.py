@@ -13,32 +13,19 @@ Run:  python -m pytest -q tests/e2e/test_tooltips_dialogs_e2e.py   (RB_E2E_SHOTS
 """
 from __future__ import annotations
 
-import json
 import os
-import urllib.request
 
 import pytest
 
 pytest.importorskip("playwright.sync_api")
 from playwright.sync_api import expect  # noqa: E402
-from rb_shared import both_engines as browser  # noqa: E402,F401
+from rb_shared import both_engines as browser, call_server as _call, open_app, watch_errors  # noqa: E402,F401
 
 SHOTS = os.environ.get("RB_E2E_SHOTS")
 
 
-def _call(server, method, path, body=None):
-    req = urllib.request.Request(server["base"] + path, method=method, data=json.dumps(body).encode() if body is not None else None,
-                                 headers={"Content-Type": "application/json"})
-    with urllib.request.urlopen(req, timeout=30) as r:
-        return json.load(r)
-
-
 def _open(ctx, server):
-    page = ctx.new_page()
-    page.errors = []
-    page.on("pageerror", lambda e: page.errors.append(str(e)))
-    page.goto(server["base"] + "/")
-    page.wait_for_function("window.__rb && window.__rb.S && window.__rbTooltip && window.__rb.promptDialog && window.__rb.topics")
+    page = open_app(ctx, server["base"], "window.__rb && window.__rb.S && window.__rbTooltip && window.__rb.promptDialog && window.__rb.topics")
     return page
 
 

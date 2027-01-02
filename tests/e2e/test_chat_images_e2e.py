@@ -13,6 +13,7 @@ import pytest
 
 pytest.importorskip("playwright.sync_api")
 from playwright.sync_api import expect  # noqa: E402
+from rb_shared import call, open_app, quick_chat
 
 # make an image on a canvas and paste it into the question as a real paste event with a file
 PASTE = """async ([w, h, n]) => {
@@ -28,14 +29,9 @@ PASTE = """async ([w, h, n]) => {
 
 
 def _open_chat(ctx, server):
-    req = urllib.request.Request(server["base"] + "/api/notes", method="POST", headers={"Content-Type": "application/json"},
-                                 data=json.dumps({"type": "note", "title": "Hall thrusters", "body": "Breathing mode."}).encode())
-    urllib.request.urlopen(req, timeout=30).close()
-    page = ctx.new_page()
-    page.goto(server["base"] + "/")
-    page.wait_for_function("window.__rb && window.__rb.S && window.__rbChatImages")
-    page.evaluate("localStorage.setItem('rb.chatMode', JSON.stringify('quick'))")
-    page.locator("#btn-chat").click()
+    call(server["base"], "POST", "/api/notes", {"type": "note", "title": "Hall thrusters", "body": "Breathing mode."})
+    page = open_app(ctx, server["base"], "window.__rb && window.__rb.S && window.__rbChatImages")
+    quick_chat(page)
     expect(page.locator("#chat")).to_be_visible()
     return page
 

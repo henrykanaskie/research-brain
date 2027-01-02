@@ -14,6 +14,7 @@ pytest.importorskip("playwright.sync_api")
 from playwright.sync_api import expect  # noqa: E402
 
 from test_e2e import api, clear_vault  # noqa: E402
+from rb_shared import open_app, quick_chat
 
 
 def _ask_for(md: str) -> str:
@@ -33,13 +34,8 @@ def test_the_chat_proposes_region_changes_and_you_apply_and_undo_them(ctx, serve
                                     {"op": "rename", "region": "Krypton models", "to": "Krypton CR models"}]})
     answer = f"I'd move that paper and rename the region.\n\n```rb-regions\n{block}\n```"
 
-    page = ctx.new_page()
-    page.errors = []
-    page.on("pageerror", lambda e: page.errors.append(str(e)))
-    page.goto(server["base"] + "/")
-    page.wait_for_function("window.__rb && window.__rb.S.nodes.size >= 8")
-    page.evaluate("localStorage.setItem('rb.chatMode', JSON.stringify('quick'))")
-    page.locator("#btn-chat").click()
+    page = open_app(ctx, server["base"], "window.__rb && window.__rb.S.nodes.size >= 8")
+    quick_chat(page)
     page.locator("#chat-input").fill(_ask_for(answer))
     page.keyboard.press("Enter")
     msg = page.locator("#chat-log .msg.assistant").last
@@ -83,13 +79,8 @@ def test_dismissed_region_changes_stay_dismissed_after_a_reload(ctx, server):
     api(server, "DELETE", "/api/chats/library")
     block = json.dumps({"changes": [{"op": "rename", "region": "Krypton spectra", "to": "Krypton CR spectra"}]})
 
-    page = ctx.new_page()
-    page.errors = []
-    page.on("pageerror", lambda e: page.errors.append(str(e)))
-    page.goto(server["base"] + "/")
-    page.wait_for_function("window.__rb && window.__rb.S.nodes.size >= 3")
-    page.evaluate("localStorage.setItem('rb.chatMode', JSON.stringify('quick'))")
-    page.locator("#btn-chat").click()
+    page = open_app(ctx, server["base"], "window.__rb && window.__rb.S.nodes.size >= 3")
+    quick_chat(page)
     page.locator("#chat-input").fill(_ask_for(f"I'd rename the region.\n\n```rb-regions\n{block}\n```"))
     page.keyboard.press("Enter")
     card = page.locator("#chat-log .msg.assistant").last.locator(".re-card")

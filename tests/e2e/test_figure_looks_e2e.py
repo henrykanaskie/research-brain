@@ -20,16 +20,14 @@ import base64
 import io
 import itertools
 import json
-import time
 from pathlib import Path
 
 import pytest
 
 pytest.importorskip("playwright.sync_api")
-from playwright.sync_api import sync_playwright  # noqa: E402
 
-from rb_testserver import run_server  # noqa: E402
 from test_figure_layout_e2e import CHECK  # noqa: E402
+from rb_shared import app_page, no_repairs, own_server as srv, show_answer, wait_true  # noqa: F401
 
 CASES = json.loads((Path(__file__).parent / "figure_looks_cases.json").read_text(encoding="utf-8"))
 LOOKS = ["presentation", "paper", "minimal", "expressive"]
@@ -89,40 +87,17 @@ def _differences(a, b):
     return out
 
 
-@pytest.fixture(scope="module")
-def srv(tmp_path_factory):
-    vault = tmp_path_factory.mktemp("figlooks") / "vault"
-    with run_server(vault, env={"RB_WATCH": "0", "RB_CITES_ON_IMPORT": "0"}) as s:
-        yield s
-
-
 def _wait(page, expr, timeout=40_000):
-    end = time.monotonic() + timeout / 1000
-    while not page.evaluate(f"() => !!({expr})"):
-        if time.monotonic() > end:
-            raise AssertionError(f"timed out waiting for: {expr}")
-        page.wait_for_timeout(150)
+    wait_true(page, expr, timeout)
 
 
 @pytest.fixture(scope="module", params=["chromium", "webkit"])
 def page(request, srv):
-    with sync_playwright() as pw:
-        try:
-            b = getattr(pw, request.param).launch()
-        except Exception as e:  # noqa: BLE001
-            pytest.skip(f"no {request.param} for Playwright: {str(e).splitlines()[0]}")
-        ctx = b.new_context(viewport={"width": 1400, "height": 1000}, service_workers="block", bypass_csp=True)
-        ctx.route("**/api/blocks/repair", lambda r: r.fulfill(json={"src": ""}))
-        ctx.route("**/api/blocks/polish", lambda r: r.fulfill(status=409, json={"detail": "off"}))
-        p = ctx.new_page()
-        p.errors = []
-        p.on("pageerror", lambda e: p.errors.append(str(e)))
-        p.goto(srv.base + "/")
-        _wait(p, "window.__rb && window.__rb.S && window.RBBlocks && window.RBBlocks.get('chart') && window.RBLooks && window.RBFigEdit")
+    with app_page(request.param, srv.base, "window.__rb && window.__rb.S && window.RBBlocks && window.RBBlocks.get('chart') && window.RBLooks && window.RBFigEdit",
+                  40_000, before=no_repairs, bypass_csp=True, height=1000) as p:
         p.drawn = {}
         yield p
         assert not p.errors, p.errors
-        b.close()
 
 
 def _draw(page, look, cases=CASES, width=620):
@@ -133,9 +108,7 @@ def _draw(page, look, cases=CASES, width=620):
     page.evaluate("(l) => window.RBLooks.setDefault(l)", look)
     _wait(page, f"window.RBLooks.current() === '{look}'")
     md = "\n\n".join(f"Figure {i + 1}\n\n```{c['lang']}\n{c['src']}\n```" for i, c in enumerate(cases)) + "\n\nEnd."
-    page.evaluate("""([md, w]) => { document.documentElement.style.setProperty('--chat-w', w + 'px');
-      const rb = window.__rb; rb.S.chat = [{ role: 'user', content: 'Figures' }, { role: 'assistant', content: md }];
-      if (document.querySelector('#chat').hidden) rb.openChat(); rb.renderChat(); }""", [md, width])
+    show_answer(page, md, "Figures", width=width)
     last = "[...document.querySelectorAll('#chat-log .msg.assistant')].pop()"
     _wait(page, f"{last} && {last}.querySelectorAll('.md-visual').length === {len(cases)} && !{last}.querySelector('.md-visual-wait, .md-visual-pending')")
     page.wait_for_timeout(400)

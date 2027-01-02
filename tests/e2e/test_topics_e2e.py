@@ -13,13 +13,12 @@ from pathlib import Path
 import pytest
 
 from rb_testserver import note_file, run_server
-from rb_shared import call as _call, any_chromium as browser  # noqa: E402,F401
+from rb_shared import any_chromium as browser, call as _call, watch_errors  # noqa: E402,F401
 
 ROOT = Path(__file__).resolve().parents[2]
 
 try:
-    from playwright.sync_api import Error as PWError
-    from playwright.sync_api import expect, sync_playwright
+    from playwright.sync_api import expect
 except ImportError:  # pragma: no cover
     pytest.skip("playwright is not installed", allow_module_level=True)
 
@@ -71,8 +70,7 @@ def test_park_topic_queue_accept_filter(server, browser):
         ids.append(n["id"])
     shots = os.environ.get("RB_E2E_SHOTS")
     page = browser.new_page(viewport={"width": 1400, "height": 900}, bypass_csp=True)  # see test_e2e.ctx
-    errors = []
-    page.on("pageerror", lambda e: errors.append(str(e)))
+    errors = watch_errors(page)
     page.set_default_timeout(15_000)
     page.goto(base + "/")
     page.wait_for_function("window.__rb && window.__rb.S.nodes.size >= 4")

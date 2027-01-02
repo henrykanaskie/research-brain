@@ -29,6 +29,7 @@ from pathlib import Path
 import pytest
 
 from rb_testserver import run_server
+from rb_shared import call_server as api, watch_errors
 
 ROOT = Path(__file__).resolve().parents[2]
 EXT_SRC = ROOT / "extension"
@@ -265,14 +266,6 @@ def _kill(pids):
             pass
 
 
-def api(env, method, path, body=None):
-    req = urllib.request.Request(env["base"] + path, method=method,
-                                 data=None if body is None else json.dumps(body).encode(),
-                                 headers={"Content-Type": "application/json"})
-    with urllib.request.urlopen(req, timeout=30) as r:
-        return json.load(r)
-
-
 def tab_id(env, url):
     return env["sw"].evaluate(f"chrome.tabs.query({{}}).then(ts => (ts.find(t => t.url === {json.dumps(url)}) || {{}}).id)")
 
@@ -316,8 +309,7 @@ def test_annotate_html_page(env):
     ctx, site = env["ctx"], env["site"]
     url = site.base + "/paper.html"
     page = ctx.new_page()
-    errors = []
-    page.on("pageerror", lambda e: errors.append(str(e)))
+    errors = watch_errors(page)
     page.goto(url)
     tid = annotate(env, url)
     host = page.locator("#rb-annotate-host")
@@ -851,8 +843,7 @@ def test_annotate_marks_exactly_the_selection_and_highlights_are_editable(env):
     url = site.base + "/review.html"
     site.html("/review.html", ARTICLE_HTML)
     page = ctx.new_page()
-    errors = []
-    page.on("pageerror", lambda e: errors.append(str(e)))
+    errors = watch_errors(page)
     page.goto(url)
     tid = annotate(env, url)
     bar = page.locator("#rb-annotate-host .bar")
@@ -962,8 +953,7 @@ def test_annotate_survives_rewrites_and_handles_nesting_dark_pages_and_keys(env)
     url = site.base + "/rewrite.html"
     site.html("/rewrite.html", REWRITE_HTML.replace("{bg}", "#121417").replace("{fg}", "#e8e8e8"))
     page = ctx.new_page()
-    errors = []
-    page.on("pageerror", lambda e: errors.append(str(e)))
+    errors = watch_errors(page)
     page.goto(url)
     tid = annotate(env, url)
     bar = page.locator("#rb-annotate-host .bar")
@@ -1048,8 +1038,7 @@ def test_a_highlight_whose_save_is_slow_stays_drawn_and_is_listed_once(env):
     url = site.base + "/slowsave.html"
     site.html("/slowsave.html", REWRITE_HTML.replace("{bg}", "#ffffff").replace("{fg}", "#111111"))
     page = ctx.new_page()
-    errors = []
-    page.on("pageerror", lambda e: errors.append(str(e)))
+    errors = watch_errors(page)
     page.goto(url)
     tid = annotate(env, url)
     bar = page.locator("#rb-annotate-host .bar")
@@ -1121,8 +1110,7 @@ def test_viewer_ask_names_your_ai_survives_slow_answers_and_says_when_research_b
         nid = r.json()["id"]
         srv.sign_in(ctx)  # this second research brain opened in the browser as its launcher opens it (/enter)
         viewer = ctx.new_page()
-        errors = []
-        viewer.on("pageerror", lambda e: errors.append(str(e)))
+        errors = watch_errors(viewer)
         viewer.goto(f"{srv.base}/viewer/{nid}")
         expect(viewer.locator("#askAgent")).to_have_text("Claude")  # the fake agent is Claude Code
         viewer.locator("#tabAsk").click()

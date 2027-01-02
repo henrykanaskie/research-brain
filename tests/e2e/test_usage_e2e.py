@@ -6,24 +6,18 @@ Run:  python -m pytest -q tests/e2e/test_usage_e2e.py
 """
 from __future__ import annotations
 
-import json
-import urllib.request
 
 import pytest
 
 pytest.importorskip("playwright.sync_api")
 from playwright.sync_api import expect  # noqa: E402
+from rb_shared import call, open_app, quick_chat
 
 
 def test_usage_popover_shows_input_and_output(ctx, server):
-    req = urllib.request.Request(server["base"] + "/api/notes", method="POST", headers={"Content-Type": "application/json"},
-                                 data=json.dumps({"type": "note", "title": "Hall thrusters", "body": "Breathing mode."}).encode())
-    urllib.request.urlopen(req, timeout=30).close()
-    page = ctx.new_page()
-    page.goto(server["base"] + "/")
-    page.wait_for_function("window.__rb && window.__rb.S")
-    page.evaluate("localStorage.setItem('rb.chatMode', JSON.stringify('quick'))")
-    page.locator("#btn-chat").click()
+    call(server["base"], "POST", "/api/notes", {"type": "note", "title": "Hall thrusters", "body": "Breathing mode."})
+    page = open_app(ctx, server["base"], "window.__rb && window.__rb.S")
+    quick_chat(page)
     page.locator("#chat-input").fill("What causes the breathing mode?")
     page.keyboard.press("Enter")
     expect(page.locator("#chat-log")).to_contain_text("fake Claude", timeout=15000)

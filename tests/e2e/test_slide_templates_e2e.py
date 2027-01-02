@@ -18,26 +18,18 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from test_slide_templates import _as_potx  # noqa: E402
 from test_slides import _template  # noqa: E402
 from test_slides_e2e import ANSWER, _open as _open_deck  # noqa: E402
-from rb_shared import both_engines as browser  # noqa: E402,F401
+from rb_shared import both_engines as browser, open_app  # noqa: E402,F401
+from test_slides_mimic_e2e import _clean  # noqa: E402
 
 DARK_BLUE = "rgb(18, 43, 74)"  # the test template's title slide
 
 
 def _settings(ctx, server):
-    page = ctx.new_page()
-    page.goto(server["base"] + "/")
-    page.wait_for_function("window.__rb && window.__rb.S && window.RBSlides && window.__rbSettings")
+    page = open_app(ctx, server["base"], "window.__rb && window.__rb.S && window.RBSlides && window.__rbSettings")
     page.evaluate("window.__rbSettings.open('creations')")
     sec = page.locator("#ls-slide-template")
     expect(sec).to_be_visible()
     return page, sec
-
-
-def _clean(page, server):
-    """Nothing left behind for the next test: no templates, the built-in default."""
-    d = page.request.get(server["base"] + "/api/slides/templates").json()
-    for t in d["templates"]:
-        page.request.delete(server["base"] + f"/api/slides/templates/{t['id']}")
 
 
 def test_add_a_potx_in_settings_rename_it_and_remove_it(ctx, server, tmp_path):

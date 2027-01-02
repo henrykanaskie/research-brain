@@ -12,7 +12,7 @@ import pytest
 pytest.importorskip("playwright.sync_api")
 from playwright.sync_api import expect  # noqa: E402
 
-from test_data_safety_e2e import _call, _wait_body  # noqa: E402
+from test_data_safety_e2e import _wait_body  # noqa: E402
 from test_note_draft_e2e import _note, _opened, pytestmark, server  # noqa: E402,F401  (the fixture: research brain at one address, which can stop)
 
 FULL = "This computer's disk is full, so research brain couldn't save that. Free up some space, then try again."

@@ -19,15 +19,14 @@ from __future__ import annotations
 import base64
 import json
 import re
-import urllib.request
 
 import pytest
 
 pytest.importorskip("playwright.sync_api")
 from playwright.sync_api import expect  # noqa: E402
 
-from rb_testserver import run_server  # noqa: E402
-from rb_shared import both_engines as engine  # noqa: E402,F401
+from rb_shared import both_engines as engine, call, clean_pages, library_server, show_answer  # noqa: E402,F401
+from test_figedit_e2e import srv, _content, ask_for  # noqa: F401
 
 LOOKS = ["presentation", "paper", "minimal", "expressive"]
 MM = 96 / 25.4
@@ -104,64 +103,15 @@ SAVE = r"""async ([src, target]) => {
   return got;
 }"""
 
-WATCH = """
-window.__csp = [];
-document.addEventListener('securitypolicyviolation', (e) => {
-  window.__csp.push(e.violatedDirective + ' ' + (e.blockedURI || '') + ' ' + (e.sourceFile || '') + ':' + e.lineNumber);
-});
-"""
-
 
 def fence(lang: str, body) -> str:
     return f"```{lang}\n{body if isinstance(body, str) else json.dumps(body, indent=1)}\n```"
 
 
-def ask_for(md: str) -> str:
-    return "Draw it FAKE-ANSWER:" + base64.urlsafe_b64encode(md.encode()).decode()
-
-
-def _req(base, path, body=None, method="GET"):
-    req = urllib.request.Request(base + path, method=method, data=json.dumps(body).encode() if body is not None else None,
-                                 headers={"Content-Type": "application/json"})
-    with urllib.request.urlopen(req, timeout=30) as r:
-        return json.load(r)
-
-
-@pytest.fixture(scope="module")
-def srv(tmp_path_factory):
-    vault = tmp_path_factory.mktemp("figpanels") / "vault"
-    with run_server(vault, env={"RB_WATCH": "0", "RB_CITES_ON_IMPORT": "0", "RB_FAKE_STREAM_DELAY": "0.02"}) as s:
-        _req(s.base, "/api/notes", {"type": "note", "title": "Hall thrusters", "body": "Breathing mode."}, "POST")
-        yield s
-
-
 @pytest.fixture()
 def page_in(engine, srv):
-    ctx = engine.new_context(viewport={"width": 1400, "height": 950}, accept_downloads=True)
-    ctx.set_default_timeout(30_000)
-    outside = []
-    ctx.route("**/*", lambda r: r.continue_() if r.request.url.startswith((srv.base, "data:", "blob:"))
-              else (outside.append(r.request.url), r.abort()))
-    ctx.add_init_script(WATCH)
-    pages = []
-
-    def make(path="/"):
-        p = ctx.new_page()
-        p.problems = []
-        p.on("pageerror", lambda e: p.problems.append(f"page error: {e}"))
-        p.on("console", lambda m: p.problems.append(f"console {m.type}: {m.text}") if m.type == "error" else None)
-        p.goto(srv.base + path)
-        p.wait_for_function("window.RBFigEdit && window.RBLooks && window.RBBlocks && window.RBBlocks.get('chart') && window.__rb && window.__rb.S")
-        pages.append(p)
-        return p
-    yield make
-    try:
-        for p in pages:
-            assert not p.problems, p.problems
-            assert p.evaluate("window.__csp") == [], p.evaluate("window.__csp")
-        assert not outside, f"the page tried to reach the network: {outside}"
-    finally:
-        ctx.close()
+    with clean_pages(engine, srv.base, "window.RBFigEdit && window.RBLooks && window.RBBlocks && window.RBBlocks.get('chart') && window.__rb && window.__rb.S") as open_page:
+        yield open_page
 
 
 def _ask(p, md):
@@ -172,10 +122,6 @@ def _ask(p, md):
     p.click("#btn-chat-send")
     p.wait_for_function("() => !window.__rb.S.chatBusy", timeout=30_000)
     return p.locator("#chat .msg.assistant").last
-
-
-def _content(p):
-    return p.evaluate("window.__rb.S.chat.filter((m) => m.role === 'assistant').pop().content")
 
 
 def _block(p, lang, i=0):
@@ -281,7 +227,7 @@ def test_panels_take_fewer_columns_in_a_narrow_room_and_keep_their_own_axes_unle
 
 
 def test_a_panel_figure_in_the_chat_and_in_edit_figure(page_in, srv):
-    _req(srv.base, "/api/chats/library", {"messages": []}, "PUT")
+    call(srv.base, "PUT", "/api/chats/library", {"messages": []})
     p = page_in()
     p.evaluate("document.documentElement.style.setProperty('--chat-w', '720px')")
     answer = _ask(p, f"Both pressures:\n\n{fence('chart', TWO)}\n\nDone.")
@@ -324,7 +270,7 @@ SEQUENCE = "sequenceDiagram\n  Alice->>Bob: Hello\n%% caption: Who talks to whom
 
 
 def test_a_caption_is_kept_in_the_block_shown_edited_and_exported_with_its_number(page_in, srv):
-    _req(srv.base, "/api/chats/library", {"messages": []}, "PUT")
+    call(srv.base, "PUT", "/api/chats/library", {"messages": []})
     p = page_in()
     answer = _ask(p, f"Results:\n\n{fence('chart', CHART)}\n\nThe method:\n\n{fence('diagram', DIAGRAM)}\n\n{fence('mermaid', SEQUENCE)}\n\nDone.")
     p.wait_for_function("() => document.querySelectorAll('#chat .msg.assistant:last-child .md-visual-fig svg').length === 3", timeout=40_000)
@@ -371,7 +317,7 @@ def test_a_caption_is_kept_in_the_block_shown_edited_and_exported_with_its_numbe
     assert _captions(answer) == want
     # kept after a reload (the chat is saved a moment after an edit)
     for _ in range(50):
-        saved = _req(srv.base, "/api/chats/library")
+        saved = call(srv.base, "GET", "/api/chats/library")
         if any("Alice greets Bob" in (m.get("content") or "") for m in saved["messages"]):
             break
         p.wait_for_timeout(200)  # (not time.sleep: the page's own request waits for this test to let it go on)
@@ -405,7 +351,7 @@ def test_a_caption_is_kept_in_the_block_shown_edited_and_exported_with_its_numbe
 
 
 def test_figure_numbers_follow_the_order_of_the_figures(page_in, srv):
-    _req(srv.base, "/api/chats/library", {"messages": []}, "PUT")
+    call(srv.base, "PUT", "/api/chats/library", {"messages": []})
     p = page_in()
     a = fence("chart", CHART)
     b = fence("diagram", {**DIAGRAM, "caption": "The analysis in three steps."})
@@ -413,8 +359,7 @@ def test_figure_numbers_follow_the_order_of_the_figures(page_in, srv):
                      '<!-- caption: A plasma, sketched --></svg>')
 
     def show(md):
-        p.evaluate("""(md) => { const rb = window.__rb; rb.S.chat = [{ role: 'user', content: 'Figures' }, { role: 'assistant', content: md }];
-          if (document.querySelector('#chat').hidden) rb.openChat(); rb.renderChat(); }""", md)
+        show_answer(p, md, "Figures")
         p.wait_for_function("() => { const m = [...document.querySelectorAll('#chat-log .msg.assistant')].pop();"
                             " return m && m.querySelectorAll('.md-visual').length === 3 && !m.querySelector('.md-visual-wait, .md-visual-pending')"
                             " && m.querySelectorAll('.rb-figcap:not([hidden])').length === 3; }", timeout=40_000)

@@ -13,14 +13,13 @@ import pytest
 
 pytest.importorskip("playwright.sync_api")
 from playwright.sync_api import expect  # noqa: E402
+from rb_shared import call, open_app, show_answer
 
 ANSWER = "The law is $E = mc^2$ and in full:\n\n$$\\nabla \\cdot \\mathbf{E} = \\frac{\\rho}{\\varepsilon_0}$$\n\nDone."
 
 
 def _open(ctx, server):
-    page = ctx.new_page()
-    page.goto(server["base"] + "/")
-    page.wait_for_function("window.__rb && window.__rb.S && window.__rbMathCopy")
+    page = open_app(ctx, server["base"], "window.__rb && window.__rb.S && window.__rbMathCopy")
     page.locator("#btn-chat").click()
     expect(page.locator("#chat")).to_be_visible()
     return page
@@ -28,7 +27,7 @@ def _open(ctx, server):
 
 def test_right_click_menu_has_no_empty_strip_and_hides_the_equation_bar(ctx, server):
     page = _open(ctx, server)
-    page.evaluate("(a) => { window.__rb.S.chat = [{ role: 'user', content: 'q' }, { role: 'assistant', content: a }]; window.__rb.renderChat(); }", ANSWER)
+    show_answer(page, ANSWER)
     page.wait_for_function("document.querySelector('#chat-log .msg.assistant .katex-display')")
     r = page.evaluate("""() => { const k = [...document.querySelectorAll('#chat-log .msg.assistant .katex-display .katex-html .base')].pop();
       const b = k.getBoundingClientRect(); return [b.left + b.width / 2, b.top + b.height / 2]; }""")
@@ -67,7 +66,7 @@ def test_the_palette_search_row_keeps_its_height(ctx, server):
 def test_jump_to_latest_sits_at_the_right_edge(ctx, server):
     page = _open(ctx, server)
     long = "\n\n".join(f"Paragraph {k}: " + "the breathing mode oscillates " * 8 for k in range(40))
-    page.evaluate("(a) => { window.__rb.S.chat = [{ role: 'user', content: 'q' }, { role: 'assistant', content: a }]; window.__rb.renderChat(); }", long)
+    show_answer(page, long)
     log = page.locator("#chat-log")
     log.hover()
     page.mouse.wheel(0, -2000)
@@ -81,21 +80,14 @@ def test_the_chat_opens_on_the_conversation_just_left_or_on_a_new_one(ctx, serve
     """The owner: "whenever i click ask your library, it takes me to a random chat. It should open a new one if
     it's a new session on the brain. Or the one that just closed if it's a recent session". It opened on whatever
     was last asked there, however long ago."""
-    import json
-    import urllib.request
     msgs = [{"role": "user", "content": "What limits the sheath?"}, {"role": "assistant", "content": "The Bohm criterion."}]
-    req = urllib.request.Request(server["base"] + "/api/chats/library", method="PUT", headers={"Content-Type": "application/json"},
-                                 data=json.dumps({"messages": msgs, "title": "Whole library"}).encode())
-    urllib.request.urlopen(req, timeout=30).close()
+    call(server["base"], "PUT", "/api/chats/library", {"messages": msgs, "title": "Whole library"})
     # back soon after (the app was closed and opened again): the conversation goes on
     page = _open(ctx, server)
     expect(page.locator("#chat-log .msg.assistant")).to_contain_text("The Bohm criterion.")
     page.close()
     # back three hours later: a new conversation, and the old one is in Past chats with the time it was used
-    late = ctx.new_page()
-    late.add_init_script("(() => { const now = Date.now.bind(Date); Date.now = () => now() + 3 * 3600 * 1000; })()")
-    late.goto(server["base"] + "/")
-    late.wait_for_function("window.__rb && window.__rb.S")
+    late = open_app(ctx, server["base"], "window.__rb && window.__rb.S", init="(() => { const now = Date.now.bind(Date); Date.now = () => now() + 3 * 3600 * 1000; })()")
     late.locator("#btn-chat").click()
     # (asked of the server, in the page, until it is there: a promise handed to wait_for_function counts as true at
     # once, so the list was read before the old conversation had been put away, on the Linux build of the v2.11.21

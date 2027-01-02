@@ -28,7 +28,7 @@ from pathlib import Path
 import pytest
 
 from rb_testserver import note_file
-from rb_shared import call_server as api  # noqa: E402,F401
+from rb_shared import call_server as api, open_app as open_when, watch_errors  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -82,12 +82,7 @@ def clear_vault(server):
 
 
 def open_app(ctx, server):
-    page = ctx.new_page()
-    errors = []
-    page.on("pageerror", lambda e: errors.append(str(e)))
-    page.errors = errors
-    page.goto(server["base"] + "/")
-    page.wait_for_function("window.__rb && window.__rb.fg !== undefined")
+    page = open_when(ctx, server["base"], "window.__rb && window.__rb.fg !== undefined")
     expect(page.locator("#status .status-text")).not_to_have_text("Checking")
     return page
 
@@ -451,8 +446,7 @@ def test_question_evidence_links_dont_blank_the_graph(ctx, server):
     q = api(server, "POST", "/api/notes", {"type": "question", "title": "Why does it happen?"})["id"]
     api(server, "PUT", f"/api/notes/{a}", {"links": [b]})
     page = ctx.new_page()
-    page.errors = []
-    page.on("pageerror", lambda e: page.errors.append(str(e)))
+    watch_errors(page)
 
     def add_question_link(route):
         resp = route.fetch()
@@ -532,8 +526,7 @@ def test_a_new_paper_joins_the_dots_you_placed_and_old_pins_dont_bend_the_map(ct
     rel = {nid: [-9 + 6 * i, 6 - 4 * i] for i, nid in enumerate(group)}  # around the middle of their region
     legacy = {other[0]: [-400, 900]}  # an old map-coordinate pin, far away
     page = ctx.new_page()
-    page.errors = []
-    page.on("pageerror", lambda e: page.errors.append(str(e)))
+    watch_errors(page)
     page.add_init_script(f"localStorage.setItem('rb.pinsRel', {json.dumps(json.dumps(rel))});"
                          f"if (!sessionStorage.getItem('seeded')) {{ localStorage.setItem('rb.pins', {json.dumps(json.dumps(legacy))}); sessionStorage.setItem('seeded', '1'); }}")
     page.route("**/api/graph", two_regions)
@@ -852,8 +845,7 @@ def test_a_long_right_click_menu_scrolls_instead_of_closing(ctx, server):
         api(server, "POST", "/api/notes", {"type": "paper", "title": t})
     page = ctx.new_page()
     page.set_viewport_size({"width": 1100, "height": 260})
-    page.errors = []
-    page.on("pageerror", lambda e: page.errors.append(str(e)))
+    watch_errors(page)
     page.goto(server["base"] + "/")
     page.wait_for_function("window.__rb && window.__rb.S.nodes.size >= 2")
     page.wait_for_timeout(1200)
@@ -969,8 +961,7 @@ def test_the_map_opens_with_every_dot_on_screen_also_after_a_resize_while_it_gli
         return !(p.x > 0 && p.y > 0 && p.x < el.clientWidth && p.y < el.clientHeight); }).length; }"""
     for wait, resize in ((0, None), (0.8, None), (0, (950, 650))):
         page = ctx.new_page()
-        page.errors = []
-        page.on("pageerror", lambda e: page.errors.append(str(e)))
+        watch_errors(page)
         page.add_init_script(f"localStorage.setItem('rb.regionPos', {json.dumps(json.dumps(spots))});")
         page.route("**/api/graph", graph(wait))
         page.goto(server["base"] + "/")
@@ -1328,8 +1319,7 @@ def test_with_no_ai_set_up_the_top_bar_says_so(ctx, server):
         route.fulfill(response=r, body=_json.dumps(st), content_type="application/json")
     page = ctx.new_page()
     page.route("**/api/status", no_ai)
-    page.errors = []
-    page.on("pageerror", lambda e: page.errors.append(str(e)))
+    watch_errors(page)
     page.goto(server["base"] + "/")
     expect(page.locator("#status .status-text")).to_have_text("No AI set up")
     assert "Claude" not in page.locator("#status").get_attribute("aria-label")
@@ -1743,8 +1733,7 @@ def test_dropping_a_folder_links_it_in_the_app_window_and_imports_it_in_a_browse
     ]
     for what, query, init, linked, copied in cases:
         page = ctx.new_page()
-        errors = []
-        page.on("pageerror", lambda e: errors.append(str(e)))
+        errors = watch_errors(page)
         if init:
             page.add_init_script(init)
         page.goto(server["base"] + "/" + query)
@@ -1789,9 +1778,7 @@ def _open_win(ctx, server, query="?app=win&titlebar=custom", viewport=None):
     if viewport:
         page.set_viewport_size(viewport)
     page.add_init_script(FAKE_WEBVIEW)
-    errors = []
-    page.on("pageerror", lambda e: errors.append(str(e)))
-    page.errors = errors
+    watch_errors(page)
     page.goto(server["base"] + "/" + query)
     page.wait_for_function("window.__rb && window.__rb.fg !== undefined && window.__rbLive")
     return page
@@ -2046,9 +2033,7 @@ def test_find_references_opened_before_the_library_has_loaded_lists_the_papers_w
                                        "doi": "10.1000/kr-demo", "year": 2024})
     held = []
     ctx.route(re.compile(r"/api/graph(\?|$)"), lambda r: held.append(r))
-    page = ctx.new_page()
-    page.goto(server["base"] + "/")
-    page.wait_for_function("window.__rbRefs || document.getElementById('btn-references')")
+    page = open_app(ctx, server["base"], "window.__rbRefs || document.getElementById('btn-references')")
     page.locator("#btn-references").click()
     ov = page.locator(".rx-ov")
     expect(ov).to_contain_text("No papers with a DOI or arXiv ID")

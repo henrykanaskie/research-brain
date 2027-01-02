@@ -11,7 +11,7 @@ import pytest
 pytest.importorskip("playwright.sync_api")
 from playwright.sync_api import expect, sync_playwright  # noqa: E402
 
-from rb_testserver import run_server  # noqa: E402
+from rb_shared import launch, library_server
 
 FIELDS = "input:visible:enabled, textarea:visible:enabled, [contenteditable=true]:visible"
 NOTE = "---\ntitle: Plasma: sheaths\ntype: {}\n---\nWhat **I** wrote.\n\n- [ ] a box\n"
@@ -20,22 +20,15 @@ WHY = "mapping values are not allowed here on line 2"
 
 @pytest.fixture(scope="module")
 def srv(tmp_path_factory):
-    vault = tmp_path_factory.mktemp("unreadable") / "vault"
-    with run_server(vault, env={"RB_WATCH": "0", "RB_CITES_ON_IMPORT": "0"}) as s:
-        s.vault = vault
+    with library_server(tmp_path_factory) as s:
         yield s
 
 
 @pytest.fixture(params=["chromium", "webkit"])
 def page(request, srv):
     with sync_playwright() as pw:
-        try:
-            b = getattr(pw, request.param).launch()
-        except Exception as e:  # noqa: BLE001
-            pytest.skip(f"no {request.param} for Playwright: {str(e).splitlines()[0]}")
-        ctx = b.new_context(service_workers="block")
-        srv.sign_in(ctx)
-        yield ctx.new_page()
+        b = launch(pw, request.param)
+        yield b.new_context().new_page()
         b.close()
 
 

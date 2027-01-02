@@ -9,17 +9,8 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from playwright.sync_api import sync_playwright  # noqa: E402
 
-from rb_testserver import run_server  # noqa: E402
-from rb_shared import wait_until as _wait  # noqa: E402,F401
-
-
-@pytest.fixture(scope="module")
-def srv(tmp_path_factory):
-    vault = tmp_path_factory.mktemp("chattitle") / "vault"
-    with run_server(vault, env={"RB_WATCH": "0", "RB_CITES_ON_IMPORT": "0"}) as s:
-        yield s
+from rb_shared import engine_page, own_server as srv, wait_until as _wait  # noqa: E402,F401
 
 
 FIT = """() => { const t = document.querySelector('#chat .chat-title'), r = t.getBoundingClientRect();
@@ -30,14 +21,7 @@ FIT = """() => { const t = document.querySelector('#chat .chat-title'), r = t.ge
 
 @pytest.mark.parametrize("engine", ["chromium", "webkit"])
 def test_the_chat_title_reads_in_full_in_a_narrow_chat(srv, engine):
-    with sync_playwright() as pw:
-        try:
-            b = getattr(pw, engine).launch()
-        except Exception as e:  # noqa: BLE001
-            pytest.skip(f"no {engine} for Playwright: {str(e).splitlines()[0]}")
-        page = b.new_context(viewport={"width": 1300, "height": 900}, service_workers="block").new_page()
-        errors = []
-        page.on("pageerror", lambda e: errors.append(str(e)))
+    with engine_page(engine, width=1300) as page:
         page.goto(srv.base + "/")
         assert _wait(page, "!!(window.__rb && window.__rb.S && window.RB && window.RB.commands)", 30000)
         page.locator("#btn-chat").click()
@@ -49,8 +33,7 @@ def test_the_chat_title_reads_in_full_in_a_narrow_chat(srv, engine):
         assert _wait(page, "document.querySelector('#chat .chat-title').textContent.includes('anything')")
         page.wait_for_timeout(300)
         gen = page.evaluate(FIT)
-        b.close()
     for got in (lib, gen):
         assert got["full"] and got["lines"] <= 2 and got["inChat"], got
         assert got["tip"] == got["text"], got
-    assert not errors, errors
+    assert not page.errors, page.errors

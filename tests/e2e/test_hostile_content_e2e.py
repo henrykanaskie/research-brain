@@ -11,11 +11,10 @@ from __future__ import annotations
 
 import base64
 import json
-import urllib.request
 
 import pytest
 
-from rb_testserver import run_server
+from rb_shared import call, library_server, send_pdf, stay_home
 
 try:
     from playwright.sync_api import expect
@@ -104,26 +103,12 @@ def _upload(base) -> dict:
     c.drawString(72, 700, "Bohm criterion for the sheath edge")
     c.showPage()
     c.save()
-    b = "rbhostiletest"
-    body = (f"--{b}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"s.pdf\"\r\n"
-            "Content-Type: application/pdf\r\n\r\n").encode() + buf.getvalue() + f"\r\n--{b}--\r\n".encode()
-    req = urllib.request.Request(base + "/api/import/pdf", method="POST", data=body,
-                                 headers={"Content-Type": f"multipart/form-data; boundary={b}"})
-    with urllib.request.urlopen(req, timeout=60) as r:
-        return json.load(r)
-
-
-def _put(base, path, body):
-    req = urllib.request.Request(base + path, method="PUT", data=json.dumps(body).encode(),
-                                 headers={"Content-Type": "application/json"})
-    with urllib.request.urlopen(req, timeout=30) as r:
-        return json.load(r)
+    return send_pdf(base, "/api/import/pdf", buf.getvalue())
 
 
 @pytest.fixture(scope="module")
 def srv(tmp_path_factory):
-    vault = tmp_path_factory.mktemp("hostile") / "vault"
-    with run_server(vault, env={"RB_WATCH": "0", "RB_CITES_ON_IMPORT": "0"}) as s:
+    with library_server(tmp_path_factory) as s:
         _upload(s.base)  # a library to ask about
         yield s
 
@@ -134,9 +119,7 @@ def page(request, browser, srv):
     second parameter the CSP is bypassed, so only the layers under it are tested."""
     ctx = browser.new_context(viewport={"width": 1300, "height": 900}, bypass_csp=request.param == "no-csp")
     ctx.set_default_timeout(30_000)
-    outside = []
-    ctx.route("**/*", lambda r: r.continue_() if r.request.url.startswith((srv.base, "data:", "blob:"))
-              else (outside.append(r.request.url), r.abort()))
+    outside = stay_home(ctx, srv.base)
     ctx.add_init_script(WATCH)
     p = ctx.new_page()
     p.outside, p.mode = outside, request.param
@@ -148,7 +131,7 @@ def page(request, browser, srv):
 
 
 def _ask(p, srv, md):
-    _put(srv.base, "/api/chats/library", {"messages": []})
+    call(srv.base, "PUT", "/api/chats/library", {"messages": []})
     p.click("#btn-chat")
     p.fill("#chat-input", ask_for(md))
     p.click("#btn-chat-send")

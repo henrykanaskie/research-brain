@@ -21,7 +21,6 @@ import json
 import os
 import re
 import sys
-import urllib.request
 from pathlib import Path
 
 import pytest
@@ -31,7 +30,7 @@ from playwright.sync_api import expect  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from rb_testserver import run_server  # noqa: E402
-from rb_shared import both_engines as browser  # noqa: E402,F401
+from rb_shared import both_engines as browser, call_server as _api  # noqa: E402,F401
 
 FAKE = Path(__file__).resolve().parents[1] / "fake_claude_cli.py"
 pytestmark = pytest.mark.skipif(os.name != "posix", reason="the fake CLI is started through its #! line")
@@ -78,13 +77,6 @@ def server(tmp_path_factory, browser):  # (a library of its own for each browser
            "RB_WATCH": "0", "RB_CITES_ON_IMPORT": "0"}
     with run_server(root / "vault", env=env, log_path=root / "server.log") as s:
         yield {"base": s.base, "vault": root / "vault", "prompts": prompts, "ids": {}}
-
-
-def _api(server, method, path, body=None):
-    req = urllib.request.Request(server["base"] + path, method=method, data=None if body is None else json.dumps(body).encode(),
-                                 headers={"Content-Type": "application/json"})
-    with urllib.request.urlopen(req, timeout=30) as r:
-        return json.load(r)
 
 
 def _prompts(server) -> list[str]:

@@ -18,6 +18,7 @@ from playwright.sync_api import expect  # noqa: E402
 from pptx import Presentation  # noqa: E402
 
 from test_slides import _template  # noqa: E402
+from rb_shared import SLIDES_READY, open_app, show_answer
 
 SVG = ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 120" width="200" height="120">'
        '<rect width="200" height="120" fill="#4a6487"/><circle cx="100" cy="60" r="40" fill="#f7f7f4"/></svg>')
@@ -31,16 +32,12 @@ ANSWER = f"A figure first:\n\n```svg\n{SVG}\n```\n\nAnd the slides:\n\n```slides
 
 
 def _open(ctx, server, answer, written=False):
-    page = ctx.new_page()
-    page.goto(server["base"] + "/")
-    page.wait_for_function("window.__rb && window.__rb.S && window.RBBlocks && window.RBBlocks.get('slides')")
+    page = open_app(ctx, server["base"], SLIDES_READY)
     page.locator("#btn-chat").click()
     expect(page.locator("#chat")).to_be_visible()
     if written:  # just now, in this window (static/blocks.js)
         page.evaluate("(a) => window.RBBlocks.wrote(a)", answer)
-    page.evaluate("""(a) => { const rb = window.__rb;
-      rb.S.chat = [{ role: 'user', content: 'Slides please' }, { role: 'assistant', content: a, sources: [], passages: [] }];
-      rb.renderChat(); }""", answer)
+    show_answer(page, answer, "Slides please")
     return page
 
 

@@ -23,12 +23,12 @@ import pytest
 pytest.importorskip("playwright.sync_api")
 pytest.importorskip("pptx")
 pytest.importorskip("reportlab")
-from playwright.sync_api import expect, sync_playwright  # noqa: E402
+from playwright.sync_api import expect  # noqa: E402
 from pptx import Presentation  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from rb_testserver import run_server  # noqa: E402
 import slides_paperfig_fixture as F  # noqa: E402
+from rb_shared import SLIDES_READY, app_page, call, library_server, send_pdf, show_answer
 
 SHOTS = os.environ.get("RB_SHOTS")
 LONG = 60_000
@@ -48,43 +48,22 @@ def _deck(figure):
 
 @pytest.fixture(scope="module")
 def server(tmp_path_factory):
-    vault = tmp_path_factory.mktemp("vault")
     pdf = tmp_path_factory.mktemp("paper") / "paper.pdf"
     F.build(pdf)
-    with run_server(vault, env={"RB_WATCH": "0", "RB_CITES_ON_IMPORT": "0", "RB_POWERPOINT": "0"}) as s:
-        yield {"srv": s, "base": s.base, "pdf": pdf}
+    with library_server(tmp_path_factory, RB_POWERPOINT="0") as s:  # the paper and its PDF; a second paper has no PDF
+        nid = call(s.base, "POST", "/api/notes", PAPER)["id"]
+        send_pdf(s.base, f"/api/notes/{nid}/pdf", pdf.read_bytes())
+        call(s.base, "POST", "/api/notes", {"type": "paper", "title": "A paper without its PDF", "authors": ["Solo, H."], "year": 2011})
+        yield {"srv": s, "base": s.base, "nid": nid}
 
 
 @pytest.fixture(scope="module", params=["chromium", "webkit"])
 def page(request, server):
-    with sync_playwright() as pw:
-        try:
-            b = getattr(pw, request.param).launch()
-        except Exception as e:  # noqa: BLE001
-            pytest.skip(f"no {request.param} for Playwright: {str(e).splitlines()[0]}")
-        ctx = b.new_context(viewport={"width": 1400, "height": 1000}, service_workers="block", accept_downloads=True)
-        ctx.set_default_timeout(30_000)
-        server["srv"].sign_in(ctx)
-        if "nid" not in server:  # the paper and its PDF, through the app's own doors; a second paper has no PDF
-            r = ctx.request.post(server["base"] + "/api/notes", data=PAPER)
-            assert r.status == 201, r.text()
-            server["nid"] = r.json()["id"]
-            r = ctx.request.post(f"{server['base']}/api/notes/{server['nid']}/pdf",
-                                 multipart={"file": {"name": "paper.pdf", "mimeType": "application/pdf", "buffer": server["pdf"].read_bytes()}}, timeout=LONG)
-            assert r.status == 200, r.text()
-            r = ctx.request.post(server["base"] + "/api/notes", data={"type": "paper", "title": "A paper without its PDF", "authors": ["Solo, H."], "year": 2011})
-            assert r.status == 201, r.text()
-        p = ctx.new_page()
-        p.engine = request.param
-        p.errors = []
-        p.on("pageerror", lambda e: p.errors.append(str(e)))
-        p.goto(server["base"] + "/")
-        p.wait_for_function("window.__rb && window.__rb.S && window.RBBlocks && window.RBBlocks.get('slides')")
+    with app_page(request.param, server["base"], SLIDES_READY, timeout=30_000, height=1000) as p:
         p.evaluate("document.querySelector('#btn-chat').click()")
         p.evaluate("document.querySelector('#chat').style.width = '860px'")
         p.nid = server["nid"]
         yield p
-        b.close()
 
 
 def _shot(target, page, name):
@@ -94,9 +73,7 @@ def _shot(target, page, name):
 
 
 def _show(page, answer):
-    page.evaluate("""(a) => { const rb = window.__rb;
-      rb.S.chat = [{ role: 'user', content: 'Slides for my talk' }, { role: 'assistant', content: a, sources: [], passages: [] }];
-      rb.renderChat(); }""", answer)
+    show_answer(page, answer, "Slides for my talk")
     box = page.locator("#chat-log .msg.assistant .md-visual-slides")
     expect(box.locator(".sl-th").first).to_be_visible()
     return box

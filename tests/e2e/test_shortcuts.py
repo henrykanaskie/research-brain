@@ -18,6 +18,7 @@ from playwright.sync_api import expect  # noqa: E402
 from test_e2e import (  # noqa: E402
     MOD, _pdf_bytes, api, blur, clear_vault, open_app, shot,
 )
+from rb_shared import watch_errors
 
 
 def import_pdf_with_shortcut(page, pdf):
@@ -235,8 +236,7 @@ def test_escape_order_back_forward_shortcuts_sheet_tour_and_the_viewers_sheet(ct
 
     # the viewer uses the same sheet
     v = ctx.new_page()
-    errors = []
-    v.on("pageerror", lambda e: errors.append(str(e)))
+    errors = watch_errors(v)
     v.goto(server["base"] + f"/viewer/{no_pdf['id']}")
     v.wait_for_function("window.RB && RB.commands && RB.commands.get('viewer.nextPage').passive === false")
     v.keyboard.press("?")

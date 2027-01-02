@@ -16,16 +16,14 @@ from __future__ import annotations
 
 import json
 import math
-import time
 from pathlib import Path
 
 import pytest
 
 pytest.importorskip("playwright.sync_api")
-from playwright.sync_api import sync_playwright  # noqa: E402
 
-from rb_testserver import run_server  # noqa: E402
 from test_figure_layout_e2e import CHECK  # noqa: E402  (text overlap, clipping and size, measured in the page)
+from rb_shared import app_page, own_server as srv, wait_true as _wait  # noqa: F401
 
 HERE = Path(__file__).parent
 LOOKS = ["presentation", "paper", "minimal", "expressive"]
@@ -61,38 +59,14 @@ DRAW = r"""async ([spec, width, look, opts]) => {
 }"""
 
 
-@pytest.fixture(scope="module")
-def srv(tmp_path_factory):
-    vault = tmp_path_factory.mktemp("figcheck") / "vault"
-    with run_server(vault, env={"RB_WATCH": "0", "RB_CITES_ON_IMPORT": "0"}) as s:
-        yield s
-
-
-def _wait(page, expr, timeout=30_000):
-    """Waits by polling page.evaluate (WebKit can refuse wait_for_function's eval under the app's CSP)."""
-    end = time.monotonic() + timeout / 1000
-    while not page.evaluate(f"() => !!({expr})"):
-        if time.monotonic() > end:
-            raise AssertionError(f"timed out waiting for: {expr}")
-        page.wait_for_timeout(120)
-
-
 @pytest.fixture(scope="module", params=["chromium", "webkit"])
 def page(request, srv):
-    with sync_playwright() as pw:
-        try:
-            b = getattr(pw, request.param).launch()
-        except Exception as e:  # noqa: BLE001
-            pytest.skip(f"no {request.param} for Playwright: {str(e).splitlines()[0]}")
-        ctx = b.new_context(viewport={"width": 1400, "height": 1000}, service_workers="block", bypass_csp=True)
-        # nothing here goes to an AI: the check is the app's own
+    def no_ai(ctx):  # nothing here goes to an AI: the check is the app's own
         ctx.route("**/api/blocks/repair", lambda r: r.fulfill(status=500, json={"detail": "the figure check must not ask an AI"}))
         ctx.route("**/api/blocks/polish", lambda r: r.fulfill(status=409, json={"detail": "off"}))
-        p = ctx.new_page()
-        p.goto(srv.base + "/")
-        _wait(p, "window.__rb && window.__rb.S && window.RBBlocks && window.RBBlocks.get('chart') && window.RBLooks && window.RBFigEdit && window.RBFigures")
+    with app_page(request.param, srv.base, "window.__rb && window.__rb.S && window.RBBlocks && window.RBBlocks.get('chart') && window.RBLooks && window.RBFigEdit && window.RBFigures",
+                  30_000, before=no_ai, bypass_csp=True, height=1000) as p:
         yield p
-        b.close()
 
 
 def draw(page, spec, width=560, look=None, opts=None):

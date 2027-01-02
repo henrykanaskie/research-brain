@@ -17,6 +17,7 @@ pytest.importorskip("playwright.sync_api")
 from playwright.sync_api import expect  # noqa: E402
 
 from test_e2e import api, clear_vault  # noqa: E402
+from rb_shared import open_app, quick_chat
 
 SHOTS = os.environ.get("RB_E2E_SHOTS")
 
@@ -38,13 +39,8 @@ def test_pin_a_part_of_the_chat_and_come_back_to_it_with_one_click(ctx, server):
     clear_vault(server)
     api(server, "POST", "/api/notes", {"type": "paper", "title": "Quokka resonance in hollow cathodes",
                                        "abstract": "quokka resonance hollow cathode coupling"})
-    page = ctx.new_page()
-    page.errors = []
-    page.on("pageerror", lambda e: page.errors.append(str(e)))
-    page.goto(server["base"] + "/")
-    page.wait_for_function("window.__rb && window.__rb.S")
-    page.evaluate("localStorage.setItem('rb.chatMode', JSON.stringify('quick'))")
-    page.locator("#btn-chat").click()
+    page = open_app(ctx, server["base"], "window.__rb && window.__rb.S")
+    quick_chat(page)
     pins = page.locator("#chat-pins")
     expect(pins).to_be_hidden()
 

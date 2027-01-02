@@ -22,6 +22,7 @@ from playwright.sync_api import expect  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from rb_testserver import run_server  # noqa: E402
+from rb_shared import open_app
 
 SHOTS = os.environ.get("RB_E2E_SHOTS")
 
@@ -64,9 +65,7 @@ def server(tmp_path_factory, standin):
 
 
 def test_antigravity_setup_steps_messages_check_again_and_test(ctx, server, standin):
-    page = ctx.new_page()
-    page.goto(server["base"] + "/")
-    page.wait_for_function("window.__rb && window.__rb.fg !== undefined")
+    page = open_app(ctx, server["base"], "window.__rb && window.__rb.fg !== undefined")
     page.evaluate("window.__rbSettings.open()")
     dlg = page.locator("#library-settings")
     dlg.locator("#ls-tab-ai").click()

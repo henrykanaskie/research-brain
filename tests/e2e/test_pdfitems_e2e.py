@@ -7,6 +7,7 @@ Run:  python -m pytest -q tests/e2e/test_pdfitems_e2e.py        (RB_E2E_SHOTS=<f
 """
 from __future__ import annotations
 
+import contextlib
 import csv
 import io
 import os
@@ -17,14 +18,14 @@ import pytest
 
 pytest.importorskip("playwright.sync_api")
 pytest.importorskip("reportlab")
-from playwright.sync_api import expect, sync_playwright  # noqa: E402
+from playwright.sync_api import expect  # noqa: E402
 
-from rb_testserver import run_server  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import pdfitems_fixture as fx  # noqa: E402
 from ocr_fixture import make_scanned_pdf  # noqa: E402
-from rb_shared import call as _call  # noqa: E402,F401
+from rb_shared import app_page, call as _call, library_server, send_pdf  # noqa: E402
+from test_ocr_e2e import _clean, _shot  # noqa: E402
 
 ENGINES = ["chromium", "webkit"]
 SHOTS = os.environ.get("RB_E2E_SHOTS")
@@ -39,18 +40,15 @@ RECORD = """() => {
 
 
 def _paper(srv, pdf: Path, title: str) -> str:
-    import requests
     nid = _call(srv.base, "POST", "/api/notes", {"type": "paper", "title": title, "abstract": "A paper with tables."})["id"]
-    r = requests.post(srv.base + f"/api/notes/{nid}/pdf", files={"file": (pdf.name, pdf.read_bytes(), "application/pdf")},
-                      headers=srv.headers(), timeout=60)
-    assert r.ok, r.text
+    send_pdf(srv.base, f"/api/notes/{nid}/pdf", pdf.read_bytes(), pdf.name)
     return nid
 
 
 @pytest.fixture(scope="module")
 def srv(tmp_path_factory):
-    root = tmp_path_factory.mktemp("pdfitems")
-    with run_server(root / "vault", env={"RB_WATCH": "0", "RB_CITES_ON_IMPORT": "0"}) as s:
+    root = tmp_path_factory.mktemp("root")
+    with library_server(tmp_path_factory) as s:
         fx.make_paper(root / "paper.pdf")
         fx.make_messy(root / "messy.pdf")
         make_scanned_pdf(root / "scan.pdf")
@@ -60,17 +58,10 @@ def srv(tmp_path_factory):
         yield s
 
 
-def _open(pw, engine, srv):
-    try:
-        b = getattr(pw, engine).launch()
-    except Exception as e:  # noqa: BLE001
-        pytest.skip(f"no {engine} for Playwright: {str(e).splitlines()[0]}")
-    page = b.new_context(viewport={"width": 1400, "height": 900}, service_workers="block").new_page()
-    page.errors = []
-    page.on("pageerror", lambda e: page.errors.append(str(e)))
-    page.goto(srv.base + "/")
-    page.wait_for_function("!!(window.__rb && window.__rb.openNote && window.__rbPdfItems && window.RBFigures)", timeout=30000)
-    return b, page
+@contextlib.contextmanager
+def _open(engine, srv):
+    with app_page(engine, srv.base, "window.__rb && window.__rb.openNote && window.__rbPdfItems && window.RBFigures", 30_000) as page:
+        yield page
 
 
 def _section(page, nid):
@@ -81,20 +72,9 @@ def _section(page, nid):
     return sec
 
 
-def _shot(page, name):
-    if SHOTS:
-        os.makedirs(SHOTS, exist_ok=True)
-        page.screenshot(path=f"{SHOTS}/{name}.png")
-
-
-def _clean(text: str):
-    assert "\u2014" not in text and "\u2013" not in text and "topic" not in text.lower(), text
-
-
 @pytest.mark.parametrize("engine", ENGINES)
 def test_the_list_on_a_papers_page(srv, engine):
-    with sync_playwright() as pw:
-        b, page = _open(pw, engine, srv)
+    with _open(engine, srv) as page:
         page.evaluate(RECORD)
         sec = _section(page, srv.paper)
         assert sec.get_attribute("open") is None                 # closed until you open it
@@ -149,13 +129,11 @@ def test_the_list_on_a_papers_page(srv, engine):
         page.evaluate("(id) => window.__rb.openNote(id)", srv.messy)
         sec = _section(page, srv.paper)
         expect(sec.locator("summary .n")).to_have_text("5")
-        b.close()
 
 
 @pytest.mark.parametrize("engine", ENGINES)
 def test_a_table_of_low_confidence_is_its_picture_and_a_scan_says_so(srv, engine):
-    with sync_playwright() as pw:
-        b, page = _open(pw, engine, srv)
+    with _open(engine, srv) as page:
         sec = _section(page, srv.messy)
         sec.locator("summary").click()
         expect(sec).to_have_attribute("data-state", "ready", timeout=30000)
@@ -185,15 +163,13 @@ def test_a_table_of_low_confidence_is_its_picture_and_a_scan_says_so(srv, engine
         expect(sec).to_contain_text("no text layer")
         _clean(sec.inner_text())
         assert page.errors == []
-        b.close()
 
 
 @pytest.mark.parametrize("engine", ENGINES)
 def test_an_anchor_in_an_answer_opens_the_item(srv, engine):
     """[Eq. (7), p. 2] in an answer (the paper's text holds it in place of the equation) is a link; it shows the
     equation's picture under the line, with the jump to the page. The paper is the one cited beside it."""
-    with sync_playwright() as pw:
-        b, page = _open(pw, engine, srv)
+    with _open(engine, srv) as page:
         page.locator("#btn-chat").click()
         expect(page.locator("#chat-log")).to_be_visible()
         page.evaluate("""(id) => {
@@ -223,4 +199,3 @@ def test_an_anchor_in_an_answer_opens_the_item(srv, engine):
         anchors.nth(0).click()                                     # again: it closes
         expect(page.locator("#chat-log .pi-pop")).to_have_count(1)
         assert page.errors == []
-        b.close()

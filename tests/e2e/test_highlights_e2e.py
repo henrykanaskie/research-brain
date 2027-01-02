@@ -10,14 +10,13 @@ from __future__ import annotations
 import io
 import json
 import sys
-import urllib.request
 
 import pytest
 
-from rb_testserver import run_server
+from rb_shared import call as _api, engine_page, own_server as srv  # noqa: F401
 
 try:
-    from playwright.sync_api import expect, sync_playwright
+    from playwright.sync_api import expect
 except ImportError:  # pragma: no cover
     pytest.skip("playwright is not installed", allow_module_level=True)
 pytest.importorskip("reportlab")
@@ -43,20 +42,6 @@ def _pdf(title: str = "Highlight precision zqh document") -> bytes:
     c.showPage()
     c.save()
     return buf.getvalue()
-
-
-def _api(base, method, path, body=None):
-    req = urllib.request.Request(base + path, method=method, data=None if body is None else json.dumps(body).encode(),
-                                 headers={"Content-Type": "application/json"})
-    with urllib.request.urlopen(req, timeout=30) as r:
-        return json.load(r)
-
-
-@pytest.fixture(scope="module")
-def srv(tmp_path_factory):
-    tmp = tmp_path_factory.mktemp("hl")
-    with run_server(tmp / "vault", env={"RB_CITES_ON_IMPORT": "0", "RB_WATCH": "0"}) as s:
-        yield s
 
 
 def _paper(srv, pw_request, title: str = "Highlight precision zqh document"):
@@ -116,17 +101,8 @@ def _marked(page, fid=None):
 
 @pytest.mark.parametrize("engine", ["chromium", "webkit"])
 def test_pdf_highlights_are_exact_and_editable(srv, engine):
-    with sync_playwright() as pw:
-        try:
-            b = getattr(pw, engine).launch()
-        except Exception as e:  # noqa: BLE001
-            pytest.skip(f"no {engine}: {str(e).splitlines()[0]}")
-        ctx = b.new_context(viewport={"width": 1300, "height": 900}, bypass_csp=True)
-        ctx.set_default_timeout(15_000)
-        nid = _paper(srv, ctx.request)
-        page = ctx.new_page()
-        errors = []
-        page.on("pageerror", lambda e: errors.append(str(e)))
+    with engine_page(engine, width=1300, timeout=15_000, bypass_csp=True) as page:
+        nid = _paper(srv, page.context.request)
         page.goto(f"{srv.base}/viewer/{nid}")
         expect(page.locator(".page[data-page='1'] .textLayer span", has_text="Bohm criterion")).to_be_visible(timeout=30_000)
 
@@ -228,8 +204,7 @@ def test_pdf_highlights_are_exact_and_editable(srv, engine):
         expect(page.locator("#fragItems .frag")).to_have_count(1)
 
         expect(page.locator(f'mark.rb-hl[data-frag="{fh["id"]}"]').first).to_be_attached()
-        b.close()
-    assert not errors, errors
+    assert not page.errors, page.errors
 
 
 @pytest.mark.parametrize("engine", ["chromium", "webkit"])
@@ -238,22 +213,13 @@ def test_restore_survives_late_lists_and_says_when_it_fails(srv, engine):
     and answered after it, whichever order the answers come in; and a restore that fails says so (it said
     "Restored" over its own error, so a failed one looked like it had worked). Each race is made certain by
     holding the request in page.route until the moment it should land."""
-    with sync_playwright() as pw:
-        try:
-            b = getattr(pw, engine).launch()
-        except Exception as e:  # noqa: BLE001
-            pytest.skip(f"no {engine}: {str(e).splitlines()[0]}")
-        ctx = b.new_context(viewport={"width": 1300, "height": 900}, bypass_csp=True)
-        ctx.set_default_timeout(15_000)
-        nid = _paper(srv, ctx.request, "Late lists zqh restore")
+    with engine_page(engine, width=1300, timeout=15_000, bypass_csp=True) as page:
+        nid = _paper(srv, page.context.request, "Late lists zqh restore")
 
         def frag(quote):
             return _api(srv.base, "POST", "/api/notes",
                         {"type": "fragment", "parent": nid, "quote": quote, "page": 1, "locator": "p. 1"})
         f1, f2 = frag("Bohm criterion"), frag("sheath edge")
-        page = ctx.new_page()
-        errors = []
-        page.on("pageerror", lambda e: errors.append(str(e)))
 
         # GET /api/notes/<nid> (the sidebar's list of highlights) and POST /api/fragments/restore can be held. A
         # held list is read from the server when it is asked for (the list of that moment) and only handed to the
@@ -366,5 +332,4 @@ def test_restore_survives_late_lists_and_says_when_it_fails(srv, engine):
         restore.click()  # the real one still works
         expect(items).to_have_count(2)
         expect(page.locator("#toast")).to_have_text("Restored")
-        b.close()
-    assert not errors, errors
+    assert not page.errors, page.errors

@@ -23,8 +23,7 @@ import pytest
 pytest.importorskip("playwright.sync_api")
 from playwright.sync_api import expect  # noqa: E402
 
-from rb_testserver import run_server  # noqa: E402
-from rb_shared import both_engines as engine  # noqa: E402,F401
+from rb_shared import both_engines as engine, open_app, own_server as srv, watch_errors  # noqa: E402,F401
 
 PROBE = """<!doctype html><html><head><title>Counter test</title></head><body>
 <button id="b">Count: 0</button>
@@ -48,13 +47,6 @@ WATCH = """(() => { if (window.top !== window) return; window.__csp = [];
   document.addEventListener('securitypolicyviolation', (e) => window.__csp.push(e.violatedDirective + ' ' + e.blockedURI)); })();"""
 
 
-@pytest.fixture(scope="module")
-def srv(tmp_path_factory):
-    vault = tmp_path_factory.mktemp("pages") / "vault"
-    with run_server(vault, env={"RB_WATCH": "0", "RB_CITES_ON_IMPORT": "0"}) as s:
-        yield s
-
-
 def _answer(page, md, pending=False, written=False):
     """written: the answer was just written in this window, as one that comes in is (static/blocks.js wrote)."""
     page.evaluate("""([md, pending, written]) => {
@@ -69,13 +61,11 @@ def _answer(page, md, pending=False, written=False):
 
 @pytest.fixture()
 def page(engine, srv):
-    # service workers off: in WebKit the app's own (static/sw.js) would answer fetches before the test's mocks
-    ctx = engine.new_context(viewport={"width": 1300, "height": 900}, accept_downloads=True, service_workers="block")
+    ctx = engine.new_context(viewport={"width": 1300, "height": 900})
     ctx.set_default_timeout(15_000)
     p = ctx.new_page()
     p.engine = engine.engine
-    p.errors = []
-    p.on("pageerror", lambda e: p.errors.append(str(e)))
+    watch_errors(p)
     p.add_init_script(WATCH)
     p.goto(srv.base + "/")
     p.wait_for_function("window.__rb && window.__rb.S && window.RBBlocks && window.RBBlocks.get('page')")
@@ -796,7 +786,7 @@ def test_close_of_open_larger_can_be_pressed_in_the_mac_window(engine, srv):
     """The Mac window's top 52 px drag the window like a title bar, except where the page says there is a button
     (static/live.js keep_clear, app/macwindow.py). It only named the header's own, and the bar of a page opened
     larger lies in that band: pressing Close dragged the window, and the owner could not leave the page."""
-    ctx = engine.new_context(viewport={"width": 1300, "height": 900}, service_workers="block")
+    ctx = engine.new_context(viewport={"width": 1300, "height": 900})
     ctx.add_init_script("window.__kept = []; window.webkit = { messageHandlers: { rb: { postMessage(s) {"
                         " const m = JSON.parse(s); if (m.keep_clear) window.__kept = m.keep_clear; } } } };")
     p = ctx.new_page()
@@ -1160,7 +1150,7 @@ def test_a_page_cant_call_out_over_webrtc(internet, page, listener, way):
 def test_a_page_keeps_no_frame_without_trusted_types_either(engine, srv):
     """In a browser without Trusted Types (Safari before 26) the lock's watcher is what takes a page's own frames away, and
     with them the WebRTC of a window the lock never ran in. The page's policy is off here, so only the lock can do it."""
-    ctx = engine.new_context(viewport={"width": 1300, "height": 900}, service_workers="block")
+    ctx = engine.new_context(viewport={"width": 1300, "height": 900})
     ctx.set_default_timeout(15_000)
     ctx.add_init_script("try { delete window.trustedTypes; } catch (e) {} Object.defineProperty(window, 'trustedTypes', { value: undefined });")
     p = ctx.new_page()
@@ -1337,9 +1327,7 @@ STOPPED = "#chat-log .pg-off"
 
 def _window(ctx, srv):
     """Another window of the app in the same browser: what one that hung left behind is there, as after a restart."""
-    p = ctx.new_page()
-    p.goto(srv.base + "/")
-    p.wait_for_function("window.__rb && window.__rb.S && window.RBBlocks && window.RBBlocks.get('page')")
+    p = open_app(ctx, srv.base, "window.__rb && window.__rb.S && window.RBBlocks && window.RBBlocks.get('page')")
     if not p.locator("#chat").is_visible():
         p.locator("#btn-chat").click()
     return p

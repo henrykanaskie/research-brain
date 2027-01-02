@@ -23,15 +23,13 @@ import io
 import json
 import math
 import re
-import time
 
 import pytest
 
 pytest.importorskip("playwright.sync_api")
-from playwright.sync_api import sync_playwright  # noqa: E402
 
-from rb_testserver import run_server  # noqa: E402
 from test_figure_layout_e2e import CHECK  # noqa: E402  (text overlap, clipping and size, measured in the page)
+from rb_shared import app_page, own_server as srv  # noqa: F401
 
 LOOKS = ["presentation", "paper", "minimal", "expressive"]
 NX, NY = 24, 18
@@ -120,39 +118,14 @@ SAVE = r"""async ([kind, src, target, labels]) => {
 READY = "window.__rb && window.__rb.S && window.RBBlocks && window.RBBlocks.get('chart') && window.RBLooks && window.RBFigEdit && window.RBFigures"
 
 
-@pytest.fixture(scope="module")
-def srv(tmp_path_factory):
-    vault = tmp_path_factory.mktemp("figfield") / "vault"
-    with run_server(vault, env={"RB_WATCH": "0", "RB_CITES_ON_IMPORT": "0"}) as s:
-        yield s
-
-
-def _wait(page, expr, timeout=30_000):
-    end = time.monotonic() + timeout / 1000
-    while not page.evaluate(f"() => !!({expr})"):
-        if time.monotonic() > end:
-            raise AssertionError(f"timed out waiting for: {expr}")
-        page.wait_for_timeout(120)
-
-
 @pytest.fixture(scope="module", params=["chromium", "webkit"])
 def page(request, srv):
-    with sync_playwright() as pw:
-        try:
-            b = getattr(pw, request.param).launch()
-        except Exception as e:  # noqa: BLE001
-            pytest.skip(f"no {request.param} for Playwright: {str(e).splitlines()[0]}")
-        ctx = b.new_context(viewport={"width": 1400, "height": 1000}, service_workers="block", bypass_csp=True)
+    def no_ai(ctx):
         ctx.route("**/api/blocks/repair", lambda r: r.fulfill(status=500, json={"detail": "nothing here asks an AI"}))
         ctx.route("**/api/blocks/polish", lambda r: r.fulfill(status=409, json={"detail": "off"}))
-        p = ctx.new_page()
-        p.errors = []
-        p.on("pageerror", lambda e: p.errors.append(str(e)))
-        p.goto(srv.base + "/")
-        _wait(p, READY)
+    with app_page(request.param, srv.base, READY, 30_000, before=no_ai, bypass_csp=True, height=1000) as p:
         yield p
         assert not p.errors, p.errors
-        b.close()
 
 
 def draw(page, spec, width=560, look=None, opts=None):

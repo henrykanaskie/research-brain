@@ -6,24 +6,16 @@ Run:  python -m pytest -q tests/e2e/test_paper_notes_go_along_e2e.py   (RB_E2E_S
 """
 from __future__ import annotations
 
-import json
 import os
-import urllib.request
 
 import pytest
 
 pytest.importorskip("playwright.sync_api")
 from playwright.sync_api import expect  # noqa: E402
+from rb_shared import call_server, open_app
 
 SHOTS = os.environ.get("RB_E2E_SHOTS")
 LINE = "can read your summary and notes here along with the paper."
-
-
-def _post(server, path, body, method="POST"):
-    req = urllib.request.Request(server["base"] + path, method=method, data=json.dumps(body).encode(),
-                                 headers={"Content-Type": "application/json"})
-    with urllib.request.urlopen(req, timeout=30) as r:
-        return json.load(r)
 
 
 def _shot(page, name):
@@ -33,9 +25,7 @@ def _shot(page, name):
 
 
 def _open(ctx, server, nid=""):
-    page = ctx.new_page()
-    page.goto(server["base"] + "/")
-    page.wait_for_function("window.__rb && window.__rb.S && window.__rb.S.nodes.size > 1 && window.__rb.S.claudeOK && window.__rbPrivacy")
+    page = open_app(ctx, server["base"], "window.__rb && window.__rb.S && window.__rb.S.nodes.size > 1 && window.__rb.S.claudeOK && window.__rbPrivacy")
     page.evaluate("localStorage.setItem('rb.chatMode', JSON.stringify('quick'))")
     if nid:
         page.evaluate("(id) => window.__rb.openNote(id, {center: true})", nid)
@@ -45,8 +35,8 @@ def _open(ctx, server, nid=""):
 
 @pytest.mark.parametrize("scheme,width", [("light", 1400), ("dark", 1400), ("light", 390), ("dark", 390)])
 def test_the_notes_box_of_a_paper_says_that_the_ai_can_read_it(ctx, server, scheme, width):
-    paper = _post(server, "/api/notes", {"type": "paper", "title": "Hollow cathode lifetime", "abstract": "Barium loss limits it."})["id"]
-    note = _post(server, "/api/notes", {"type": "note", "title": "A separate note", "body": "Mine."})["id"]
+    paper = call_server(server, "POST", "/api/notes", {"type": "paper", "title": "Hollow cathode lifetime", "abstract": "Barium loss limits it."})["id"]
+    note = call_server(server, "POST", "/api/notes", {"type": "note", "title": "A separate note", "body": "Mine."})["id"]
     page = _open(ctx, server)
     page.emulate_media(color_scheme=scheme)
     page.set_viewport_size({"width": width, "height": 860})
@@ -72,10 +62,10 @@ def test_the_notes_box_of_a_paper_says_that_the_ai_can_read_it(ctx, server, sche
 
 
 def test_the_line_under_an_answer_says_that_your_notes_went_along(ctx, server):
-    with_notes = _post(server, "/api/notes", {"type": "paper", "title": "Magnetic shielding of walls", "abstract": "Walls last longer.",
+    with_notes = call_server(server, "POST", "/api/notes", {"type": "paper", "title": "Magnetic shielding of walls", "abstract": "Walls last longer.",
                                               "body": "My remark: it needs a wider channel."})["id"]
-    bare = _post(server, "/api/notes", {"type": "paper", "title": "Sourdough hydration", "abstract": "Bread flour and water."})["id"]
-    _post(server, "/api/notes", {"type": "note", "title": "Unrelated", "body": "Private."})
+    bare = call_server(server, "POST", "/api/notes", {"type": "paper", "title": "Sourdough hydration", "abstract": "Bread flour and water."})["id"]
+    call_server(server, "POST", "/api/notes", {"type": "note", "title": "Unrelated", "body": "Private."})
     page = _open(ctx, server, with_notes)
 
     def ask(page, q):
@@ -98,8 +88,8 @@ def test_the_line_under_an_answer_says_that_your_notes_went_along(ctx, server):
 
 
 def test_the_settings_say_what_goes_with_a_paper(ctx, server):
-    _post(server, "/api/notes", {"type": "note", "title": "One", "body": "x"})
-    _post(server, "/api/notes", {"type": "note", "title": "Two", "body": "x"})
+    call_server(server, "POST", "/api/notes", {"type": "note", "title": "One", "body": "x"})
+    call_server(server, "POST", "/api/notes", {"type": "note", "title": "Two", "body": "x"})
     page = _open(ctx, server)
     page.evaluate("window.__rbSettings.open()")
     page.locator("#library-settings .ls-search").fill("private by default")

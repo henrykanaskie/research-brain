@@ -14,16 +14,18 @@ Run:  python -m pytest -q tests/e2e/test_list_speed_e2e.py
 """
 from __future__ import annotations
 
+import contextlib
 import os
 import urllib.request
 
 import pytest
 
 pytest.importorskip("playwright.sync_api")
-from playwright.sync_api import expect, sync_playwright  # noqa: E402
+from playwright.sync_api import expect  # noqa: E402
 
 from rb_testserver import run_server  # noqa: E402
 from scale_data import write_library  # noqa: E402
+from rb_shared import app_page
 
 pytestmark = pytest.mark.timing  # measures speed: runs alone, after the parallel tests (scripts/run_tests.py)
 
@@ -88,24 +90,16 @@ def srv(tmp_path_factory):
         yield s
 
 
-def _open(pw, engine, srv, width):
-    try:
-        b = getattr(pw, engine).launch()
-    except Exception as e:  # noqa: BLE001
-        pytest.skip(f"no {engine} for Playwright: {str(e).splitlines()[0]}")
-    ctx = b.new_context(viewport={"width": width, "height": 900}, bypass_csp=True, service_workers="block")
-    ctx.set_default_timeout(WAIT)
-    page = ctx.new_page()
-    page.add_init_script("try { localStorage.setItem('rb.tour.done', 'true'); localStorage.setItem('rb.m.tab', JSON.stringify('library')); } catch (e) {}")
-    page.goto(srv.base + "/")
-    page.wait_for_function("(n) => window.__rb && window.__rb.fg && window.__rb.S.nodes.size >= n", arg=NOTES)
-    return b, page
+@contextlib.contextmanager
+def _open(engine, srv, width):
+    with app_page(engine, srv.base, f"window.__rb && window.__rb.fg && window.__rb.S.nodes.size >= {NOTES}", width=width, timeout=WAIT, bypass_csp=True,
+                  init="try { localStorage.setItem('rb.tour.done', 'true'); localStorage.setItem('rb.m.tab', JSON.stringify('library')); } catch (e) {}") as page:
+        yield page
 
 
 @pytest.mark.parametrize("engine", ["chromium", "webkit"])
 def test_the_library_list_paints_scrolls_and_filters_quickly_and_leaves_the_covered_map_alone(srv, engine):
-    with sync_playwright() as pw:
-        b, page = _open(pw, engine, srv, 430)
+    with _open(engine, srv, 430) as page:
         page.wait_for_function("document.querySelectorAll('#m-list .m-row').length > 0 && window.__rbMobile.state.mapPaused === true")
         # the list holds a bounded number of rows however large the library, and says how many there are
         assert page.locator("#m-list .m-row").count() == 400
@@ -128,7 +122,6 @@ def test_the_library_list_paints_scrolls_and_filters_quickly_and_leaves_the_cove
         # and back under the list it stops again
         page.evaluate("window.__rbMobile.setTab('library', { user: true })")
         page.wait_for_function("window.__rbMobile.state.mapPaused === true")
-        b.close()
     assert _median(paints) < 700 * SLACK, f"the list took {_median(paints):.0f} ms to paint ({paints})"
     assert _p95(scroll["frames"]) < 120 * SLACK, f"95th percentile frame while scrolling {_p95(scroll['frames']):.0f} ms"
     assert max(k[0] for k in keys) < 250 * SLACK, f"a letter spent {max(k[0] for k in keys):.0f} ms in the search itself"
@@ -137,8 +130,7 @@ def test_the_library_list_paints_scrolls_and_filters_quickly_and_leaves_the_cove
 
 @pytest.mark.parametrize("engine", ["chromium", "webkit"])
 def test_the_search_over_a_large_map_shows_each_letter_at_once_and_marks_matches_when_typing_pauses(srv, engine):
-    with sync_playwright() as pw:
-        b, page = _open(pw, engine, srv, 1400)
+    with _open(engine, srv, 1400) as page:
         expect(page.locator("#status .status-text")).not_to_have_text("Checking")
         count = page.locator("#search-count")
         # one letter: nothing is marked in the same task (the map is not redrawn for it), then the matches are
@@ -166,7 +158,6 @@ def test_the_search_over_a_large_map_shows_each_letter_at_once_and_marks_matches
         page.locator("#search-input").press("Enter")
         expect(page.locator("#panel")).to_be_visible()
         assert page.evaluate("window.__rb.S.ranked.length") > 0
-        b.close()
     assert max(k[0] for k in keys) < 250 * SLACK, f"a letter spent {max(k[0] for k in keys):.0f} ms in the search itself"
     assert _median([k[1] for k in keys]) < 300 * SLACK, (f"a letter took {_median([k[1] for k in keys]):.0f} ms to the next frame "
                                                          f"({[round(k[1]) for k in keys]}; the map drew {typing_frames} frames meanwhile)")

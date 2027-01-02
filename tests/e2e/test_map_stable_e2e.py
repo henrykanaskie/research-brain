@@ -14,6 +14,7 @@ import pytest
 from rb_testserver import note_file
 
 from test_e2e import api, clear_vault, expect
+from rb_shared import open_app, watch_errors
 
 pytest.importorskip("playwright.sync_api", reason="playwright is not installed")
 
@@ -75,8 +76,7 @@ def test_dots_stay_put_through_background_refreshes_a_new_paper_and_a_reload(ctx
         route.fulfill(response=resp, json=g)
 
     page = ctx.new_page()
-    page.errors = []
-    page.on("pageerror", lambda e: page.errors.append(str(e)))
+    watch_errors(page)
     page.route("**/api/graph", three_regions)
     page.goto(server["base"] + "/")
     page.wait_for_function("(n) => window.__rb && window.__rb.fg && window.__rb.S.nodes.size >= n", arg=36)
@@ -163,8 +163,7 @@ def test_clean_up_tidies_the_map_as_you_arranged_it(ctx, server):
         route.fulfill(response=resp, json=g)
 
     page = ctx.new_page()
-    page.errors = []
-    page.on("pageerror", lambda e: page.errors.append(str(e)))
+    watch_errors(page)
     page.route("**/api/graph", three_regions)
     page.goto(server["base"] + "/")
     page.wait_for_function("(n) => window.__rb && window.__rb.fg && window.__rb.S.nodes.size >= n", arg=24)
@@ -252,8 +251,7 @@ def test_clean_up_can_be_undone(ctx, server):
     clear_vault(server)
     ids = [api(server, "POST", "/api/notes", {"type": "paper", "title": t})["id"] for t in REGIONS["Plasma"][:5]]
     page = ctx.new_page()
-    page.errors = []
-    page.on("pageerror", lambda e: page.errors.append(str(e)))
+    watch_errors(page)
     page.goto(server["base"] + "/")
     page.wait_for_function("(n) => window.__rb && window.__rb.fg && window.__rb.S.nodes.size >= n", arg=5)
     _settled(page)
@@ -271,9 +269,7 @@ def test_fit_shows_a_map_too_large_for_the_usual_smallest_zoom(ctx, server):
     clear_vault(server)
     for i in range(6):
         api(server, "POST", "/api/notes", {"type": "paper", "title": f"Paper number {i}"})
-    page = ctx.new_page()
-    page.goto(server["base"] + "/")
-    page.wait_for_function("() => window.__rb && window.__rb.fg && window.__rb.S.nodes.size >= 6")
+    page = open_app(ctx, server["base"], "() => window.__rb && window.__rb.fg && window.__rb.S.nodes.size >= 6")
     _settled(page)
     page.evaluate("""() => { let i = 0; for (const n of window.__rb.S.nodes.values()) {
         const a = i++ * Math.PI / 3; n.x = n.fx = 9000 * Math.cos(a); n.y = n.fy = 9000 * Math.sin(a); } }""")

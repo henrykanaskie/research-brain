@@ -16,10 +16,10 @@ from pathlib import Path
 import pytest
 
 from rb_testserver import run_server
-from rb_shared import both_engines as engine  # noqa: E402,F401
+from rb_shared import both_engines as engine, call  # noqa: E402,F401
 
 try:
-    from playwright.sync_api import expect, sync_playwright
+    from playwright.sync_api import expect
 except ImportError:  # pragma: no cover
     pytest.skip("playwright is not installed", allow_module_level=True)
 
@@ -43,10 +43,7 @@ def srv(tmp_path_factory):
     script.write_text("import sys\nopen(sys.argv[1], 'a', encoding='utf-8').write(sys.argv[2] + '\\n')\n", encoding="utf-8")
     browser = f'"{Path(sys.executable).as_posix()}" "{script.as_posix()}" "{opened.as_posix()}" %s'
     with run_server(tmp / "vault", env={"BROWSER": browser, "RB_WATCH": "0", "RB_MEMORY_WATCH": "0"}) as s:
-        req = urllib.request.Request(s.base + "/api/notes", method="POST", headers={"Content-Type": "application/json"},
-                                     data=json.dumps({"type": "note", "title": "Sheath notes", "body": "Bohm speed."}).encode())
-        with urllib.request.urlopen(req, timeout=30) as r:
-            s.note = json.load(r)["id"]
+        s.note = call(s.base, "POST", "/api/notes", {"type": "note", "title": "Sheath notes", "body": "Bohm speed."})["id"]
         s.opened = opened
         yield s
 

@@ -13,17 +13,16 @@ Run:  python -m pytest -q tests/e2e/test_make_level_e2e.py   (RB_E2E_SHOTS=<dir>
 """
 from __future__ import annotations
 
-import base64
 import json
 import os
 import re
-import urllib.request
 
 import pytest
 
 pytest.importorskip("playwright.sync_api")
 from playwright.sync_api import expect  # noqa: E402
-from rb_shared import both_engines as browser  # noqa: E402,F401
+from rb_shared import both_engines as browser, call_server, open_app  # noqa: E402,F401
+from test_private_notice_e2e import _ask
 
 SHOTS = os.environ.get("RB_E2E_SHOTS")
 CHART = "Here is the chart.\n\n```chart\n{\"type\": \"bar\", \"title\": \"Breathing mode\", \"data\": [{\"group\": \"200 V\", \"value\": 15}, {\"group\": \"250 V\", \"value\": 19}, {\"group\": \"300 V\", \"value\": 22}]}\n```"
@@ -31,27 +30,13 @@ PAGE = "Here is the page.\n\n```page\n<!doctype html><html><body><h1>Breathing m
 _ready: set = set()
 
 
-def _post(server, path, body, method="POST"):
-    req = urllib.request.Request(server["base"] + path, method=method, data=json.dumps(body).encode(),
-                                 headers={"Content-Type": "application/json"})
-    with urllib.request.urlopen(req, timeout=30) as r:
-        return json.load(r)
-
-
-def _ask(q: str, md: str) -> str:
-    return q + " FAKE-ANSWER:" + base64.urlsafe_b64encode(md.encode()).decode()
-
-
 def _open(ctx, server, mode="quick"):
     if server["base"] not in _ready:
-        _post(server, "/api/notes", {"type": "paper", "title": "Hall thruster breathing mode",
+        call_server(server, "POST", "/api/notes", {"type": "paper", "title": "Hall thruster breathing mode",
                                      "abstract": "Breathing mode oscillations near 20 kHz in Hall thrusters, with the anode voltage."})
         _ready.add(server["base"])
-    _post(server, "/api/chats/library", {}, method="DELETE")
-    page = ctx.new_page()
-    page.add_init_script(f"try {{ localStorage.setItem('rb.chatMode', {json.dumps(json.dumps(mode))}); }} catch (e) {{}}")
-    page.goto(server["base"] + "/")
-    page.wait_for_function("window.__rb && window.__rb.S && window.__rbMake && window.__rbMakeLevel && window.__rbResearch")
+    call_server(server, "DELETE", "/api/chats/library", {})
+    page = open_app(ctx, server["base"], "window.__rb && window.__rb.S && window.__rbMake && window.__rbMakeLevel && window.__rbResearch", init=f"try {{ localStorage.setItem('rb.chatMode', {json.dumps(json.dumps(mode))}); }} catch (e) {{}}")
     page.evaluate("document.querySelector('#btn-chat').click()")
     expect(page.locator("#chat-input")).to_be_visible()
     if not page.evaluate("window.__rb.S.claudeOK"):

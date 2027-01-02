@@ -14,15 +14,13 @@ Run:  python -m pytest -q tests/e2e/test_findbar_e2e.py
 from __future__ import annotations
 
 import io
-import json
-import urllib.request
 
 import pytest
 
 pytest.importorskip("playwright.sync_api")
 from playwright.sync_api import expect, sync_playwright  # noqa: E402
 
-from rb_testserver import run_server  # noqa: E402
+from rb_shared import call, launch, library_server, quick_chat, send_pdf, watch_errors
 
 ENGINES = ["chromium", "webkit"]
 FIND = "ControlOrMeta+f"
@@ -76,21 +74,15 @@ STREAM = r"""
 
 @pytest.fixture(scope="module")
 def srv(tmp_path_factory):
-    vault = tmp_path_factory.mktemp("findbar") / "vault"
-    with run_server(vault, env={"RB_WATCH": "0", "RB_CITES_ON_IMPORT": "0"}) as s:
-        req = urllib.request.Request(s.base + "/api/notes", method="POST", headers={"Content-Type": "application/json"},
-                                     data=json.dumps({"type": "note", "title": "Sheaths", "body": "Bohm criterion."}).encode())
-        urllib.request.urlopen(req, timeout=30).close()
+    with library_server(tmp_path_factory) as s:
+        call(s.base, "POST", "/api/notes", {"type": "note", "title": "Sheaths", "body": "Bohm criterion."})
         yield s
 
 
 @pytest.fixture(params=ENGINES)
 def browser(request):
     with sync_playwright() as pw:
-        try:
-            b = getattr(pw, request.param).launch()
-        except Exception as e:  # noqa: BLE001
-            pytest.skip(f"no {request.param} for Playwright: {str(e).splitlines()[0]}")
+        b = launch(pw, request.param)
         yield b
         b.close()
 
@@ -104,10 +96,8 @@ def _wait(page, expr, timeout=20000, arg=None):
 
 
 def _app(browser, srv, init=None):
-    page = browser.new_context(viewport={"width": 1400, "height": 900}, service_workers="block").new_page()
-    errors = []
-    page.on("pageerror", lambda e: errors.append(str(e)))
-    page.errors = errors
+    page = browser.new_context(viewport={"width": 1400, "height": 900}).new_page()
+    watch_errors(page)
     if init:
         page.add_init_script(init)
     page.goto(srv.base + "/")
@@ -261,8 +251,7 @@ def test_matches_update_while_an_answer_streams(browser, srv):
     log is redrawn on the way), never counting a replaced copy, and the bar stays on the same match: same message,
     same occurrence, not the same index."""
     page = _app(browser, srv, init=STREAM)
-    page.evaluate("localStorage.setItem('rb.chatMode', JSON.stringify('quick'))")
-    page.locator("#btn-chat").click()
+    quick_chat(page)
     expect(page.locator("#chat")).to_be_visible()
     # a conversation of its own: the server keeps the last one, and the other engine's run of this test (or an
     # earlier test) left one with forty "oscillates" in it, above which this answer would be written
@@ -357,25 +346,19 @@ def _pdf(words_by_page):
 
 @pytest.fixture(scope="module")
 def paper(srv):
-    requests = pytest.importorskip("requests")
-    req = urllib.request.Request(srv.base + "/api/notes", method="POST", headers={"Content-Type": "application/json"},
-                                 data=json.dumps({"type": "paper", "title": "Tokamak edge study", "abstract": "A test."}).encode())
-    with urllib.request.urlopen(req, timeout=30) as r:
-        nid = json.load(r)["id"]
+    nid = call(srv.base, "POST", "/api/notes", {"type": "paper", "title": "Tokamak edge study", "abstract": "A test."})["id"]
     pages = [["The tokamak edge is turbulent.", "Page one text."]] + [[f"Filler page {k}."] * 3 for k in range(2, 6)] \
         + [["Far on page six the tokamak again.", "End."]]
-    r = requests.post(srv.base + f"/api/notes/{nid}/pdf", files={"file": ("t.pdf", _pdf(pages), "application/pdf")}, timeout=60)
-    assert r.ok, r.text
+    send_pdf(srv.base, f"/api/notes/{nid}/pdf", _pdf(pages), "t.pdf")
     return nid
 
 
 @pytest.mark.parametrize("marks", [False, True], ids=["highlights", "marks"])
 def test_viewer_finds_on_every_page(browser, srv, paper, marks):
-    page = browser.new_context(viewport={"width": 1300, "height": 800}, service_workers="block").new_page()
+    page = browser.new_context(viewport={"width": 1300, "height": 800}).new_page()
     if marks:  # no Highlight API: <mark>s in the text layer
         page.add_init_script("window.__rbFindNoHighlightAPI = true;")
-    errors = []
-    page.on("pageerror", lambda e: errors.append(str(e)))
+    errors = watch_errors(page)
     page.goto(srv.base + f"/viewer/{paper}")
     assert _wait(page, "!!(window.RB && RB.findbar && window.__rbViewerFind && __rbViewerFind.count() === 6 && document.querySelector('#pages .textLayer'))", 30000)
     page.locator("#viewer").focus()

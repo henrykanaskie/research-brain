@@ -28,7 +28,7 @@ from playwright.sync_api import expect  # noqa: E402
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from capability_standin import standin  # noqa: E402
 from rb_testserver import run_server  # noqa: E402
-from rb_shared import both_engines as browser  # noqa: E402,F401
+from rb_shared import both_engines as browser, open_app  # noqa: E402,F401
 
 SHOTS = os.environ.get("RB_E2E_SHOTS")
 CAPABLE = {"brief": True, "json": True, "page": True, "context": True, "images": True}
@@ -85,9 +85,7 @@ def _menu(page):
 
 def test_the_make_menu_says_what_the_chosen_model_can_do(ctx, server, browser):
     st = server["standin"]
-    page = ctx.new_page()
-    page.goto(server["base"] + "/")
-    page.wait_for_function("window.__rb && window.__rb.S && window.__rbMake && window.__rbSettings")
+    page = open_app(ctx, server["base"], "window.__rb && window.__rb.S && window.__rbMake && window.__rbSettings")
     page.evaluate("document.querySelector('#btn-chat').click()")
     expect(page.locator("#btn-chat-make")).to_be_visible()
 

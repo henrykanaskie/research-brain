@@ -121,7 +121,7 @@ def _sign_in_playwright():
     real_ctx, real_page, real_persist = Browser.new_context, Browser.new_page, BrowserType.launch_persistent_context
 
     def new_context(self, *a, **kw):
-        kw.setdefault("service_workers", "block")
+        kw.setdefault("service_workers", "block")  # in WebKit the app's own (static/sw.js) answers fetches before a test's page.route
         return sign_in(real_ctx(self, *a, **kw))
 
     def new_page(self, *a, **kw):

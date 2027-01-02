@@ -11,7 +11,6 @@ from __future__ import annotations
 import json
 import re
 import time
-import urllib.request
 
 import pytest
 
@@ -19,6 +18,8 @@ pytest.importorskip("playwright.sync_api")
 from playwright.sync_api import expect  # noqa: E402
 
 from rb_testserver import run_server  # noqa: E402
+from rb_shared import call, open_app
+from test_chat_queue_e2e import _ask
 
 
 @pytest.fixture(scope="module")
@@ -32,21 +33,12 @@ def server(tmp_path_factory):
         "seven_day": {"used": 0.31, "resets_at": now + 3 * 86400, "status": "allowed", "as_of": now, "source": "reported by Claude Code"}}},
         "acks": {}, "calib": {}, "pending": {}, "spend": []}), encoding="utf-8")
     with run_server(vault, log_path=vault.parent / "server.log", env={"RB_AGENT": "claude", "RB_FAKE_STREAM_DELAY": "0"}) as srv:
-        req = urllib.request.Request(srv.base + "/api/notes", method="POST", headers={"Content-Type": "application/json"},
-                                     data=json.dumps({"type": "note", "title": "Hall thrusters", "body": "Breathing mode."}).encode())
-        urllib.request.urlopen(req, timeout=30).close()
+        call(srv.base, "POST", "/api/notes", {"type": "note", "title": "Hall thrusters", "body": "Breathing mode."})
         yield {"base": srv.base, "vault": vault}
 
 
-def _ask(page, text):
-    page.locator("#chat-input").fill(text)
-    page.keyboard.press("Enter")
-
-
 def test_ring_popover_and_the_keep_going_question(ctx, server):
-    page = ctx.new_page()
-    page.goto(server["base"] + "/")
-    page.wait_for_function("window.__rb && window.__rb.S && window.__rbUsageGate")
+    page = open_app(ctx, server["base"], "window.__rb && window.__rb.S && window.__rbUsageGate")
     page.evaluate("localStorage.setItem('rb.chatMode', JSON.stringify('quick'))")
     btn = page.locator("#btn-usage")
     expect(btn.locator(".up-ring text")).to_have_text("92")
@@ -191,9 +183,7 @@ def test_the_buffer_is_set_where_it_is_stated_and_the_last_request_is_named(ctx,
     sentence follows what you type, a number outside 0 to 50 is refused (and not saved), Enter saves it, and 0 turns
     it off (the ring stops warning at 92%). Settings › AI usage has the same setting. The popover names research
     brain's last AI request, with when and what for, so a meter that rises while it sat idle is easy to place."""
-    page = ctx.new_page()
-    page.goto(server["base"] + "/")
-    page.wait_for_function("window.__rb && window.__rb.S && window.__rbUsage")
+    page = open_app(ctx, server["base"], "window.__rb && window.__rb.S && window.__rbUsage")
     btn = page.locator("#btn-usage")
     expect(btn.locator(".up-ring text")).to_have_text("92")
     btn.click()

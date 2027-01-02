@@ -25,7 +25,7 @@ from playwright.sync_api import expect  # noqa: E402
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from capability_standin import standin  # noqa: E402
 from rb_testserver import run_server  # noqa: E402
-from rb_shared import both_engines as browser  # noqa: E402,F401
+from rb_shared import both_engines as browser, open_app  # noqa: E402,F401
 
 SHOTS = os.environ.get("RB_E2E_SHOTS")
 
@@ -71,9 +71,7 @@ def _row(page):
 
 def test_a_model_is_checked_on_the_button_and_settings_says_what_it_can_do(ctx, server, browser):
     st = server["standin"]
-    page = ctx.new_page()
-    page.goto(server["base"] + "/")
-    page.wait_for_function("window.__rb && window.__rb.fg !== undefined")
+    page = open_app(ctx, server["base"], "window.__rb && window.__rb.fg !== undefined")
     dlg, row = _row(page)
     cap = row.locator(".ag-cap")
     # before any check: what it gets until then, and what the check would send

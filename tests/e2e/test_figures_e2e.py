@@ -12,11 +12,11 @@ import urllib.request
 
 import pytest
 
-from rb_testserver import run_server
-from rb_shared import both_engines as engine  # noqa: E402,F401
+from rb_shared import both_engines as engine, call, clean_pages, library_server, quick_chat, send_pdf  # noqa: E402,F401
+from test_figedit_e2e import _ask, ask_for
 
 try:
-    from playwright.sync_api import expect, sync_playwright
+    from playwright.sync_api import expect
 except ImportError:  # pragma: no cover
     pytest.skip("playwright is not installed", allow_module_level=True)
 
@@ -38,13 +38,6 @@ BROKEN_CHART = {"data": {"values": [{"a": 1, "b": 2}]}, "mark": "barr",
                 "encoding": {"x": {"field": "a", "type": "quantitative"}, "y": {"field": "b", "type": "quantitative"}}}
 FIXED_CHART = {**BROKEN_CHART, "mark": "bar"}
 
-WATCH = """
-window.__csp = [];
-document.addEventListener('securitypolicyviolation', (e) => {
-  window.__csp.push(e.violatedDirective + ' ' + (e.blockedURI || '') + ' ' + (e.sourceFile || '') + ':' + e.lineNumber);
-});
-"""
-
 
 
 def _tool(box, name):
@@ -60,72 +53,22 @@ def fence(lang: str, obj) -> str:
     return f"```{lang}\n{json.dumps(obj, indent=1)}\n```"
 
 
-def ask_for(md: str) -> str:
-    return "Draw it FAKE-ANSWER:" + base64.urlsafe_b64encode(md.encode()).decode()
-
-
-def _put(base, path, body):
-    req = urllib.request.Request(base + path, method="PUT", data=json.dumps(body).encode(),
-                                 headers={"Content-Type": "application/json"})
-    with urllib.request.urlopen(req, timeout=30) as r:
-        return json.load(r)
-
-
-def _post(base, path, body):
-    req = urllib.request.Request(base + path, method="POST", data=json.dumps(body).encode(),
-                                 headers={"Content-Type": "application/json"})
-    with urllib.request.urlopen(req, timeout=30) as r:
-        return json.load(r)
-
-
 @pytest.fixture(scope="module")
 def srv(tmp_path_factory):
-    vault = tmp_path_factory.mktemp("figures") / "vault"
-    with run_server(vault, env={"RB_WATCH": "0", "RB_CITES_ON_IMPORT": "0", "RB_FAKE_STREAM_DELAY": "0.05"}) as s:
-        _post(s.base, "/api/notes", {"type": "note", "title": "Hall thrusters", "body": "Breathing mode."})
+    with library_server(tmp_path_factory, RB_FAKE_STREAM_DELAY="0.05") as s:
+        call(s.base, "POST", "/api/notes", {"type": "note", "title": "Hall thrusters", "body": "Breathing mode."})
         yield s
 
 
 @pytest.fixture()
 def page_in(engine, srv):
-    ctx = engine.new_context(viewport={"width": 1300, "height": 900}, accept_downloads=True)
-    ctx.set_default_timeout(30_000)
-    outside = []
-    ctx.route("**/*", lambda r: r.continue_() if r.request.url.startswith((srv.base, "data:", "blob:"))
-              else (outside.append(r.request.url), r.abort()))
-    ctx.add_init_script(WATCH)
-    pages = []
-
-    def make(path="/"):
-        p = ctx.new_page()
-        p.problems = []
-        p.on("pageerror", lambda e: p.problems.append(f"page error: {e}"))
-        p.on("console", lambda m: p.problems.append(f"console {m.type}: {m.text}") if m.type == "error" else None)
-        p.goto(srv.base + path)
-        p.wait_for_function("window.RBBlocks && window.RBBlocks.get('chart')" + (" && window.__rb && window.__rb.S" if path == "/" else ""))
-        pages.append(p)
-        return p
-    yield make
-    try:
-        for p in pages:
-            assert not p.problems, p.problems
-            assert p.evaluate("window.__csp") == [], p.evaluate("window.__csp")
-        assert not outside, f"the page tried to reach the network: {outside}"
-    finally:
-        ctx.close()
-
-
-def _ask(p, md):
-    p.evaluate("localStorage.setItem('rb.chatMode', JSON.stringify('quick'))")
-    p.click("#btn-chat")
-    p.fill("#chat-input", ask_for(md))
-    p.click("#btn-chat-send")
-    p.wait_for_function("() => !window.__rb.S.chatBusy", timeout=30_000)
-    return p.locator("#chat .msg.assistant").last
+    with clean_pages(engine, srv.base, "window.RBBlocks && window.RBBlocks.get('chart') && (location.pathname !== '/' || (window.__rb && window.__rb.S))",
+                     width=1300, height=900) as open_page:
+        yield open_page
 
 
 def test_chart_and_diagram_draw_and_save(page_in, srv):
-    _put(srv.base, "/api/chats/library", {"messages": []})
+    call(srv.base, "PUT", "/api/chats/library", {"messages": []})
     p = page_in()
     answer = _ask(p, f"The results:\n\n{fence('chart', CHART)}\n\nThe method:\n\n{fence('diagram', DIAGRAM)}\n\nDone.")
     chart = answer.locator(".md-visual-chart")
@@ -172,7 +115,7 @@ def test_chart_and_diagram_draw_and_save(page_in, srv):
 def test_a_broken_chart_is_fixed_by_the_ai_and_kept(page_in, srv):
     """Through the real POST /api/blocks/repair and the agents layer: the fake AI answers with what its prompt
     carries after FAKE-ANSWER (app/claude_cli.py _fake), so the broken chart's description holds the fix."""
-    _put(srv.base, "/api/chats/library", {"messages": []})
+    call(srv.base, "PUT", "/api/chats/library", {"messages": []})
     p = page_in()
     fixed = "Fixed it:\n" + fence("chart", FIXED_CHART)
     broken = {**BROKEN_CHART, "description": "FAKE-ANSWER:" + base64.urlsafe_b64encode(fixed.encode()).decode()}
@@ -189,7 +132,7 @@ def test_a_broken_chart_is_fixed_by_the_ai_and_kept(page_in, srv):
 
 
 def test_a_chart_that_cant_be_fixed_shows_its_code(page_in, srv):
-    _put(srv.base, "/api/chats/library", {"messages": []})
+    call(srv.base, "PUT", "/api/chats/library", {"messages": []})
     p = page_in()
     p.route("**/api/blocks/repair", lambda r: r.fulfill(status=200, content_type="application/json", body='{"src": ""}'))
     answer = _ask(p, "```chart\n{not json at all\n```\n\nAfter it.")
@@ -209,13 +152,7 @@ def _pdf_paper(base) -> dict:
     c.drawString(72, 700, "Breathing mode oscillations")
     c.showPage()
     c.save()
-    b = "rbfiguretest"
-    body = (f"--{b}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"f.pdf\"\r\n"
-            "Content-Type: application/pdf\r\n\r\n").encode() + buf.getvalue() + f"\r\n--{b}--\r\n".encode()
-    req = urllib.request.Request(base + "/api/import/pdf", method="POST", data=body,
-                                 headers={"Content-Type": f"multipart/form-data; boundary={b}"})
-    with urllib.request.urlopen(req, timeout=60) as r:
-        return json.load(r)
+    return send_pdf(base, "/api/import/pdf", buf.getvalue())
 
 
 def test_viewer_ask_draws_chart_and_diagram(page_in, srv):
@@ -242,7 +179,7 @@ def test_a_wide_diagram_fits_the_chat_and_opens_larger(page_in, srv):
     """Far wider than the chat, a sideways flow is laid out top to bottom so it fits at full size. A diagram that is
     wide whatever its direction (many branches side by side) is shown whole, fitted to the chat, as an overview: a
     click (or Open larger) shows it readable in a window-sized view, to drag and zoom; Esc closes only that."""
-    _put(srv.base, "/api/chats/library", {"messages": []})
+    call(srv.base, "PUT", "/api/chats/library", {"messages": []})
     p = page_in()
     wide = {"direction": "right", "nodes": [{"id": f"n{i}", "label": f"Step {i} of the long pipeline"} for i in range(9)],
             "edges": [{"from": f"n{i}", "to": f"n{i + 1}"} for i in range(8)]}
@@ -280,7 +217,7 @@ def test_multi_panel_charts_layered_histograms_and_slipped_diagrams_draw(page_in
     "no data"; a histogram drawn as bins (x to x2) with a fit line on top floated its bars and ran the count axis to
     -2; a diagram whose group had a node's id, or that used a group it never declared, or an edge to a node it
     never listed, failed to draw. All draw now, with Open larger on each."""
-    _put(srv.base, "/api/chats/library", {"messages": []})
+    call(srv.base, "PUT", "/api/chats/library", {"messages": []})
     p = page_in()
     panels = {"title": "Accuracy and cost", "hconcat": [
         {"data": {"values": [{"m": "A", "acc": 81}, {"m": "B", "acc": 77}]}, "encoding": {"x": {"field": "m", "type": "nominal"}, "y": {"field": "acc", "type": "quantitative"}},
@@ -354,7 +291,7 @@ GROUPED = {"direction": "down",
 
 
 def test_a_chart_whose_axis_doesnt_start_at_zero_stays_a_chart(page_in, srv):
-    _put(srv.base, "/api/chats/library", {"messages": []})
+    call(srv.base, "PUT", "/api/chats/library", {"messages": []})
     p = page_in()
     answer = _ask(p, f"Years:\n\n{fence('chart', YEARS_CHART)}\n\nDone.")
     chart = answer.locator(".md-visual-chart")
@@ -379,7 +316,7 @@ def test_diagram_edges_inside_groups_join_their_boxes(page_in, srv):
     """Edges between steps in the same group used to be drawn offset by the group's position (stubs under the
     decision, an arrow to nowhere, none at all inside a group). Every edge must now start at its source's box and
     end at its target's, and the group's title is drawn over any edge that crosses it."""
-    _put(srv.base, "/api/chats/library", {"messages": []})
+    call(srv.base, "PUT", "/api/chats/library", {"messages": []})
     p = page_in()
     answer = _ask(p, f"The method:\n\n{fence('diagram', GROUPED)}\n\nDone.")
     expect(answer.locator(".md-visual-diagram .md-visual-fig svg")).to_have_count(1)
@@ -431,7 +368,7 @@ def test_a_simple_chart_spec_is_designed_by_the_app(page_in, srv):
     """The simple spec a small model can write ("4.1 ± 0.3" as text, a unit) becomes a styled bar chart with error
     bars and hover values; a line gets its annotations; a sloppy Vega-Lite spec (mark "scatter", numbers as text,
     no types) is fixed and drawn; years on an axis set by its domain read 2005, not 2,005."""
-    _put(srv.base, "/api/chats/library", {"messages": []})
+    call(srv.base, "PUT", "/api/chats/library", {"messages": []})
     p = page_in()
     md = "\n\n".join(fence("chart", c) for c in (SIMPLE_BARS, SIMPLE_LINE, SLOPPY_VL, YEAR_DOMAIN)) + "\n\nEnd."
     answer = _ask(p, md)
@@ -451,7 +388,7 @@ def test_a_simple_chart_spec_is_designed_by_the_app(page_in, srv):
 
 
 def test_hovering_a_chart_shows_its_values(page_in, srv):
-    _put(srv.base, "/api/chats/library", {"messages": []})
+    call(srv.base, "PUT", "/api/chats/library", {"messages": []})
     p = page_in()
     answer = _ask(p, fence("chart", SIMPLE_BARS))
     bars = answer.locator(".md-visual-chart")
@@ -465,7 +402,7 @@ def test_hovering_a_chart_shows_its_values(page_in, srv):
 def test_a_cycle_is_drawn_as_a_loop_with_math_in_its_labels(page_in, srv):
     """A mechanism that repeats is drawn as a cycle (a ring where there's room, else a two-column loop), every
     step joined to the next, and v_i is drawn with a real subscript."""
-    _put(srv.base, "/api/chats/library", {"messages": []})
+    call(srv.base, "PUT", "/api/chats/library", {"messages": []})
     p = page_in()
     answer = _ask(p, fence("diagram", CYCLE) + "\n\nEnd.")
     svg = answer.locator(".md-visual-diagram svg")
@@ -478,7 +415,7 @@ def test_a_cycle_is_drawn_as_a_loop_with_math_in_its_labels(page_in, srv):
 def test_what_a_small_model_writes_in_mermaid_becomes_a_good_figure(page_in, srv):
     """A small local model reaches for Mermaid and gets it slightly wrong (statements joined by commas, <sub> in a
     label, "±" in an xychart): the app reads it and draws its own diagram, chart and timeline instead."""
-    _put(srv.base, "/api/chats/library", {"messages": []})
+    call(srv.base, "PUT", "/api/chats/library", {"messages": []})
     p = page_in()
     md = "\n\n".join(f"```mermaid\n{x}\n```" for x in (SMALL_FLOW, SMALL_XY, SMALL_TIMELINE)) + "\n\nEnd."
     answer = _ask(p, md)
@@ -495,7 +432,7 @@ def test_what_a_small_model_writes_in_mermaid_becomes_a_good_figure(page_in, srv
 def test_small_model_slips_are_absorbed_not_sent_back(page_in, srv):
     """What a small model really writes, fixed by the app without asking it again: a note after a data row and
     "..." for more rows, an unknown chart kind ("contourf"), a group with the same id as a node."""
-    _put(srv.base, "/api/chats/library", {"messages": []})
+    call(srv.base, "PUT", "/api/chats/library", {"messages": []})
     p = page_in()
     noted = ('```chart\n{"kind": "line", "title": "k", "data": [\n  {"x": "2023-01", "y": 0.1},\n'
              '  {"x": "2023-02", "y": 0.09}, *Cathode replaced*\n  ...,\n  {"x": "2023-04", "y": 0.07}\n], "x": "x", "y": "y"}\n```')
@@ -559,7 +496,7 @@ def test_figures_keep_every_point_and_no_text_collides(page_in, srv):
     """A scatter with a fit (and "size": "single", a paper width, not a column) draws every point; annotation
     labels stay inside the plot and off each other; a heatmap's annotated cell is outlined (the right one) with the
     label in the subtitle, not on the cells; and in no figure does any text overlap other text or the edge."""
-    _put(srv.base, "/api/chats/library", {"messages": []})
+    call(srv.base, "PUT", "/api/chats/library", {"messages": []})
     p = page_in()
     answer = _ask(p, "\n\n".join(fence("chart", c) for c in (SCATTER_FIT, CROWDED, HEAT_PEAK)) + "\n\nEnd.")
     charts = answer.locator(".md-visual-chart")
@@ -583,7 +520,7 @@ def test_figures_keep_every_point_and_no_text_collides(page_in, srv):
 
 
 def test_diagrams_text_never_collides(page_in, srv):
-    _put(srv.base, "/api/chats/library", {"messages": []})
+    call(srv.base, "PUT", "/api/chats/library", {"messages": []})
     p = page_in()
     answer = _ask(p, "\n\n".join([fence("diagram", CYCLE), fence("diagram", DIAGRAM), fence("chart", SIMPLE_BARS)]) + "\n\nEnd.")
     expect(answer.locator(".md-visual-fig svg")).to_have_count(3)
@@ -594,7 +531,7 @@ def test_latex_and_stray_backslashes_in_a_spec_are_read_as_written(page_in, srv)
     """llama writes LaTeX straight into JSON: "\\alpha" is no JSON escape ("Bad escaped character" before) and
     "\\beta", "\\frac", "\\theta", "\\nu", "\\rho" are escapes that turned into control characters ("eta", "rac");
     all keep their backslash now, while a real line break stays a line break."""
-    _put(srv.base, "/api/chats/library", {"messages": []})
+    call(srv.base, "PUT", "/api/chats/library", {"messages": []})
     p = page_in()
     got = p.evaluate("""() => [
       RBFigures.parseJSON('{"t": "rate \\\\alpha, \\\\(T_e\\\\) and C:\\\\data"}', 'chart').t,

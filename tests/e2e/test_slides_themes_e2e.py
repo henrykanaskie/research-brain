@@ -19,7 +19,7 @@ from pptx import Presentation  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from rb_testserver import run_server  # noqa: E402
-from rb_shared import both_engines as engine  # noqa: E402,F401
+from rb_shared import SLIDES_READY, both_engines as engine, open_app, show_answer, watch_errors  # noqa: E402,F401
 
 SVG = ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 120" width="200" height="120">'
        '<rect width="200" height="120" fill="#4a6487"/><circle cx="100" cy="60" r="40" fill="#f7f7f4"/></svg>')
@@ -46,19 +46,14 @@ def test_built_in_themes_preview_is_the_file(engine, server, tmp_path):
     """Without a template the Lab theme draws the deck the server planned (a key number as a big number, steps as a
     process, a closing slide added); choosing Conference redraws it dark; the downloaded .pptx has the same slides
     in the same order, with the figure."""
-    ctx = engine.new_context(viewport={"width": 1400, "height": 1000}, accept_downloads=True, service_workers="block")
-    page = ctx.new_page()
-    errors = []
-    page.on("pageerror", lambda e: errors.append(str(e)))
-    page.goto(server["base"] + "/")
-    page.wait_for_function("window.__rb && window.__rb.S && window.RBBlocks && window.RBBlocks.get('slides')")
+    ctx = engine.new_context(viewport={"width": 1400, "height": 1000})
+    page = open_app(ctx, server["base"], SLIDES_READY)
+    errors = page.errors
     # this module's server may hold the template another test uploaded: these slides ask for the built-in themes
     o = dict(THEMED, template="@lab")
     answer = f"A figure first:\n\n```svg\n{SVG}\n```\n\nAnd the slides:\n\n```slides\n{json.dumps(o, indent=2)}\n```\n"
     page.evaluate("document.querySelector('#btn-chat').click()")
-    page.evaluate("""(a) => { const rb = window.__rb;
-      rb.S.chat = [{ role: 'user', content: 'Slides please' }, { role: 'assistant', content: a, sources: [], passages: [] }];
-      rb.renderChat(); }""", answer)
+    show_answer(page, answer, "Slides please")
     box = page.locator("#chat-log .msg.assistant .md-visual-slides")
     thumbs = box.locator(".sl-th")
     expect(thumbs).to_have_count(6)  # the five slides and the closing slide the app added
@@ -92,19 +87,15 @@ def test_the_menu_names_the_theme_the_app_chose_and_a_short_deck_is_filled_out(e
     """No theme picked: the menu says which theme these slides use and why ("Minimal, chosen for a thesis or
     committee review"), not a default they don't use; asked for 10 slides with three, the app adds the structure a
     talk that long has (an outline, key takeaways), from what is there."""
-    ctx = engine.new_context(viewport={"width": 1400, "height": 1000}, service_workers="block")
-    page = ctx.new_page()
-    page.goto(server["base"] + "/")
-    page.wait_for_function("window.__rb && window.__rb.S && window.RBBlocks && window.RBBlocks.get('slides')")
+    ctx = engine.new_context(viewport={"width": 1400, "height": 1000})
+    page = open_app(ctx, server["base"], SLIDES_READY)
     o = {"title": "Thesis progress review", "slides": [
         {"layout": "bullets", "title": "Background", "bullets": ["Hall thrusters oscillate near 20 kHz", "Erosion limits life"]},
         {"layout": "bullets", "title": "Method", "bullets": ["4,000 PIC runs", "A neural surrogate"]},
         {"layout": "bullets", "title": "Results", "bullets": ["Oscillation 30 percent lower", "Same thrust"]}]}
     answer = f"```slides\n{json.dumps(o, indent=2)}\n```\n"
     page.evaluate("document.querySelector('#btn-chat').click()")
-    page.evaluate("""(a) => { const rb = window.__rb;
-      rb.S.chat = [{ role: 'user', content: 'Make a 10-slide thesis progress review' }, { role: 'assistant', content: a, sources: [], passages: [] }];
-      rb.renderChat(); }""", answer)
+    show_answer(page, answer, "Make a 10-slide thesis progress review")
     box = page.locator("#chat-log .msg.assistant .md-visual-slides")
     first = box.locator(".sl-look")
     assert not page.evaluate("!!window.__rbSlidesDefault")  # (a default template would choose the look)
@@ -128,16 +119,12 @@ def test_the_menu_names_the_theme_the_app_chose_and_a_short_deck_is_filled_out(e
 def test_a_long_deck_grows_the_strip_instead_of_scrolling_inside_it(engine, server):
     """A 12-slide deck: the strip shows the first slides and "Show all 12 slides", never a scrollbar of its own (a
     thick one on Windows); showing all lists every slide, and "Show fewer slides" folds it again."""
-    ctx = engine.new_context(viewport={"width": 1400, "height": 1000}, service_workers="block")
-    page = ctx.new_page()
-    page.goto(server["base"] + "/")
-    page.wait_for_function("window.__rb && window.__rb.S && window.RBBlocks && window.RBBlocks.get('slides')")
+    ctx = engine.new_context(viewport={"width": 1400, "height": 1000})
+    page = open_app(ctx, server["base"], SLIDES_READY)
     o = {"title": "Group meeting", "theme": "lab", "slides": [{"layout": "title", "title": "Group meeting"}]
          + [{"layout": "bullets", "title": f"Point {i}", "bullets": [f"Finding {i}"]} for i in range(1, 12)]}
     page.evaluate("document.querySelector('#btn-chat').click()")
-    page.evaluate("""(a) => { const rb = window.__rb;
-      rb.S.chat = [{ role: 'user', content: 'Slides' }, { role: 'assistant', content: a, sources: [], passages: [] }];
-      rb.renderChat(); }""", f"```slides\n{json.dumps(o)}\n```\n")
+    show_answer(page, f"```slides\n{json.dumps(o)}\n```\n", "Slides")
     box = page.locator("#chat-log .msg.assistant .md-visual-slides")
     more = box.locator(".sl-more")
     expect(more).to_contain_text("Show all")
@@ -178,18 +165,13 @@ def test_newer_themes_draw_the_same_in_the_preview_and_the_file(engine, server, 
     of its own (it sits on the slide, Chalk's board too), and the table's header keeps the slide's type size."""
     from research_brain import slides_design as D
     t = D.THEMES[key]
-    ctx = engine.new_context(viewport={"width": 1400, "height": 1000}, accept_downloads=True, service_workers="block")
-    page = ctx.new_page()
-    errors = []
-    page.on("pageerror", lambda e: errors.append(str(e)))
-    page.goto(server["base"] + "/")
-    page.wait_for_function("window.__rb && window.__rb.S && window.RBBlocks && window.RBBlocks.get('slides')")
+    ctx = engine.new_context(viewport={"width": 1400, "height": 1000})
+    page = open_app(ctx, server["base"], SLIDES_READY)
+    errors = page.errors
     o = dict(NEWER, template="@" + key)
     answer = f"The chart:\n\n```chart\n{json.dumps(CHART)}\n```\n\n```slides\n{json.dumps(o, indent=1)}\n```\n"
     page.evaluate("document.querySelector('#btn-chat').click()")
-    page.evaluate("""(a) => { const rb = window.__rb;
-      rb.S.chat = [{ role: 'user', content: 'Slides please' }, { role: 'assistant', content: a, sources: [], passages: [] }];
-      rb.renderChat(); }""", answer)
+    show_answer(page, answer, "Slides please")
     box = page.locator("#chat-log .msg.assistant .md-visual-slides")
     thumbs = box.locator(".sl-th")
     expect(thumbs).to_have_count(7)  # and the closing slide

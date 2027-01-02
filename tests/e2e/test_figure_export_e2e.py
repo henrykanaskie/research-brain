@@ -22,15 +22,13 @@ import json
 import shutil
 import subprocess
 import tempfile
-import time
 from pathlib import Path
 
 import pytest
 
 pytest.importorskip("playwright.sync_api")
-from playwright.sync_api import sync_playwright  # noqa: E402
 
-from rb_testserver import run_server  # noqa: E402
+from rb_shared import engine_page, no_repairs, own_server as srv, show_answer, wait_true as _wait  # noqa: F401
 
 HERE = Path(__file__).parent
 CASES = json.loads((HERE / "figure_layout_cases.json").read_text(encoding="utf-8")) + json.loads((HERE / "figure_export_cases.json").read_text(encoding="utf-8"))
@@ -98,33 +96,9 @@ VISIBLE = r"""() => {
 }"""
 
 
-@pytest.fixture(scope="module")
-def srv(tmp_path_factory):
-    vault = tmp_path_factory.mktemp("figexport") / "vault"
-    with run_server(vault, env={"RB_WATCH": "0", "RB_CITES_ON_IMPORT": "0"}) as s:
-        yield s
-
-
-def _wait(page, expr, timeout=30_000):
-    """Waits by polling page.evaluate (WebKit can refuse wait_for_function's eval under the app's CSP)."""
-    end = time.monotonic() + timeout / 1000
-    while not page.evaluate(f"() => !!({expr})"):
-        if time.monotonic() > end:
-            raise AssertionError(f"timed out waiting for: {expr}")
-        page.wait_for_timeout(150)
-
-
 @pytest.fixture(scope="module", params=["chromium", "webkit"])
 def pages(request, srv):
-    with sync_playwright() as pw:
-        try:
-            b = getattr(pw, request.param).launch()
-        except Exception as e:  # noqa: BLE001
-            pytest.skip(f"no {request.param} for Playwright: {str(e).splitlines()[0]}")
-        ctx = b.new_context(viewport={"width": 1400, "height": 1000}, service_workers="block", bypass_csp=True)
-        ctx.route("**/api/blocks/repair", lambda r: r.fulfill(json={"src": ""}))
-        ctx.route("**/api/blocks/polish", lambda r: r.fulfill(status=409, json={"detail": "off"}))
-        p = ctx.new_page()
+    with engine_page(request.param, height=1000, before=no_repairs, bypass_csp=True) as p:
         p.goto(srv.base + "/")
         _wait(p, "window.__rb && window.__rb.S && window.RBBlocks && window.RBBlocks.get('chart') && window.RBFigExport")
         p.locator("#btn-chat").click()
@@ -132,16 +106,15 @@ def pages(request, srv):
         p.evaluate("""() => { window.__saved = []; window.RBBlocks.saveFile = async (name, mime, data) => {
           let v = data; if (data instanceof Blob) v = await new Promise((r) => { const fr = new FileReader(); fr.onload = () => r(fr.result); fr.readAsDataURL(data); });
           window.__saved.push({ name, mime, data: v }); }; }""")
-        blank = ctx.new_page()
+        blank = p.context.new_page()
         blank.goto("about:blank")
         yield p, blank
-        b.close()
 
 
 def _render(page, cases, theme):
     page.evaluate("(t) => { document.documentElement.dataset.theme = t; }", theme)
     md = "\n\n".join(f"Figure {i + 1}\n\n```{c['lang']}\n{c['src']}\n```" for i, c in enumerate(cases)) + "\n\nEnd."
-    page.evaluate("(md) => { const rb = window.__rb; rb.S.chat = [{ role: 'user', content: 'Figures' }, { role: 'assistant', content: md }]; rb.renderChat(); }", md)
+    show_answer(page, md, "Figures")
     _wait(page, "!document.querySelector('#chat-log .md-visual-wait')", 60_000)
     page.wait_for_timeout(400)
     return page.locator("#chat-log .msg.assistant").last.locator(".md-visual")

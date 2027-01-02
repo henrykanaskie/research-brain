@@ -6,14 +6,13 @@ iPad-sized touch viewport.
 """
 from __future__ import annotations
 
-import json
 import os
-import urllib.request
 from pathlib import Path
 
 import pytest
 
 from rb_testserver import run_server
+from rb_shared import call, watch_errors
 
 try:
     from playwright.sync_api import Error as PWError
@@ -22,13 +21,6 @@ except ImportError:  # pragma: no cover
     pytest.skip("playwright is not installed", allow_module_level=True)
 
 TIMEOUT = 15_000
-
-
-def call(base, method, path, body=None):
-    req = urllib.request.Request(base + path, method=method, data=None if body is None else json.dumps(body).encode(),
-                                 headers={"Content-Type": "application/json"})
-    with urllib.request.urlopen(req, timeout=30) as r:
-        return json.load(r)
 
 
 @pytest.fixture(scope="module")
@@ -91,9 +83,7 @@ def context(browser, pw, server, device=None, **kw):
 
 def open_app(c, server, path="/"):
     page = c.new_page()
-    errors = []
-    page.on("pageerror", lambda e: errors.append(str(e)))
-    page.errors = errors
+    watch_errors(page)
     page.goto(server["base"] + path)
     page.wait_for_function("window.__rbMobile && document.body.classList.contains('rb-m') && document.querySelectorAll('.m-row').length > 0"
                            " || (window.__rbMobile && !document.body.classList.contains('rb-m') && window.__rb.S.nodes.size > 0)")

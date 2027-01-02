@@ -18,11 +18,11 @@ import pytest
 
 pytest.importorskip("playwright.sync_api")
 pytest.importorskip("pptx")
-from playwright.sync_api import expect, sync_playwright  # noqa: E402
+from playwright.sync_api import expect  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from test_slides_talk import TALK  # noqa: E402
-from rb_shared import quiet_server as server  # noqa: E402,F401
+from rb_shared import SLIDES_READY, app_page, quiet_server as server, show_answer  # noqa: E402,F401
 
 SHOTS = os.environ.get("RB_SHOTS")
 FREE = {k: v for k, v in TALK.items() if k != "skeleton"}
@@ -30,28 +30,14 @@ FREE = {k: v for k, v in TALK.items() if k != "skeleton"}
 
 @pytest.fixture(scope="module", params=["chromium", "webkit"])
 def page(request, server):
-    with sync_playwright() as pw:
-        try:
-            b = getattr(pw, request.param).launch()
-        except Exception as e:  # noqa: BLE001
-            pytest.skip(f"no {request.param} for Playwright: {str(e).splitlines()[0]}")
-        ctx = b.new_context(viewport={"width": 1400, "height": 1000}, service_workers="block", accept_downloads=True)
-        p = ctx.new_page()
-        p.engine = request.param
-        p.errors = []
-        p.on("pageerror", lambda e: p.errors.append(str(e)))
-        p.goto(server["base"] + "/")
-        p.wait_for_function("window.__rb && window.__rb.S && window.RBBlocks && window.RBBlocks.get('slides')")
+    with app_page(request.param, server["base"], SLIDES_READY, height=1000) as p:
         p.evaluate("document.querySelector('#btn-chat').click()")
         p.evaluate("document.querySelector('#chat').style.width = '780px'")
         yield p
-        b.close()
 
 
 def _show(page, outline, question="Slides"):
-    page.evaluate("""([q, a]) => { const rb = window.__rb;
-      rb.S.chat = [{ role: 'user', content: q }, { role: 'assistant', content: a, sources: [], passages: [] }];
-      rb.renderChat(); }""", [question, f"```slides\n{json.dumps(outline)}\n```\n"])
+    show_answer(page, f"```slides\n{json.dumps(outline)}\n```\n", question)
     box = page.locator("#chat-log .msg.assistant .md-visual-slides")
     expect(box.locator(".sl-th").first).to_be_visible()
     return box

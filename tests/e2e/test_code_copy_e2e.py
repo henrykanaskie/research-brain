@@ -11,6 +11,7 @@ import pytest
 
 pytest.importorskip("playwright.sync_api")
 from playwright.sync_api import expect  # noqa: E402
+from rb_shared import open_app, show_answer
 
 PY = 'def breathing(f, L=0.01):\n\t"""Tabs, blank lines and quotes stay."""\n\n    return f * L  # a comment'
 SH = "for f in *.pdf; do\n  echo \"$f\"\ndone"
@@ -29,14 +30,10 @@ def _ask(ctx, server):
     The answer is put in the conversation directly: what's tested is how it's drawn and copied, whichever way
     the agent was asked."""
     ctx.grant_permissions(["clipboard-read", "clipboard-write"], origin=server["base"])
-    page = ctx.new_page()
-    page.goto(server["base"] + "/")
-    page.wait_for_function("window.__rb && window.__rb.S && window.RBCopy && window.hljs")
+    page = open_app(ctx, server["base"], "window.__rb && window.__rb.S && window.RBCopy && window.hljs")
     page.locator("#btn-chat").click()
     expect(page.locator("#chat")).to_be_visible()
-    page.evaluate("""(a) => { const rb = window.__rb;
-      rb.S.chat = [{ role: 'user', content: 'Show me the code' }, { role: 'assistant', content: a, sources: [], passages: [] }];
-      rb.renderChat(); }""", ANSWER)
+    show_answer(page, ANSWER, "Show me the code")
     expect(page.locator("#chat-log .msg.assistant .code-block").first).to_be_visible()
     return page
 

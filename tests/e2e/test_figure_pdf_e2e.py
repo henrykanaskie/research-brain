@@ -18,9 +18,8 @@ import pytest
 
 pytest.importorskip("playwright.sync_api")
 pytest.importorskip("reportlab")
-from playwright.sync_api import sync_playwright  # noqa: E402
 
-from rb_testserver import run_server  # noqa: E402
+from rb_shared import app_page, own_server as srv  # noqa: F401
 
 CHART = {"kind": "line", "title": "Cross section vs energy",
          "data": [{"E": e, "s": round(s * k, 2), "line": g} for g, k in (("Xe 6s[3/2]₁", 1.0), ("Xe 6s'[1/2]₁", 0.7))
@@ -37,36 +36,17 @@ CLASS = "classDiagram\n  class Thruster {\n    +float thrust\n    +fire()\n  }\n
 LOOKS = ["paper", "presentation", "minimal", "expressive"]
 
 
-@pytest.fixture(scope="module")
-def srv(tmp_path_factory):
-    vault = tmp_path_factory.mktemp("figpdf") / "vault"
-    with run_server(vault, env={"RB_WATCH": "0", "RB_CITES_ON_IMPORT": "0"}) as s:
-        yield s
-
-
 @pytest.fixture(scope="module", params=["chromium", "webkit"])
 def page(request, srv):
-    with sync_playwright() as pw:
-        try:
-            b = getattr(pw, request.param).launch()
-        except Exception as e:  # noqa: BLE001
-            pytest.skip(f"no {request.param} for Playwright: {str(e).splitlines()[0]}")
-        ctx = b.new_context(viewport={"width": 1400, "height": 950}, service_workers="block")
-        p = ctx.new_page()
-        p.errors = []
-        p.on("pageerror", lambda e: p.errors.append(str(e)))
-        p.goto(srv.base + "/")
-        p.wait_for_function("window.RBFigEdit && window.RBBlocks && window.__rb && window.__rb.S && window.RBLooks")
+    with app_page(request.param, srv.base, "window.RBFigEdit && window.RBBlocks && window.__rb && window.__rb.S && window.RBLooks", height=950) as p:
         p.evaluate("""() => { window.__saved = []; window.__toasts = [];
           const t = window.__rb.toast; window.__rb.toast = (m, k) => { window.__toasts.push(m); return t && t(m, k); };
           window.RBBlocks.saveFile = async (name, mime, data) => {
             const buf = typeof data === 'string' ? new TextEncoder().encode(data) : new Uint8Array(await data.arrayBuffer());
             let bin = ''; for (let i = 0; i < buf.length; i += 0x8000) bin += String.fromCharCode.apply(null, buf.subarray(i, i + 0x8000));
             window.__saved.push({ name, b64: btoa(bin) }); return true; }; }""")
-        p.ctx = ctx
         yield p
         assert not p.errors, p.errors
-        b.close()
 
 
 def _export(p, lang, src, kind, look, dpi=150):
@@ -139,12 +119,12 @@ def test_the_pdf_is_vector_with_real_text_and_looks_like_the_png(page, look):
 
 def test_when_the_server_cant_draw_it_the_pdf_is_a_picture_and_it_says_so(page):
     from pypdf import PdfReader
-    page.ctx.route("**/api/figures/pdf", lambda r: r.fulfill(status=422, json={"detail": "not drawable"}))
+    page.context.route("**/api/figures/pdf", lambda r: r.fulfill(status=422, json={"detail": "not drawable"}))
     try:
         page.evaluate("window.__toasts = []")
         _, pdf = _export(page, "chart", json.dumps(CHART, ensure_ascii=False), "pdf", "paper")
     finally:
-        page.ctx.unroute("**/api/figures/pdf")
+        page.context.unroute("**/api/figures/pdf")
     res = PdfReader(io.BytesIO(pdf)).pages[0]["/Resources"]
     assert [x for x in res["/XObject"].values() if x.get_object().get("/Subtype") == "/Image"]
     toasts = page.evaluate("window.__toasts")

@@ -9,12 +9,12 @@ from __future__ import annotations
 
 import io
 import json
-import urllib.request
 
 import pytest
 
 pytest.importorskip("playwright")
 from playwright.sync_api import expect  # noqa: E402
+from rb_shared import send_pdf, watch_errors
 
 
 def _pdf() -> bytes:
@@ -42,19 +42,12 @@ def _pdf() -> bytes:
 
 @pytest.fixture()
 def paper(server):
-    b = "rblinkstest"
-    body = (f"--{b}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"links.pdf\"\r\n"
-            "Content-Type: application/pdf\r\n\r\n").encode() + _pdf() + f"\r\n--{b}--\r\n".encode()
-    req = urllib.request.Request(server["base"] + "/api/import/pdf", method="POST", data=body,
-                                 headers={"Content-Type": f"multipart/form-data; boundary={b}"})
-    with urllib.request.urlopen(req, timeout=60) as r:
-        return json.load(r)
+    return send_pdf(server["base"], "/api/import/pdf", _pdf())
 
 
 def _open(ctx, server, paper):
     page = ctx.new_page()
-    page.errors = []
-    page.on("pageerror", lambda e: page.errors.append(str(e)))
+    watch_errors(page)
     page.goto(f"{server['base']}/viewer/{paper['id']}")
     page.wait_for_selector(".page[data-label] .textLayer, .page .textLayer", timeout=30000)
     return page

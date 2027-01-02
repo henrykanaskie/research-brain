@@ -19,15 +19,15 @@ Run:  python -m pytest -q tests/e2e/test_chat_feel_e2e.py
 """
 from __future__ import annotations
 
+import contextlib
 import json
-import urllib.request
 
 import pytest
 
 pytest.importorskip("playwright.sync_api")
-from playwright.sync_api import expect, sync_playwright  # noqa: E402
+from playwright.sync_api import expect  # noqa: E402
 
-from rb_testserver import run_server  # noqa: E402
+from rb_shared import call, engine_page, library_server, quick_chat
 
 ROW = "| {a} | Experiment on a 1.5 kW thruster with xenon at 5 mg/s, current sampled at 2 MHz, and a predator-prey model of the neutrals and ions | 12.1 to 21.8 kHz, rising with the discharge voltage from 200 V to 400 V | The model has no damping term and cannot say anything about the amplitude $A$ |"
 ANSWER = "\n\n".join([
@@ -109,37 +109,28 @@ WATCH = r"""() => {
 
 @pytest.fixture(scope="module")
 def srv(tmp_path_factory):
-    vault = tmp_path_factory.mktemp("feel") / "vault"
-    with run_server(vault, env={"RB_WATCH": "0", "RB_CITES_ON_IMPORT": "0"}) as s:
-        req = urllib.request.Request(s.base + "/api/notes", method="POST", headers={"Content-Type": "application/json"},
-                                     data=json.dumps({"type": "note", "id": "hall-thrusters", "title": "Hall thrusters", "body": "Breathing mode."}).encode())
-        urllib.request.urlopen(req, timeout=30).close()
+    with library_server(tmp_path_factory) as s:
+        call(s.base, "POST", "/api/notes", {"type": "note", "id": "hall-thrusters", "title": "Hall thrusters", "body": "Breathing mode."})
         yield s
 
 
-def _page(pw, srv, engine, stream=None, answer=ANSWER, width=1300, chat_w=None, reduce=False, hold_library=False):
-    try:
-        b = getattr(pw, engine).launch()
-    except Exception as e:  # noqa: BLE001
-        pytest.skip(f"no {engine} for Playwright: {str(e).splitlines()[0]}")
-    ctx = b.new_context(viewport={"width": width, "height": 900}, bypass_csp=True, service_workers="block",
-                        reduced_motion="reduce" if reduce else "no-preference")
-    srv.sign_in(ctx)
-    page = ctx.new_page()
-    page.add_init_script(f"window.__answer = {json.dumps(answer)}; window.__stream = {json.dumps(stream or {})};" + FAKE)
+@contextlib.contextmanager
+def _page(srv, engine, stream=None, answer=ANSWER, width=1300, chat_w=None, reduce=False, hold_library=False):
+    init = f"window.__answer = {json.dumps(answer)}; window.__stream = {json.dumps(stream or {})};" + FAKE
     if hold_library:  # the library (/api/graph) is not in until the test calls __letLibrary()
-        page.add_init_script("""(() => { const f = window.fetch; const gate = new Promise((r) => { window.__letLibrary = r; });
-          window.fetch = (u, o) => (String(u).split('?')[0].endsWith('/api/graph') ? gate.then(() => f(u, o)) : f(u, o)); })()""")
-    page.goto(srv.base + "/")
-    page.wait_for_function("window.__rb && window.__rb.S && window.katex")
-    if not hold_library:  # what an answer cites is known: a note's title, not its id
-        page.wait_for_function("window.__rb.S.nodes.has('hall-thrusters')")
-    page.evaluate("localStorage.setItem('rb.chatMode', JSON.stringify('quick'))")
-    page.locator("#btn-chat").click()
-    if chat_w:  # the chat at that width, as after dragging its edge
-        page.evaluate("(w) => document.documentElement.style.setProperty('--chat-w', w + 'px')", chat_w)
-        page.wait_for_timeout(300)
-    return b, page
+        init += """;(() => { const f = window.fetch; const gate = new Promise((r) => { window.__letLibrary = r; });
+          window.fetch = (u, o) => (String(u).split('?')[0].endsWith('/api/graph') ? gate.then(() => f(u, o)) : f(u, o)); })()"""
+    with engine_page(engine, width=width, init=init, before=srv.sign_in, bypass_csp=True,
+                     reduced_motion="reduce" if reduce else "no-preference") as page:
+        page.goto(srv.base + "/")
+        page.wait_for_function("window.__rb && window.__rb.S && window.katex")
+        if not hold_library:  # what an answer cites is known: a note's title, not its id
+            page.wait_for_function("window.__rb.S.nodes.has('hall-thrusters')")
+        quick_chat(page)
+        if chat_w:  # the chat at that width, as after dragging its edge
+            page.evaluate("(w) => document.documentElement.style.setProperty('--chat-w', w + 'px')", chat_w)
+            page.wait_for_timeout(300)
+        yield page
 
 
 def _ask(page):
@@ -151,14 +142,12 @@ def _ask(page):
 
 @pytest.mark.parametrize("engine", ["chromium", "webkit"])
 def test_links_tables_and_what_is_under_them_arrive_without_a_jump(srv, engine):
-    with sync_playwright() as pw:
-        b, page = _page(pw, srv, engine)
+    with _page(srv, engine) as page:
         page.evaluate(WATCH)
         _ask(page)
         page.wait_for_timeout(600)  # the finished answer is drawn, fitted and settled
         page.evaluate("window.__stop = true")
         w = page.evaluate("window.__w")
-        b.close()
     # a link's name is never on screen as text
     assert not w["raw"], f"raw link text shown while it was written: {w['raw'][:3]}"
     # the row being written fills in: its first cells have text while its last cell is still empty, and it always
@@ -182,8 +171,7 @@ def test_links_tables_and_what_is_under_them_arrive_without_a_jump(srv, engine):
 
 @pytest.mark.parametrize("engine", ["chromium", "webkit"])
 def test_every_prefix_of_an_answer_hides_an_unfinished_link_and_keeps_its_rows(srv, engine):
-    with sync_playwright() as pw:
-        b, page = _page(pw, srv, engine)
+    with _page(srv, engine) as page:
         bad = page.evaluate(r"""() => {
           const full = window.__answer; const box = document.createElement('div'); document.body.append(box);
           const out = []; let prev = 0;
@@ -203,19 +191,16 @@ def test_every_prefix_of_an_answer_hides_an_unfinished_link_and_keeps_its_rows(s
           box.remove();
           return out.slice(0, 6);
         }""")
-        b.close()
     assert not bad, bad
 
 
 @pytest.mark.parametrize("engine", ["chromium", "webkit"])
 def test_the_waiting_line_says_thinking_once_the_ai_thinks(srv, engine):
-    with sync_playwright() as pw:
-        b, page = _page(pw, srv, engine, stream={"before": 500, "think": 900}, answer="It is **17.4 kHz**.")
+    with _page(srv, engine, stream={"before": 500, "think": 900}, answer="It is **17.4 kHz**.") as page:
         page.evaluate(WATCH)
         _ask(page)
         page.evaluate("window.__stop = true")
         labels = page.evaluate("window.__w.labels")
-        b.close()
     reading = next((i for i, x in enumerate(labels) if "is reading your library" in x), -1)
     thinking = next((i for i, x in enumerate(labels) if x.endswith("is thinking")), -1)
     writing = next((i for i, x in enumerate(labels) if "writing" in x), -1)
@@ -224,8 +209,7 @@ def test_the_waiting_line_says_thinking_once_the_ai_thinks(srv, engine):
 
 @pytest.mark.parametrize("engine", ["chromium", "webkit"])
 def test_a_finished_answer_has_a_type_scale_and_air(srv, engine):
-    with sync_playwright() as pw:
-        b, page = _page(pw, srv, engine, stream={"step": 400, "gap": 1}, width=1700)
+    with _page(srv, engine, stream={"step": 400, "gap": 1}, width=1700) as page:
         _ask(page)
         # the chat dragged wide: the text fills it. (It kept a 46em measure until 2026-12-15, when the owner said:
         # "when i widen the ai panel, the text doesn't fill it like it should, and the equations get all wonky":
@@ -238,7 +222,6 @@ def test_a_finished_answer_has_a_type_scale_and_air(srv, engine):
           return { p: px(cs('p').fontSize), h2: px(cs('h2').fontSize), h3: px(cs('h3').fontSize), pGap: px(cs('p').marginBottom),
                    li: px(cs('li').marginTop), h2w: cs('h2').fontWeight, firstTop: px(getComputedStyle(b.firstElementChild).marginTop),
                    pw: p.getBoundingClientRect().width, bw: b.getBoundingClientRect().width, lh: px(cs('p').lineHeight) }; }""")
-        b.close()
     assert m["h2"] > m["h3"] > m["p"] >= 15, m  # headings were 15 and 14 px beside 16 px text
     assert m["pGap"] >= 0.8 * m["p"] and m["li"] >= 4 and m["firstTop"] == 0, m
     # (headings are the display serif at weight 500 since 6f40151; they were the text face at 600)
@@ -302,10 +285,8 @@ def test_nothing_already_drawn_moves_while_an_answer_is_written(srv, engine, wid
     """From the first word to the finished answer, in a narrow and a wide chat: a block that has been drawn keeps
     its place and its size, the answer keeps its place in the log and never gets shorter, and the log is not
     scrolled under you. Measured between every two frames."""
-    with sync_playwright() as pw:
-        b, page = _page(pw, srv, engine, stream=BURSTS, answer=LONG, width=1500, chat_w=width)
+    with _page(srv, engine, stream=BURSTS, answer=LONG, width=1500, chat_w=width) as page:
         f = _frames(page)
-        b.close()
     live = [r for r in f if r["live"]]
     assert len(live) >= 40 and not f[-1]["live"] and "tops" in f[-1], f"the answer was not seen being written and finished ({len(live)} frames)"
     assert max(len(r["tops"]) for r in live) >= 10, "not every block was seen while it was written"
@@ -370,15 +351,13 @@ def test_the_glide_to_your_message_is_over_before_the_first_word_on_a_slow_compu
     takes the same half second as anywhere, so it is over when the answer's first word is written (0.5 s after
     sending at the earliest here). Counted in frames it took 25 frames, 3 s there, and the first words were written
     into a log that was still moving (41 to 76 px in a frame on the build computer)."""
-    with sync_playwright() as pw:
-        b, page = _page(pw, srv, engine, stream=BURSTS, answer=LONG)
+    with _page(srv, engine, stream=BURSTS, answer=LONG) as page:
         _ask(page)
         page.wait_for_timeout(700)
         page.evaluate(GLIDE, [120, page.locator("#chat-log .msg.assistant").count()])
         _ask(page)
         page.evaluate("window.__stop = true")
         g = page.evaluate("window.__g")
-        b.close()
     written = [i for i, r in enumerate(g) if r["len"] > 0]
     assert len(written) >= 8, f"the answer was not seen being written ({len(written)} frames)"
     first = written[0]
@@ -391,11 +370,9 @@ def test_the_glide_to_your_message_is_over_before_the_first_word_on_a_slow_compu
 
 @pytest.mark.parametrize("engine", ["chromium", "webkit"])
 def test_new_words_come_in_softly_and_nothing_animates_afterwards(srv, engine):
-    with sync_playwright() as pw:
-        b, page = _page(pw, srv, engine, stream=BURSTS, answer=LONG)
+    with _page(srv, engine, stream=BURSTS, answer=LONG) as page:
         f = _frames(page, settle=1200)
         left = page.evaluate("document.querySelectorAll('#chat-log .rb-new').length")
-        b.close()
     live = [r for r in f if r["live"]]
     # On a machine whose frames are slow the app shows new words plain (the next test): the fade is
     # asked for where the frames of this run were quick, nine in ten under 34 ms, which is where the app fades.
@@ -421,13 +398,11 @@ def test_on_a_computer_that_draws_slowly_new_words_are_shown_plain(srv, engine):
     """Frames of 80 ms (twelve a second): after the first few of them nothing is wrapped to fade in any more, so a
     frame has only the text to draw; the answer still arrives a few words at a time and whole. On a fast computer
     the fade is there (the test above)."""
-    with sync_playwright() as pw:
-        b, page = _page(pw, srv, engine, stream=BURSTS, answer=LONG)
+    with _page(srv, engine, stream=BURSTS, answer=LONG) as page:
         page.evaluate("""() => { const tick = () => { const t = performance.now(); while (performance.now() - t < 80) {}
           if (!window.__stop) requestAnimationFrame(tick); }; requestAnimationFrame(tick); }""")
         f = _frames(page)
         text = page.evaluate("[...document.querySelectorAll('#chat-log .msg.assistant .msg-body')].pop().textContent.length")
-        b.close()
     live = [r for r in f if r["live"] and "soft" in r]
     assert len(live) >= 12, len(live)
     assert max(r["soft"] for r in live[8:]) == 0, f"new text still wrapped to fade in with slow frames: {[r['soft'] for r in live[:40]]}"
@@ -436,11 +411,9 @@ def test_on_a_computer_that_draws_slowly_new_words_are_shown_plain(srv, engine):
 
 @pytest.mark.parametrize("engine", ["chromium", "webkit"])
 def test_with_reduced_motion_nothing_fades_or_turns(srv, engine):
-    with sync_playwright() as pw:
-        b, page = _page(pw, srv, engine, stream=BURSTS, answer=LONG, reduce=True)
+    with _page(srv, engine, stream=BURSTS, answer=LONG, reduce=True) as page:
         f = _frames(page)
         text = page.evaluate("[...document.querySelectorAll('#chat-log .msg.assistant .msg-body')].pop().textContent.length")
-        b.close()
     live = [r for r in f if r["live"]]
     assert len(live) >= 40
     assert max(r["soft"] for r in live) == 0, "text was marked to fade in with reduced motion"
@@ -455,8 +428,7 @@ def test_a_citation_written_before_the_library_is_in_gets_its_title_once_it_is(s
     showed the note's id, as a note not made yet, for as long as the answer was written, and changed into the title
     only when the answer ended or was stopped. It gets its title as soon as the library is in."""
     answer = "The frequency was measured [[hall-thrusters]] and it follows from the length of the channel in the end."
-    with sync_playwright() as pw:
-        b, page = _page(pw, srv, engine, stream={"stall": answer.index("length"), "step": 5}, answer=answer, hold_library=True)
+    with _page(srv, engine, stream={"stall": answer.index("length"), "step": 5}, answer=answer, hold_library=True) as page:
         page.locator("#chat-input").fill("Compare the papers")
         page.keyboard.press("Enter")
         live = page.locator("#chat-log .chat-live")
@@ -471,7 +443,6 @@ def test_a_citation_written_before_the_library_is_in_gets_its_title_once_it_is(s
         page.keyboard.press("Escape")
         page.wait_for_function("() => !window.__rb.S.chatBusy")
         kept = page.locator("#chat-log .msg.assistant .msg-body").last.text_content()
-        b.close()
         assert " ".join(kept.split()) == shown
 
 
@@ -483,9 +454,8 @@ def test_a_stopped_answer_keeps_what_was_on_screen(srv, engine):
         ("The first sentence is whole.\n\n| Paper | Method | Frequency |\n|---|---|---|\n| a | b | c |", "| Method", "The first sentence is whole."),
         ("The frequency was measured [[hall-thrusters]] and it follows from $f = \\frac{v}{L}$ in the end.", "frac", "The frequency was measured Hall thrusters and it follows from"),
     ]
-    with sync_playwright() as pw:
-        for answer, at, want in cases:
-            b, page = _page(pw, srv, engine, stream={"stall": answer.index(at) + len(at), "step": 5}, answer=answer)
+    for answer, at, want in cases:
+        with _page(srv, engine, stream={"stall": answer.index(at) + len(at), "step": 5}, answer=answer) as page:
             page.locator("#chat-input").fill("Compare the papers")
             page.keyboard.press("Enter")
             page.wait_for_function("(n) => { const l = document.querySelector('#chat-log .chat-live'); return l && l.textContent.trim().length >= n; }", arg=len(want) - 2)
@@ -496,7 +466,6 @@ def test_a_stopped_answer_keeps_what_was_on_screen(srv, engine):
             got = page.evaluate("""() => { const m = window.__rb.S.chat[window.__rb.S.chat.length - 1];
               const el = [...document.querySelectorAll('#chat-log .msg.assistant')].pop();
               return { stopped: !!m.stopped, content: m.content, text: el.querySelector('.msg-body').textContent.trim(), mark: !!el.querySelector('.msg-stopped') }; }""")
-            b.close()
             assert got["stopped"] and got["mark"], got
             assert " ".join(got["text"].split()) == " ".join(shown.split()) == want, (got, shown)
             assert "|" not in got["content"] and "$" not in got["content"], got["content"]
@@ -506,8 +475,7 @@ def test_a_stopped_answer_keeps_what_was_on_screen(srv, engine):
 def test_the_csv_button_of_a_wide_table_is_in_view_however_far_it_is_scrolled(srv, engine):
     """The button was placed past the right edge of the table's box: with a table wider than the chat it could not
     be seen until the table was scrolled to its end."""
-    with sync_playwright() as pw:
-        b, page = _page(pw, srv, engine)
+    with _page(srv, engine) as page:
         _ask(page)
         page.wait_for_timeout(600)
         seen = page.evaluate("""() => { const box = [...document.querySelectorAll('#chat-log .msg.assistant .md-table')].pop();
@@ -515,5 +483,4 @@ def test_the_csv_button_of_a_wide_table_is_in_view_however_far_it_is_scrolled(sr
           for (const x of [0, 300, 99999]) { box.scrollLeft = x; const a = box.getBoundingClientRect(), c = k.getBoundingClientRect();
             out.push([box.scrollWidth > box.clientWidth, c.left >= a.left - 1 && c.right <= a.right + 1 && c.top >= a.top && c.bottom <= a.bottom + 1 && c.width > 20]); }
           return out; }""")
-        b.close()
     assert seen == [[True, True]] * 3, seen

@@ -11,7 +11,7 @@ import pytest
 
 pytest.importorskip("playwright.sync_api")
 from playwright.sync_api import expect  # noqa: E402
-from rb_shared import both_engines as browser  # noqa: E402,F401
+from rb_shared import both_engines as browser, open_app, show_answer  # noqa: E402,F401
 
 
 TABLE = """Here are the measured values.
@@ -67,12 +67,9 @@ STUB = """
 
 
 def _open(ctx, server, answer):
-    page = ctx.new_page()
-    page.add_init_script(STUB)
-    page.goto(server["base"] + "/")
-    page.wait_for_function("window.__rb && window.__rb.S && window.RBHarness && window.RBFigures")
+    page = open_app(ctx, server["base"], "window.__rb && window.__rb.S && window.RBHarness && window.RBFigures", init=STUB)
     page.evaluate("document.querySelector('#btn-chat').click()")
-    page.evaluate("(a) => { const rb = window.__rb; rb.S.chat = [{ role: 'user', content: 'q' }, { role: 'assistant', content: a }]; rb.renderChat(); }", answer)
+    show_answer(page, answer)
     return page
 
 
@@ -160,10 +157,7 @@ def test_numbered_headings_and_an_inline_series_become_figures(ctx, server):
 
 
 def _open_intent(ctx, server, answer, intent):
-    page = ctx.new_page()
-    page.add_init_script(STUB)
-    page.goto(server["base"] + "/")
-    page.wait_for_function("window.__rb && window.__rb.S && window.RBHarness && window.RBFigures")
+    page = open_app(ctx, server["base"], "window.__rb && window.__rb.S && window.RBHarness && window.RBFigures", init=STUB)
     page.evaluate("document.querySelector('#btn-chat').click()")
     page.evaluate("([a, i]) => { const rb = window.__rb; rb.S.chat = [{ role: 'user', content: 'q' }, { role: 'assistant', content: a, intent: i }]; rb.renderChat(); }",
                   [answer, intent])
@@ -238,10 +232,7 @@ def test_a_drawn_figure_is_polished_automatically_after_its_answer(ctx, server):
     svg = ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 120"><rect width="300" height="120" fill="#fff"/>'
            '<text x="20" y="60" font-size="16">Drift</text><text x="24" y="62" font-size="16">Speed</text></svg>')
     better = svg.replace('x="24" y="62"', 'x="120" y="60"')
-    page = ctx.new_page()
-    page.add_init_script(STUB.replace("auto: false", "auto: true").replace(json.dumps(POLISHED) + ", lang: 'chart'", json.dumps(better) + ", lang: 'svg'"))
-    page.goto(server["base"] + "/")
-    page.wait_for_function("window.__rb && window.__rb.S && window.RBHarness && window.RBFigures")
+    page = open_app(ctx, server["base"], "window.__rb && window.__rb.S && window.RBHarness && window.RBFigures", init=STUB.replace("auto: false", "auto: true").replace(json.dumps(POLISHED) + ", lang: 'chart'", json.dumps(better) + ", lang: 'svg'"))
     page.evaluate("document.querySelector('#btn-chat').click()")
     page.evaluate("(a) => { const rb = window.__rb; rb.S.chat = [{ role: 'user', content: 'q' }, { role: 'assistant', content: a }]; window.RBBlocks.wrote(a); rb.renderChat(); }",
                   "A figure:\n\n```svg\n" + svg + "\n```\n")

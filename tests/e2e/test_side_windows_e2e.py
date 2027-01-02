@@ -10,14 +10,12 @@ import pytest
 
 pytest.importorskip("playwright.sync_api")
 from playwright.sync_api import expect  # noqa: E402
-from rb_shared import call as _call  # noqa: E402,F401
+from rb_shared import call as _call, open_app  # noqa: E402,F401
 
 
 def _both_open(ctx, server):
     n = _call(server["base"], "POST", "/api/notes", {"type": "note", "title": "Side by side", "body": "text"})
-    page = ctx.new_page()
-    page.goto(server["base"] + "/")
-    page.wait_for_function("window.__rb && window.__rb.openNote && window.__rb.fg !== undefined")
+    page = open_app(ctx, server["base"], "window.__rb && window.__rb.openNote && window.__rb.fg !== undefined")
     page.evaluate("id => window.__rb.openNote(id)", n["id"])
     expect(page.locator("#panel")).to_be_visible()
     page.locator("#btn-chat").click()

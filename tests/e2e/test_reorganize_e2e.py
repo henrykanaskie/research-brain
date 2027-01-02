@@ -15,13 +15,12 @@ from pathlib import Path
 import pytest
 
 from rb_testserver import run_server
-from rb_shared import call as _call, any_chromium as browser  # noqa: E402,F401
+from rb_shared import any_chromium as browser, call as _call, watch_errors  # noqa: E402,F401
 
 ROOT = Path(__file__).resolve().parents[2]
 
 try:
-    from playwright.sync_api import Error as PWError
-    from playwright.sync_api import expect, sync_playwright
+    from playwright.sync_api import expect
 except ImportError:  # pragma: no cover
     pytest.skip("playwright is not installed", allow_module_level=True)
 
@@ -70,8 +69,7 @@ def test_reorganize_by_content_then_into_your_sections(server, browser):
     _call(base, "POST", "/api/topics", {"name": "Folder B", "members": ids[2:]})
     shots = os.environ.get("RB_E2E_SHOTS")
     page = browser.new_page(viewport={"width": 1400, "height": 900}, bypass_csp=True)
-    errors = []
-    page.on("pageerror", lambda e: errors.append(str(e)))
+    errors = watch_errors(page)
     page.set_default_timeout(15_000)
     page.goto(base + "/")
     page.wait_for_function("window.__rb && window.__rb.S.nodes.size >= 4")
@@ -142,8 +140,7 @@ def test_imported_folders_sorted_by_content_or_only_into_existing_topics(server,
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_bytes(make_pdf(title, f"{title}. " * 20))
     page = browser.new_page(viewport={"width": 1400, "height": 900}, bypass_csp=True)
-    errors = []
-    page.on("pageerror", lambda e: errors.append(str(e)))
+    errors = watch_errors(page)
     page.set_default_timeout(20_000)
     page.goto(base + "/")
     page.wait_for_function("!!(window.__rbBulk && window.__rbBulk.linkDialog)")

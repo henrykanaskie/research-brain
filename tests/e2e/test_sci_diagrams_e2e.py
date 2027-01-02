@@ -5,18 +5,16 @@ variables before a subscript in italics. Expressive keeps the earlier anatomy (i
 labels). Mermaid's own drawings get the same restraint. Chromium and WebKit."""
 from __future__ import annotations
 
-import json
 import re
 import sys
-import urllib.request
 from pathlib import Path
 
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from playwright.sync_api import sync_playwright  # noqa: E402
 
 from rb_testserver import run_server  # noqa: E402
+from rb_shared import call, engine_page
 
 DIAGRAM = {
     "direction": "down",
@@ -46,21 +44,12 @@ def srv(tmp_path_factory):
 
 
 def _set_look(srv, look):
-    req = urllib.request.Request(srv.base + "/api/settings", method="PUT", headers={"Content-Type": "application/json"},
-                                 data=json.dumps({"look": look}).encode())
-    urllib.request.urlopen(req, timeout=30).close()
+    call(srv.base, "PUT", "/api/settings", {"look": look})
 
 
 def _draw(srv, engine, look):
     _set_look(srv, look)
-    with sync_playwright() as pw:
-        try:
-            b = getattr(pw, engine).launch()
-        except Exception as e:  # noqa: BLE001
-            pytest.skip(f"no {engine} for Playwright: {str(e).splitlines()[0]}")
-        ctx = b.new_context(viewport={"width": 1300, "height": 900}, bypass_csp=True, service_workers="block")
-        ctx.add_init_script(f"try{{localStorage.setItem('rb.look', JSON.stringify('{look}'))}}catch(e){{}}")
-        page = ctx.new_page()
+    with engine_page(engine, width=1300, init=f"try{{localStorage.setItem('rb.look', JSON.stringify('{look}'))}}catch(e){{}}", bypass_csp=True) as page:
         page.goto(srv.base + "/")
         for _ in range(300):
             if page.evaluate("!!(window.RBFigures && window.RBFigures.diagramText && window.RBLooks && window.RBVisuals)"):
@@ -69,7 +58,6 @@ def _draw(srv, engine, look):
         assert page.evaluate("window.RBLooks.current()") == look
         svg = page.evaluate("async (d) => (await window.RBFigures.diagramText(JSON.stringify(d), window.RBFigures.paper(), 1200)).svg", DIAGRAM)
         seq = page.evaluate("async (s) => window.RBVisuals.mermaidSvg(s)", SEQ)
-        b.close()
     return svg, seq
 
 
@@ -146,14 +134,7 @@ def _dist(p, seg):
 @pytest.mark.parametrize("look", ["paper", "presentation", "minimal"])
 def test_a_small_left_to_right_flowchart_is_not_drawn_as_a_snake(srv, engine, look):
     _set_look(srv, look)
-    with sync_playwright() as pw:
-        try:
-            b = getattr(pw, engine).launch()
-        except Exception as e:  # noqa: BLE001
-            pytest.skip(f"no {engine} for Playwright: {str(e).splitlines()[0]}")
-        ctx = b.new_context(viewport={"width": 1300, "height": 900}, bypass_csp=True, service_workers="block")
-        ctx.add_init_script(f"try{{localStorage.setItem('rb.look', JSON.stringify('{look}'))}}catch(e){{}}")
-        page = ctx.new_page()
+    with engine_page(engine, width=1300, init=f"try{{localStorage.setItem('rb.look', JSON.stringify('{look}'))}}catch(e){{}}", bypass_csp=True) as page:
         page.goto(srv.base + "/")
         for _ in range(300):
             if page.evaluate("!!(window.RBFigures && window.RBFigures.fromMermaid && window.RBLooks)"):
@@ -162,7 +143,6 @@ def test_a_small_left_to_right_flowchart_is_not_drawn_as_a_snake(srv, engine, lo
         svgs = [page.evaluate("async (f) => { const m = window.RBFigures.fromMermaid(f);"
                               " return (await window.RBFigures.diagramText(m.src, window.RBFigures.paper(), 640)).svg; }", f)
                 for f in SMALL_FLOWS]
-        b.close()
     for flow, svg in zip(SMALL_FLOWS, svgs):
         boxes, edges, labels = _geometry(svg)
         x0, y0 = min(b[0] for b in boxes) - 28, min(b[1] for b in boxes) - 28

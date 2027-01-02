@@ -16,31 +16,22 @@ import pytest
 pytest.importorskip("playwright.sync_api")
 from playwright.sync_api import expect  # noqa: E402
 
-from rb_testserver import run_server  # noqa: E402
-from rb_shared import both_engines as engine  # noqa: E402,F401
+from rb_shared import both_engines as engine, call, library_server, open_app, quick_chat, watch_errors  # noqa: E402,F401
 
 
 @pytest.fixture(scope="module")
 def srv(tmp_path_factory):
-    vault = tmp_path_factory.mktemp("compact") / "vault"
-    with run_server(vault, env={"RB_WATCH": "0", "RB_CITES_ON_IMPORT": "0", "RB_FAKE_STREAM_DELAY": "0"}) as s:
-        req = urllib.request.Request(s.base + "/api/notes", method="POST", headers={"Content-Type": "application/json"},
-                                     data=json.dumps({"type": "note", "title": "Iodine lines", "body": "Line ratios."}).encode())
-        urllib.request.urlopen(req, timeout=30).close()
+    with library_server(tmp_path_factory, RB_FAKE_STREAM_DELAY="0") as s:
+        call(s.base, "POST", "/api/notes", {"type": "note", "title": "Iodine lines", "body": "Line ratios."})
         yield s
 
 
 @pytest.fixture()
 def page(engine, srv):
-    ctx = engine.new_context(viewport={"width": 1300, "height": 900}, service_workers="block", bypass_csp=True)
+    ctx = engine.new_context(viewport={"width": 1300, "height": 900}, bypass_csp=True)
     ctx.set_default_timeout(15_000)
-    p = ctx.new_page()
-    p.errors = []
-    p.on("pageerror", lambda e: p.errors.append(str(e)))
-    p.goto(srv.base + "/")
-    p.wait_for_function("window.__rb && window.__rb.S && window.__rbCompact")
-    p.evaluate("localStorage.setItem('rb.chatMode', JSON.stringify('quick'))")
-    p.locator("#btn-chat").click()
+    p = open_app(ctx, srv.base, "window.__rb && window.__rb.S && window.__rbCompact")
+    quick_chat(p)
     expect(p.locator("#chat")).to_be_visible()
     # a fresh conversation for each test (the server keeps compactions per conversation)
     p.evaluate("fetch('/api/chats/library', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ messages: [] }) })")

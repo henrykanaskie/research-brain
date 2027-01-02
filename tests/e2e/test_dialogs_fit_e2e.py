@@ -7,12 +7,11 @@ Run:  python -m pytest -q tests/e2e/test_dialogs_fit_e2e.py   (RB_SHOT_DIR=<dir>
 """
 from __future__ import annotations
 
-import json
 import os
-import urllib.request
 from pathlib import Path
 
 import pytest
+from rb_shared import call_server as _api, watch_errors
 
 try:
     from playwright.sync_api import expect
@@ -27,14 +26,6 @@ MEASURE = """(card) => {
   return { top: r.top, left: r.left, bottom: r.bottom, right: r.right, sh: card.scrollHeight, ch: card.clientHeight,
            oy: cs.overflowY, vw: innerWidth, vh: innerHeight };
 }"""
-
-
-def _api(server, method, path, body=None):
-    req = urllib.request.Request(server["base"] + path, method=method,
-                                 data=None if body is None else json.dumps(body).encode(),
-                                 headers={"Content-Type": "application/json"})
-    with urllib.request.urlopen(req, timeout=30) as r:
-        return json.load(r)
 
 
 def _shot(page, name):
@@ -73,8 +64,7 @@ def library(server):
 def page(ctx, server, library):
     p = ctx.new_page()
     p.set_viewport_size({"width": W, "height": H})
-    errors = []
-    p.on("pageerror", lambda e: errors.append(str(e)))
+    errors = watch_errors(p)
     p.goto(server["base"] + "/")
     p.wait_for_function("window.__rb && window.__rb.S.nodes.size >= 16")
     yield p

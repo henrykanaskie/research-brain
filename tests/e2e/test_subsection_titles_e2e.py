@@ -11,9 +11,8 @@ import urllib.request
 import pytest
 
 pytest.importorskip("playwright.sync_api")
-from playwright.sync_api import sync_playwright  # noqa: E402
 
-from rb_testserver import run_server  # noqa: E402
+from rb_shared import engine_page, library_server, wait_until
 
 ENGINES = ["chromium", "webkit"]
 NAMES = ["Motivation, databases & uncertainties", "He CRMs & line-ratio diagnostics", "Xe CRMs for thrusters & discharges",
@@ -30,8 +29,7 @@ def _api(base, method, path, body=None):
 
 @pytest.fixture(scope="module")
 def srv(tmp_path_factory):
-    vault = tmp_path_factory.mktemp("subtitles") / "vault"
-    with run_server(vault, env={"RB_WATCH": "0", "RB_CITES_ON_IMPORT": "0"}) as s:
+    with library_server(tmp_path_factory) as s:
         ids = []
         for g, name in enumerate(NAMES):
             ids.append([_api(s.base, "POST", "/api/notes", {"type": "paper", "title": f"{name} study {i}", "year": 1990 + g + i,
@@ -42,12 +40,8 @@ def srv(tmp_path_factory):
         yield s
 
 
-def _wait(page, expr, timeout=30000):
-    for _ in range(timeout // 100):
-        if page.evaluate(expr):
-            return True
-        page.wait_for_timeout(100)
-    return False
+def _wait(page, expr, timeout=30_000):
+    return wait_until(page, expr, timeout)
 
 
 def _hits(a, b):
@@ -58,12 +52,7 @@ def _hits(a, b):
 @pytest.mark.parametrize("size", [(1500, 950), (1000, 720)])
 def test_subsection_names_are_whole_wrapped_and_a_step_below_the_region_name(srv, engine, size, tmp_path_factory):
     shots = tmp_path_factory.getbasetemp()
-    with sync_playwright() as pw:
-        try:
-            b = getattr(pw, engine).launch()
-        except Exception as e:  # noqa: BLE001
-            pytest.skip(f"no {engine} for Playwright: {str(e).splitlines()[0]}")
-        page = b.new_page(viewport={"width": size[0], "height": size[1]})
+    with engine_page(engine, width=size[0], height=size[1]) as page:
         page.goto(srv.base + "/")
         assert _wait(page, f"!!(window.__rb && window.__rb.S && window.__rb.S.nodes.size >= {4 * len(NAMES)} && (window.__rb.S.subsections || []).length === {len(NAMES)})", 60000)
         page.wait_for_timeout(1500)
@@ -79,7 +68,6 @@ def test_subsection_names_are_whole_wrapped_and_a_step_below_the_region_name(srv
         rbox = page.evaluate(f"""(() => {{ const r = window.__rb.S.regionLabels.find((q) => q.cid === {cid}); const fg = window.__rb.fg;
           const a = fg.graph2ScreenCoords(r.box[0], r.box[1]), c = fg.graph2ScreenCoords(r.box[2], r.box[3]); return [a.x, a.y, c.x, c.y]; }})()""")
         page.screenshot(path=str(shots / f"subtitles-{engine}-{size[0]}.png"))
-        b.close()
     named = [d for d in drawn if not d["rest"]]
     assert sorted(d["name"] for d in named) == sorted(NAMES)
     for d in named:

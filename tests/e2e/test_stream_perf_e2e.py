@@ -13,7 +13,6 @@ from __future__ import annotations
 
 import json
 import os
-import urllib.request
 import warnings
 
 import pytest
@@ -21,7 +20,7 @@ import pytest
 pytest.importorskip("playwright.sync_api")
 from playwright.sync_api import sync_playwright  # noqa: E402
 
-from rb_testserver import run_server  # noqa: E402
+from rb_shared import call, engine_page, library_server, open_app, quick_chat
 
 pytestmark = pytest.mark.timing  # measures speed: runs alone, after the parallel tests (scripts/run_tests.py)
 
@@ -115,28 +114,17 @@ REDO = """async (md) => { const frame = () => new Promise((r) => requestAnimatio
 
 @pytest.fixture(scope="module")
 def srv(tmp_path_factory):
-    vault = tmp_path_factory.mktemp("perf") / "vault"
-    with run_server(vault, env={"RB_WATCH": "0", "RB_CITES_ON_IMPORT": "0"}) as s:
-        req = urllib.request.Request(s.base + "/api/notes", method="POST", headers={"Content-Type": "application/json"},
-                                     data=json.dumps({"type": "note", "title": "Hall thrusters", "body": "Breathing mode."}).encode())
-        urllib.request.urlopen(req, timeout=30).close()
+    with library_server(tmp_path_factory) as s:
+        call(s.base, "POST", "/api/notes", {"type": "note", "title": "Hall thrusters", "body": "Breathing mode."})
         yield s
 
 
 @pytest.mark.parametrize("engine", ["chromium", "webkit"])
 def test_a_long_answer_streams_without_redoing_the_whole_answer(srv, engine):
-    with sync_playwright() as pw:
-        try:
-            b = getattr(pw, engine).launch()
-        except Exception as e:  # noqa: BLE001
-            pytest.skip(f"no {engine} for Playwright: {str(e).splitlines()[0]}")
-        ctx = b.new_context(viewport={"width": 1300, "height": 900}, bypass_csp=True, service_workers="block")
-        page = ctx.new_page()
-        page.add_init_script(FAKE)
+    with engine_page(engine, width=1300, init=FAKE, bypass_csp=True) as page:
         page.goto(srv.base + "/")
         page.wait_for_function("window.__rb && window.__rb.S && window.katex")
-        page.evaluate("localStorage.setItem('rb.chatMode', JSON.stringify('quick'))")
-        page.locator("#btn-chat").click()
+        quick_chat(page)
         page.evaluate(PROBE)
         page.locator("#chat-input").fill("Explain the breathing mode")
         page.keyboard.press("Enter")
@@ -150,7 +138,6 @@ def test_a_long_answer_streams_without_redoing_the_whole_answer(srv, engine):
         ft, first, done = page.evaluate("[window.__f.map((d, i) => [window.__ft[i], d]), window.__firstAt, window.__doneAt]")
         live = sorted(d for t, d in ft if first < t - d and t <= done)
         base, redo = page.evaluate(REDO, ANSWER)
-        b.close()
     # each equation is typeset about once while it streams (its block re-renders only while being written), plus
     # the final drawing; redrawing the whole answer on every paint typeset each of them hundreds of times
     assert tex < EQUATIONS * 12, f"{tex} typesetting calls for {EQUATIONS} equations"
@@ -225,9 +212,7 @@ def test_an_answer_drawn_block_by_block_matches_the_whole_answer(srv):
     stop at while being written (each line), on inputs that are easy to cut wrongly."""
     with sync_playwright() as pw:
         b = pw.chromium.launch()
-        page = b.new_page()
-        page.goto(srv.base + "/")
-        page.wait_for_function("window.__rb && window.__rb.renderAnswerMD && window.katex")
+        page = open_app(b, srv.base, "window.__rb && window.__rb.renderAnswerMD && window.katex")
         for src in CASES:
             lines = src.split("\n")
             prefixes = ["\n".join(lines[:n]) for n in range(1, len(lines) + 1)] if src is not ANSWER else [src]
@@ -295,12 +280,7 @@ WHOLE = """async () => { const chat = document.getElementById('chat'), took = []
 
 @pytest.mark.parametrize("engine", ["chromium", "webkit"])
 def test_dragging_the_chat_wider_with_a_long_chat_stays_smooth(srv, engine):
-    with sync_playwright() as pw:
-        try:
-            b = getattr(pw, engine).launch()
-        except Exception as e:  # noqa: BLE001
-            pytest.skip(f"no {engine} for Playwright: {str(e).splitlines()[0]}")
-        page = b.new_context(viewport={"width": 1500, "height": 900}, bypass_csp=True, service_workers="block").new_page()
+    with engine_page(engine, width=1500, bypass_csp=True) as page:
         page.goto(srv.base + "/")
         page.wait_for_function("window.__rb && window.__rb.S && window.katex")
         page.locator("#btn-chat").click()
@@ -335,7 +315,6 @@ def test_dragging_the_chat_wider_with_a_long_chat_stays_smooth(srv, engine):
         after = page.evaluate("""() => { const log = document.getElementById('chat-log');
           return document.getElementById('rb-anchor-under-test').getBoundingClientRect().top - log.getBoundingClientRect().top; }""")
         wide = page.evaluate("[parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--chat-w')), document.getElementById('chat').classList.contains('chat-narrow')]")
-        b.close()
     # the root got the new width once, when the drag ended (not on every step: that restyled the whole page)
     assert root_w <= 2, f"the page's root was restyled {root_w} times during the drag"
     # no chart worked out the pointer's place for moves that weren't on it (a layout each, a dozen charts a move)
@@ -369,17 +348,11 @@ def test_dragging_the_chat_wider_with_a_long_chat_stays_smooth(srv, engine):
 def test_a_chart_that_is_gone_or_left_alone_listens_to_nothing(srv, engine):
     """A chart listened to the whole window for as long as the app ran: each time a chat was drawn again its old charts
     stayed in memory, and all of them answered every click. Now only while you press on it, for its zoom's drag."""
-    with sync_playwright() as pw:
-        try:
-            b = getattr(pw, engine).launch()
-        except Exception as e:  # noqa: BLE001
-            pytest.skip(f"no {engine} for Playwright: {str(e).splitlines()[0]}")
-        page = b.new_context(viewport={"width": 1500, "height": 900}, bypass_csp=True, service_workers="block").new_page()
-        # every listener for the pointer that stands on the window, by what added it
-        page.add_init_script("""(() => { const on = window.__on = new Map(), add = window.addEventListener, off = window.removeEventListener;
+    with engine_page(engine, width=1500, init="""(() => { const on = window.__on = new Map(), add = window.addEventListener, off = window.removeEventListener;
           const key = (t, o) => t + (o && (o === true || o.capture) ? '!' : '');
           window.addEventListener = function (t, f, o) { if (this === window && /^(mouse|pointer|touch)/.test(t)) { const s = on.get(key(t, o)) || new Set(); on.set(key(t, o), s.add(f)); } return add.call(this, t, f, o); };
-          window.removeEventListener = function (t, f, o) { const s = this === window && on.get(key(t, o)); if (s) s.delete(f); return off.call(this, t, f, o); }; })()""")
+          window.removeEventListener = function (t, f, o) { const s = this === window && on.get(key(t, o)); if (s) s.delete(f); return off.call(this, t, f, o); }; })()""", bypass_csp=True) as page:
+        # every listener for the pointer that stands on the window, by what added it
         page.goto(srv.base + "/")
         page.wait_for_function("window.__rb && window.__rb.S && window.katex")
         page.locator("#btn-chat").click()
@@ -399,4 +372,3 @@ def test_a_chart_that_is_gone_or_left_alone_listens_to_nothing(srv, engine):
         assert page.evaluate(count) > before
         page.mouse.up()
         page.wait_for_function(f"{count} === {before}")
-        b.close()

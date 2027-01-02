@@ -14,9 +14,10 @@ from pathlib import Path
 import pytest
 
 from rb_testserver import run_server
+from rb_shared import engine_page
 
 try:
-    from playwright.sync_api import expect, sync_playwright
+    from playwright.sync_api import expect
 except ImportError:  # pragma: no cover
     pytest.skip("playwright is not installed", allow_module_level=True)
 
@@ -70,16 +71,7 @@ def server(tmp_path_factory):
 
 @pytest.mark.parametrize("engine", ["chromium", "webkit"])
 def test_entries_show_where_their_details_came_from_and_the_unconfirmed_can_be_looked_up(server, engine):
-    with sync_playwright() as pw:
-        try:
-            b = getattr(pw, engine).launch()
-        except Exception as e:  # noqa: BLE001
-            pytest.skip(f"no {engine} for Playwright: {str(e).splitlines()[0]}")
-        ctx = b.new_context(viewport={"width": 1200, "height": 900}, bypass_csp=True)
-        ctx.set_default_timeout(20_000)
-        page = ctx.new_page()
-        errors = []
-        page.on("pageerror", lambda e: errors.append(str(e)))
+    with engine_page(engine, width=1200, timeout=20_000, bypass_csp=True) as page:
         page.goto(server["base"] + "/")
         page.wait_for_function("window.__rb && window.__rb.S.nodes.size >= 6 && window.__rbCite")
         page.evaluate("window.__rbCite.open()")
@@ -139,5 +131,4 @@ def test_entries_show_where_their_details_came_from_and_the_unconfirmed_can_be_l
         assert "from Zotero" not in prev.inner_text() and "verified" not in prev.inner_text()
         if SHOTS:
             page.locator("#cite-picker .ct-card").screenshot(path=f"{SHOTS}/cite-after-{engine}.png")
-        assert not errors, errors
-        b.close()
+        assert not page.errors, page.errors

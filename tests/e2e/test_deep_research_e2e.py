@@ -13,6 +13,7 @@ import pytest
 
 pytest.importorskip("playwright.sync_api")
 from playwright.sync_api import expect  # noqa: E402
+from rb_shared import call, open_app, quick_chat, watch_errors
 
 PLAN = {"title": "", "idea": "Breathing mode in Hall thrusters", "parts": [{"name": "Mechanism", "text": "what drives it"},
         {"name": "Control", "text": "how to suppress it"}], "queries": ["hall thruster breathing mode", "ionization oscillation hall"],
@@ -44,8 +45,7 @@ RUNNING = {**DONE, "status": "running", "running": True, "stage": "screening", "
 
 def test_deep_research_from_the_mode_menu_to_a_report_you_can_add_papers_from(ctx, server):
     page = ctx.new_page()
-    errors = []
-    page.on("pageerror", lambda e: errors.append(str(e)))
+    errors = watch_errors(page)
     sent = {}
     state = {"run": RUNNING}
 
@@ -70,8 +70,7 @@ def test_deep_research_from_the_mode_menu_to_a_report_you_can_add_papers_from(ct
     page.route("**/api/import/lookup", lambda r: r.fulfill(json={"id": "n-added", "title": "Breathing mode paper 2", "type": "paper"}))
     page.goto(server["base"] + "/")
     page.wait_for_function("window.__rb && window.__rb.S && window.__rbNovelty")
-    page.evaluate("localStorage.setItem('rb.chatMode', JSON.stringify('quick'))")
-    page.locator("#btn-chat").click()
+    quick_chat(page)
     # the mode menu has Deep research
     page.locator("#btn-chat-mode").click()
     page.locator(".cmp-mode-menu button", has_text="Deep research").click()
@@ -140,22 +139,17 @@ def test_an_answer_that_needed_more_says_what_it_searched_and_offers_deep_resear
     """The AI asked once for more of the library ([[search:]]) and suggested a deep research run: the answer is
     asked again on its own, notes "Searched your library for …", and a button starts Deep research on the subject."""
     import base64
-    import urllib.request
-    req = urllib.request.Request(server["base"] + "/api/notes", method="POST", headers={"Content-Type": "application/json"},
-                                 data=json.dumps({"type": "paper", "title": "Hall thruster oscillations", "abstract": "Breathing mode."}).encode())
-    urllib.request.urlopen(req, timeout=30).close()
+    call(server["base"], "POST", "/api/notes", {"type": "paper", "title": "Hall thruster oscillations", "abstract": "Breathing mode."})
     md = "Let me look.\n[[search: breathing mode]]\n[[deep research: Hall thruster breathing mode]]"
     q = "What drives it? FAKE-ANSWER:" + base64.urlsafe_b64encode(md.encode()).decode()
     page = ctx.new_page()
-    errors = []
-    page.on("pageerror", lambda e: errors.append(str(e)))
+    errors = watch_errors(page)
     bodies = []
     page.on("request", lambda r: bodies.append(json.loads(r.post_data or "{}")) if r.url.endswith("/api/chat/stream") else None)
     page.route("**/api/novelty/plan", lambda r: r.fulfill(json=PLAN))
     page.goto(server["base"] + "/")
     page.wait_for_function("window.__rb && window.__rb.S && window.__rbNovelty")
-    page.evaluate("localStorage.setItem('rb.chatMode', JSON.stringify('quick'))")
-    page.locator("#btn-chat").click()
+    quick_chat(page)
     page.locator("#chat-input").fill(q)
     page.keyboard.press("Enter")
     msg = page.locator("#chat-log .msg.assistant").last
@@ -180,11 +174,8 @@ def test_what_was_examined_gives_the_record_for_a_methods_section(ctx, server):
     state.mkdir(parents=True, exist_ok=True)
     run = {k: v for k, v in DONE.items() if k not in ("running", "tokens")} | {"id": "rec1", "note_id": "", "parts": PLAN["parts"], "queries": PLAN["queries"]}
     (state / "novelty.json").write_text(json.dumps({"runs": [run]}), encoding="utf-8")
-    page = ctx.new_page()
-    errors = []
-    page.on("pageerror", lambda e: errors.append(str(e)))
-    page.goto(server["base"] + "/")
-    page.wait_for_function("window.__rb && window.__rb.S && window.__rbNovelty && window.RBCopy")
+    page = open_app(ctx, server["base"], "window.__rb && window.__rb.S && window.__rbNovelty && window.RBCopy")
+    errors = page.errors
     page.evaluate("""() => { window.__copied = []; const real = window.RBCopy.copy;
       window.RBCopy.copy = (t) => { window.__copied.push(String(t)); return real(t).catch(() => true); }; }""")
     page.evaluate("window.__rbNovelty.openRun('rec1')")

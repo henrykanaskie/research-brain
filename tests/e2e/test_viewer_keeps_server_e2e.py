@@ -29,6 +29,7 @@ from rb_testserver import OFFLINE_ENV, ROOT, run_server  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from pdfvision_fixture import make_paper  # noqa: E402
+from rb_shared import watch_errors
 
 IDLE = 4    # seconds: the server's idle exit (`research-brain open` uses 180)
 STALE = 10  # seconds without a hello before a viewer counts as closed (25 in the app; they say hello every 8 s)
@@ -82,10 +83,9 @@ def test_a_viewer_keeps_the_server_after_the_window_closes_and_finds_it_again_af
                 b = pw.chromium.launch()
             except Exception as e:  # noqa: BLE001
                 pytest.skip(f"no chromium for Playwright: {str(e).splitlines()[0]}")
-            ctx = b.new_context(service_workers="block")
+            ctx = b.new_context()
             v = ctx.new_page()
-            errors = []
-            v.on("pageerror", lambda e: errors.append(str(e)))
+            errors = watch_errors(v)
             v.goto(s.base + f"/viewer/{nid}")
             assert _wait(v, "!!document.querySelector('#pages canvas') && window.RBEvents.live", 30000)
             assert _until(lambda: (_open_paper(s.base) or {}).get(nid) == 1, 15)

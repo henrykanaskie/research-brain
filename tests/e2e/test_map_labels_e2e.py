@@ -10,32 +10,21 @@ Run:  python -m pytest -q tests/e2e/test_map_labels_e2e.py
 """
 from __future__ import annotations
 
-import json
-import urllib.request
 
 import pytest
 
 pytest.importorskip("playwright.sync_api")
-from playwright.sync_api import sync_playwright  # noqa: E402
 
-from rb_testserver import run_server  # noqa: E402
+from rb_shared import call as _api, engine_page, library_server, wait_until
 
 NAMES = ["Khakoo", "Chiu", "Zatsarinny", "Bartschat", "Sakaamini", "Konopliv", "Karabadzhak", "Sommerer", "Petrovic",
          "Itikawa", "Pitchford", "Hagelaar", "Stokes", "Kobussen", "Krychowiak", "Dressler", "Hartgers", "Fontes", "Priti",
          "Garland", "Harris", "Wang", "Zhu", "Jung", "Kanik", "Prince", "Flom", "Sasaki", "Fursa", "Bray"]
 
 
-def _api(base, method, path, body=None):
-    r = urllib.request.Request(base + path, method=method, headers={"Content-Type": "application/json"},
-                               data=json.dumps(body).encode() if body is not None else None)
-    with urllib.request.urlopen(r, timeout=30) as f:
-        return json.loads(f.read() or b"null")
-
-
 @pytest.fixture(scope="module")
 def srv(tmp_path_factory):
-    vault = tmp_path_factory.mktemp("maplabels") / "vault"
-    with run_server(vault, env={"RB_WATCH": "0", "RB_CITES_ON_IMPORT": "0"}) as s:
+    with library_server(tmp_path_factory) as s:
         hub = _api(s.base, "POST", "/api/notes", {"type": "paper", "title": "Electron scattering review",
                                                   "authors": ["Hub, A."], "year": 2000})["id"]
         for i, nm in enumerate(NAMES):
@@ -45,12 +34,8 @@ def srv(tmp_path_factory):
         yield s
 
 
-def _wait(page, expr, timeout=30000):
-    for _ in range(timeout // 100):
-        if page.evaluate(expr):
-            return True
-        page.wait_for_timeout(100)
-    return False
+def _wait(page, expr, timeout=30_000):
+    return wait_until(page, expr, timeout)
 
 
 COUNT = """() => { const S = window.__rb.S, fg = window.__rb.fg, r = document.querySelector('#graph canvas').getBoundingClientRect();
@@ -67,14 +52,8 @@ COUNT = """() => { const S = window.__rb.S, fg = window.__rb.fg, r = document.qu
 
 @pytest.mark.parametrize("engine", ["chromium", "webkit"])
 def test_a_crowded_map_names_most_dots_and_no_names_overlap(srv, engine):
-    with sync_playwright() as pw:
-        try:
-            b = getattr(pw, engine).launch()
-        except Exception as e:  # noqa: BLE001
-            pytest.skip(f"no {engine} for Playwright: {str(e).splitlines()[0]}")
-        page = b.new_page(viewport={"width": 1200, "height": 800})
-        page.add_init_script("""(() => { window.__ft = []; const f = CanvasRenderingContext2D.prototype.fillText;
-          CanvasRenderingContext2D.prototype.fillText = function (t, x, y, m) { window.__ft.push(String(t)); return f.call(this, t, x, y, m); }; })()""")
+    with engine_page(engine, width=1200, height=800, init="""(() => { window.__ft = []; const f = CanvasRenderingContext2D.prototype.fillText;
+          CanvasRenderingContext2D.prototype.fillText = function (t, x, y, m) { window.__ft.push(String(t)); return f.call(this, t, x, y, m); }; })()""") as page:
         page.goto(srv.base + "/")
         assert _wait(page, "!!(window.__rb && window.__rb.S && window.__rb.S.nodes.size >= 31 && window.__rb.fg)", 60000)
         page.wait_for_timeout(4000)  # the layout settles
@@ -98,4 +77,3 @@ def test_a_crowded_map_names_most_dots_and_no_names_overlap(srv, engine):
             page.mouse.move(p[0], p[1])
             page.wait_for_timeout(700)
             assert full in page.evaluate("window.__ft"), (full, text)
-        b.close()

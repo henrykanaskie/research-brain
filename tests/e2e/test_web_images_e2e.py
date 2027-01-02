@@ -7,22 +7,19 @@ Run:  python -m pytest -q tests/e2e/test_web_images_e2e.py
 """
 from __future__ import annotations
 
-import json
+import contextlib
 import sys
-import urllib.request
 from pathlib import Path
 
 import pytest
 
 pytest.importorskip("playwright.sync_api")
 pytest.importorskip("reportlab")
-from playwright.sync_api import sync_playwright  # noqa: E402
 
-from rb_testserver import run_server  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from pdfvision_fixture import make_paper  # noqa: E402
-from rb_shared import wait_until as _wait  # noqa: E402,F401
+from rb_shared import app_page, call as _api, library_server, send_pdf, wait_until as _wait  # noqa: E402
 
 ENGINES = ["chromium", "webkit"]
 
@@ -37,49 +34,32 @@ PASTE = """async () => {
 }"""
 
 
-def _api(base, method, path, body=None):
-    req = urllib.request.Request(base + path, method=method, data=None if body is None else json.dumps(body).encode(),
-                                 headers={"Content-Type": "application/json"})
-    with urllib.request.urlopen(req, timeout=30) as r:
-        return json.loads(r.read())
-
-
 @pytest.fixture(scope="module")
 def srv(tmp_path_factory):
-    root = tmp_path_factory.mktemp("webimages")
-    with run_server(root / "vault", env={"RB_WATCH": "0", "RB_CITES_ON_IMPORT": "0"}) as s:
+    root = tmp_path_factory.mktemp("root")
+    with library_server(tmp_path_factory) as s:
         nid = _api(s.base, "POST", "/api/notes", {"type": "paper", "title": "Flow pulsing in Hall thrusters",
                                                   "abstract": "Thrust rises with discharge power."})["id"]
-        import requests
-        r = requests.post(s.base + f"/api/notes/{nid}/pdf",
-                          files={"file": ("paper.pdf", make_paper(root / "paper.pdf").read_bytes(), "application/pdf")}, timeout=60)
-        assert r.ok, r.text
+        send_pdf(s.base, f"/api/notes/{nid}/pdf", make_paper(root / "paper.pdf").read_bytes(), "paper.pdf")
         _api(s.base, "PUT", "/api/privacy/settings", {"web_search": True})
         s.nid = nid
         yield s
 
 
-def _open_general_with_web(pw, engine, srv):
-    try:
-        b = getattr(pw, engine).launch()
-    except Exception as e:  # noqa: BLE001
-        pytest.skip(f"no {engine} for Playwright: {str(e).splitlines()[0]}")
-    page = b.new_context(viewport={"width": 1400, "height": 900}, service_workers="block").new_page()
-    errors = []
-    page.on("pageerror", lambda e: errors.append(str(e)))
-    page.goto(srv.base + "/")
-    assert _wait(page, "!!(window.__rb && window.__rb.S && window.__rbChatImages && window.__rbVision)", 30000)
-    page.evaluate("localStorage.setItem('rb.chatMode', JSON.stringify('quick'))")
-    _api(srv.base, "PUT", "/api/chats/general", {"messages": []})
-    page.locator("#btn-chat").click()
-    page.evaluate("RB.commands.run('chat.general')")
-    assert _wait(page, "!!document.querySelector('.chat-modes button[data-mode=general].on')", 10000)
-    assert _wait(page, "window.__rb.S.webAllowed === true", 10000)
-    web = page.locator("#btn-chat-web")
-    if web.get_attribute("aria-pressed") != "true":
-        web.click()
-    assert _wait(page, "document.querySelector('#btn-chat-web').getAttribute('aria-pressed') === 'true'", 5000)
-    return b, page, errors
+@contextlib.contextmanager
+def _open_general_with_web(engine, srv):
+    with app_page(engine, srv.base, "window.__rb && window.__rb.S && window.__rbChatImages && window.__rbVision", 30_000) as page:
+        page.evaluate("localStorage.setItem('rb.chatMode', JSON.stringify('quick'))")
+        _api(srv.base, "PUT", "/api/chats/general", {"messages": []})
+        page.locator("#btn-chat").click()
+        page.evaluate("RB.commands.run('chat.general')")
+        assert _wait(page, "!!document.querySelector('.chat-modes button[data-mode=general].on')", 10000)
+        assert _wait(page, "window.__rb.S.webAllowed === true", 10000)
+        web = page.locator("#btn-chat-web")
+        if web.get_attribute("aria-pressed") != "true":
+            web.click()
+        assert _wait(page, "document.querySelector('#btn-chat-web').getAttribute('aria-pressed') === 'true'", 5000)
+        yield page
 
 
 def _last_answer(page, n_before):
@@ -91,8 +71,7 @@ def _last_answer(page, n_before):
 
 @pytest.mark.parametrize("engine", ENGINES)
 def test_a_pasted_image_goes_along_with_web_search(srv, engine):
-    with sync_playwright() as pw:
-        b, page, errors = _open_general_with_web(pw, engine, srv)
+    with _open_general_with_web(engine, srv) as page:
         sent = []
         page.on("request", lambda r: sent.append(r.post_data_json) if r.url.endswith("/api/general/stream") else None)
         page.evaluate(PASTE)
@@ -107,14 +86,12 @@ def test_a_pasted_image_goes_along_with_web_search(srv, engine):
         text = page.locator("#chat").inner_text()
         assert "go along with web search" not in text and "can't go along" not in text
         assert not page.locator("#toasts .toast.error").count()
-        b.close()
-    assert not errors, errors
+    assert not page.errors, page.errors
 
 
 @pytest.mark.parametrize("engine", ENGINES)
 def test_a_named_figure_goes_along_with_web_search_and_the_footer_says_so(srv, engine):
-    with sync_playwright() as pw:
-        b, page, errors = _open_general_with_web(pw, engine, srv)
+    with _open_general_with_web(engine, srv) as page:
         n = page.evaluate("window.__rb.S.chat.length")
         page.locator("#chat-input").fill("What does Figure 1 of the flow pulsing Hall thrusters paper show? Any newer work?")
         page.locator("#chat-input").press("Enter")
@@ -122,5 +99,4 @@ def test_a_named_figure_goes_along_with_web_search_and_the_footer_says_so(srv, e
         assert "Web tools: WebSearch, WebFetch" in a["content"] and "saw 2 images" in a["content"], a["content"]
         assert a["views"] and a["views"][0]["paper"] == srv.nid
         assert _wait(page, "!!document.querySelector('#chat-log .msg.assistant:last-child .vision-views')", 10000)
-        b.close()
-    assert not errors, errors
+    assert not page.errors, page.errors

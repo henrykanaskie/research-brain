@@ -30,7 +30,7 @@ pytest.importorskip("playwright.sync_api")
 from playwright.sync_api import expect  # noqa: E402
 
 from rb_testserver import run_server  # noqa: E402
-from rb_shared import both_engines as browser  # noqa: E402,F401
+from rb_shared import both_engines as browser, call, send_pdf, show_answer, stay_home  # noqa: E402,F401
 
 SHOTS = os.environ.get("RB_E2E_SHOTS")
 APP_ROOT = os.environ.get("RB_E2E_APP_ROOT")  # another checkout of the app to check instead of this one
@@ -168,39 +168,24 @@ def problems(m: dict) -> list[str]:
 
 
 # ---------------------------------------------------------------- the server, the browsers, the themes
-def _call(base, method, path, body=None):
-    req = urllib.request.Request(base + path, method=method, data=json.dumps(body).encode() if body is not None else None,
-                                 headers={"Content-Type": "application/json"})
-    with urllib.request.urlopen(req, timeout=30) as r:
-        return json.load(r)
-
-
 @pytest.fixture(scope="module")
 def server(tmp_path_factory):
     vault = tmp_path_factory.mktemp("vault")
     with run_server(vault, cwd=APP_ROOT or None, log_path=vault.parent / "server.log") as srv:
-        note = _call(srv.base, "POST", "/api/notes", {"type": "note", "title": NOTE, "body": "First line.\n\n- one\n- two"})
+        note = call(srv.base, "POST", "/api/notes", {"type": "note", "title": NOTE, "body": "First line.\n\n- one\n- two"})
         paper = None
         try:
             from test_passages_citations import make_long_pdf
-            b = "rbalign"
-            body = (f"--{b}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"p.pdf\"\r\n"
-                    "Content-Type: application/pdf\r\n\r\n").encode() + make_long_pdf() + f"\r\n--{b}--\r\n".encode()
-            req = urllib.request.Request(srv.base + "/api/import/pdf", method="POST", data=body,
-                                         headers={"Content-Type": f"multipart/form-data; boundary={b}"})
-            with urllib.request.urlopen(req, timeout=60) as r:
-                paper = json.load(r)["id"]
+            paper = send_pdf(srv.base, "/api/import/pdf", make_long_pdf())["id"]
         except ImportError:  # no reportlab: the viewer's rows are skipped
             pass
         yield {"base": srv.base, "vault": vault, "note": note["id"], "paper": paper}
 
 
 def _page(browser, server, theme, width=1400, path="/", before=None):
-    # (no service worker: once the app's has taken a page over, WebKit sends the page's requests through it and a
-    # stand-in answer set with page.route is never asked: the real server answers instead)
-    c = browser.new_context(viewport={"width": width, "height": 900}, color_scheme=theme, bypass_csp=True, service_workers="block")
+    c = browser.new_context(viewport={"width": width, "height": 900}, color_scheme=theme, bypass_csp=True)
     c.set_default_timeout(20_000)
-    c.route("**/*", lambda r: r.continue_() if r.request.url.startswith((server["base"], "data:", "blob:")) else r.abort())
+    stay_home(c, server["base"])
     page = c.new_page()
     if before:
         before(page)
@@ -317,9 +302,7 @@ def s_chart(browser, server, theme):
     page = _chat(_app(browser, server, theme))
     chart = {"kind": "bar", "title": "Counts", "caption": "Counts at each site.", "x": "site", "y": {"field": "n", "title": "Count (n)"},
              "data": [{"site": "A", "n": 3}, {"site": "B", "n": 5}, {"site": "C", "n": 4}]}
-    page.evaluate("""(a) => { const rb = window.__rb;
-      rb.S.chat = [{ role: 'user', content: 'A chart please' }, { role: 'assistant', content: a, sources: [], passages: [] }];
-      rb.renderChat(); }""", "```chart\n" + json.dumps(chart) + "\n```\n")
+    show_answer(page, "```chart\n" + json.dumps(chart) + "\n```\n", "A chart please")
     expect(page.locator("#chat-log .md-visual-chart .rb-chart svg")).to_be_visible()
     expect(page.locator("#chat-log .md-visual-chart .rb-figcap-btn")).to_have_text("Edit caption")
     page.wait_for_timeout(600)  # Style and Polish join the row after the chart is drawn
@@ -330,9 +313,7 @@ def s_slides(browser, server, theme, width=640, before=None):
     """A deck in an answer: its toolbar (the count, the look, Text, then Revise, Present and Download)."""
     page = _chat(_app(browser, server, theme, before=before), width=width)
     deck = {"title": "Talk", "slides": [{"layout": "title", "title": "A talk"}, {"layout": "bullets", "title": "Points", "bullets": ["One", "Two"]}]}
-    page.evaluate("""(a) => { const rb = window.__rb;
-      rb.S.chat = [{ role: 'user', content: 'Make slides for my conference talk' }, { role: 'assistant', content: a, sources: [], passages: [] }];
-      rb.renderChat(); }""", "```slides\n" + json.dumps(deck) + "\n```\n")
+    show_answer(page, "```slides\n" + json.dumps(deck) + "\n```\n", "Make slides for my conference talk")
     expect(page.locator("#chat-log .md-visual-slides .sl-th").first).to_be_visible()
     expect(page.locator("#chat-log .md-visual-slides .sl-look")).to_contain_text("chosen for")  # the planned look is named
     return page
@@ -372,9 +353,7 @@ def s_slides_paperfig(browser, server, theme):
     page = _chat(_app(browser, server, theme), width=640)
     deck = {"title": "Talk", "slides": [{"layout": "title", "title": "A talk"},
                                         {"layout": "figure", "title": "What the paper shows", "figure": "Fig. 3 in [[a-paper-that-is-not-here]]"}]}
-    page.evaluate("""(a) => { const rb = window.__rb;
-      rb.S.chat = [{ role: 'user', content: 'Make slides for my conference talk' }, { role: 'assistant', content: a, sources: [], passages: [] }];
-      rb.renderChat(); }""", "```slides\n" + json.dumps(deck) + "\n```\n")
+    show_answer(page, "```slides\n" + json.dumps(deck) + "\n```\n", "Make slides for my conference talk")
     box = page.locator("#chat-log .md-visual-slides")
     expect(box.locator(".sl-th").first).to_be_visible()
     box.locator(".sl-th").nth(1).click()
@@ -408,7 +387,7 @@ def s_settings_backup(browser, server, theme):
     drive = server["vault"].parent / "alignment-backup-drive"
     drive.mkdir(exist_ok=True)
     try:
-        _call(server["base"], "PUT", "/api/backup", {"destination": str(drive)})
+        call(server["base"], "PUT", "/api/backup", {"destination": str(drive)})
     except urllib.error.HTTPError as e:
         if e.code == 404:
             pytest.fail("the app has no backup section")
@@ -450,13 +429,7 @@ def s_paper_items(browser, server, theme):
             pdfitems_fixture.make_booktabs(pdf)
         except ImportError:
             pytest.skip("reportlab is not installed: no PDF with a table")
-        b = "rbalign"
-        body = (f"--{b}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"tables.pdf\"\r\n"
-                "Content-Type: application/pdf\r\n\r\n").encode() + pdf.read_bytes() + f"\r\n--{b}--\r\n".encode()
-        req = urllib.request.Request(server["base"] + "/api/import/pdf", method="POST", data=body,
-                                     headers={"Content-Type": f"multipart/form-data; boundary={b}"})
-        with urllib.request.urlopen(req, timeout=60) as r:
-            server["tables"] = json.load(r)["id"]
+        server["tables"] = send_pdf(server["base"], "/api/import/pdf", pdf.read_bytes())["id"]
     page = _app(browser, server, theme)
     if not page.evaluate("!!window.__rbPdfItems"):
         pytest.fail("the app has no Tables and equations")
@@ -493,10 +466,7 @@ def s_deep_run(browser, server, theme):
 def s_cite(browser, server, theme):
     """The Cite list (static/cite.js) with a paper whose details no registry confirmed."""
     if "typed" not in server:
-        req = urllib.request.Request(server["base"] + "/api/notes", method="POST", headers={"Content-Type": "application/json"},
-                                     data=json.dumps({"type": "paper", "title": "Typed by hand", "authors": ["Gus Gamma"], "year": 2004}).encode())
-        with urllib.request.urlopen(req, timeout=30) as r:
-            server["typed"] = json.load(r)["id"]
+        server["typed"] = call(server["base"], "POST", "/api/notes", {"type": "paper", "title": "Typed by hand", "authors": ["Gus Gamma"], "year": 2004})["id"]
     page = _app(browser, server, theme)
     if not page.evaluate("!!(window.__rbCite && window.__rbCite.open)"):
         pytest.fail("the app has no Cite list")

@@ -21,6 +21,7 @@ import pytest
 
 pytest.importorskip("playwright.sync_api")
 from playwright.sync_api import expect  # noqa: E402
+from rb_shared import open_app
 
 SHOTS = os.environ.get("RB_E2E_SHOTS")
 
@@ -42,11 +43,7 @@ def _shot(page, name):
 
 
 def _page(ctx, server):
-    page = ctx.new_page()
-    page.errors = []
-    page.on("pageerror", lambda e: page.errors.append(str(e)))
-    page.goto(server["base"] + "/")
-    page.wait_for_function("window.__rb && window.__rb.openNote && window.__rbSafety && window.__rbSettings")
+    page = open_app(ctx, server["base"], "window.__rb && window.__rb.openNote && window.__rbSafety && window.__rbSettings")
     return page
 
 

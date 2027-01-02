@@ -9,15 +9,12 @@ screen for a while; every frame is sampled."""
 from __future__ import annotations
 
 import base64
-import json
-import urllib.request
 
 import pytest
 
 pytest.importorskip("playwright.sync_api")
-from playwright.sync_api import sync_playwright  # noqa: E402
 
-from rb_testserver import run_server  # noqa: E402
+from rb_shared import call, engine_page, library_server, quick_chat
 
 DIAGRAM = ('{"nodes": [{"id": "a", "label": "Raw spectra"},\n {"id": "b", "label": "Dark subtraction"},\n'
            ' {"id": "c", "label": "Calibration"},\n {"id": "d", "label": "Line ratios"},\n'
@@ -50,49 +47,34 @@ SAMPLE = """() => {
 
 @pytest.fixture(scope="module")
 def srv(tmp_path_factory):
-    vault = tmp_path_factory.mktemp("placeholder") / "vault"
     # slow pieces: the answer arrives over a couple of seconds, so a half-written fence is on screen for a while
-    with run_server(vault, env={"RB_WATCH": "0", "RB_CITES_ON_IMPORT": "0", "RB_FAKE_STREAM_DELAY": "0.5"}) as s:
-        req = urllib.request.Request(s.base + "/api/notes", method="POST", headers={"Content-Type": "application/json"},
-                                     data=json.dumps({"type": "note", "title": "Spectra", "body": "Line ratios."}).encode())
-        urllib.request.urlopen(req, timeout=30).close()
+    with library_server(tmp_path_factory, RB_FAKE_STREAM_DELAY="0.5") as s:
+        call(s.base, "POST", "/api/notes", {"type": "note", "title": "Spectra", "body": "Line ratios."})
         yield s
 
 
 @pytest.mark.parametrize("engine", ["chromium", "webkit"])
 def test_a_figure_being_written_is_one_line_then_the_figure(srv, engine):
-    with sync_playwright() as pw:
-        try:
-            b = getattr(pw, engine).launch()
-        except Exception as e:  # noqa: BLE001
-            pytest.skip(f"no {engine} for Playwright: {str(e).splitlines()[0]}")
-        try:
-            ctx = b.new_context(viewport={"width": 1200, "height": 850}, bypass_csp=True, service_workers="block")
-            page = ctx.new_page()
-            errors = []
-            page.on("pageerror", lambda e: errors.append(str(e)))
-            page.goto(srv.base + "/")
-            page.wait_for_function("window.__rb && window.__rb.S")
-            page.evaluate("localStorage.setItem('rb.chatMode', JSON.stringify('quick'))")
-            page.locator("#btn-chat").click()
-            page.evaluate(SAMPLE)
-            q = "Make it FAKE-ANSWER:" + base64.urlsafe_b64encode(ANSWER.encode()).decode()
-            page.locator("#chat-input").fill(q)
-            page.keyboard.press("Enter")
-            page.wait_for_function("() => window.__rb.S.chatBusy", timeout=30_000)  # (not at once after Enter)
-            page.wait_for_function("() => !window.__rb.S.chatBusy", timeout=60_000)
-            page.evaluate("window.__stop = true")
-            frames = page.evaluate("window.__ph")
-            answer = page.locator("#chat-log .msg.assistant").last
-            # once the answer is finished, both figures are drawn in their frames
-            answer.locator(".md-visual-diagram .md-visual-fig svg").first.wait_for(timeout=30_000)
-            answer.locator(".md-visual-chart .md-visual-fig svg").first.wait_for(timeout=30_000)
-            assert answer.locator(".md-visual-pending, .md-visual-wait, .md-visual-err").count() == 0
-            assert answer.locator(".md-visual.md-visual-drawing").count() == 0
-            assert "That is all." in answer.inner_text()
-        finally:
-            b.close()
-    assert not errors, errors
+    with engine_page(engine, width=1200, height=850, bypass_csp=True) as page:
+        page.goto(srv.base + "/")
+        page.wait_for_function("window.__rb && window.__rb.S")
+        quick_chat(page)
+        page.evaluate(SAMPLE)
+        q = "Make it FAKE-ANSWER:" + base64.urlsafe_b64encode(ANSWER.encode()).decode()
+        page.locator("#chat-input").fill(q)
+        page.keyboard.press("Enter")
+        page.wait_for_function("() => window.__rb.S.chatBusy", timeout=30_000)  # (not at once after Enter)
+        page.wait_for_function("() => !window.__rb.S.chatBusy", timeout=60_000)
+        page.evaluate("window.__stop = true")
+        frames = page.evaluate("window.__ph")
+        answer = page.locator("#chat-log .msg.assistant").last
+        # once the answer is finished, both figures are drawn in their frames
+        answer.locator(".md-visual-diagram .md-visual-fig svg").first.wait_for(timeout=30_000)
+        answer.locator(".md-visual-chart .md-visual-fig svg").first.wait_for(timeout=30_000)
+        assert answer.locator(".md-visual-pending, .md-visual-wait, .md-visual-err").count() == 0
+        assert answer.locator(".md-visual.md-visual-drawing").count() == 0
+        assert "That is all." in answer.inner_text()
+    assert not page.errors, page.errors
     seen = [f for f in frames if f["ph"]]
     assert len(seen) >= 3, f"the half-written figure was on screen in only {len(seen)} frames"
     for f in frames:

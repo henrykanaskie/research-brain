@@ -11,7 +11,7 @@ import pytest
 
 pytest.importorskip("playwright.sync_api")
 from playwright.sync_api import expect  # noqa: E402
-from rb_shared import both_engines as browser  # noqa: E402,F401
+from rb_shared import both_engines as browser, open_app  # noqa: E402,F401
 
 
 SPY = """
@@ -31,10 +31,7 @@ SPY = """
 
 
 def _open(ctx, server):
-    page = ctx.new_page()
-    page.add_init_script(SPY)
-    page.goto(server["base"] + "/")
-    page.wait_for_function("window.__rb && window.__rb.S && window.__rbMake")
+    page = open_app(ctx, server["base"], "window.__rb && window.__rb.S && window.__rbMake", init=SPY)
     page.evaluate("document.querySelector('#btn-chat').click()")
     expect(page.locator("#btn-chat-make")).to_be_visible()
     if not page.evaluate("window.__rb.S.claudeOK"):

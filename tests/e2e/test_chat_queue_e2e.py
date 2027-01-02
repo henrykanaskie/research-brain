@@ -5,13 +5,12 @@ Run:  python -m pytest -q tests/e2e/test_chat_queue_e2e.py
 """
 from __future__ import annotations
 
-import json
-import urllib.request
 
 import pytest
 
 pytest.importorskip("playwright.sync_api")
 from playwright.sync_api import expect  # noqa: E402
+from rb_shared import call, open_app, quick_chat
 
 # hold chat answers until the test lets them go, so there is time to queue behind one
 HOLD = """
@@ -27,15 +26,10 @@ HOLD = """
 
 
 def _chat(ctx, server):
-    req = urllib.request.Request(server["base"] + "/api/notes", method="POST", headers={"Content-Type": "application/json"},
-                                 data=json.dumps({"type": "note", "title": "Hall thrusters", "body": "Breathing mode."}).encode())
-    urllib.request.urlopen(req, timeout=30).close()  # chat needs something in the library to answer from
-    page = ctx.new_page()
-    page.add_init_script(HOLD)
-    page.goto(server["base"] + "/")
-    page.wait_for_function("window.__rb && window.__rb.S")
-    page.evaluate("localStorage.setItem('rb.chatMode', JSON.stringify('quick'))")
-    page.locator("#btn-chat").click()
+    # chat needs something in the library to answer from
+    call(server["base"], "POST", "/api/notes", {"type": "note", "title": "Hall thrusters", "body": "Breathing mode."})
+    page = open_app(ctx, server["base"], "window.__rb && window.__rb.S", init=HOLD)
+    quick_chat(page)
     expect(page.locator("#chat")).to_be_visible()
     return page
 

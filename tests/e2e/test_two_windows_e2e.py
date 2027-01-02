@@ -11,6 +11,7 @@ pytest.importorskip("playwright.sync_api")
 from playwright.sync_api import expect  # noqa: E402
 
 from test_data_safety_e2e import _body, _call, _page, _wait_body  # noqa: E402
+from rb_shared import quick_chat
 
 
 def _note(server, title, body="", **kw):
@@ -161,8 +162,7 @@ def test_leaving_a_note_changed_somewhere_else_asks_one_thing(ctx, server):
 
 
 def _chat(page):
-    page.evaluate("localStorage.setItem('rb.chatMode', JSON.stringify('quick'))")
-    page.locator("#btn-chat").click()
+    quick_chat(page)
     expect(page.locator("#chat")).to_be_visible()
 
 

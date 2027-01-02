@@ -8,6 +8,7 @@ import json
 import urllib.request
 
 import pytest
+from rb_shared import stay_home
 
 try:
     from playwright.sync_api import expect  # noqa: F401
@@ -40,7 +41,7 @@ def _icon(page) -> dict:
 
 def _open(browser, server, scheme, path="/", theme=None):
     c = browser.new_context(color_scheme=scheme, viewport={"width": 1200, "height": 800})
-    c.route("**/*", lambda r: r.continue_() if r.request.url.startswith((server["base"], "data:", "blob:")) else r.abort())
+    stay_home(c, server["base"])
     if theme:
         c.add_init_script(f"try {{ localStorage.setItem('rb.theme', {json.dumps(json.dumps(theme))}); }} catch (e) {{}}")
     page = c.new_page()

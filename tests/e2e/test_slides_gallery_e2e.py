@@ -22,7 +22,7 @@ from playwright.sync_api import expect  # noqa: E402
 from pptx import Presentation  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from rb_shared import both_engines as engine, quiet_server as server  # noqa: E402,F401
+from rb_shared import SLIDES_READY, both_engines as engine, call_server as _req, open_app, quiet_server as server, send_pdf, show_answer, watch_errors  # noqa: E402,F401
 
 SHOTS = os.environ.get("RB_SHOTS")  # a folder: screenshots of the gallery and the style, for a person to look at
 
@@ -33,26 +33,14 @@ TALK = {"title": "Breathing-mode suppression: conference talk", "slides": [
     {"layout": "closing", "title": "Questions?"}]}
 
 
-def _req(server, method, path, body=None):
-    data = json.dumps(body).encode() if body is not None else None
-    req = urllib.request.Request(server["base"] + path, method=method, data=data,
-                                 headers={"Content-Type": "application/json"} if data else {})
-    with urllib.request.urlopen(req, timeout=30) as r:
-        return json.loads(r.read() or b"null")
-
-
 def _open(engine, server, outline=TALK, question="Make slides for my conference talk"):
     _req(server, "DELETE", "/api/chats/library")  # what the test before left is joined with this one's when it is read late
-    ctx = engine.new_context(viewport={"width": 1400, "height": 1000}, service_workers="block", accept_downloads=True,
+    ctx = engine.new_context(viewport={"width": 1400, "height": 1000},
                              bypass_csp=True)
-    page = ctx.new_page()
-    page.goto(server["base"] + "/")
-    page.wait_for_function("window.__rb && window.__rb.S && window.RBBlocks && window.RBBlocks.get('slides')")
+    page = open_app(ctx, server["base"], SLIDES_READY)
     answer = f"```slides\n{json.dumps(outline, indent=2)}\n```\n"
     page.evaluate("document.querySelector('#btn-chat').click()")
-    page.evaluate("""([a, q]) => { const rb = window.__rb;
-      rb.S.chat = [{ role: 'user', content: q }, { role: 'assistant', content: a, sources: [], passages: [] }];
-      rb.renderChat(); }""", [answer, question])
+    show_answer(page, answer, question)
     box = page.locator("#chat-log .msg.assistant .md-visual-slides")
     expect(box.locator(".sl-th").first).to_be_visible()
     return ctx, page, box
@@ -206,19 +194,12 @@ def test_the_gallery_works_in_the_pdf_viewer_under_the_apps_csp(engine, server):
     from reportlab.pdfgen import canvas
     buf = io.BytesIO()
     c = canvas.Canvas(buf); c.drawString(72, 700, "Breathing mode"); c.showPage(); c.save()
-    b = "rbgallerytest"
-    body = (f"--{b}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"g.pdf\"\r\n"
-            "Content-Type: application/pdf\r\n\r\n").encode() + buf.getvalue() + f"\r\n--{b}--\r\n".encode()
-    req = urllib.request.Request(server["base"] + "/api/import/pdf", method="POST", data=body,
-                                 headers={"Content-Type": f"multipart/form-data; boundary={b}"})
-    with urllib.request.urlopen(req, timeout=60) as r:
-        paper = json.load(r)
+    paper = send_pdf(server["base"], "/api/import/pdf", buf.getvalue())
     ctx = engine.new_context(viewport={"width": 1300, "height": 850})
     csp = []
     ctx.add_init_script("window.__csp = []; document.addEventListener('securitypolicyviolation', (e) => window.__csp.push(e.violatedDirective + ' ' + e.blockedURI));")
     page = ctx.new_page()
-    errors = []
-    page.on("pageerror", lambda e: errors.append(str(e)))
+    errors = watch_errors(page)
     page.goto(server["base"] + f"/viewer/{paper['id']}")
     md = f"Here are your slides:\n\n```slides\n{json.dumps(TALK, indent=2)}\n```\n"
     page.click("#tabAsk")
@@ -255,7 +236,7 @@ def test_the_keyboard_stays_on_the_gallery_when_the_preview_arrives_late(engine,
     a slower machine it fell to the page, so arrows and Enter did nothing; CI on Linux)."""
     import time
     _req(server, "PUT", "/api/slides/style", {"accent": "", "accent2": "", "head": "", "body": "", "footer": "", "default": False})
-    ctx = engine.new_context(viewport={"width": 1400, "height": 1000}, service_workers="block", bypass_csp=True)
+    ctx = engine.new_context(viewport={"width": 1400, "height": 1000}, bypass_csp=True)
     page = ctx.new_page()
     # every preview answers 1.5 s late, in the page (a route handler that sleeps would hold up the test itself)
     page.add_init_script("""(() => { const f = window.fetch; window.__late = 0;
@@ -263,12 +244,10 @@ def test_the_keyboard_stays_on_the_gallery_when_the_preview_arrives_late(engine,
         if (String(a[0]).includes('/api/slides/preview')) { await new Promise((ok) => setTimeout(ok, 1500)); window.__late++; }
         return r; }; })()""")
     page.goto(server["base"] + "/")
-    page.wait_for_function("window.__rb && window.__rb.S && window.RBBlocks && window.RBBlocks.get('slides')")
+    page.wait_for_function(SLIDES_READY)
     answer = f"```slides\n{json.dumps(TALK, indent=2)}\n```\n"
     page.evaluate("document.querySelector('#btn-chat').click()")
-    page.evaluate("""([a, q]) => { const rb = window.__rb;
-      rb.S.chat = [{ role: 'user', content: q }, { role: 'assistant', content: a, sources: [], passages: [] }];
-      rb.renderChat(); }""", [answer, "Make slides for my conference talk"])
+    show_answer(page, answer, "Make slides for my conference talk")
     box = page.locator("#chat-log .msg.assistant .md-visual-slides")
     look = box.locator(".sl-look")
     expect(look).to_be_visible()
@@ -298,19 +277,14 @@ def test_a_press_on_a_look_survives_the_preview_arriving_before_the_release(engi
     repaint now waits for the release."""
     import time
     _req(server, "PUT", "/api/slides/style", {"accent": "", "accent2": "", "head": "", "body": "", "footer": "", "default": False})
-    ctx = engine.new_context(viewport={"width": 1400, "height": 1000}, service_workers="block", bypass_csp=True)
-    page = ctx.new_page()
-    page.add_init_script("""(() => { const f = window.fetch; window.__late = 0;
+    ctx = engine.new_context(viewport={"width": 1400, "height": 1000}, bypass_csp=True)
+    page = open_app(ctx, server["base"], SLIDES_READY, init="""(() => { const f = window.fetch; window.__late = 0;
       window.fetch = async (...a) => { const r = await f(...a);
         if (String(a[0]).includes('/api/slides/preview')) { await new Promise((ok) => setTimeout(ok, 1500)); window.__late++; }
         return r; }; })()""")
-    page.goto(server["base"] + "/")
-    page.wait_for_function("window.__rb && window.__rb.S && window.RBBlocks && window.RBBlocks.get('slides')")
     answer = f"```slides\n{json.dumps(TALK, indent=2)}\n```\n"
     page.evaluate("document.querySelector('#btn-chat').click()")
-    page.evaluate("""([a, q]) => { const rb = window.__rb;
-      rb.S.chat = [{ role: 'user', content: q }, { role: 'assistant', content: a, sources: [], passages: [] }];
-      rb.renderChat(); }""", [answer, "Make slides for my conference talk"])
+    show_answer(page, answer, "Make slides for my conference talk")
     box = page.locator("#chat-log .msg.assistant .md-visual-slides")
     look = box.locator(".sl-look")
     expect(look).to_be_visible()

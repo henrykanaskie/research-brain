@@ -16,6 +16,7 @@ from test_chat_feel_e2e import FAKE  # noqa: E402
 from test_notes_e2e import _call  # noqa: E402
 from test_question_kept_e2e import HOLD, _until  # noqa: E402
 from test_slide_text_e2e import DECK_ANSWER  # noqa: E402
+from rb_shared import open_app, quick_chat
 
 LAST = "Pulsing damps it"   # the last line of the slide that is typed in
 STRAY = """window.__stray = ''; document.addEventListener('keydown', (e) => {
@@ -30,11 +31,8 @@ def empty(server):
 
 
 def _window(ctx, server, key="library"):
-    page = ctx.new_page()
-    page.goto(server["base"] + "/")
-    page.wait_for_function("window.__rb && window.__rb.S.loaded && window.RBDrafts.lib")
-    page.evaluate("localStorage.setItem('rb.chatMode', JSON.stringify('quick'))")
-    page.locator("#btn-chat").click()
+    page = open_app(ctx, server["base"], "window.__rb && window.__rb.S.loaded && window.RBDrafts.lib")
+    quick_chat(page)
     page.evaluate(STRAY)
     return page
 
@@ -372,9 +370,7 @@ def test_slides_typed_in_before_the_library_s_copy_has_come_are_there_once(ctx, 
     if about == "paper":
         key = "paper-" + _call(server["base"], "POST", "/api/notes", {"type": "paper", "title": "Flow pulsing", "body": "x"})["id"]
     had = [{"role": "user", "content": "Make slides"}, {"role": "assistant", "content": DECK_ANSWER}]
-    page = ctx.new_page()
-    page.goto(server["base"] + "/")
-    page.wait_for_function("window.__rb && window.__rb.S.loaded && window.RBDrafts.lib")
+    page = open_app(ctx, server["base"], "window.__rb && window.__rb.S.loaded && window.RBDrafts.lib")
     if about == "paper":
         _call(server["base"], "PUT", f"/api/chats/{key}", {"messages": had})
     page.evaluate("""() => { const real = window.fetch; window.fetch = async (u, o) => { const r = await real(u, o);

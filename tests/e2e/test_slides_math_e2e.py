@@ -19,7 +19,7 @@ from playwright.sync_api import expect  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from test_slides_math import MATH_DECK  # noqa: E402
-from rb_shared import both_engines as engine, quiet_server as server  # noqa: E402,F401
+from rb_shared import both_engines as engine, open_app, quiet_server as server, show_answer  # noqa: E402,F401
 
 SHOTS = os.environ.get("RB_SHOTS")  # a folder: screenshots of each slide, for a person to look at
 
@@ -46,15 +46,11 @@ DRAWN = """() => { const big = document.querySelector('.sl-big .sl-slide'); if (
 
 
 def _open(engine, server, outline):
-    ctx = engine.new_context(viewport={"width": 1400, "height": 1000}, service_workers="block")
-    page = ctx.new_page()
-    page.goto(server["base"] + "/")
-    page.wait_for_function("window.__rb && window.__rb.S && window.RBBlocks && window.RBBlocks.get('slides') && window.katex")
+    ctx = engine.new_context(viewport={"width": 1400, "height": 1000})
+    page = open_app(ctx, server["base"], "window.__rb && window.__rb.S && window.RBBlocks && window.RBBlocks.get('slides') && window.katex")
     answer = f"```slides\n{json.dumps(outline, indent=2)}\n```\n"
     page.evaluate("document.querySelector('#btn-chat').click()")
-    page.evaluate("""(a) => { const rb = window.__rb;
-      rb.S.chat = [{ role: 'user', content: 'Slides with the maths' }, { role: 'assistant', content: a, sources: [], passages: [] }];
-      rb.renderChat(); }""", answer)
+    show_answer(page, answer, "Slides with the maths")
     box = page.locator("#chat-log .msg.assistant .md-visual-slides")
     expect(box.locator(".sl-th").first).to_be_visible()
     expect(box.locator(".sl-th .sl-math .katex").first).to_be_visible()

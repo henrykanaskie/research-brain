@@ -12,7 +12,7 @@ import pytest
 
 pytest.importorskip("playwright.sync_api")
 from playwright.sync_api import expect  # noqa: E402
-from rb_shared import call_server as api, both_engines as browser  # noqa: E402,F401
+from rb_shared import both_engines as browser, call_server as api, open_app, watch_errors  # noqa: E402,F401
 
 
 @pytest.fixture(scope="module")
@@ -27,12 +27,7 @@ def library(server):
 
 
 def _open(ctx, server, width=420):
-    page = ctx.new_page()
-    errors = []
-    page.on("pageerror", lambda e: errors.append(str(e)))
-    page.errors = errors
-    page.goto(server["base"] + "/")
-    page.wait_for_function("window.__rb && window.__rb.S && window.__rbChatScope")
+    page = open_app(ctx, server["base"], "window.__rb && window.__rb.S && window.__rbChatScope")
     page.evaluate("localStorage.removeItem(window.RBDrafts.at('generalAttach'))")
     page.evaluate("document.querySelector('#btn-chat').click()")
     expect(page.locator("#btn-chat-scope")).to_be_visible()

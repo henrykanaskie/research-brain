@@ -12,7 +12,6 @@ Run:  python -m pytest -q tests/e2e/test_runcode_e2e.py
 """
 from __future__ import annotations
 
-import json
 import os
 import urllib.request
 from pathlib import Path
@@ -23,15 +22,9 @@ pytest.importorskip("playwright.sync_api")
 from playwright.sync_api import expect  # noqa: E402
 
 from rb_testserver import run_server  # noqa: E402
-from rb_shared import both_engines as engine  # noqa: E402,F401
+from rb_shared import CSP_WATCH, both_engines as engine, call, stay_home  # noqa: E402,F401
 
 CACHE = Path(os.environ.get("RB_TEST_PYODIDE_DIR") or Path.home() / ".cache" / "research_brain_tests" / "pyodide")
-WATCH = """
-window.__csp = [];
-document.addEventListener('securitypolicyviolation', (e) => {
-  window.__csp.push(e.violatedDirective + ' ' + (e.blockedURI || '') + ' ' + (e.sourceFile || '') + ':' + e.lineNumber);
-});
-"""
 CODE = """import numpy as np
 import pandas as pd
 import matplotlib.pyplot as plt
@@ -99,9 +92,8 @@ def srv(tmp_path_factory):
     CACHE.mkdir(parents=True, exist_ok=True)
     # online: the server fetches Pyodide's files (the browser itself only ever talks to the test server)
     with run_server(vault, env={"RB_WATCH": "0", "RB_PYODIDE_DIR": str(CACHE)}, offline=False) as s:
-        req = urllib.request.Request(s.base + "/api/notes", method="POST", headers={"Content-Type": "application/json"},
-                                     data=json.dumps({"type": "note", "title": "Hall thrusters", "body": "Breathing mode."}).encode())
-        urllib.request.urlopen(req, timeout=30).close()  # the chat answers from the library: it needs something in it
+        # the chat answers from the library: it needs something in it
+        call(s.base, "POST", "/api/notes", {"type": "note", "title": "Hall thrusters", "body": "Breathing mode."})
         yield s
 
 
@@ -111,10 +103,8 @@ def chat(engine, srv):
     and console errors from the app's own page (not the sandbox frame) fail the test."""
     ctx = engine.new_context(viewport={"width": 1300, "height": 850})
     ctx.set_default_timeout(20_000)
-    ctx.add_init_script(WATCH)
-    outside = []
-    ctx.route("**/*", lambda r: r.continue_() if r.request.url.startswith((srv.base, "data:", "blob:"))
-              else (outside.append(r.request.url), r.abort()))
+    ctx.add_init_script(CSP_WATCH)
+    outside = stay_home(ctx, srv.base)
     page = ctx.new_page()
     problems = []
     page.on("pageerror", lambda e: problems.append(f"page error: {e}"))

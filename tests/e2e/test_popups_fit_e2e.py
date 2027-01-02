@@ -20,7 +20,6 @@ from __future__ import annotations
 
 import json
 import os
-import urllib.request
 from pathlib import Path
 
 import pytest
@@ -29,17 +28,10 @@ pytest.importorskip("playwright.sync_api")
 from playwright.sync_api import expect  # noqa: E402
 
 from rb_testserver import run_server  # noqa: E402
-from rb_shared import both_engines as browser  # noqa: E402,F401
+from rb_shared import both_engines as browser, call as _call, stay_home, watch_errors  # noqa: E402,F401
 
 LONG = ("A remarkably long paper title about magnetised plasma sheath formation near biased electrodes in low "
         "temperature discharges, with kinetic simulations and experiments")
-
-
-def _call(base, method, path, body=None):
-    req = urllib.request.Request(base + path, method=method, data=json.dumps(body).encode() if body is not None else None,
-                                 headers={"Content-Type": "application/json"})
-    with urllib.request.urlopen(req, timeout=30) as r:
-        return json.load(r)
 
 
 @pytest.fixture(scope="module")
@@ -68,11 +60,9 @@ def _wait(page, js, timeout=20_000):
 def _app(browser, server, w, h, theme="light"):
     c = browser.new_context(viewport={"width": w, "height": h}, color_scheme=theme, bypass_csp=True)
     c.set_default_timeout(20_000)
-    c.route("**/*", lambda r: r.continue_() if r.request.url.startswith((server["base"], "data:", "blob:")) else r.abort())
+    stay_home(c, server["base"])
     page = c.new_page()
-    errors = []
-    page.on("pageerror", lambda e: errors.append(str(e)))
-    page.errors = errors
+    watch_errors(page)
     page.goto(server["base"] + "/")
     _wait(page, "!!(window.__rb && window.__rb.S && window.__rb.S.nodes.size >= 26 && window.__rb.fg)")
     return page

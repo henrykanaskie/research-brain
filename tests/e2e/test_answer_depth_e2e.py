@@ -10,23 +10,22 @@ from __future__ import annotations
 import json
 import os
 import urllib.request
+from pathlib import Path
 
 import pytest
 
 pytest.importorskip("playwright.sync_api")
 from playwright.sync_api import expect  # noqa: E402
 
-from rb_testserver import run_server  # noqa: E402
-from rb_shared import both_engines as engine  # noqa: E402,F401
+from rb_shared import both_engines as engine, library_server, open_app  # noqa: E402,F401
 
 SHOTS = os.environ.get("RB_E2E_SHOTS")  # a folder: a picture of the control is saved there
 
 
 @pytest.fixture(scope="module")
 def srv(tmp_path_factory):
-    vault = tmp_path_factory.mktemp("depth") / "vault"
-    with run_server(vault, env={"RB_WATCH": "0", "RB_CITES_ON_IMPORT": "0"}) as s:
-        s.settings = vault.parent / f"rb-data-{vault.name}" / "settings.json"  # its app data folder (rb_testserver)
+    with library_server(tmp_path_factory) as s:
+        s.settings = Path(s.data_dir) / "settings.json"
         yield s
 
 
@@ -38,11 +37,9 @@ def _put(base, body):
 
 
 def _open(engine, base):
-    ctx = engine.new_context(viewport={"width": 1300, "height": 900}, service_workers="block")
+    ctx = engine.new_context(viewport={"width": 1300, "height": 900})
     ctx.set_default_timeout(15_000)
-    page = ctx.new_page()
-    page.goto(base + "/")
-    page.wait_for_function("window.__rb && window.__rb.S && window.__rbSettings")
+    page = open_app(ctx, base, "window.__rb && window.__rb.S && window.__rbSettings")
     page.evaluate("window.__rbSettings.open('usage')")
     expect(page.locator("#ls-ai-usage")).to_be_visible()
     return ctx, page

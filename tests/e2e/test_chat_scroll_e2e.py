@@ -7,14 +7,13 @@ Run:  python -m pytest -q tests/e2e/test_chat_scroll_e2e.py
 """
 from __future__ import annotations
 
-import json
 import os
-import urllib.request
 
 import pytest
 
 pytest.importorskip("playwright.sync_api")
 from playwright.sync_api import expect  # noqa: E402
+from rb_shared import call, open_app, quick_chat
 
 # a long answer streamed slowly, with math, so there is time to scroll while it is written
 # glides and following are checked against frame-time budgets: these run alone, after the parallel tests
@@ -51,15 +50,9 @@ WATCH = """(label) => { const L = document.querySelector('#chat-log'), t0 = L.ge
 
 
 def _open(ctx, server):
-    req = urllib.request.Request(server["base"] + "/api/notes", method="POST", headers={"Content-Type": "application/json"},
-                                 data=json.dumps({"type": "note", "title": "Hall thrusters", "body": "Breathing mode."}).encode())
-    urllib.request.urlopen(req, timeout=30).close()
-    page = ctx.new_page()
-    page.add_init_script(SLOW)
-    page.goto(server["base"] + "/")
-    page.wait_for_function("window.__rb && window.__rb.S")
-    page.evaluate("localStorage.setItem('rb.chatMode', JSON.stringify('quick'))")
-    page.locator("#btn-chat").click()
+    call(server["base"], "POST", "/api/notes", {"type": "note", "title": "Hall thrusters", "body": "Breathing mode."})
+    page = open_app(ctx, server["base"], "window.__rb && window.__rb.S", init=SLOW)
+    quick_chat(page)
     expect(page.locator("#chat")).to_be_visible()
     page.locator("#chat-input").fill("Tell me about the breathing mode")
     page.keyboard.press("Enter")
@@ -148,15 +141,9 @@ USER_TOP = """() => { const L = document.querySelector('#chat-log'); const u = [
 
 
 def _bursty_chat(ctx, server):
-    req = urllib.request.Request(server["base"] + "/api/notes", method="POST", headers={"Content-Type": "application/json"},
-                                 data=json.dumps({"type": "note", "title": "Hall thrusters", "body": "Breathing mode."}).encode())
-    urllib.request.urlopen(req, timeout=30).close()
-    page = ctx.new_page()
-    page.add_init_script(BURSTY)
-    page.goto(server["base"] + "/")
-    page.wait_for_function("window.__rb && window.__rb.S")
-    page.evaluate("localStorage.setItem('rb.chatMode', JSON.stringify('quick'))")
-    page.locator("#btn-chat").click()
+    call(server["base"], "POST", "/api/notes", {"type": "note", "title": "Hall thrusters", "body": "Breathing mode."})
+    page = open_app(ctx, server["base"], "window.__rb && window.__rb.S", init=BURSTY)
+    quick_chat(page)
     return page
 
 
@@ -265,9 +252,7 @@ def test_the_library_changing_never_makes_the_next_question_draw_the_conversatio
     page.wait_for_function("window.__rb.S.nodes.size > 0")
     page.evaluate("(m) => { window.__rb.S.chat = m; window.__rb.renderChat(); }", msgs)
     was = page.evaluate("window.__rb.S.nodes.size")
-    req = urllib.request.Request(server["base"] + "/api/notes", method="POST", headers={"Content-Type": "application/json"},
-                                 data=json.dumps({"type": "note", "title": "Added while reading", "body": "A new note."}).encode())
-    urllib.request.urlopen(req, timeout=30).close()
+    call(server["base"], "POST", "/api/notes", {"type": "note", "title": "Added while reading", "body": "A new note."})
     page.evaluate("window.__rb.refreshGraph()")
     page.wait_for_function("(n) => window.__rb.S.nodes.size > n", arg=was)
     page.evaluate("window.__drawn = [...document.querySelectorAll('#chat-log > [data-mi]')]")
@@ -283,9 +268,7 @@ def test_a_streamed_table_or_equation_never_appears_then_vanishes(ctx, server):
     windows-latest runner at v2.5.0, 0 of 45 now): a half-written table was drawn as a one-row table, then dropped
     when the next piece arrived (45 px shorter). Every prefix of a streamed answer: what has been drawn (tables and
     their rows, display equations, list items) never goes away in the next prefix."""
-    page = ctx.new_page()
-    page.goto(server["base"] + "/")
-    page.wait_for_function("window.__rb && window.__rb.partialMD && window.katex")
+    page = open_app(ctx, server["base"], "window.__rb && window.__rb.partialMD && window.katex")
     bad = page.evaluate(r"""() => {
       const block = '## Breathing mode\n\nThe **breathing mode** is an ionization oscillation at $10$ to $30$ kHz.\n\n'
         + '$$f \\approx \\frac{\\sqrt{v_i v_n}}{2\\pi L}$$\n\n1. **Ionization front**: it moves upstream.\n2. **Mobility**: anomalous transport.\n\n'

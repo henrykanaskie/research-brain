@@ -16,44 +16,17 @@ import json
 import pytest
 
 pytest.importorskip("playwright.sync_api")
-from playwright.sync_api import sync_playwright  # noqa: E402
 
-from rb_testserver import run_server  # noqa: E402
-
-
-@pytest.fixture(scope="module")
-def srv(tmp_path_factory):
-    vault = tmp_path_factory.mktemp("chartfix") / "vault"
-    with run_server(vault, env={"RB_WATCH": "0", "RB_CITES_ON_IMPORT": "0"}) as s:
-        yield s
-
+from rb_shared import app_page, own_server as srv, wait_true  # noqa: F401
 
 
 def _wait(page, expr, timeout=20_000):
-    """page.wait_for_function, by polling page.evaluate: WebKit can stop honouring bypass_csp after a reload, and
-    wait_for_function evaluates its string with eval, which the app's CSP refuses (evaluate is not affected)."""
-    import time as _t
-    end = _t.monotonic() + timeout / 1000
-    while True:
-        if page.evaluate(f"() => !!({expr})"):
-            return
-        if _t.monotonic() > end:
-            raise AssertionError(f"timed out waiting for: {expr}")
-        page.wait_for_timeout(100)
+    wait_true(page, expr, timeout)
 
 @pytest.fixture(scope="module", params=["chromium", "webkit"])
 def page(request, srv):
-    with sync_playwright() as pw:
-        try:
-            b = getattr(pw, request.param).launch()
-        except Exception as e:  # noqa: BLE001
-            pytest.skip(f"no {request.param} for Playwright: {str(e).splitlines()[0]}")
-        ctx = b.new_context(viewport={"width": 1300, "height": 900}, service_workers="block", bypass_csp=True)  # wait_for_function evaluates strings; CSP is checked in test_csp_e2e.py
-        p = ctx.new_page()
-        p.goto(srv.base + "/")
-        _wait(p, "window.RBFigures && window.__rb && window.__rb.S")
+    with app_page(request.param, srv.base, "window.RBFigures && window.__rb && window.__rb.S", 20_000, width=1300, bypass_csp=True) as p:
         yield p
-        b.close()
 
 
 def _order(page, spec, channel="x"):

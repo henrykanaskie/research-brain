@@ -17,11 +17,11 @@ import pytest
 
 pytest.importorskip("playwright.sync_api")
 pytest.importorskip("pptx")
-from playwright.sync_api import expect, sync_playwright  # noqa: E402
+from playwright.sync_api import expect  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from test_slides_system import CAPTION, DECK, LONG_DECK  # noqa: E402
-from rb_shared import quiet_server as server  # noqa: E402,F401
+from rb_shared import SLIDES_READY, app_page, quiet_server as server, show_answer  # noqa: E402,F401
 
 SHOTS = os.environ.get("RB_SHOTS")
 SVG = ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 400" width="640" height="400"><rect width="640" height="400" fill="#fff"/>'
@@ -38,26 +38,14 @@ OVERFLOW = """() => { const big = document.querySelector('.sl-big .sl-slide'); i
 
 @pytest.fixture(scope="module", params=["chromium", "webkit"])
 def page(request, server):
-    with sync_playwright() as pw:
-        try:
-            b = getattr(pw, request.param).launch()
-        except Exception as e:  # noqa: BLE001
-            pytest.skip(f"no {request.param} for Playwright: {str(e).splitlines()[0]}")
-        ctx = b.new_context(viewport={"width": 1400, "height": 1000}, service_workers="block")
-        p = ctx.new_page()
-        p.engine = request.param
-        p.goto(server["base"] + "/")
-        p.wait_for_function("window.__rb && window.__rb.S && window.RBBlocks && window.RBBlocks.get('slides')")
+    with app_page(request.param, server["base"], SLIDES_READY, height=1000) as p:
         p.evaluate("document.querySelector('#btn-chat').click()")
         yield p
-        b.close()
 
 
 def _show(page, outline):
     answer = f"```svg\n{SVG}\n```\n\n```slides\n{json.dumps(outline)}\n```\n"
-    page.evaluate("""(a) => { const rb = window.__rb;
-      rb.S.chat = [{ role: 'user', content: 'Slides' }, { role: 'assistant', content: a, sources: [], passages: [] }];
-      rb.renderChat(); }""", answer)
+    show_answer(page, answer, "Slides")
     box = page.locator("#chat-log .msg.assistant .md-visual-slides")
     expect(box.locator(".sl-th").first).to_be_visible()
     # A deck of more than seven slides shows its first six and "Show all N slides". That button is pressed by its
@@ -101,9 +89,7 @@ def test_show_all_is_pressed_even_when_the_strip_is_drawn_again_under_the_click(
     click on "Show all N slides", it had a new button under the pointer, so no click happened and the strip kept
     its six slides: the cause of "6 slides drawn of 13" in the builds. The button is the same one now."""
     answer = f"```slides\n{json.dumps(dict(LONG_DECK, template='@lab'))}\n```\n"
-    page.evaluate("""(a) => { const rb = window.__rb;
-      rb.S.chat = [{ role: 'user', content: 'Slides' }, { role: 'assistant', content: a, sources: [], passages: [] }];
-      rb.renderChat(); }""", answer)
+    show_answer(page, answer, "Slides")
     box = page.locator("#chat-log .msg.assistant .md-visual-slides")
     btn = box.get_by_role("button", name=re.compile(r"^Show all \d+ slides$"))
     expect(btn).to_be_visible()

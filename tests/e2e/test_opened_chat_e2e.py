@@ -4,7 +4,6 @@ answer just written in this window are fixed by themselves, once. Fake AI, no ne
 import base64
 import json
 import time
-import urllib.request
 
 import pytest
 
@@ -12,7 +11,7 @@ playwright_api = pytest.importorskip("playwright.sync_api")
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError, expect  # noqa: E402
 
 from rb_testserver import run_server  # noqa: E402
-from rb_shared import both_engines as engine  # noqa: E402,F401
+from rb_shared import both_engines as engine, call, show_answer  # noqa: E402,F401
 
 BROKEN = {  # one of every kind of block that is drawn, each with a mistake
     "chart": '{"type": "line", "data": [',
@@ -30,15 +29,13 @@ MARKS = "Object.keys(localStorage).filter((k) => k.startsWith('rbmark.'))"   # w
 @pytest.fixture(scope="module")
 def srv(tmp_path_factory):
     with run_server(tmp_path_factory.mktemp("opened") / "vault", env={"RB_WATCH": "0", "RB_CITES_ON_IMPORT": "0"}) as s:
-        req = urllib.request.Request(s.base + "/api/notes", method="POST", headers={"Content-Type": "application/json"},
-                                     data=json.dumps({"type": "note", "title": "Sheaths", "body": "Line ratios."}).encode())
-        urllib.request.urlopen(req, timeout=30).close()
+        call(s.base, "POST", "/api/notes", {"type": "note", "title": "Sheaths", "body": "Line ratios."})
         yield s
 
 
 @pytest.fixture()
 def page(engine, srv):
-    ctx = engine.new_context(viewport={"width": 1300, "height": 900}, service_workers="block", bypass_csp=True)
+    ctx = engine.new_context(viewport={"width": 1300, "height": 900}, bypass_csp=True)
     ctx.set_default_timeout(20_000)
     p = ctx.new_page()
     p.asked = []
@@ -61,8 +58,7 @@ def _open(p, srv):
 
 
 def _show(p, md):
-    p.evaluate("""(md) => { const rb = window.__rb; rb.S.chat = [{ role: 'user', content: 'q' }, { role: 'assistant', content: md }];
-      rb.renderChat(); }""", md)
+    show_answer(p, md)
 
 
 def _blocks(kinds):

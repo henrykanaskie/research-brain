@@ -21,11 +21,11 @@ import pytest
 pytest.importorskip("playwright.sync_api")
 pytest.importorskip("pptx")
 pypdf = pytest.importorskip("pypdf")
-from playwright.sync_api import expect, sync_playwright  # noqa: E402
+from playwright.sync_api import expect  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from test_slides_pdf import DECK  # noqa: E402
-from rb_shared import quiet_server as server  # noqa: E402,F401
+from rb_shared import SLIDES_READY, app_page, quiet_server as server, show_answer, watch_errors  # noqa: E402,F401
 
 SHOTS = os.environ.get("RB_SHOTS")
 CHART = {"kind": "line", "title": "Flux against pressure", "x": {"field": "p", "title": "Pressure (Pa)"}, "y": {"field": "flux", "title": "Ion flux"},
@@ -36,23 +36,10 @@ N = 12  # the deck as planned: ten slides, the backup divider, one backup slide
 
 @pytest.fixture(scope="module", params=["chromium", "webkit"])
 def page(request, server):
-    with sync_playwright() as pw:
-        try:
-            b = getattr(pw, request.param).launch()
-        except Exception as e:  # noqa: BLE001
-            pytest.skip(f"no {request.param} for Playwright: {str(e).splitlines()[0]}")
-        ctx = b.new_context(viewport={"width": 1400, "height": 1000}, service_workers="block", accept_downloads=True)
-        ctx.set_default_timeout(30_000)
-        p = ctx.new_page()
-        p.engine = request.param
-        p.errors = []
-        p.on("pageerror", lambda e: p.errors.append(str(e)))
-        p.goto(server["base"] + "/")
-        p.wait_for_function("window.__rb && window.__rb.S && window.RBBlocks && window.RBBlocks.get('slides')")
+    with app_page(request.param, server["base"], SLIDES_READY, timeout=30_000, height=1000) as p:
         p.evaluate("document.querySelector('#btn-chat').click()")
         p.evaluate("document.querySelector('#chat').style.width = '780px'")
         yield p
-        b.close()
 
 
 def _shot(target, page, name):
@@ -62,9 +49,7 @@ def _shot(target, page, name):
 
 
 def _show(page):
-    page.evaluate("""(a) => { const rb = window.__rb;
-      rb.S.chat = [{ role: 'user', content: 'Slides for my talk' }, { role: 'assistant', content: a, sources: [], passages: [] }];
-      rb.renderChat(); }""", ANSWER)
+    show_answer(page, ANSWER, "Slides for my talk")
     box = page.locator("#chat-log .msg.assistant .md-visual-slides")
     expect(box.locator(".sl-th").first).to_be_visible()
     expect(page.locator("#chat-log .md-visual-chart .rb-chart svg").first).to_be_visible()
@@ -172,8 +157,7 @@ def test_presenter_view_two_windows_in_step(page):
     with page.expect_popup() as pop:
         box.locator(".sl-presbtn").click()
     pv = pop.value
-    pv.errors = []
-    pv.on("pageerror", lambda e: pv.errors.append(str(e)))
+    watch_errors(pv)
     pv.set_viewport_size({"width": 1180, "height": 760})
     view = pv.locator(".sl-pv")
     expect(view).to_be_visible()

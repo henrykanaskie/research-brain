@@ -20,18 +20,11 @@ import pytest
 
 pytest.importorskip("playwright.sync_api")
 from playwright.sync_api import expect  # noqa: E402
-from rb_shared import both_engines as browser  # noqa: E402,F401
+from rb_shared import both_engines as browser, call_server, open_app, quick_chat, watch_errors  # noqa: E402,F401
 
 SHOTS = os.environ.get("RB_E2E_SHOTS")
 TITLE = "Wombat lattice solver notes"
 _made: dict = {}  # the server's base -> the private note (both browsers use one library)
-
-
-def _post(server, path, body, method="POST"):
-    req = urllib.request.Request(server["base"] + path, method=method, data=json.dumps(body).encode(),
-                                 headers={"Content-Type": "application/json"})
-    with urllib.request.urlopen(req, timeout=30) as r:
-        return json.load(r)
 
 
 # /api/graph (the library) answers the page only once the conversation's "Not shared" lines are drawn; what the page
@@ -55,20 +48,16 @@ def _ask(q: str, md: str) -> str:
 
 
 def test_the_answer_says_which_private_notes_were_not_sent(ctx, server):
-    note = _made.get(server["base"]) or _post(server, "/api/notes", {
+    note = _made.get(server["base"]) or call_server(server, "POST", "/api/notes", {
         "type": "note", "title": TITLE, "body": "The wombat lattice solver uses a staggered grid and a pressure correction step."})
     assert note.get("private") is True  # notes are private by default
     if server["base"] in _made:  # the second browser: the first one's conversation is not this one's
-        _post(server, "/api/chats/library", {}, method="DELETE")
+        call_server(server, "DELETE", "/api/chats/library", {})
     _made[server["base"]] = note
     name = ctx.browser.browser_type.name
-    page = ctx.new_page()
-    errors = []
-    page.on("pageerror", lambda e: errors.append(str(e)))
-    page.goto(server["base"] + "/")
-    page.wait_for_function("window.__rb && window.__rb.S && window.__rbPrivacy && !!window.__rbPrivacy.withheldLine")
-    page.evaluate("localStorage.setItem('rb.chatMode', JSON.stringify('quick'))")
-    page.locator("#btn-chat").click()
+    page = open_app(ctx, server["base"], "window.__rb && window.__rb.S && window.__rbPrivacy && !!window.__rbPrivacy.withheldLine")
+    errors = page.errors
+    quick_chat(page)
 
     page.locator("#chat-input").fill(_ask("Summarise my notes on the wombat lattice solver.", "Here is a general answer."))
     page.locator("#btn-chat-send").click()
@@ -115,7 +104,7 @@ def test_the_answer_says_which_private_notes_were_not_sent(ctx, server):
     assert [m.get("withheld") for m in saved["messages"] if m["role"] == "assistant"] == \
         [{"n": 1, "ids": [note["id"]]}, None, {"n": 0, "ids": []}]
     # written out for another AI: no title and no id of the private note
-    out = _post(server, "/api/chats/library/handoff", {"messages": saved["messages"]})
+    out = call_server(server, "POST", "/api/chats/library/handoff", {"messages": saved["messages"]})
     assert note["id"] not in out["text"] and "ombat lattice solver notes" not in out["text"] and "withheld" not in out["text"]
     # its button opens the note
     kept.first.locator("button", has_text=TITLE).click()
@@ -125,13 +114,10 @@ def test_the_answer_says_which_private_notes_were_not_sent(ctx, server):
 
 def test_the_answer_says_when_earlier_answers_were_left_out(ctx, server):
     """A chat about a paper that is made private later: one line under the next answer, and it stays with the chat."""
-    _post(server, "/api/chats/library", {}, method="DELETE")
-    paper = _post(server, "/api/notes", {"type": "paper", "title": "Numbat plume", "abstract": "The numbat plume was measured."})
-    page = ctx.new_page()
-    page.goto(server["base"] + "/")
-    page.wait_for_function("window.__rb && window.__rb.S && window.__rb.S.nodes.size && window.__rbPrivacy")
-    page.evaluate("localStorage.setItem('rb.chatMode', JSON.stringify('quick'))")
-    page.locator("#btn-chat").click()
+    call_server(server, "DELETE", "/api/chats/library", {})
+    paper = call_server(server, "POST", "/api/notes", {"type": "paper", "title": "Numbat plume", "abstract": "The numbat plume was measured."})
+    page = open_app(ctx, server["base"], "window.__rb && window.__rb.S && window.__rb.S.nodes.size && window.__rbPrivacy")
+    quick_chat(page)
     answers = page.locator("#chat-log .msg.assistant .msg-body.md:not(.chat-live)")
 
     def ask(q: str, md: str, n: int):
@@ -142,7 +128,7 @@ def test_the_answer_says_when_earlier_answers_were_left_out(ctx, server):
         return page.locator("#chat-log .msg.assistant").last.locator(".msg-left-out")
     expect(ask("How wide is the numbat plume?", "It is wide.", 1)).to_have_count(0)  # (it does not cite the paper)
     expect(ask("And why?", "Because.", 2)).to_have_count(0)
-    _post(server, f"/api/notes/{paper['id']}/privacy", {"private": True})
+    call_server(server, "POST", f"/api/notes/{paper['id']}/privacy", {"private": True})
     line = ask("Go on.", "More.", 3)
     said = "2 earlier answers were left out of what "
     expect(line).to_contain_text(said)

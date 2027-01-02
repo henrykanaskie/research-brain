@@ -20,7 +20,7 @@ from playwright.sync_api import expect  # noqa: E402
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import slides_mimic_fixture as F  # noqa: E402
 from test_make_picker_e2e import SPY, _ensure_note  # noqa: E402
-from rb_shared import both_engines as browser  # noqa: E402,F401
+from rb_shared import both_engines as browser, open_app, show_answer  # noqa: E402,F401
 
 NAME = f"{F.FILE_CANARY} status"
 HEAD = "rgb(31, 56, 100)"     # the old deck's table header
@@ -28,10 +28,7 @@ HIGH = "rgb(198, 40, 40)"     # a High priority cell
 
 
 def _open(ctx, server):
-    page = ctx.new_page()
-    page.add_init_script(SPY)
-    page.goto(server["base"] + "/")
-    page.wait_for_function("window.__rb && window.__rb.S && window.__rbMake && window.__rbMimic && window.RBBlocks && window.RBBlocks.get('slides')")
+    page = open_app(ctx, server["base"], "window.__rb && window.__rb.S && window.__rbMake && window.__rbMimic && window.RBBlocks && window.RBBlocks.get('slides')", init=SPY)
     page.evaluate("document.querySelector('#btn-chat').click()")
     expect(page.locator("#chat-input")).to_be_visible()
     if not page.evaluate("window.__rb.S.claudeOK"):
@@ -179,9 +176,7 @@ def test_mimic_an_old_deck_from_a_decks_look_gallery(ctx, server):
     page = _open(ctx, server)
     _clean(page, server)
     answer = "```slides\n" + json.dumps(F.NEW) + "\n```\n"
-    page.evaluate("""(a) => { const rb = window.__rb;
-      rb.S.chat = [{ role: 'user', content: 'Slides please' }, { role: 'assistant', content: a, sources: [], passages: [] }];
-      rb.renderChat(); }""", answer)
+    show_answer(page, answer, "Slides please")
     box = page.locator("#chat-log .msg.assistant").last.locator(".md-visual-slides")  # (an earlier test's conversation may be above it)
     expect(box.locator(".sl-th").first).to_be_visible()
     box.locator(".sl-look").click()

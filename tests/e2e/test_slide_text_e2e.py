@@ -19,7 +19,7 @@ pytest.importorskip("pptx")
 from playwright.sync_api import expect  # noqa: E402
 from pptx import Presentation  # noqa: E402
 
-from rb_shared import both_engines as engine, quiet_server as server  # noqa: E402,F401
+from rb_shared import SLIDES_READY, both_engines as engine, quiet_server as server  # noqa: E402,F401
 
 CHART = {"title": "Thrust vs power", "data": {"values": [{"p": 1, "t": 52}, {"p": 2, "t": 98}, {"p": 3, "t": 141}]},
          "mark": {"type": "line", "point": True},
@@ -34,7 +34,7 @@ DECK_ANSWER = f"```slides\n{json.dumps(DECK, indent=2)}\n```\n"
 
 
 def _open(engine, server, answer, question="Plot it"):
-    ctx = engine.new_context(viewport={"width": 1400, "height": 1000}, service_workers="block", bypass_csp=True)
+    ctx = engine.new_context(viewport={"width": 1400, "height": 1000}, bypass_csp=True)
     page = ctx.new_page()
     asked = []  # every request to the AI
     page.on("request", lambda r: asked.append(r.url) if "/stream" in r.url or "/api/chat" == r.url[-9:] else None)
@@ -141,7 +141,7 @@ def test_the_text_panel_edits_are_kept_after_a_reload(engine, server):
       return /"body"/.test(t) && /Cambria/.test(t); }""")
     page.wait_for_timeout(800)  # the conversation is saved
     page.reload()
-    page.wait_for_function("window.__rb && window.__rb.S && window.RBBlocks && window.RBBlocks.get('slides')")
+    page.wait_for_function(SLIDES_READY)
     page.evaluate("document.querySelector('#btn-chat').click()")
     box = page.locator("#chat-log .msg.assistant .md-visual-slides")
     expect(box.locator(".sl-th")).to_have_count(3, timeout=20000)
@@ -305,7 +305,7 @@ def test_what_you_type_in_a_slide_of_a_long_deck_is_kept(engine, server):
         page.keyboard.type(words, delay=30)
         page.wait_for_timeout(1200)  # the conversation is saved a moment after the last letter
     page.reload()
-    page.wait_for_function("window.__rb && window.__rb.S && window.RBBlocks && window.RBBlocks.get('slides')")
+    page.wait_for_function(SLIDES_READY)
     page.evaluate("document.querySelector('#btn-chat').click()")
     expect(page.locator("#chat-log .msg.assistant .md-visual-slides .sl-th").nth(1)).to_be_visible(timeout=20_000)
     outline = _last_outline(page)

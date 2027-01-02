@@ -10,19 +10,12 @@ import json
 
 import pytest
 
-from rb_testserver import run_server
+from rb_shared import CSP_WATCH, own_server as srv, watch_errors  # noqa: F401
 
 try:
     from playwright.sync_api import expect
 except ImportError:  # pragma: no cover
     pytest.skip("playwright is not installed", allow_module_level=True)
-
-WATCH = """
-window.__csp = [];
-document.addEventListener('securitypolicyviolation', (e) => {
-  window.__csp.push(e.violatedDirective + ' ' + (e.blockedURI || '') + ' ' + (e.sourceFile || '') + ':' + e.lineNumber);
-});
-"""
 
 
 def _pdf() -> bytes:
@@ -49,13 +42,6 @@ def _upload(base, pdf: bytes) -> dict:
     return _post(base, "/api/import/pdf", data=body, ctype=f"multipart/form-data; boundary={boundary}")
 
 
-@pytest.fixture(scope="module")
-def srv(tmp_path_factory):
-    vault = tmp_path_factory.mktemp("csp") / "vault"
-    with run_server(vault, env={"RB_WATCH": "0", "RB_CITES_ON_IMPORT": "0"}) as s:
-        yield s
-
-
 def test_app_and_viewer_run_under_csp(browser, srv):
     """The graph, a note with math and links, and the PDF viewer run with no CSP violation; only the remote
     image written into the note is blocked, and nothing else tries the network."""
@@ -68,11 +54,10 @@ def test_app_and_viewer_run_under_csp(browser, srv):
     blocked = []
     ctx.route("**/*", lambda r: r.continue_() if r.request.url.startswith((base, "data:", "blob:"))
               else (blocked.append(r.request.url), r.abort()))
-    ctx.add_init_script(WATCH)
+    ctx.add_init_script(CSP_WATCH)
     try:
         page = ctx.new_page()
-        errors = []
-        page.on("pageerror", lambda e: errors.append(str(e)))
+        errors = watch_errors(page)
         page.on("console", lambda m: errors.append(m.text) if "Content Security Policy" in m.text else None)
         page.goto(f"{base}/#note={note['id']}")
         expect(page.locator("#panel-body .title-input")).to_have_value("CSP probe", timeout=20_000)

@@ -5,18 +5,15 @@ panel, in Chromium (Windows' WebView2) and WebKit (the Mac window), under the ap
 for a while: it must show as a placeholder, never as an error."""
 from __future__ import annotations
 
-import base64
-import io
-import json
-import urllib.request
 
 import pytest
 
-from rb_testserver import run_server
-from rb_shared import both_engines as engine  # noqa: E402,F401
+from rb_shared import both_engines as engine, call, clean_pages, library_server, send_pdf  # noqa: E402,F401
+from test_figedit_e2e import ask_for
+from test_csp_e2e import _pdf
 
 try:
-    from playwright.sync_api import expect, sync_playwright
+    from playwright.sync_api import expect
 except ImportError:  # pragma: no cover
     pytest.skip("playwright is not installed", allow_module_level=True)
 try:
@@ -35,11 +32,7 @@ SLOPPY_CHART = "xychart-beta\n  title Accuracy by model\n  x-axis [Model A, Mode
 BROKEN = "flowchart TD\n  A --> B -->\n  ((( not a diagram"
 
 WATCH = """
-window.__csp = [];
 window.__sawPending = false; window.__sawErrWhileLive = false;
-document.addEventListener('securitypolicyviolation', (e) => {
-  window.__csp.push(e.violatedDirective + ' ' + (e.blockedURI || '') + ' ' + (e.sourceFile || '') + ':' + e.lineNumber);
-});
 new MutationObserver(() => {
   if (document.querySelector('.md-visual-pending')) window.__sawPending = true;
   if (document.querySelector('.chat-live .md-visual-err, .txt.live .md-visual-err')) window.__sawErrWhileLive = true;
@@ -51,74 +44,22 @@ def fence(src: str) -> str:
     return f"```mermaid\n{src}\n```"
 
 
-def ask_for(md: str) -> str:
-    return "Draw it FAKE-ANSWER:" + base64.urlsafe_b64encode(md.encode()).decode()
-
-
-def _pdf() -> bytes:
-    from reportlab.pdfgen import canvas
-    buf = io.BytesIO()
-    c = canvas.Canvas(buf)
-    c.drawString(72, 700, "Bohm criterion for the sheath edge")
-    c.showPage()
-    c.save()
-    return buf.getvalue()
-
-
 def _upload(base) -> dict:
-    b = "rbdiagramtest"
-    body = (f"--{b}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"s.pdf\"\r\n"
-            "Content-Type: application/pdf\r\n\r\n").encode() + _pdf() + f"\r\n--{b}--\r\n".encode()
-    req = urllib.request.Request(base + "/api/import/pdf", method="POST", data=body,
-                                 headers={"Content-Type": f"multipart/form-data; boundary={b}"})
-    with urllib.request.urlopen(req, timeout=60) as r:
-        return json.load(r)
-
-
-def _put(base, path, body):
-    req = urllib.request.Request(base + path, method="PUT", data=json.dumps(body).encode(),
-                                 headers={"Content-Type": "application/json"})
-    with urllib.request.urlopen(req, timeout=30) as r:
-        return json.load(r)
+    return send_pdf(base, "/api/import/pdf", _pdf())
 
 
 @pytest.fixture(scope="module")
 def srv(tmp_path_factory):
-    vault = tmp_path_factory.mktemp("diagrams") / "vault"
     # slow pieces: each answer takes a second or two to arrive, so the half-written state is really seen
-    with run_server(vault, env={"RB_WATCH": "0", "RB_CITES_ON_IMPORT": "0", "RB_FAKE_STREAM_DELAY": "0.3"}) as s:
+    with library_server(tmp_path_factory, RB_FAKE_STREAM_DELAY="0.3") as s:
         s.paper = _upload(s.base)
         yield s
 
 
 @pytest.fixture()
 def page_in(engine, srv):
-    """A page factory: no CSP bypass, every request off the test server blocked and recorded, and console
-    errors and page errors collected."""
-    ctx = engine.new_context(viewport={"width": 1300, "height": 850})
-    ctx.set_default_timeout(20_000)
-    outside = []
-    ctx.route("**/*", lambda r: r.continue_() if r.request.url.startswith((srv.base, "data:", "blob:"))
-              else (outside.append(r.request.url), r.abort()))
-    ctx.add_init_script(WATCH)
-    pages = []
-
-    def make(path):
-        p = ctx.new_page()
-        p.problems = []
-        p.on("pageerror", lambda e: p.problems.append(f"page error: {e}"))
-        p.on("console", lambda m: p.problems.append(f"console {m.type}: {m.text}") if m.type == "error" else None)
-        p.goto(srv.base + path)
-        pages.append(p)
-        return p
-    yield make
-    try:
-        for p in pages:
-            assert not p.problems, p.problems
-            assert p.evaluate("window.__csp") == [], p.evaluate("window.__csp")
-        assert not outside, f"the page tried to reach the network: {outside}"
-    finally:
-        ctx.close()
+    with clean_pages(engine, srv.base, width=1300, height=850, timeout=20_000, init=WATCH) as open_page:
+        yield open_page
 
 
 def _no_stray(p):
@@ -139,7 +80,7 @@ def _ask_viewer(p, md):
 
 
 def test_main_chat_draws_diagram_and_chart(page_in, srv):
-    _put(srv.base, "/api/chats/library", {"messages": []})
+    call(srv.base, "PUT", "/api/chats/library", {"messages": []})
     p = page_in("/")
     _ask_main(p, f"Here is the pipeline:\n\n{fence(FLOW)}\n\nand the results:\n\n{fence(CHART)}\n\n{fence(SEQ)}\n\n{fence(PIE)}\n\nDone.")
     answer = p.locator("#chat .msg.assistant").last
@@ -179,7 +120,7 @@ def test_mistakes_fixed_or_shown_as_code(page_in, srv, where):
     short note, and nothing else on the page breaks."""
     md = f"{fence(SLOPPY)}\n\n{fence(SLOPPY_CHART)}\n\n{fence(BROKEN)}\n\nAfter the diagrams."
     if where == "main":
-        _put(srv.base, "/api/chats/library", {"messages": []})
+        call(srv.base, "PUT", "/api/chats/library", {"messages": []})
         p = page_in("/")
         _ask_main(p, md)
         answer = p.locator("#chat .msg.assistant").last
@@ -269,7 +210,7 @@ def test_a_diagram_drawn_late_does_not_move_what_you_are_reading(page_in, srv, w
     """In a finished answer, reading under a diagram that is still being drawn (a busy computer
     takes seconds over it): when it is drawn it grows by hundreds of pixels, and what you read stays where it was."""
     if where == "main":
-        _put(srv.base, "/api/chats/library", {"messages": []})
+        call(srv.base, "PUT", "/api/chats/library", {"messages": []})
         p = page_in("/")
         _until(p, "window.__rb && window.__rb.S")
         ask, log, blocks = _ask_main, "#chat-log", "#chat-log .msg.assistant .msg-body > *"

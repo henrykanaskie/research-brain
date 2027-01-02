@@ -13,6 +13,7 @@ import pytest
 
 pytest.importorskip("playwright.sync_api")
 from playwright.sync_api import expect  # noqa: E402
+from rb_shared import call, open_app
 
 FAKE = """
 window.__fakeDictate = (level) => {
@@ -29,9 +30,7 @@ window.__fakeDictate = (level) => {
 
 
 def _open(ctx, server):
-    page = ctx.new_page()
-    page.goto(server["base"] + "/")
-    page.wait_for_function("window.__rb && window.__rb.S && window.__rbVoice")
+    page = open_app(ctx, server["base"], "window.__rb && window.__rb.S && window.__rbVoice")
     page.evaluate(FAKE)
     page.locator("#btn-chat").click()
     expect(page.locator("#chat")).to_be_visible()
@@ -89,11 +88,8 @@ def test_with_only_voice_modes_whisper_the_mic_dictates_and_offers_the_accurate_
 def test_sending_while_dictating_keeps_what_you_were_still_saying(ctx, server):
     """Enter while Whisper is still writing out your last words: they go with the question, not into the
     emptied box afterwards (nor dropped)."""
-    import json
-    import urllib.request
-    req = urllib.request.Request(server["base"] + "/api/notes", method="POST", headers={"Content-Type": "application/json"},
-                                 data=json.dumps({"type": "note", "title": "Hall thrusters", "body": "Breathing mode."}).encode())
-    urllib.request.urlopen(req, timeout=30).close()  # the chat answers from the library
+    # the chat answers from the library
+    call(server["base"], "POST", "/api/notes", {"type": "note", "title": "Hall thrusters", "body": "Breathing mode."})
     page = _open(ctx, server)
     page.evaluate("localStorage.setItem('rb.chatMode', JSON.stringify('quick'))")
     page.evaluate("window.__fakeDictate('accurate')")

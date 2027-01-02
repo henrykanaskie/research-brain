@@ -11,11 +11,9 @@ Run:  python -m pytest -q tests/e2e/test_viewer_load_e2e.py
 from __future__ import annotations
 
 import io
-import json
 import os
 import sys
 import time
-import urllib.request
 from pathlib import Path
 
 import pytest
@@ -24,10 +22,10 @@ pytest.importorskip("playwright.sync_api")
 pytest.importorskip("reportlab")
 from playwright.sync_api import sync_playwright  # noqa: E402
 
-from rb_testserver import run_server  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from pdfvision_fixture import make_paper  # noqa: E402
+from rb_shared import call as _api, launch, library_server, send_pdf
 
 # the first page of a new viewer, drawn: well under this on a quiet machine (about 0.2 s); more room when the
 # tests run in parallel
@@ -43,27 +41,18 @@ new MutationObserver(() => {
 """
 
 
-def _api(base, method, path, body=None):
-    req = urllib.request.Request(base + path, method=method, headers={"Content-Type": "application/json"},
-                                 data=json.dumps(body).encode() if body is not None else None)
-    with urllib.request.urlopen(req, timeout=30) as r:
-        return json.loads(r.read() or b"null")
-
-
 def _paper(s, root, k):
-    import requests
     nid = _api(s.base, "POST", "/api/notes", {"type": "paper", "title": f"Hall thruster study {k}", "abstract": "A test."})["id"]
     pdf = make_paper(root / f"p{k}.pdf")
-    r = requests.post(s.base + f"/api/notes/{nid}/pdf", files={"file": (pdf.name, pdf.read_bytes(), "application/pdf")}, timeout=60)
-    assert r.ok, r.text
+    send_pdf(s.base, f"/api/notes/{nid}/pdf", pdf.read_bytes(), pdf.name)
     _api(s.base, "POST", "/api/notes", {"type": "fragment", "parent": nid, "quote": "thrust grows with power", "page": 1})
     return nid
 
 
 @pytest.fixture(scope="module")
 def srv(tmp_path_factory):
-    root = tmp_path_factory.mktemp("viewerload")
-    with run_server(root / "vault", env={"RB_WATCH": "0", "RB_CITES_ON_IMPORT": "0"}) as s:
+    root = tmp_path_factory.mktemp("root")
+    with library_server(tmp_path_factory) as s:
         s.ids = [_paper(s, root, k) for k in range(7)]
         yield s
 
@@ -77,16 +66,9 @@ def _wait(page, expr, timeout=20000):
     return False
 
 
-def _browser(pw):
-    try:
-        return pw.chromium.launch()
-    except Exception as e:  # noqa: BLE001
-        pytest.skip(f"no chromium for Playwright: {str(e).splitlines()[0]}")
-
-
 def _busy_context(b, srv, scheme="light"):
     """The app and five viewers open in one browser, each fully loaded."""
-    ctx = b.new_context(viewport={"width": 1300, "height": 850}, service_workers="block", color_scheme=scheme)
+    ctx = b.new_context(viewport={"width": 1300, "height": 850}, color_scheme=scheme)
     ctx.add_init_script(MARK_TIMES)
     app = ctx.new_page()
     app.goto(srv.base + "/")
@@ -103,7 +85,7 @@ def _busy_context(b, srv, scheme="light"):
 
 def test_a_new_viewer_opens_fast_with_the_app_and_five_viewers_open(srv):
     with sync_playwright() as pw:
-        b = _browser(pw)
+        b = launch(pw, "chromium")
         ctx, tabs = _busy_context(b, srv)
         # one live stream for the whole browser, not one per tab
         assert _wait(tabs[0], "window.RBEvents.live", 10000)
@@ -129,7 +111,7 @@ def test_a_new_viewer_opens_fast_with_the_app_and_five_viewers_open(srv):
 
 def test_events_reach_every_tab_after_the_tab_holding_the_stream_closes(srv):
     with sync_playwright() as pw:
-        b = _browser(pw)
+        b = launch(pw, "chromium")
         ctx, tabs = _busy_context(b, srv)
         lead = next(t for t in tabs if t.evaluate("window.RBEvents.leader"))
         lead.close()
@@ -163,8 +145,8 @@ def _dark_share(png: bytes) -> float:
 def test_the_viewer_never_shows_an_empty_dark_screen_while_the_pdf_loads(srv, scheme):
     pytest.importorskip("PIL")
     with sync_playwright() as pw:
-        b = _browser(pw)
-        ctx = b.new_context(viewport={"width": 1300, "height": 850}, service_workers="block", color_scheme=scheme)
+        b = launch(pw, "chromium")
+        ctx = b.new_context(viewport={"width": 1300, "height": 850}, color_scheme=scheme)
         ctx.add_init_script(MARK_TIMES)
 
         held = []  # the PDF held back for a while: a big PDF on a slow disk, the viewer has to show something

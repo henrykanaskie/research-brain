@@ -14,11 +14,10 @@ import pytest
 from rb_testserver import note_file, run_server
 
 from research_brain import fsio   # noqa: E402  (its read waits out the moment in which Windows holds a file being swapped in)
-from rb_shared import call as _call, any_chromium as browser  # noqa: E402,F401
+from rb_shared import any_chromium as browser, call as _call, watch_errors  # noqa: E402,F401
 
 try:
-    from playwright.sync_api import Error as PWError
-    from playwright.sync_api import expect, sync_playwright
+    from playwright.sync_api import expect
 except ImportError:  # pragma: no cover
     pytest.skip("playwright is not installed", allow_module_level=True)
 
@@ -51,8 +50,7 @@ def page(server, browser):
     ctx = browser.new_context(viewport={"width": 1400, "height": 900}, bypass_csp=True)
     ctx.grant_permissions(["clipboard-read", "clipboard-write"], origin=server["base"])
     p = ctx.new_page()
-    errors = []
-    p.on("pageerror", lambda e: errors.append(str(e)))
+    errors = watch_errors(p)
     p.set_default_timeout(15_000)
     p.goto(server["base"] + "/")
     p.wait_for_function("window.__rb && window.__rb.S.nodes.size >= 4 && window.__rbCite")

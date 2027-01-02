@@ -20,7 +20,6 @@ from __future__ import annotations
 import json
 import os
 import time
-import urllib.request
 from pathlib import Path
 
 import pytest
@@ -29,7 +28,8 @@ pytest.importorskip("playwright.sync_api")
 from playwright.sync_api import expect  # noqa: E402
 
 from rb_testserver import run_server  # noqa: E402
-from rb_shared import both_engines as browser  # noqa: E402,F401
+from rb_shared import both_engines as browser, call, no_repairs, show_answer, wait_true  # noqa: E402,F401
+from test_figure_paths_e2e import _cdn_ok as _python_ok
 
 SHOTS = os.environ.get("RB_E2E_SHOTS")
 READY = ("window.__rb && window.__rb.S && window.RBBlocks && window.RBBlocks.get('chart') && window.RBBlocks.get('slides')"
@@ -52,26 +52,14 @@ def srv(tmp_path_factory):
         yield s
 
 
-def _call(srv, method, path, body=None):
-    req = urllib.request.Request(srv.base + path, method=method, data=json.dumps(body).encode() if body is not None else None,
-                                 headers={"Content-Type": "application/json"})
-    with urllib.request.urlopen(req, timeout=30) as r:
-        return json.load(r)
-
-
 def _wait(page, expr, timeout=40_000):
-    end = time.monotonic() + timeout / 1000
-    while not page.evaluate(f"() => !!({expr})"):
-        if time.monotonic() > end:
-            raise AssertionError(f"timed out waiting for: {expr}")
-        page.wait_for_timeout(150)
+    wait_true(page, expr, timeout)
 
 
 def _open(browser, srv, width=1400):
-    ctx = browser.new_context(viewport={"width": width, "height": 1000}, service_workers="block", bypass_csp=True)
+    ctx = browser.new_context(viewport={"width": width, "height": 1000}, bypass_csp=True)
     ctx.set_default_timeout(30_000)
-    ctx.route("**/api/blocks/repair", lambda r: r.fulfill(json={"src": ""}))
-    ctx.route("**/api/blocks/polish", lambda r: r.fulfill(status=409, json={"detail": "off"}))
+    no_repairs(ctx)
     p = ctx.new_page()
     p.goto(srv.base + "/")
     _wait(p, READY)
@@ -81,13 +69,13 @@ def _open(browser, srv, width=1400):
 @pytest.fixture()
 def page(browser, srv):
     """A fresh browser on a library with no project style and Presentation as this device's default."""
-    _call(srv, "PUT", "/api/ui-state", {"state": {"projStyle": None, "figTarget": None}})
-    _call(srv, "PUT", "/api/settings", {"look": "presentation"})
+    call(srv.base, "PUT", "/api/ui-state", {"state": {"projStyle": None, "figTarget": None}})
+    call(srv.base, "PUT", "/api/settings", {"look": "presentation"})
     p = _open(browser, srv)
     yield p
     p.context.close()
-    _call(srv, "PUT", "/api/ui-state", {"state": {"projStyle": None, "figTarget": None}})
-    _call(srv, "PUT", "/api/settings", {"look": "presentation"})
+    call(srv.base, "PUT", "/api/ui-state", {"state": {"projStyle": None, "figTarget": None}})
+    call(srv.base, "PUT", "/api/settings", {"look": "presentation"})
 
 
 def _shot(page, name, loc=None):
@@ -99,9 +87,7 @@ def _shot(page, name, loc=None):
 
 
 def _show(page, md, n, width=640):
-    page.evaluate("""([md, w]) => { document.documentElement.style.setProperty('--chat-w', w + 'px');
-      const rb = window.__rb; rb.S.chat = [{ role: 'user', content: 'Figures please' }, { role: 'assistant', content: md, sources: [], passages: [] }];
-      if (document.querySelector('#chat').hidden) rb.openChat(); rb.renderChat(); }""", [md, width])
+    show_answer(page, md, "Figures please", width=width)
     _drawn(page, n)
     return page.locator("#chat-log .msg.assistant").last.locator(".md-visual")
 
@@ -140,7 +126,7 @@ def _server_project(srv, want=None):
     """The library's copy; with want (a dict of fields), waited for (a click's save is on its way)."""
     end = time.monotonic() + 10
     while True:
-        got = _call(srv, "GET", "/api/ui-state")["state"].get("projStyle")
+        got = call(srv.base, "GET", "/api/ui-state")["state"].get("projStyle")
         if want is None or (got and all(got.get(k) == v for k, v in want.items())) or time.monotonic() > end:
             return got
         time.sleep(0.1)
@@ -174,7 +160,7 @@ def test_a_style_is_locked_for_the_project_and_new_figures_are_drawn_in_it(page,
     page.keyboard.press("Escape")
 
     # this device's own default no longer decides: the project's look does, after a reload too
-    _call(srv, "PUT", "/api/settings", {"look": "expressive"})
+    call(srv.base, "PUT", "/api/settings", {"look": "expressive"})
     page.reload()
     _wait(page, READY)
     assert page.evaluate("() => window.RBLooks.current()") == "paper"
@@ -276,7 +262,7 @@ def test_changing_the_project_style_restyles_what_is_drawn(page, srv):
     _wait(page, "window.RBLooks.project().target.venue === 'ieee'")
     want = {"look": "expressive", "target": {"venue": "ieee", "col": "single"}, "theme": None, "locked": True}
     assert _server_project(srv, want) == want
-    assert _call(srv, "GET", "/api/settings")["look"] == "presentation"        # this device's own default is untouched
+    assert call(srv.base, "GET", "/api/settings")["look"] == "presentation"        # this device's own default is untouched
     page.keyboard.press("Escape")
     _drawn(page, 2)
     boxes = page.locator("#chat-log .msg.assistant").last.locator(".md-visual")
@@ -296,9 +282,7 @@ def test_a_new_deck_uses_the_projects_theme_and_its_figure_matches(page, srv, th
     from research_brain import slides_design as D
     t = D.THEMES[theme]
     _lock(page, "presentation", None, theme)
-    page.evaluate("""(a) => { const rb = window.__rb; if (document.querySelector('#chat').hidden) rb.openChat();
-      rb.S.chat = [{ role: 'user', content: 'Slides please' }, { role: 'assistant', content: a, sources: [], passages: [] }]; rb.renderChat(); }""",
-                  _block("chart", CHART) + "\n\n" + _block("slides", DECK) + "\n")
+    show_answer(page, _block("chart", CHART) + "\n\n" + _block("slides", DECK) + "\n", "Slides please")
     box = page.locator("#chat-log .msg.assistant .md-visual-slides")
     label = box.locator(".sl-look")
     expect(label).to_contain_text(f"{t['name']}, chosen for this project", timeout=30000)
@@ -328,9 +312,7 @@ def test_a_new_deck_uses_the_projects_theme_and_its_figure_matches(page, srv, th
 
 def test_changing_the_projects_theme_restyles_a_deck_without_a_look_of_its_own(page, srv):
     _lock(page, "presentation", None, "nature")
-    page.evaluate("""(a) => { const rb = window.__rb; if (document.querySelector('#chat').hidden) rb.openChat();
-      rb.S.chat = [{ role: 'user', content: 'Slides please' }, { role: 'assistant', content: a, sources: [], passages: [] }]; rb.renderChat(); }""",
-                  _block("slides", DECK) + "\n\n" + _block("slides", dict(DECK, template="@lab")) + "\n")
+    show_answer(page, _block("slides", DECK) + "\n\n" + _block("slides", dict(DECK, template="@lab")) + "\n", "Slides please")
     labels = page.locator("#chat-log .msg.assistant .md-visual-slides .sl-look")
     expect(labels.nth(0)).to_contain_text("Nature, chosen for this project", timeout=30000)
     expect(labels.nth(1)).to_contain_text("Lab", timeout=30000)                # a deck given its own look keeps it
@@ -393,7 +375,7 @@ def test_a_window_does_not_put_back_the_style_another_window_changed(page, srv, 
           Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' });
           document.dispatchEvent(new Event('visibilitychange')); }""", n)
         end = time.monotonic() + 30
-        while _call(srv, "GET", "/api/ui-state")["state"].get("threshold.sent-now") != n:
+        while call(srv.base, "GET", "/api/ui-state")["state"].get("threshold.sent-now") != n:
             assert time.monotonic() < end, "the window never sent its settings"
             page.wait_for_timeout(100)
 
@@ -405,11 +387,11 @@ def test_a_window_does_not_put_back_the_style_another_window_changed(page, srv, 
         _wait(page, "window.RBLooks.current() === 'paper'")
         # and what it took is not sent back as a change of its own (the library would be told what it already holds,
         # over whatever a third window saved meanwhile)
-        _call(srv, "PUT", "/api/ui-state", {"state": {"projStyle": dict(want, look="expressive")}})
+        call(srv.base, "PUT", "/api/ui-state", {"state": {"projStyle": dict(want, look="expressive")}})
         sends_now(8)
         assert _server_project(srv) == dict(want, look="expressive"), "the first window sent the style it had only read"
     finally:
-        _call(srv, "PUT", "/api/ui-state", {"state": {"threshold.sent-now": None}})
+        call(srv.base, "PUT", "/api/ui-state", {"state": {"threshold.sent-now": None}})
 
 
 def test_unlocking_gives_each_figure_its_own_choice_again(page, srv):
@@ -455,17 +437,6 @@ print("RC " + json.dumps({"size": mpl.rcParams["font.size"], "line": mpl.rcParam
 """
 
 
-def _python_ok() -> bool:
-    if (CACHE / "pyodide.js").exists() or any(CACHE.glob("*/pyodide.js")):
-        return True
-    try:
-        from research_brain import pyrun
-        urllib.request.urlopen(urllib.request.Request(pyrun.BASE + "pyodide-lock.json", method="HEAD"), timeout=8).close()
-        return True
-    except Exception:  # noqa: BLE001
-        return False
-
-
 @pytest.mark.timeout(600)
 def test_a_python_plot_is_drawn_in_the_project_style(browser, tmp_path_factory):
     if not _python_ok():
@@ -473,14 +444,13 @@ def test_a_python_plot_is_drawn_in_the_project_style(browser, tmp_path_factory):
     vault = tmp_path_factory.mktemp("projstyle-py") / "vault"
     CACHE.mkdir(parents=True, exist_ok=True)
     with run_server(vault, env={"RB_WATCH": "0", "RB_PYODIDE_DIR": str(CACHE)}, offline=False) as s:
-        ctx = browser.new_context(viewport={"width": 1300, "height": 1000}, service_workers="block")  # (the app's real policy)
+        ctx = browser.new_context(viewport={"width": 1300, "height": 1000})  # (the app's real policy)
         p = ctx.new_page()
         p.goto(s.base + "/")
         _wait(p, READY + " && window.RBRunCode")
-        _call(s, "PUT", "/api/settings", {"look": "expressive"})               # this device's default: not what is used
+        call(s.base, "PUT", "/api/settings", {"look": "expressive"})               # this device's default: not what is used
         p.evaluate("() => window.RBLooks.setProject({ look: 'paper', target: { venue: 'ieee', col: 'single' }, theme: null, locked: true })")
-        p.evaluate("""(a) => { const rb = window.__rb; if (document.querySelector('#chat').hidden) rb.openChat();
-          rb.S.chat = [{ role: 'user', content: 'code please' }, { role: 'assistant', content: a }]; rb.renderChat(); }""", f"```python\n{PLOT}\n```")
+        show_answer(p, f"```python\n{PLOT}\n```", "code please")
         p.locator("#chat-log .code-run").first.click()
         _wait(p, "document.querySelectorAll('#chat-log .rc-time').length >= 1", 300_000)
         out = p.locator("#chat-log .rc-out").first

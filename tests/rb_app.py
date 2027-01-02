@@ -10,6 +10,7 @@ For a real server process (a port, a browser), use rb_testserver.run_server inst
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import importlib
 import inspect
 import sys
@@ -72,6 +73,21 @@ def load_server(monkeypatch, tmp_path, *, fake_claude: bool = True, vault=None, 
         monkeypatch.setattr(srv.scholar, "s2_paper", lambda pid: None)
         monkeypatch.setattr(srv.citations, "_sleep", lambda s: None)
     return srv
+
+
+def load_client(monkeypatch, tmp_path, **env):
+    """(load_server(...), a client of it); its start-up work isn't done."""
+    from fastapi.testclient import TestClient
+    srv = load_server(monkeypatch, tmp_path, **env)
+    return srv, TestClient(srv.app)
+
+
+@contextlib.contextmanager
+def running(monkeypatch, tmp_path, **env):
+    """(load_server(...), a client of it), started, and stopped again at the end of the block."""
+    srv, client = load_client(monkeypatch, tmp_path, **env)
+    with client:
+        yield srv, client
 
 
 def add_note(client, **fields) -> str:

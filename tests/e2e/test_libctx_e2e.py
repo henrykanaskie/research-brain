@@ -11,16 +11,13 @@ from __future__ import annotations
 
 import base64
 import json
-import urllib.request
 
 import pytest
 
 pytest.importorskip("playwright.sync_api")
 pytest.importorskip("reportlab")
-requests = pytest.importorskip("requests")
-from playwright.sync_api import sync_playwright  # noqa: E402
 
-from rb_testserver import run_server  # noqa: E402
+from rb_shared import call, engine_page, library_server, send_pdf, wait_until  # noqa: E402
 
 ENGINES = ["chromium", "webkit"]
 
@@ -53,22 +50,17 @@ OPTICAL = [["Passive optical diagnostic of Hall thrusters", "", "1. Introduction
 
 
 def _paper(s, root, title, authors, year, pages, name):
-    req = urllib.request.Request(s.base + "/api/notes", method="POST", headers={"Content-Type": "application/json"},
-                                 data=json.dumps({"type": "paper", "title": title, "authors": authors, "year": year,
-                                                  "abstract": pages[0][-1]}).encode())
-    with urllib.request.urlopen(req, timeout=30) as r:
-        nid = json.loads(r.read())["id"]
+    nid = call(s.base, "POST", "/api/notes", {"type": "paper", "title": title, "authors": authors, "year": year,
+                                                  "abstract": pages[0][-1]})["id"]
     pdf = _pdf(root / f"{name}.pdf", pages)
-    r = requests.post(s.base + f"/api/notes/{nid}/pdf", files={"file": (f"{name}.pdf", pdf.read_bytes(), "application/pdf")},
-                      timeout=60)
-    assert r.ok, r.text
+    send_pdf(s.base, f"/api/notes/{nid}/pdf", pdf.read_bytes(), f"{name}.pdf")
     return nid
 
 
 @pytest.fixture(scope="module")
 def srv(tmp_path_factory):
-    root = tmp_path_factory.mktemp("libctx")
-    with run_server(root / "vault", env={"RB_WATCH": "0", "RB_CITES_ON_IMPORT": "0"}) as s:
+    root = tmp_path_factory.mktemp("root")
+    with library_server(tmp_path_factory) as s:
         s.eels = _paper(s, root, "Differential cross sections for electron impact excitation of xenon",
                         ["M A Khakoo", "S Trajmar"], 1996, EELS, "eels")
         s.opt = _paper(s, root, "Passive optical diagnostic of Hall thrusters", ["Yu-hui Chiu", "B Austin"], 2006,
@@ -77,6 +69,7 @@ def srv(tmp_path_factory):
 
 
 def _general(srv, question, history=(), **more):
+    requests = pytest.importorskip("requests")
     r = requests.post(srv.base + "/api/general/stream", json={"question": question, "history": list(history),
                                                               "web": False, **more}, timeout=60)
     assert r.ok, r.text
@@ -120,12 +113,8 @@ def test_a_read_request_is_answered_with_that_page(srv):
     assert not d.get("read")  # the read round never asks again
 
 
-def _wait(page, expr, timeout=30000):
-    for _ in range(timeout // 100):
-        if page.evaluate(expr):
-            return True
-        page.wait_for_timeout(100)
-    return False
+def _wait(page, expr, timeout=30_000):
+    return wait_until(page, expr, timeout)
 
 
 @pytest.mark.parametrize("scope", ["general", "library"])
@@ -142,13 +131,7 @@ def test_the_ais_read_request_is_a_round_of_the_same_answer_never_a_message_of_y
     fake2 = base64.urlsafe_b64encode(final.encode()).decode().rstrip("=")
     question = f"How did they measure it ({scope})? FAKE-ANSWER:{fake} FAKE-READ-ANSWER:{fake2}"
     url = "/api/general/stream" if scope == "general" else "/api/chat/stream"
-    with sync_playwright() as pw:
-        try:
-            b = getattr(pw, engine).launch()
-        except Exception as e:  # noqa: BLE001
-            pytest.skip(f"no {engine} for Playwright: {str(e).splitlines()[0]}")
-        page = b.new_context(viewport={"width": 1400, "height": 900}, service_workers="block").new_page()
-        page.add_init_script("localStorage.setItem('rb.chatMode', JSON.stringify('quick'))")
+    with engine_page(engine, init="localStorage.setItem('rb.chatMode', JSON.stringify('quick'))") as page:
         errors, bodies = [], []
         page.on("pageerror", lambda e: errors.append(str(e)))
         page.on("request", lambda r: bodies.append(r.post_data) if r.url.endswith(url) else None)
@@ -191,12 +174,11 @@ def test_the_ais_read_request_is_a_round_of_the_same_answer_never_a_message_of_y
         nxt = json.loads(bodies[-1])
         kept = f"/api/chats/{'general' if scope == 'general' else 'library'}"
         for _ in range(50):  # the answer is saved a moment after it is shown: not cut off by closing the browser
-            if len(requests.get(srv.base + kept, timeout=10).json()["messages"]) == 4:
+            if len(call(srv.base, "GET", kept)["messages"]) == 4:
                 break
             page.wait_for_timeout(100)
-        threads = requests.get(srv.base + "/api/chats", timeout=10).json()
-        b.close()
-    saved = requests.get(srv.base + kept, timeout=10).json()["messages"]
+        threads = call(srv.base, "GET", "/api/chats")
+    saved = call(srv.base, "GET", kept)["messages"]
     for st in (live, again):
         assert [m["role"] for m in st["chat"]] == ["user", "assistant"]
         assert st["users"] == 1  # only your question
@@ -226,19 +208,9 @@ def test_new_chat_while_the_remembered_one_is_still_loading_stays_new(srv, engin
     what a slow machine (or a busy test run) showed as extra messages above the answer. Held here until after
     New chat, so the order is certain."""
     old = [{"role": "user", "content": "Old question"}, {"role": "assistant", "content": "Old answer."}]
-    r = requests.put(srv.base + "/api/chats/general", json={"messages": old, "title": "General"}, timeout=10)
-    assert r.ok, r.text
+    call(srv.base, "PUT", "/api/chats/general", {"messages": old, "title": "General"})
     held = []
-    with sync_playwright() as pw:
-        try:
-            b = getattr(pw, engine).launch()
-        except Exception as e:  # noqa: BLE001
-            pytest.skip(f"no {engine} for Playwright: {str(e).splitlines()[0]}")
-        page = b.new_context(viewport={"width": 1400, "height": 900}, service_workers="block").new_page()
-        page.add_init_script("localStorage.setItem('rb.chatMode', JSON.stringify('quick'))")
-        errors = []
-        page.on("pageerror", lambda e: errors.append(str(e)))
-
+    with engine_page(engine, init="localStorage.setItem('rb.chatMode', JSON.stringify('quick'))") as page:
         def hold(route):
             if route.request.method == "GET":
                 held.append((route, route.fetch()))  # read now (the old conversation), answered after New chat
@@ -262,7 +234,6 @@ def test_new_chat_while_the_remembered_one_is_still_loading_stays_new(srv, engin
         page.wait_for_timeout(1500)
         chat = page.evaluate("window.__rb.S.chat.map((m) => m.content)")
         shown = page.locator("#chat-log").inner_text()
-        b.close()
     assert chat == [] and "Old question" not in shown, chat
-    assert requests.get(srv.base + "/api/chats/general", timeout=10).json()["messages"] == []
-    assert not errors, errors
+    assert call(srv.base, "GET", "/api/chats/general")["messages"] == []
+    assert not page.errors, page.errors

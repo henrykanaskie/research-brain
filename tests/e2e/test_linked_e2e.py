@@ -19,7 +19,7 @@ from pathlib import Path
 import pytest
 
 from rb_testserver import run_server
-from rb_shared import call_server as api  # noqa: E402,F401
+from rb_shared import call_server as api, watch_errors  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 FIX = ROOT / "tests" / "fixtures" / "linked"
@@ -256,8 +256,7 @@ def test_linked_paper_panel_and_citations(browser, server):
     ctx.route("**/*", lambda r: r.continue_() if r.request.url.startswith((server["base"], "data:", "blob:"))
               else (external.append(r.request.url), r.abort()))
     page = ctx.new_page()
-    errors = []
-    page.on("pageerror", lambda e: errors.append(str(e)))
+    errors = watch_errors(page)
     page.goto(server["base"] + f"/#note={nid}")
     page.wait_for_function("window.__rb && window.__rb.S.nodes && window.__rb.S.nodes.size > 0")
     expect(page.locator("#panel-type .kind-link svg")).to_be_attached()

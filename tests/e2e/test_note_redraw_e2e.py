@@ -12,15 +12,14 @@ pytest.importorskip("playwright.sync_api")
 from playwright.sync_api import expect  # noqa: E402
 
 from test_notes_e2e import _body, _call, _saved  # noqa: E402
+from rb_shared import open_app
 
 PAPER = {"type": "paper", "title": "A paper", "year": 2020, "authors": ["Smith"]}
 
 
 def _open(ctx, server, **fields):
     n = _call(server["base"], "POST", "/api/notes", {"type": "note", "title": "Flux", "body": "", **fields})
-    page = ctx.new_page()
-    page.goto(server["base"] + "/")
-    page.wait_for_function("window.__rb && window.__rb.openNote && window.NotesEditor && window.RBDrafts.lib && window.__rb.S.loaded")
+    page = open_app(ctx, server["base"], "window.__rb && window.__rb.openNote && window.NotesEditor && window.RBDrafts.lib && window.__rb.S.loaded")
     page.evaluate("id => window.__rb.openNote(id)", n["id"])
     expect(page.locator("#panel .title-wrap")).to_be_visible()
     page.wait_for_timeout(500)  # (the settings have loaded)

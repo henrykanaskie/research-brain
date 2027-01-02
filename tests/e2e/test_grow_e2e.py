@@ -10,20 +10,13 @@ import time
 import pytest
 
 from test_e2e import api, clear_vault, open_app
-from rb_shared import both_engines as browser  # noqa: E402,F401
+from rb_shared import both_engines as browser, wait_true  # noqa: E402,F401
 
 pw_api = pytest.importorskip("playwright.sync_api", reason="playwright is not installed")
 
 
-def _wait(page, expr, timeout=15000):
-    """page.wait_for_function by polling page.evaluate: in WebKit, wait_for_function's eval is sometimes refused by the
-    app's CSP even with bypass_csp (evaluate is not affected)."""
-    import time as _t
-    end = _t.monotonic() + timeout / 1000
-    while not page.evaluate(f"() => !!({expr})"):
-        if _t.monotonic() > end:
-            raise AssertionError(f"timed out waiting for: {expr}")
-        page.wait_for_timeout(100)
+def _wait(page, expr, timeout=15_000):
+    wait_true(page, expr, timeout)
 
 RECORD = """(main) => { const rb = window.__rb, S = rb.S; window.__grow = [];
   S.probeLink = (l, g) => { const a = l.source.id ?? l.source, b = l.target.id ?? l.target;

@@ -11,16 +11,14 @@ import base64
 import io
 import json
 import re
-import urllib.request
 import zlib
 
 import pytest
 
-from rb_testserver import run_server
-from rb_shared import both_engines as engine  # noqa: E402,F401
+from rb_shared import both_engines as engine, call, clean_pages, library_server, quick_chat  # noqa: E402,F401
 
 try:
-    from playwright.sync_api import expect, sync_playwright
+    from playwright.sync_api import expect
 except ImportError:  # pragma: no cover
     pytest.skip("playwright is not installed", allow_module_level=True)
 
@@ -39,13 +37,6 @@ FLOW = "flowchart LR\n  A[Measure] --> B[Fit]\n  B --> C[Report]"
 SVG = ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 100" width="200" height="100">'
        '<circle cx="50" cy="50" r="30" fill="#3E6FA8"/><text x="100" y="55" font-size="14">Plasma</text></svg>')
 
-WATCH = """
-window.__csp = [];
-document.addEventListener('securitypolicyviolation', (e) => {
-  window.__csp.push(e.violatedDirective + ' ' + (e.blockedURI || '') + ' ' + (e.sourceFile || '') + ':' + e.lineNumber);
-});
-"""
-
 
 def fence(lang: str, body) -> str:
     return f"```{lang}\n{body if isinstance(body, str) else json.dumps(body, indent=1)}\n```"
@@ -55,55 +46,21 @@ def ask_for(md: str) -> str:
     return "Draw it FAKE-ANSWER:" + base64.urlsafe_b64encode(md.encode()).decode()
 
 
-def _req(base, path, body=None, method="GET"):
-    req = urllib.request.Request(base + path, method=method, data=json.dumps(body).encode() if body is not None else None,
-                                 headers={"Content-Type": "application/json"})
-    with urllib.request.urlopen(req, timeout=30) as r:
-        return json.load(r)
-
-
 @pytest.fixture(scope="module")
 def srv(tmp_path_factory):
-    vault = tmp_path_factory.mktemp("figedit") / "vault"
-    with run_server(vault, env={"RB_WATCH": "0", "RB_CITES_ON_IMPORT": "0", "RB_FAKE_STREAM_DELAY": "0.02"}) as s:
-        _req(s.base, "/api/notes", {"type": "note", "title": "Hall thrusters", "body": "Breathing mode."}, "POST")
+    with library_server(tmp_path_factory, RB_FAKE_STREAM_DELAY="0.02") as s:
+        call(s.base, "POST", "/api/notes", {"type": "note", "title": "Hall thrusters", "body": "Breathing mode."})
         yield s
 
 
 @pytest.fixture()
 def page_in(engine, srv):
-    ctx = engine.new_context(viewport={"width": 1400, "height": 950}, accept_downloads=True)
-    ctx.set_default_timeout(30_000)
-    outside = []
-    ctx.route("**/*", lambda r: r.continue_() if r.request.url.startswith((srv.base, "data:", "blob:"))
-              else (outside.append(r.request.url), r.abort()))
-    ctx.add_init_script(WATCH)
-    pages = []
-
-    def make(path="/"):
-        p = ctx.new_page()
-        p.problems = []
-        p.on("pageerror", lambda e: p.problems.append(f"page error: {e}"))
-        p.on("console", lambda m: p.problems.append(f"console {m.type}: {m.text}") if m.type == "error" else None)
-        p.goto(srv.base + path)
-        p.wait_for_function("window.RBFigEdit && window.RBBlocks && window.RBBlocks.get('chart') && window.__rb && window.__rb.S")
-        p.engine = engine.name
-        p.ctx = ctx
-        pages.append(p)
-        return p
-    yield make
-    try:
-        for p in pages:
-            assert not p.problems, p.problems
-            assert p.evaluate("window.__csp") == [], p.evaluate("window.__csp")
-        assert not outside, f"the page tried to reach the network: {outside}"
-    finally:
-        ctx.close()
+    with clean_pages(engine, srv.base, "window.RBFigEdit && window.RBBlocks && window.RBBlocks.get('chart') && window.__rb && window.__rb.S") as open_page:
+        yield open_page
 
 
 def _ask(p, md):
-    p.evaluate("localStorage.setItem('rb.chatMode', JSON.stringify('quick'))")
-    p.click("#btn-chat")
+    quick_chat(p)
     p.fill("#chat-input", ask_for(md))
     p.click("#btn-chat-send")
     p.wait_for_function("() => !window.__rb.S.chatBusy", timeout=30_000)
@@ -155,7 +112,7 @@ def _png_dpi(png: bytes):
 
 
 def test_a_chart_made_ready_for_a_paper(page_in, srv):
-    _req(srv.base, "/api/chats/library", {"messages": []}, "PUT")
+    call(srv.base, "PUT", "/api/chats/library", {"messages": []})
     p = page_in()
     answer = _ask(p, f"The results:\n\n{fence('chart', CHART)}\n\nDone.")
     box = answer.locator(".md-visual-chart")
@@ -229,7 +186,7 @@ def test_a_chart_made_ready_for_a_paper(page_in, srv):
     # the chat is saved a moment after the edit (debounced): wait for it rather than read it at once
     import time as _t
     for _ in range(50):
-        saved = _req(srv.base, "/api/chats/library")
+        saved = call(srv.base, "GET", "/api/chats/library")
         if any("rbStyle" in (m.get("content") or "") for m in saved["messages"]):
             break
         _t.sleep(0.2)
@@ -253,7 +210,7 @@ def test_a_chart_made_ready_for_a_paper(page_in, srv):
 
 
 def test_a_diagram_restyled(page_in, srv):
-    _req(srv.base, "/api/chats/library", {"messages": []}, "PUT")
+    call(srv.base, "PUT", "/api/chats/library", {"messages": []})
     p = page_in()
     answer = _ask(p, f"The method:\n\n{fence('diagram', DIAGRAM)}\n\nDone.")
     box = answer.locator(".md-visual-diagram")
@@ -291,7 +248,7 @@ def test_a_diagram_restyled(page_in, srv):
 
 
 def test_mermaid_and_svg_figures(page_in, srv):
-    _req(srv.base, "/api/chats/library", {"messages": []}, "PUT")
+    call(srv.base, "PUT", "/api/chats/library", {"messages": []})
     p = page_in()
     answer = _ask(p, f"Seq:\n\n{fence('mermaid', SEQUENCE)}\n\nFlow:\n\n{fence('mermaid', FLOW)}\n\nArt:\n\n{fence('svg', SVG)}\n\nEnd.")
     expect(answer.locator(".md-visual .md-visual-fig svg, .md-visual .md-visual-fig img")).to_have_count(3)
@@ -337,7 +294,7 @@ def test_mermaid_and_svg_figures(page_in, srv):
 
 def test_the_style_in_a_block_survives_polish_and_rewrites(page_in, srv):
     """The style is data in the block: read back, kept by Polish (which may drop it), and junk an AI wrote is ignored."""
-    _req(srv.base, "/api/chats/library", {"messages": []}, "PUT")
+    call(srv.base, "PUT", "/api/chats/library", {"messages": []})
     p = page_in()
     r = p.evaluate("""() => {
       const F = window.RBFigEdit;
@@ -381,10 +338,10 @@ def test_the_style_in_a_block_survives_polish_and_rewrites(page_in, srv):
 
 
 def test_copy_as_image_and_slide_size(page_in, srv):
-    _req(srv.base, "/api/chats/library", {"messages": []}, "PUT")
+    call(srv.base, "PUT", "/api/chats/library", {"messages": []})
     p = page_in()
     if p.engine == "chromium":
-        p.ctx.grant_permissions(["clipboard-read", "clipboard-write"], origin=srv.base)
+        p.context.grant_permissions(["clipboard-read", "clipboard-write"], origin=srv.base)
     answer = _ask(p, f"The results:\n\n{fence('chart', CHART)}\n\nDone.")
     sheet = _open(answer.locator(".md-visual-chart"))
     _row(sheet, "Size").locator("select").select_option("slide")
@@ -469,7 +426,7 @@ def _png_pixel(png: bytes, x: int, y: int):
 
 
 def test_history_keys_and_focus_after_review(page_in, srv):
-    _req(srv.base, "/api/chats/library", {"messages": []}, "PUT")
+    call(srv.base, "PUT", "/api/chats/library", {"messages": []})
     p = page_in()
     answer = _ask(p, f"The results:\n\n{fence('chart', CHART)}\n\nDone.")
     box = answer.locator(".md-visual-chart")
@@ -562,7 +519,7 @@ FOLD = {"$schema": "https://vega.github.io/schema/vega-lite/v5.json", "title": "
 
 
 def test_renames_and_styles_never_lose_data_after_review(page_in, srv):
-    _req(srv.base, "/api/chats/library", {"messages": []}, "PUT")
+    call(srv.base, "PUT", "/api/chats/library", {"messages": []})
     p = page_in()
     # a series made by a fold renamed: both lines still drawn, the new name shown, the transform untouched
     styled = dict(FOLD, rbStyle={"text": {"Control": "Vehicle"}})
@@ -681,7 +638,7 @@ def test_sizes_exports_and_warnings_after_review(page_in, srv):
 def test_the_keyboard_stays_in_the_editor_while_it_draws(page_in, srv):
     """Two ways focus left the editor: a field rebuilt by a redraw (new series names after Reset) dropped focus to
     the page, and focus pulled to Save once the first drawing finished took it from a field you'd started typing in."""
-    _req(srv.base, "/api/chats/library", {"messages": []}, "PUT")
+    call(srv.base, "PUT", "/api/chats/library", {"messages": []})
     p = page_in()
     answer = _ask(p, f"The results:\n\n{fence('chart', CHART)}\n\nDone.")
     box = answer.locator(".md-visual-chart")
@@ -718,7 +675,7 @@ def test_the_keyboard_stays_in_the_editor_while_it_draws(page_in, srv):
 def test_the_unsaved_warning_survives_a_redraw_after_cancel(page_in, srv):
     """A choice made just before Cancel redraws the figure a moment later; that redraw rebuilt the status line and
     wiped the "Unsaved changes" warning, so the next Cancel threw the change away without a word (a CI flake)."""
-    _req(srv.base, "/api/chats/library", {"messages": []}, "PUT")
+    call(srv.base, "PUT", "/api/chats/library", {"messages": []})
     p = page_in()
     answer = _ask(p, f"The results:\n\n{fence('chart', CHART)}\n\nDone.")
     box = answer.locator(".md-visual-chart")
@@ -737,7 +694,7 @@ def test_the_unsaved_warning_survives_a_redraw_after_cancel(page_in, srv):
 
 
 def test_a_colour_being_typed_stays_while_a_renamed_series_is_drawn(page_in, srv):
-    _req(srv.base, "/api/chats/library", {"messages": []}, "PUT")
+    call(srv.base, "PUT", "/api/chats/library", {"messages": []})
     p = page_in()
     box = _ask(p, f"The results:\n\n{fence('chart', CHART)}\n\nDone.").locator(".md-visual-chart")
     expect(box.locator(".md-visual-fig svg").first).to_be_visible()

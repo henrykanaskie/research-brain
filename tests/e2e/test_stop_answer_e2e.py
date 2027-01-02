@@ -24,6 +24,7 @@ pytest.importorskip("playwright.sync_api")
 from playwright.sync_api import expect  # noqa: E402
 
 from rb_testserver import run_server  # noqa: E402
+from rb_shared import call, open_app
 
 FAKE = Path(__file__).resolve().parent.parent / "fake_claude_cli.py"
 pytestmark = pytest.mark.skipif(os.name != "posix", reason="the fake CLI is started through its #! line")
@@ -36,9 +37,8 @@ def server(tmp_path_factory):
     env = {"RB_FAKE_CLAUDE": "", "RB_CLAUDE_BIN": str(FAKE), "FAKECLI_LOG": str(log), "FAKECLI_DELAY": "0.08",
            "RB_AGENT": "claude", "RB_WATCH": "0", "RB_CITES_ON_IMPORT": "0", "RB_RESEARCH_LOOP": "native"}
     with run_server(root / "vault", env=env, log_path=root / "server.log") as s:
-        req = urllib.request.Request(s.base + "/api/notes", method="POST", headers={"Content-Type": "application/json"},
-                                     data=json.dumps({"type": "note", "title": "Hall thrusters", "body": "Breathing mode."}).encode())
-        urllib.request.urlopen(req, timeout=30).close()  # the library chat and Research need something to read
+        # the library chat and Research need something to read
+        call(s.base, "POST", "/api/notes", {"type": "note", "title": "Hall thrusters", "body": "Breathing mode."})
         yield {"base": s.base, "vault": root / "vault", "log": log, "srv": s}
 
 
@@ -87,12 +87,7 @@ def _b64(s: str) -> str:
 
 
 def _open(ctx, server, mode):
-    page = ctx.new_page()
-    page.errors = []
-    page.on("pageerror", lambda e: page.errors.append(str(e)))
-    page.add_init_script(f"localStorage.setItem('rb.chatMode', JSON.stringify({json.dumps('research' if mode == 'research' else 'quick')}))")
-    page.goto(server["base"] + "/")
-    page.wait_for_function("window.__rb && window.__rb.S")
+    page = open_app(ctx, server["base"], "window.__rb && window.__rb.S", init=f"localStorage.setItem('rb.chatMode', JSON.stringify({json.dumps('research' if mode == 'research' else 'quick')}))")
     page.locator("#btn-chat").click()
     expect(page.locator("#chat")).to_be_visible()
     scope = "general" if mode == "general" else "library"

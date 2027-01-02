@@ -13,7 +13,6 @@ Run:  python -m pytest -q tests/e2e/test_figure_layout_e2e.py
 from __future__ import annotations
 
 import json
-import time
 from pathlib import Path
 
 import pytest
@@ -21,7 +20,7 @@ import pytest
 pytest.importorskip("playwright.sync_api")
 from playwright.sync_api import sync_playwright  # noqa: E402
 
-from rb_testserver import run_server  # noqa: E402
+from rb_shared import launch, no_repairs, own_server as srv, show_answer, wait_true as _wait  # noqa: F401
 
 CASES = json.loads((Path(__file__).parent / "figure_layout_cases.json").read_text(encoding="utf-8"))
 WIDTHS = [380, 620]  # the chat's width: the narrow default, and widened
@@ -79,39 +78,19 @@ CHECK = r"""(root) => {
 }"""
 
 
-@pytest.fixture(scope="module")
-def srv(tmp_path_factory):
-    vault = tmp_path_factory.mktemp("figlayout") / "vault"
-    with run_server(vault, env={"RB_WATCH": "0", "RB_CITES_ON_IMPORT": "0"}) as s:
-        yield s
-
-
-def _wait(page, expr, timeout=30_000):
-    """Waits by polling page.evaluate (WebKit can refuse wait_for_function's eval under the app's CSP)."""
-    end = time.monotonic() + timeout / 1000
-    while not page.evaluate(f"() => !!({expr})"):
-        if time.monotonic() > end:
-            raise AssertionError(f"timed out waiting for: {expr}")
-        page.wait_for_timeout(150)
-
-
 @pytest.fixture(scope="module", params=["chromium", "webkit"])
 def pages(request, srv):
     """A page in this engine for each font (made when first asked for)."""
     with sync_playwright() as pw:
-        try:
-            b = getattr(pw, request.param).launch()
-        except Exception as e:  # noqa: BLE001
-            pytest.skip(f"no {request.param} for Playwright: {str(e).splitlines()[0]}")
+        b = launch(pw, request.param)
         made = {}
 
         def get(font):
             if font in made:
                 return made[font]
-            ctx = b.new_context(viewport={"width": 1400, "height": 1000}, service_workers="block", bypass_csp=True)
+            ctx = b.new_context(viewport={"width": 1400, "height": 1000}, bypass_csp=True)
             # a figure that fails is never sent to an AI to fix here: it shows as not drawn
-            ctx.route("**/api/blocks/repair", lambda r: r.fulfill(json={"src": ""}))
-            ctx.route("**/api/blocks/polish", lambda r: r.fulfill(status=409, json={"detail": "off"}))
+            no_repairs(ctx)
             css = _font_face(font)
             if css:
                 ctx.add_init_script("(() => { const add = () => { const st = document.createElement('style'); st.id = 'rb-test-font';"
@@ -149,9 +128,7 @@ def test_figures_have_no_overlaps_clipping_or_unreadable_text(pages, width, font
     for k in range(0, len(CASES), 8):
         part = CASES[k:k + 8]
         md = "\n\n".join(f"Figure {k + j + 1}\n\n```{c['lang']}\n{c['src']}\n```" for j, c in enumerate(part)) + "\n\nEnd."
-        page.evaluate("""([md, w]) => { document.documentElement.style.setProperty('--chat-w', w + 'px');
-          const rb = window.__rb; rb.S.chat = [{ role: 'user', content: 'Figures' }, { role: 'assistant', content: md }];
-          if (document.querySelector('#chat').hidden) rb.openChat(); rb.renderChat(); }""", [md, width])
+        show_answer(page, md, "Figures", width=width)
         last = "[...document.querySelectorAll('#chat-log .msg.assistant')].pop()"
         _wait(page, f"{last} && {last}.querySelectorAll('.md-visual').length === {len(part)}"
                     f" && !{last}.querySelector('.md-visual-wait, .md-visual-pending')")

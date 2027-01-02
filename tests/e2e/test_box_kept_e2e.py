@@ -14,14 +14,13 @@ pytest.importorskip("playwright.sync_api")
 from playwright.sync_api import expect  # noqa: E402
 
 from test_notes_e2e import _call  # noqa: E402
+from rb_shared import open_app
 
 READY = "window.__rb && window.__rb.openNote && window.__rb.S.loaded && window.RBDrafts.lib && window.__rb.topics && window.__rbMemory && window.__rbWeeks"
 
 
 def _page(ctx, server):
-    page = ctx.new_page()
-    page.goto(server["base"] + "/")
-    page.wait_for_function(READY)
+    page = open_app(ctx, server["base"], READY)
     page.wait_for_timeout(500)  # (the settings have loaded)
     return page
 

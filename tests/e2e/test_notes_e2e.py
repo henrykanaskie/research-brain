@@ -16,24 +16,15 @@ import pytest
 
 pytest.importorskip("playwright.sync_api")
 from playwright.sync_api import expect  # noqa: E402
-from rb_shared import call as _call  # noqa: E402,F401
+from rb_shared import call as _call, open_app  # noqa: E402,F401
+from test_data_safety_e2e import _body
 
 
 def _open(ctx, server, body=""):
     n = _call(server["base"], "POST", "/api/notes", {"type": "note", "title": "Outline test", "body": body})
-    page = ctx.new_page()
-    page.goto(server["base"] + "/")
-    page.wait_for_function("window.__rb && window.__rb.openNote && window.NotesEditor")
+    page = open_app(ctx, server["base"], "window.__rb && window.__rb.openNote && window.NotesEditor")
     page.evaluate("id => window.__rb.openNote(id)", n["id"])
     return page, n["id"]
-
-
-def _body(page):
-    ta = page.locator("#panel textarea.body-field")
-    if not ta.is_visible():
-        page.locator("#panel .section[data-sec='Notes'] .seg button", has_text="Edit").click()
-    expect(ta).to_be_visible()
-    return ta
 
 
 def _saved(page, server, nid, want):
@@ -138,9 +129,7 @@ def _jpeg() -> bytes:
 
 
 def test_import_dialog_notes_and_handwriting(ctx, server, tmp_path):
-    page = ctx.new_page()
-    page.goto(server["base"] + "/")
-    page.wait_for_function("window.__rbNoteImport && window.__rb && window.__rb.S && window.__rb.S.status")
+    page = open_app(ctx, server["base"], "window.__rbNoteImport && window.__rb && window.__rb.S && window.__rb.S.status")
     page.evaluate("window.__rbNoteImport.open()")
     dlg = page.locator(".ni-card")
     expect(dlg).to_be_visible()
@@ -165,9 +154,7 @@ def test_import_dialog_notes_and_handwriting(ctx, server, tmp_path):
 
 def test_a_task_far_inside_quotes_is_ticked_at_once(ctx, server):
     """Each quote mark more in front of a line that is no task doubled the time: forty of them froze the note."""
-    page = ctx.new_page()
-    page.goto(server["base"] + "/")
-    page.wait_for_function("window.NotesEditor")
+    page = open_app(ctx, server["base"], "window.NotesEditor")
     out = page.evaluate("""() => { const t = performance.now(), q = '> '.repeat(40);
         const got = [NotesEditor.toggleTask(q + 'x\\n' + q + '- [ ] y\\n>- [x] z', 0), NotesEditor.toggleTask('>- [x] z\\n> - [ ] w', 1)];
         return { got, ms: performance.now() - t }; }""")

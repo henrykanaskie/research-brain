@@ -25,10 +25,9 @@ import re
 import pytest
 
 pytest.importorskip("playwright.sync_api")
-from playwright.sync_api import sync_playwright  # noqa: E402
 
-from rb_testserver import run_server  # noqa: E402
 from test_chart_correctness_e2e import MARKS  # noqa: E402
+from rb_shared import app_page, own_server as srv, stay_home, wait_true  # noqa: F401
 
 CHART = {"kind": "line", "title": "Thrust rises with voltage",
          "data": [{"V": 150, "T": 41.2}, {"V": 200, "T": 55.7}, {"V": 250, "T": 68}],
@@ -66,43 +65,18 @@ CASES = {
 }
 
 
-@pytest.fixture(scope="module")
-def srv(tmp_path_factory):
-    vault = tmp_path_factory.mktemp("figtable") / "vault"
-    with run_server(vault, env={"RB_WATCH": "0", "RB_CITES_ON_IMPORT": "0"}) as s:
-        yield s
-
-
 def _wait(page, expr, timeout=20_000):
-    import time
-    end = time.monotonic() + timeout / 1000
-    while True:
-        if page.evaluate(f"() => !!({expr})"):
-            return
-        if time.monotonic() > end:
-            raise AssertionError(f"timed out waiting for: {expr}")
-        page.wait_for_timeout(80)
+    wait_true(page, expr, timeout)
 
 
 @pytest.fixture(scope="module", params=["chromium", "webkit"])
 def page(request, srv):
-    with sync_playwright() as pw:
-        try:
-            b = getattr(pw, request.param).launch()
-        except Exception as e:  # noqa: BLE001
-            pytest.skip(f"no {request.param} for Playwright: {str(e).splitlines()[0]}")
-        ctx = b.new_context(viewport={"width": 1400, "height": 950}, service_workers="block")
-        ctx.route("**/*", lambda r: r.continue_() if r.request.url.startswith((srv.base, "data:", "blob:")) else r.abort())
-        p = ctx.new_page()
-        p.problems = []
-        p.on("pageerror", lambda e: p.problems.append(f"page error: {e}"))
-        p.goto(srv.base + "/")
-        _wait(p, "window.RBFigures && window.RBFigEdit && window.RBBlocks && window.RBBlocks.get('chart') && window.__rb && window.__rb.S")
+    with app_page(request.param, srv.base, "window.RBFigures && window.RBFigEdit && window.RBBlocks && window.RBBlocks.get('chart') && window.__rb && window.__rb.S",
+                  20_000, height=950, before=lambda ctx: stay_home(ctx, srv.base)) as p:
         p.evaluate("""() => { window.__clip = null;
           Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: (t) => { window.__clip = t; return Promise.resolve(); } } }); }""")
         yield p
-        assert not p.problems, p.problems
-        b.close()
+        assert not p.errors, p.errors
 
 
 def _show(page, block, lang="chart"):

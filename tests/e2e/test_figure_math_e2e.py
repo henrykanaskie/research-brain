@@ -8,6 +8,7 @@ Run:  python -m pytest -q tests/e2e/test_figure_math_e2e.py
 from __future__ import annotations
 
 import pytest
+from rb_shared import open_app
 
 pytest.importorskip("playwright.sync_api")
 
@@ -96,9 +97,7 @@ def test_words_and_maths_in_a_label_do_not_overlap_in_the_looks_font(ctx, server
            '<style data-rb-look="presentation">text,tspan{font-family:"Helvetica Neue",Helvetica,Arial,sans-serif}text{font-weight:600}</style>'
            '<text x="40" y="60" font-size="15">$N$: gas atoms per cubic metre, $v$: electron speed, 1 Td $= 10^{-21}$ V m²</text>'
            '<text x="450" y="140" font-size="15" text-anchor="middle">$e$: charge, $m$: mass, $v$: speed of one electron</text></svg>')
-    page = ctx.new_page()
-    page.goto(server["base"] + "/")
-    page.wait_for_function("window.RBFigMath")
+    page = open_app(ctx, server["base"], "window.RBFigMath")
     out = page.evaluate("(s) => window.RBFigMath.svg(s)", svg)
     rows = page.evaluate("""(s) => { const box = document.createElement('div'); box.style.cssText = 'all:initial;position:fixed;left:0;top:0;width:900px';
       // read as the picture reads it (as XML), and kept apart from the app's own styles
