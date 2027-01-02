@@ -19,7 +19,7 @@ from types import SimpleNamespace
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
-from . import finder, metadata
+from . import lookup, finder, metadata
 
 router = APIRouter()
 ctx = SimpleNamespace(store=None, publish=None, match_question=None)
@@ -98,10 +98,7 @@ def api_finder_added(iid: str, body: AddedIn):
     item = next((i for i in finder.load(ctx.store)["items"] if i["id"] == iid), None)
     if item is None:
         raise HTTPException(404, "No such paper on deck")
-    try:
-        ctx.store.get(body.note_id)
-    except KeyError:
-        raise HTTPException(404, "No such note")
+    lookup.note(ctx.store, body.note_id, "No such note")
     c = item.get("free_copy") or {}
     if not c.get("url"):
         return {"free_copy": False}

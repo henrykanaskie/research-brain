@@ -45,6 +45,7 @@ from .pdftext import PdfLimit, extract, guess_title, why_unreadable
 from . import programs_api
 from . import safety_api
 from . import unfinished
+from . import lookup
 from . import snapshots
 from . import region_edit
 from . import subsections as subsections_mod
@@ -269,10 +270,7 @@ SYSTEM = ("You are an expert research mentor helping a graduate student (machine
 
 # ---------------------------------------------------------------- helpers
 def _get(nid: str) -> dict:
-    try:
-        return store.get(nid)
-    except KeyError:
-        raise HTTPException(404, f"No note with id '{nid}'")
+    return lookup.note(store, nid)
 
 
 def _fulltext(nid: str) -> str:

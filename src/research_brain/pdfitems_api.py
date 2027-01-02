@@ -19,7 +19,7 @@ from types import SimpleNamespace
 
 from fastapi import APIRouter, HTTPException, Response
 
-from . import pdfitems, pdftext
+from . import lookup, pdfitems, pdftext
 
 router = APIRouter()
 ctx = SimpleNamespace(store=None)
@@ -31,13 +31,7 @@ def install(app, *, store) -> None:
 
 
 def _paper(nid: str) -> dict:
-    try:
-        n = ctx.store.get(nid)
-    except KeyError:
-        raise HTTPException(404, f"No note with id '{nid}'")
-    if n.get("type") != "paper":
-        raise HTTPException(400, "Only a paper has tables and equations to show.")
-    return n
+    return lookup.paper(ctx.store, nid, "Only a paper has tables and equations to show.")
 
 
 def _state(nid: str, build: bool) -> dict:

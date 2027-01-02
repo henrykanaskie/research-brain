@@ -18,7 +18,7 @@ from types import SimpleNamespace
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
-from . import privacy
+from . import lookup, privacy
 
 router = APIRouter()
 ctx = SimpleNamespace(store=None, with_extras=None, publish=None)
@@ -105,10 +105,7 @@ def api_privacy_log(limit: int = 200):
 
 @router.post("/api/notes/{nid}/privacy")
 def api_note_privacy(nid: str, body: NotePrivacyIn):
-    try:
-        ctx.store.get(nid)
-    except KeyError:
-        raise HTTPException(404, f"No note with id '{nid}'")
+    lookup.note(ctx.store, nid)
     note = ctx.store.update(nid, {"private": body.private})
     privacy.refresh()
     if ctx.publish:

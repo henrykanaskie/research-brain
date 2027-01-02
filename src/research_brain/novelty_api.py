@@ -24,7 +24,7 @@ from fastapi import APIRouter, HTTPException
 from fastapi.responses import Response
 from pydantic import BaseModel
 
-from . import metadata, novelty, runrecord
+from . import lookup, metadata, novelty, runrecord
 
 router = APIRouter()
 ctx = SimpleNamespace(store=None, publish=None, ask=None, agent=None, embedder=None, chunk_index=None,
@@ -40,10 +40,7 @@ def install(app, *, store, publish=None, ask=None, agent=None, embedder=None, ch
 
 
 def _note(nid: str) -> dict:
-    try:
-        return ctx.store.get(nid)
-    except KeyError:
-        raise HTTPException(404, "No such note")
+    return lookup.note(ctx.store, nid, "No such note")
 
 
 def _access(n: dict | None) -> dict:

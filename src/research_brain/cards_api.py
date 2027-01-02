@@ -24,6 +24,7 @@ from fastapi import APIRouter, HTTPException
 from fastapi.responses import Response
 from pydantic import BaseModel
 
+from . import lookup
 from . import applog, cards, units, versions
 
 router = APIRouter()
@@ -47,13 +48,7 @@ def _privacy():
 
 
 def _paper(pid: str) -> dict:
-    try:
-        n = ctx.store.get(pid)
-    except KeyError:
-        raise HTTPException(404, f"No note with id '{pid}'")
-    if n["type"] != "paper":
-        raise HTTPException(400, "Idea cards belong to papers")
-    return n
+    return lookup.paper(ctx.store, pid, "Idea cards belong to papers")
 
 
 def _fulltext(pid: str) -> str:

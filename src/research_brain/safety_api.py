@@ -36,7 +36,7 @@ from fastapi import APIRouter, HTTPException
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
-from . import applog, fsio, netgate, versions
+from . import applog, fsio, lookup, netgate, versions
 from .memory import MemoryError as _MemoryError
 
 router = APIRouter()
@@ -118,10 +118,7 @@ def guard_save(old: dict, body: dict):
 
 # ---------------------------------------------------------------- versions
 def _note(nid: str) -> dict:
-    try:
-        return ctx.store.get(nid)
-    except KeyError:
-        raise HTTPException(404, "No such note")
+    return lookup.note(ctx.store, nid, "No such note")
 
 
 @router.get("/api/notes/{nid}/versions")

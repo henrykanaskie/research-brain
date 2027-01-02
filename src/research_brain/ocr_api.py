@@ -27,7 +27,7 @@ from types import SimpleNamespace
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
-from . import applog, ocr, paths
+from . import applog, lookup, ocr, paths
 from .store import now_iso
 
 router = APIRouter()
@@ -312,13 +312,7 @@ def api_set_ocr(body: OcrIn):
 
 
 def _paper(nid: str) -> dict:
-    try:
-        n = ctx.store.get(nid)
-    except KeyError:
-        raise HTTPException(404, f"No note with id '{nid}'")
-    if n.get("type") != "paper":
-        raise HTTPException(400, "Only a paper's PDF can have its text recognised.")
-    return n
+    return lookup.paper(ctx.store, nid, "Only a paper's PDF can have its text recognised.")
 
 
 def _status(nid: str) -> dict:
