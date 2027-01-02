@@ -28,7 +28,7 @@ import urllib.request
 from pathlib import Path
 
 from . import fsio, netgate, paths
-from .updates import sha256_of
+from .fsio import sha256
 
 VERSION = "314.0.8"  # Pyodide, Python 3.14.2
 BASE = f"https://cdn.jsdelivr.net/pyodide/v{VERSION}/full/"
@@ -136,7 +136,7 @@ def _install() -> None:
         done = 0
         for name, (sha, size) in CORE.items():
             p = d / name
-            if p.is_file() and p.stat().st_size == size and sha256_of(p) == sha:
+            if p.is_file() and p.stat().st_size == size and sha256(p) == sha:
                 done += size
                 continue
 
