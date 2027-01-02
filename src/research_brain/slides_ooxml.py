@@ -74,8 +74,8 @@ def picture_url(blob: bytes, max_px: int = 1800) -> str | None:
         return _by_blob[h]
     url = None
     try:
+        from PIL import Image
         if blob[:8] == b"\x89PNG\r\n\x1a\n" or blob[:3] == b"\xff\xd8\xff" or blob[:6] in (b"GIF87a", b"GIF89a"):
-            from PIL import Image
             im = Image.open(io.BytesIO(blob))
             if im.width <= max_px and len(blob) < 3_000_000:
                 mime = "image/png" if blob[:4] == b"\x89PNG" else ("image/gif" if blob[:3] == b"GIF" else "image/jpeg")
@@ -83,9 +83,8 @@ def picture_url(blob: bytes, max_px: int = 1800) -> str | None:
             else:
                 url = _convert(im, max_px)
         elif blob.lstrip()[:5] in (b"<?xml", b"<svg ") or b"<svg" in blob[:400]:
-            url = None  # never served (a picture that could run script); PowerPoint keeps a PNG copy beside it
+            pass  # never served (a picture that could run script); PowerPoint keeps a PNG copy beside it
         else:
-            from PIL import Image
             im = Image.open(io.BytesIO(blob))  # TIFF, BMP, WMF/EMF where Pillow can read them
             im.load()
             url = _convert(im, max_px)
@@ -99,38 +98,48 @@ def _convert(im, max_px: int) -> str:
     if im.width > max_px:
         im = im.resize((max_px, max(1, round(im.height * max_px / im.width))))
     alpha = im.mode in ("RGBA", "LA", "PA") or (im.mode == "P" and "transparency" in im.info)
+    return _keep_image(im.convert("RGBA" if alpha else "RGB"))
+
+
+def _keep_image(im) -> str:
+    """The URL of an RGBA picture (kept as a PNG) or of an RGB one (as a JPEG)."""
     buf = io.BytesIO()
-    if alpha:
-        im.convert("RGBA").save(buf, "PNG", optimize=True)
+    if im.mode == "RGBA":
+        im.save(buf, "PNG", optimize=True)
         return _keep("image/png", buf.getvalue(), "png")
-    im.convert("RGB").save(buf, "JPEG", quality=86)
+    im.save(buf, "JPEG", quality=86)
     return _keep("image/jpeg", buf.getvalue(), "jpeg")
 
 
-_duo: dict = {}
+_recoloured: dict = {}
 
 
-def _duotone(blob: bytes, dark: str, light: str) -> str | None:
-    """A picture recoloured from one colour (its darks) to another (its lights), as PowerPoint's duotone."""
-    key = (hashlib.sha1(blob).hexdigest(), dark, light)
-    if key in _duo:
-        return _duo[key]
+def _recolour(blob: bytes, how: tuple, change) -> str | None:
+    """The URL of a picture (at most 1600 px wide) as change(im) recolours it; how names the change, so that it is
+    made once. None when it can't be read."""
+    key = (hashlib.sha1(blob).hexdigest(), *how)
+    if key in _recoloured:
+        return _recoloured[key]
     url = None
     try:
-        from PIL import Image, ImageOps
+        from PIL import Image
         im = Image.open(io.BytesIO(blob))
         im.load()
         if im.width > 1600:
             im = im.resize((1600, max(1, round(im.height * 1600 / im.width))))
-        g = im.convert("L")
-        out = ImageOps.colorize(g, "#" + dark, "#" + light)
-        buf = io.BytesIO()
-        out.convert("RGB").save(buf, "JPEG", quality=86)
-        url = _keep("image/jpeg", buf.getvalue(), "jpeg")
+        url = _keep_image(change(im))
     except Exception:
-        url = None
-    _duo[key] = url
+        pass
+    _recoloured[key] = url
     return url
+
+
+def _duotone(blob: bytes, dark: str, light: str) -> str | None:
+    """A picture recoloured from one colour (its darks) to another (its lights), as PowerPoint's duotone."""
+    def change(im):
+        from PIL import ImageOps
+        return ImageOps.colorize(im.convert("L"), "#" + dark, "#" + light).convert("RGB")
+    return _recolour(blob, (dark, light), change)
 
 
 def font_url(data: bytes) -> str:
@@ -146,6 +155,18 @@ SYS = {"windowText": "000000", "window": "FFFFFF", "btnFace": "F0F0F0", "highlig
 
 def _local(tag) -> str:
     return tag.split("}")[1] if isinstance(tag, str) and "}" in tag else str(tag)
+
+
+def _int(el, key: str, default: int = 0) -> int:
+    """A whole-number attribute of an element: the default without one, or when it is not a number."""
+    try:
+        return int(el.get(key) or default) if el is not None else default
+    except ValueError:
+        return default
+
+
+def _on(v) -> bool:
+    return v in ("1", "true")
 
 
 def _hex(r: float, g: float, b: float) -> str:
@@ -244,9 +265,8 @@ class Ctx:
             elif t == "prstClr":
                 base = PRESET.get(c.get("val") or "")
             elif t == "scrgbClr":
-                lin = lambda v: 255 * (12.92 * v if v <= 0.0031308 else 1.055 * v ** (1 / 2.4) - 0.055)
                 try:
-                    base = _hex(*(lin(int(c.get(k, "0")) / 100000) for k in ("r", "g", "b")))
+                    base = _hex(*(_gamma(int(c.get(k, "0")) / 100000) for k in ("r", "g", "b")))
                 except ValueError:
                     base = None
             elif t == "hslClr":
@@ -282,10 +302,7 @@ class Deck:
         self._themes: dict = {}
         el = prs.part._element
         self.default_style = el.find(f"{P}defaultTextStyle")
-        try:
-            self.first_number = int(el.get("firstSlideNum") or 1)
-        except ValueError:
-            self.first_number = 1
+        self.first_number = _int(el, "firstSlideNum", 1)
         self.fonts_used: set[str] = set()
 
     def theme(self, master) -> dict:
@@ -340,21 +357,16 @@ class Deck:
 
 
 def _clrmap(el) -> dict | None:
-    if el is None:
-        return None
-    return {k: v for k, v in el.attrib.items()}
+    return dict(el.attrib) if el is not None else None
 
 
 def _ph(el):
     """The p:ph of a shape element, else None."""
-    nv = None
     for tag in ("nvSpPr", "nvPicPr", "nvGraphicFramePr", "nvCxnSpPr", "nvGrpSpPr"):
         nv = el.find(f"{P}{tag}")
         if nv is not None:
-            break
-    if nv is None:
-        return None
-    return nv.find(f"{P}nvPr/{P}ph")
+            return nv.find(f"{P}nvPr/{P}ph")
+    return None
 
 
 TITLES = ("title", "ctrTitle")
@@ -427,43 +439,24 @@ def _blip_url(blip, related, cx: "Ctx", ph=None) -> str | None:
         return None
 
 
-_lums: dict = {}
-
-
 def _lum(blob: bytes, bright: float, contrast: float, gray: bool = False) -> str | None:
     """A picture made lighter or darker and flatter or harsher (a:lum bright, contrast), as PowerPoint's Picture
     Corrections: the contrast about middle grey, then the brightness towards white (or black)."""
-    key = (hashlib.sha1(blob).hexdigest(), round(bright, 3), round(contrast, 3), gray)
-    if key in _lums:
-        return _lums[key]
-    url = None
-    try:
-        from PIL import Image
-        im = Image.open(io.BytesIO(blob))
-        im.load()
-        if im.width > 1600:
-            im = im.resize((1600, max(1, round(im.height * 1600 / im.width))))
+    c = max(0.0, 1 + contrast) if contrast <= 0 else 1 / max(0.02, 1 - contrast)
+
+    def f(v):
+        x = (v / 255 - 0.5) * c + 0.5
+        x = x + bright * (1 - x) if bright >= 0 else x * (1 + bright)
+        return max(0, min(255, round(x * 255)))
+
+    def change(im):
         alpha = im.convert("RGBA").getchannel("A") if (im.mode in ("RGBA", "LA", "PA") or "transparency" in im.info) else None
         rgb = im.convert("L").convert("RGB") if gray else im.convert("RGB")
-        c = max(0.0, 1 + contrast) if contrast <= 0 else 1 / max(0.02, 1 - contrast)
-
-        def f(v):
-            x = (v / 255 - 0.5) * c + 0.5
-            x = x + bright * (1 - x) if bright >= 0 else x * (1 + bright)
-            return max(0, min(255, round(x * 255)))
         rgb = rgb.point([f(v) for v in range(256)] * 3)
-        buf = io.BytesIO()
         if alpha is not None:
             rgb.putalpha(alpha)
-            rgb.save(buf, "PNG", optimize=True)
-            url = _keep("image/png", buf.getvalue(), "png")
-        else:
-            rgb.save(buf, "JPEG", quality=86)
-            url = _keep("image/jpeg", buf.getvalue(), "jpeg")
-    except Exception:
-        url = None
-    _lums[key] = url
-    return url
+        return rgb
+    return _recolour(blob, (round(bright, 3), round(contrast, 3), gray), change)
 
 
 def _tile(blob: bytes, tile, k: float) -> dict:
@@ -489,15 +482,19 @@ def _path_gradient(path, tile=None) -> dict:
     a:tileRect says; between them each colour is a circle that shrinks from that one towards the focus (so from a
     corner the colours reach as far along the long side as along the short one). The colours are mixed as sRGB.
     The page (static/slides.js radial) and the PDF (app/slides_pdf.py) draw it from this one point."""
-    out = []
-    ftr = path.find(f"{A}fillToRect")
-    for key in ("l", "t", "r", "b"):
-        try:
-            out.append(int(ftr.get(key) or 0) / 100000 if ftr is not None else 0.0)
-        except ValueError:
-            out.append(0.0)
-    fl, ft, fr, fb = out
+    rect = path.find(f"{A}fillToRect")
+    fl, ft, fr, fb = (_int(rect, k) / 100000 for k in ("l", "t", "r", "b"))
     return {"at": [round((fl + (1 - fr)) / 2, 4), round((ft + (1 - fb)) / 2, 4)]}
+
+
+def _see_through(blip, pr: dict) -> None:
+    """How see-through a picture is (a:alphaModFix), as pr["alpha"]."""
+    a = blip.find(f"{A}alphaModFix")
+    if a is not None:
+        try:
+            pr["alpha"] = int(a.get("amt") or 100000) / 100000
+        except ValueError:
+            pass
 
 
 def fill_of(el, cx: Ctx, ph=None, part=None):
@@ -505,11 +502,8 @@ def fill_of(el, cx: Ctx, ph=None, part=None):
     {fill, grad?, img?}."""
     if el is None:
         return None
-    if _local(el.tag) in ("solidFill", "gradFill", "blipFill", "noFill", "pattFill", "grpFill"):
-        items = [el]
-    else:
-        items = list(el)
-    for f in items:
+    alone = _local(el.tag) in ("solidFill", "gradFill", "blipFill", "noFill", "pattFill", "grpFill")
+    for f in [el] if alone else el:
         t = _local(f.tag)
         if t == "noFill":
             return {}
@@ -521,22 +515,12 @@ def fill_of(el, cx: Ctx, ph=None, part=None):
             for gs in f.iter(f"{A}gs"):
                 c = cx.color(gs, ph)
                 if c:
-                    try:
-                        pos = int(gs.get("pos") or 0) / 1000
-                    except ValueError:
-                        pos = 0
-                    stops.append((pos, css_color(c)))
+                    stops.append((_int(gs, "pos") / 1000, css_color(c)))
             if not stops:
                 return {}
             stops.sort()
-            lin, path = f.find(f"{A}lin"), f.find(f"{A}path")
-            ang = 0.0
-            if lin is not None:
-                try:
-                    ang = int(lin.get("ang") or 0) / 60000
-                except ValueError:
-                    ang = 0.0
-            g = {"angle": ang, "to": stops[-1][1], "stops": [f"{c} {p:.1f}%" for p, c in stops]}
+            path = f.find(f"{A}path")
+            g = {"angle": _int(f.find(f"{A}lin"), "ang") / 60000, "to": stops[-1][1], "stops": [f"{c} {p:.1f}%" for p, c in stops]}
             if path is not None:
                 g["radial"] = True
                 g.update(_path_gradient(path, f.find(f"{A}tileRect")))
@@ -548,13 +532,8 @@ def fill_of(el, cx: Ctx, ph=None, part=None):
             if rid and part is not None:
                 url = _blip_url(blip, part.related_part, cx, ph)
             out = {"img": url} if url else {}
-            if blip is not None and url:
-                a = blip.find(f"{A}alphaModFix")
-                if a is not None:
-                    try:
-                        out["alpha"] = int(a.get("amt") or 100000) / 100000
-                    except ValueError:
-                        pass
+            if url:
+                _see_through(blip, out)
             if f.find(f"{A}tile") is not None:
                 out["tile"] = True
                 if url and rid and part is not None:
@@ -574,23 +553,21 @@ def fill_of(el, cx: Ctx, ph=None, part=None):
     return None
 
 
-def _ref_color(ref, cx: Ctx):
-    return cx.color(ref) if ref is not None else None
+def _theme_fill(ref, cx: Ctx, part) -> dict | None:
+    """The fill a style's reference (a:fillRef, p:bgRef) names in the theme, {} when the theme has none there."""
+    idx = _int(ref, "idx")
+    entry = _style_entry(cx.theme["bgfills"] if idx >= 1000 else cx.theme["fills"], idx)
+    return fill_of(entry, cx, ph=cx.color(ref), part=cx.theme.get("part") or part) if entry is not None else {}
 
 
 def shape_fill(sp_pr, style, cx: Ctx, part, inherited=None):
     f = fill_of(sp_pr, cx, part=part)
-    if f is None and inherited is not None:
+    if f is None:
         f = inherited
     if f is None and style is not None:
         ref = style.find(f"{A}fillRef")
         if ref is not None:
-            try:
-                idx = int(ref.get("idx") or 0)
-            except ValueError:
-                idx = 0
-            entry = _style_entry(cx.theme["bgfills"] if idx >= 1000 else cx.theme["fills"], idx)
-            f = fill_of(entry, cx, ph=_ref_color(ref, cx), part=cx.theme.get("part") or part) if entry is not None else {}
+            f = _theme_fill(ref, cx, part)
     return f or {}
 
 
@@ -607,13 +584,9 @@ def line_of(sp_pr, style, cx: Ctx, inherited=None) -> dict:
     if style is not None:
         ref = style.find(f"{A}lnRef")
         if ref is not None:
-            try:
-                idx = int(ref.get("idx") or 0)
-            except ValueError:
-                idx = 0
-            entry = _style_entry(cx.theme["lines"], idx)
+            entry = _style_entry(cx.theme["lines"], _int(ref, "idx"))
             if entry is not None:
-                base = _ln(entry, cx, _ref_color(ref, cx))
+                base = _ln(entry, cx, cx.color(ref))
     if ln is None:
         return base
     own = _ln(ln, cx, None)
@@ -621,6 +594,21 @@ def line_of(sp_pr, style, cx: Ctx, inherited=None) -> dict:
         return {}
     out = {**base, **{k: v for k, v in own.items() if v is not None}}
     return out if out.get("color") else {}
+
+
+def _pictured(pr: dict, fill: dict) -> None:
+    """A fill's picture (fill_of) on a primitive, with how it is tiled."""
+    if fill.get("img"):
+        pr["img"] = fill["img"]
+        if fill.get("tile"):
+            pr["tile"] = 1
+            pr.update({k: fill[k] for k in ("tsize", "talign") if fill.get(k)})
+
+
+def _outlined(pr: dict, ln: dict, k: float) -> None:
+    """An outline (line_of) on a primitive."""
+    if ln.get("color"):
+        pr["line"], pr["lw"] = ln["color"], round(ln.get("w", 0.75) * k, 2)
 
 
 def _ln(ln, cx: Ctx, ph) -> dict:
@@ -662,7 +650,7 @@ def _xfrm(el):
         rot = int(el.get("rot") or 0) / 60000
     except ValueError:
         return None
-    return [x, y, w, h, rot, el.get("flipH") in ("1", "true"), el.get("flipV") in ("1", "true")]
+    return [x, y, w, h, rot, _on(el.get("flipH")), _on(el.get("flipV"))]
 
 
 # ---------------------------------------------------------------- text
@@ -703,16 +691,12 @@ def _bullet_char(ch: str, bfont: str | None) -> str:
     if 0xF000 <= ord(c0) <= 0xF0FF:  # the font's private codes: the same pictures as 0x00 to 0xFF
         c0 = chr(ord(c0) - 0xF000)
     hit = _BUL_MAP.get((low, c0))
-    if hit is None and 0x80 <= ord(c0) <= 0x9F:  # read as Windows-1252 by some writers
+    if hit is None and (0x80 <= ord(c0) <= 0x9F or ord(c0) >= 0x100):  # read as Windows-1252 by some writers
+        read, meant = ("latin-1", "cp1252") if ord(c0) < 0x100 else ("cp1252", "latin-1")
         try:
-            hit = _BUL_MAP.get((low, c0.encode("latin-1").decode("cp1252")))
-        except (UnicodeError, ValueError):
-            hit = None
-    if hit is None and 0x100 <= ord(c0):
-        try:
-            hit = _BUL_MAP.get((low, c0.encode("cp1252").decode("latin-1")))
-        except (UnicodeError, ValueError):
-            hit = None
+            hit = _BUL_MAP.get((low, c0.encode(read).decode(meant)))
+        except UnicodeError:
+            pass
     if hit is not None:
         return hit
     return "▪" if ord(c0) > 0x7f else "•"
@@ -782,12 +766,9 @@ def _merge_bodypr(d: dict, el) -> None:
         if el.get(k) is not None:
             d[k] = el.get(k)
     na = el.find(f"{A}normAutofit")
-    if na is not None:
-        d["fontScale"] = na.get("fontScale")
-        d["lnSpcReduction"] = na.get("lnSpcReduction")
-    elif el.find(f"{A}noAutofit") is not None or el.find(f"{A}spAutoFit") is not None:
-        d["fontScale"] = None
-        d["lnSpcReduction"] = None
+    if na is not None or el.find(f"{A}noAutofit") is not None or el.find(f"{A}spAutoFit") is not None:
+        for k in ("fontScale", "lnSpcReduction"):
+            d[k] = na.get(k) if na is not None else None
 
 
 def _roman(n: int) -> str:
@@ -802,18 +783,9 @@ def _roman(n: int) -> str:
 
 def _autonum(kind: str, n: int) -> str:
     kind = kind or "arabicPeriod"
-    if kind.startswith("arabic"):
-        core = str(n)
-    elif kind.startswith("romanUc"):
-        core = _roman(n).upper()
-    elif kind.startswith("romanLc"):
-        core = _roman(n)
-    elif kind.startswith("alphaUc"):
-        core = chr(64 + (n - 1) % 26 + 1)
-    elif kind.startswith("alphaLc"):
-        core = chr(96 + (n - 1) % 26 + 1)
-    else:
-        core = str(n)
+    core = _roman(n) if kind.startswith("roman") else chr(97 + (n - 1) % 26) if kind.startswith("alpha") else str(n)
+    if kind.startswith(("romanUc", "alphaUc")):
+        core = core.upper()
     if kind.endswith("ParenBoth"):
         return f"({core})"
     if kind.endswith("ParenR"):
@@ -835,21 +807,22 @@ def date_text(fmt: str | None, today: _dt.date | None = None) -> str:
     d = today or _dt.date.today()
     now = _dt.datetime.now()
     m, day, y = d.month, d.day, d.year
+    month, short, seconds = _MONTHS[m - 1], now.strftime("%I:%M %p").lstrip("0"), now.strftime("%I:%M:%S %p").lstrip("0")
     f = {
         # the short date: PowerPoint for Mac writes the year in two digits, PowerPoint for Windows in four
         "datetime1": f"{m}/{day}/{str(y)[2:] if sys.platform == 'darwin' else y}",
-        "datetime2": f"{_DAYS[d.weekday()]}, {_MONTHS[m - 1]} {day}, {y}",
-        "datetime3": f"{day} {_MONTHS[m - 1]} {y}",
-        "datetime4": f"{_MONTHS[m - 1]} {day}, {y}",
-        "datetime5": f"{day}-{_MONTHS[m - 1][:3]}-{str(y)[2:]}",
-        "datetime6": f"{_MONTHS[m - 1]} {str(y)[2:]}",
-        "datetime7": f"{_MONTHS[m - 1][:3]}-{str(y)[2:]}",
-        "datetime8": f"{m}/{day}/{y} {now.strftime('%I:%M %p').lstrip('0')}",
-        "datetime9": f"{m}/{day}/{y} {now.strftime('%I:%M:%S %p').lstrip('0')}",
+        "datetime2": f"{_DAYS[d.weekday()]}, {month} {day}, {y}",
+        "datetime3": f"{day} {month} {y}",
+        "datetime4": f"{month} {day}, {y}",
+        "datetime5": f"{day}-{month[:3]}-{str(y)[2:]}",
+        "datetime6": f"{month} {str(y)[2:]}",
+        "datetime7": f"{month[:3]}-{str(y)[2:]}",
+        "datetime8": f"{m}/{day}/{y} {short}",
+        "datetime9": f"{m}/{day}/{y} {seconds}",
         "datetime10": now.strftime("%H:%M"),
         "datetime11": now.strftime("%H:%M:%S"),
-        "datetime12": now.strftime("%I:%M %p").lstrip("0"),
-        "datetime13": now.strftime("%I:%M:%S %p").lstrip("0"),
+        "datetime12": short,
+        "datetime13": seconds,
     }
     return f.get(fmt or "", f["datetime1"])
 
@@ -902,26 +875,14 @@ def text_prim(tx_body, chain: TextChain, box, part, rot: float = 0.0) -> dict | 
             red = int(bp["lnSpcReduction"]) / 100000
     except ValueError:
         pass
-
-    def ins(key, dflt):
-        try:
-            return int(bp.get(key) or dflt) / EMU_PT * k
-        except ValueError:
-            return dflt / EMU_PT * k
-    inset = [round(ins("lIns", 91440), 2), round(ins("tIns", 45720), 2), round(ins("rIns", 91440), 2),
-             round(ins("bIns", 45720), 2)]
+    inset = [round(_int(bp, key, d) / EMU_PT * k, 2) for key, d in (("lIns", 91440), ("tIns", 45720), ("rIns", 91440), ("bIns", 45720))]
     lst = tx_body.find(f"{A}lstStyle")
     paras_out = []
     counters: dict[int, int] = {}
-    any_text = False
     for pi, p in enumerate(tx_body.findall(f"{A}p")):
         ppr = p.find(f"{A}pPr")
-        try:
-            lvl = int(ppr.get("lvl") or 0) if ppr is not None else 0
-        except ValueError:
-            lvl = 0
-        lvl = max(0, min(8, lvl))
-        d = TextChain(deck, cx, chain.styles, chain.bodies).level(lvl)
+        lvl = max(0, min(8, _int(ppr, "lvl")))
+        d = chain.level(lvl)
         if chain.font_ref is not None:  # the shape's theme font and colour (p:style): under its own list style
             fr_color = cx.color(chain.font_ref)
             r0 = d.setdefault("r", {})
@@ -936,7 +897,7 @@ def text_prim(tx_body, chain: TextChain, box, part, rot: float = 0.0) -> dict | 
         _merge_ppr(d, ppr)
         base_r = dict(d.get("r") or {})
         runs = []
-        first_size = None
+        size = None
         exact = 0.0
         for r in p:
             t = _local(r.tag)
@@ -956,18 +917,15 @@ def text_prim(tx_body, chain: TextChain, box, part, rot: float = 0.0) -> dict | 
                     elif ft.startswith("datetime"):
                         text = date_text(ft)
             runs.append(_run(text, rd, deck, cx, scale))
-            if first_size is None:
-                first_size = runs[-1]["size"]
+            if size is None:
+                size = runs[-1]["size"]
                 exact = _size(rd) * scale * k  # before PowerPoint rounds it to a whole point: its lines are this far apart
         end = dict(base_r)
         _merge_rpr(end, p.find(f"{A}endParaRPr"))
         end_size = _scaled(_size(end), scale)
-        if first_size is None:
-            first_size = end_size * k
+        if size is None:
+            size = end_size * k
             exact = _size(end) * scale * k
-        if any(r["text"].strip() for r in runs):
-            any_text = True
-        size = first_size
         out = {"runs": runs, "size": round(size, 2), "text": "".join(r["text"] for r in runs)}
         algn = d.get("algn") or "l"
         out["align"] = {"ctr": "c", "r": "r", "just": "j", "dist": "j"}.get(algn, "l")
@@ -982,15 +940,12 @@ def text_prim(tx_body, chain: TextChain, box, part, rot: float = 0.0) -> dict | 
         else:
             f = (ls[1] if ls else 1.0) - red
             out["line"] = round(max(0.5, f) * SINGLE * (exact / size if size else 1.0), 3)
-        for key in ("spcBef", "spcAft"):
+        for key, name in (("spcBef", "before"), ("spcAft", "after")):
             v = d.get(key)
-            if not v:
+            if not v or (key == "spcBef" and pi == 0):  # PowerPoint leaves no space before a box's first paragraph
                 continue
             # a space in points stays as it is when autofit shrinks the text (only sizes and line spacing shrink)
-            pts = v[1] * k if v[0] == "pts" else v[1] * size * SINGLE
-            if key == "spcBef" and pi == 0:
-                continue  # PowerPoint leaves no space before a box's first paragraph
-            out["before" if key == "spcBef" else "after"] = round(pts, 2)
+            out[name] = round(v[1] * k if v[0] == "pts" else v[1] * size * SINGLE, 2)
         bu = d.get("bu")
         has_text = bool(out["text"].strip())
         if bu and bu[0] in ("buChar", "buAutoNum") and has_text:
@@ -1026,15 +981,14 @@ def text_prim(tx_body, chain: TextChain, box, part, rot: float = 0.0) -> dict | 
         elif not has_text:
             counters.pop(lvl, None)
         paras_out.append(out)
-    if not any_text:
+    if not any(r["text"].strip() for q in paras_out for r in q["runs"]):
         return None
-    x, y, w, h = box
     anchor = bp.get("anchor") or "t"
-    pr = {"type": "text", **_frac(deck, (x, y, w, h)),
+    pr = {"type": "text", **_frac(deck, box),
           "valign": {"ctr": "m", "b": "b"}.get(anchor, "t"), "inset": inset, "paras": paras_out, "ov": 1}
     if bp.get("wrap") == "none":
         pr["nowrap"] = 1
-    if bp.get("anchorCtr") in ("1", "true"):
+    if _on(bp.get("anchorCtr")):
         pr["hcenter"] = 1
     if rot:
         pr["rot"] = round(rot, 2)
@@ -1046,10 +1000,7 @@ def text_prim(tx_body, chain: TextChain, box, part, rot: float = 0.0) -> dict | 
 
 
 def _size(rd: dict) -> float:
-    try:
-        return int(rd.get("sz") or 1800) / 100
-    except ValueError:
-        return 18.0
+    return _int(rd, "sz", 1800) / 100
 
 
 def _scaled(pt: float, scale: float) -> float:
@@ -1060,10 +1011,8 @@ def _scaled(pt: float, scale: float) -> float:
 
 def _run(text: str, rd: dict, deck: Deck, cx: Ctx, scale: float) -> dict:
     size = _scaled(_size(rd), scale) * deck.k
-    face = None
-    if text and _cjk(text) and rd.get("ea"):
-        face = rd.get("ea")
-    elif text and _rtl(text) and rd.get("cs"):
+    face = rd.get("ea") if _cjk(text) else None
+    if not face and _rtl(text):
         face = rd.get("cs")
     face = deck.face(face or rd.get("latin") or "+mn-lt", cx.theme) or "Calibri"
     deck.fonts_used.add(face)
@@ -1077,21 +1026,18 @@ def _run(text: str, rd: dict, deck: Deck, cx: Ctx, scale: float) -> dict:
         if hl and "fill" not in rd:
             col = (hl, 1.0)
     if col is None:
-        tx = cx.scheme("tx1") or "000000"
-        col = (tx, 1.0)
+        col = (cx.scheme("tx1") or "000000", 1.0)
     out = {"text": text, "size": round(size, 2), "css": F.css(face), "font": face, "color": css_color(col)}
-    if rd.get("b") in ("1", "true"):
+    if _on(rd.get("b")):
         out["bold"] = True
-    if rd.get("i") in ("1", "true"):
+    if _on(rd.get("i")):
         out["italic"] = True
     if (rd.get("u") and rd.get("u") != "none") or rd.get("link"):
         out["u"] = True
     if rd.get("strike") and rd.get("strike") != "noStrike":
         out["strike"] = True
-    if rd.get("cap") == "all":
-        out["caps"] = "all"
-    elif rd.get("cap") == "small":
-        out["caps"] = "small"
+    if rd.get("cap") in ("all", "small"):
+        out["caps"] = rd["cap"]
     try:
         if rd.get("spc"):
             out["spc"] = round(int(rd["spc"]) / 100 * deck.k * scale, 2)
@@ -1264,23 +1210,19 @@ class Renderer:
                     self.picture(el, cx, part, chain_for, ph, tr)
                 elif t == "grpSp":
                     gpr = el.find(f"{P}grpSpPr")
-                    gf = fill_of(gpr, cx, part=part) if gpr is not None else None
+                    gf = fill_of(gpr, cx, part=part)
                     self.tree(el, cx, part, chain_for, skip_placeholders, Transform(tr, gpr), gf or group_fill)
                 elif t == "graphicFrame":
-                    self.frame(el, cx, part, chain_for, ph, tr)
+                    self.frame(el, cx, part, chain_for, tr)
             except Exception:  # one odd shape never costs the slide
                 continue
 
-    def _geom(self, el, sp_pr, ph, chain_for, tr):
+    def _geom(self, sp_pr, ph, chain_for, tr):
         xf = _xfrm(sp_pr.find(f"{A}xfrm")) if sp_pr is not None else None
         if xf is None and ph is not None:
             for inh in chain_for(ph)["elements"]:
                 ipr = inh.find(f"{P}spPr")
-                if ipr is None:
-                    ipr = inh.find(f"{P}xfrm")
-                    xf = _xfrm(ipr)
-                else:
-                    xf = _xfrm(ipr.find(f"{A}xfrm"))
+                xf = _xfrm(ipr.find(f"{A}xfrm") if ipr is not None else inh.find(f"{P}xfrm"))
                 if xf is not None:
                     break
         if xf is None:
@@ -1294,7 +1236,7 @@ class Renderer:
         deck = self.deck
         sp_pr = el.find(f"{P}spPr")
         style = el.find(f"{P}style")
-        g = self._geom(el, sp_pr, ph, chain_for, tr)
+        g = self._geom(sp_pr, ph, chain_for, tr)
         if g is None:
             return
         x, y, w, h, rot, fh, fv = g
@@ -1303,9 +1245,7 @@ class Renderer:
         for ie in inh["elements"]:  # a placeholder's fill and outline come from the layout's or master's
             ipr = ie.find(f"{P}spPr")
             if inh_fill is None:
-                f = fill_of(ipr, cx, part=part) if ipr is not None else None
-                if f is not None:
-                    inh_fill = f
+                inh_fill = fill_of(ipr, cx, part=part)
             if inh_line is None and ipr is not None and ipr.find(f"{A}ln") is not None:
                 inh_line = line_of(ipr, ie.find(f"{P}style"), cx)
         fill = shape_fill(sp_pr, style, cx, part, inh_fill)
@@ -1337,16 +1277,14 @@ class Renderer:
                 pr = {"type": "path", "d": d, "fill": fill.get("fill") if filled else None, "role": "art"}
                 if fill.get("grad") and filled:
                     pr["fill"] = fill["grad"]["stops"][0].split(" ")[0]
-                if ln.get("color"):
-                    pr["line"], pr["lw"] = ln["color"], round(ln.get("w", 0.75) * k, 2)
+                _outlined(pr, ln, k)
                 if pr.get("fill") or pr.get("line"):
                     self.out.append(pr)
         elif prst in GEOM_PATHS:
             pts = [(x + (1 - px if fh else px) * w, y + (1 - py if fv else py) * h) for px, py in GEOM_PATHS[prst]]
             pts = _rotate(pts, x + w / 2, y + h / 2, rot)
             pr = {"type": "path", "d": _poly_d(deck, pts, True), "fill": fill.get("fill"), "role": "art"}
-            if ln.get("color"):
-                pr["line"], pr["lw"] = ln["color"], round(ln.get("w", 0.75) * k, 2)
+            _outlined(pr, ln, k)
             if pr.get("fill") or pr.get("line"):
                 self.out.append(pr)
         elif prst not in NOT_A_BOX and (fill or ln.get("color")):
@@ -1355,17 +1293,12 @@ class Renderer:
                 pr["fill"] = fill["fill"]
             if fill.get("grad"):
                 pr["grad"] = fill["grad"]
-            if fill.get("img"):
-                pr["img"] = fill["img"]
-                if fill.get("tile"):
-                    pr["tile"] = 1
-                    pr.update({k2: fill[k2] for k2 in ("tsize", "talign") if fill.get(k2)})
+            _pictured(pr, fill)
             if fill.get("alpha") is not None:
                 pr["alpha"] = fill["alpha"]
-            if ln.get("color"):
-                pr["line"], pr["lw"] = ln["color"], round(ln.get("w", 0.75) * k, 2)
-                if ln.get("dash"):
-                    pr["dash"] = 1
+            _outlined(pr, ln, k)
+            if ln.get("color") and ln.get("dash"):
+                pr["dash"] = 1
             if prst in ("roundRect", "round2SameRect", "round1Rect"):
                 adj = 16667
                 gd = geom.find(f"{A}avLst/{A}gd") if geom is not None else None
@@ -1379,7 +1312,7 @@ class Renderer:
                 self.out.append(pr)
         tx = el.find(f"{P}txBody")
         if tx is not None:
-            chain = chain_for(ph) if ph is not None else chain_for(None)
+            chain = chain_for(ph)
             font_ref = style.find(f"{A}fontRef") if style is not None else None
             tc = TextChain(deck, cx, chain["styles"], [tx.find(f"{A}bodyPr")] + chain["bodies"], font_ref)
             tp = text_prim(tx, tc, (x, y, w, h), part, rot)
@@ -1397,7 +1330,7 @@ class Renderer:
     def picture(self, el, cx: Ctx, part, chain_for, ph, tr):
         deck = self.deck
         sp_pr = el.find(f"{P}spPr")
-        g = self._geom(el, sp_pr, ph, chain_for, tr)
+        g = self._geom(sp_pr, ph, chain_for, tr)
         if g is None:
             return
         x, y, w, h, rot, fh, fv = g
@@ -1415,9 +1348,7 @@ class Renderer:
             pr["figure"] = int(m.group(1))  # the page draws the answer's own figure here
             pr["role"] = "figure"
         else:
-            url = None
-            if rid:
-                url = _blip_url(blip, part.related_part, cx)
+            url = _blip_url(blip, part.related_part, cx) if rid else None
             if not url:
                 return
             pr["src"] = url
@@ -1430,21 +1361,14 @@ class Renderer:
             except ValueError:
                 pass
         if blip is not None:
-            a = blip.find(f"{A}alphaModFix")
-            if a is not None:
-                try:
-                    pr["alpha"] = int(a.get("amt") or 100000) / 100000
-                except ValueError:
-                    pass
+            _see_through(blip, pr)
         if rot:
             pr["rot"] = round(rot, 2)
         if fh:
             pr["flipH"] = 1
         if fv:
             pr["flipV"] = 1
-        ln = line_of(sp_pr, el.find(f"{P}style"), cx)
-        if ln.get("color"):
-            pr["line"], pr["lw"] = ln["color"], round(ln.get("w", 0.75) * deck.k, 2)
+        _outlined(pr, line_of(sp_pr, el.find(f"{P}style"), cx), deck.k)
         geom = sp_pr.find(f"{A}prstGeom") if sp_pr is not None else None
         if geom is not None and geom.get("prst") == "ellipse":
             pr["oval"] = 1
@@ -1453,7 +1377,7 @@ class Renderer:
             pr["shadow"] = shadow
         self.out.append(pr)
 
-    def frame(self, el, cx: Ctx, part, chain_for, ph, tr):
+    def frame(self, el, cx: Ctx, part, chain_for, tr):
         """A table (each cell's fill, borders and text); charts and diagrams are not drawn."""
         deck = self.deck
         xf = _xfrm(el.find(f"{P}xfrm"))
@@ -1465,36 +1389,21 @@ class Renderer:
         tbl = el.find(f".//{A}tbl")
         if tbl is None:
             return
-        cols = []
-        for gc in tbl.findall(f"{A}tblGrid/{A}gridCol"):
-            try:
-                cols.append(int(gc.get("w") or 0))
-            except ValueError:
-                cols.append(0)
+        cols = [_int(gc, "w") for gc in tbl.findall(f"{A}tblGrid/{A}gridCol")]
         sx = w / sum(cols) if sum(cols) else 1.0
-        rows = tbl.findall(f"{A}tr")
         cy = y
         k = deck.k
-        for tr_el in rows:
-            try:
-                rh = int(tr_el.get("h") or 0)
-            except ValueError:
-                rh = 0
+        for tr_el in tbl.findall(f"{A}tr"):
+            rh = _int(tr_el, "h")
             cx0 = x
             for ci, tc in enumerate(tr_el.findall(f"{A}tc")):
                 cw = int(cols[ci] * sx) if ci < len(cols) else 0
-                try:
-                    span = int(tc.get("gridSpan") or 1)
-                    for extra in range(1, span):
-                        if ci + extra < len(cols):
-                            cw += int(cols[ci + extra] * sx)
-                except ValueError:
-                    pass
-                if tc.get("hMerge") in ("1", "true") or tc.get("vMerge") in ("1", "true"):
+                cw += sum(int(c * sx) for c in cols[ci + 1:ci + max(1, _int(tc, "gridSpan", 1))])
+                if _on(tc.get("hMerge")) or _on(tc.get("vMerge")):
                     cx0 += cw
                     continue
                 tcpr = tc.find(f"{A}tcPr")
-                f = fill_of(tcpr, cx, part=part) if tcpr is not None else None
+                f = fill_of(tcpr, cx, part=part)
                 if f and f.get("fill"):
                     self.out.append({"type": "rect", **_frac(deck, (cx0, cy, cw, rh)), "fill": f["fill"], "role": "art"})
                 if tcpr is not None:
@@ -1521,7 +1430,7 @@ class Renderer:
                             body["anchor"] = tcpr.get("anchor")
                     bp = tx.find(f"{A}bodyPr")
                     from lxml import etree
-                    fake = etree.Element(f"{A}bodyPr", {k2: v for k2, v in body.items()})
+                    fake = etree.Element(f"{A}bodyPr", body)
                     chain = chain_for(None)
                     tp = text_prim(tx, TextChain(deck, cx, chain["styles"], [fake, bp]), (cx0, cy, cw, rh), part)
                     if tp is not None:
@@ -1538,14 +1447,15 @@ def _bg(part_el, cx: Ctx, part):
     if pr is not None:
         return fill_of(pr, cx, part=part) or {}
     ref = bg.find(f"{P}bgRef")
-    if ref is not None:
-        try:
-            idx = int(ref.get("idx") or 0)
-        except ValueError:
-            idx = 0
-        entry = _style_entry(cx.theme["bgfills"] if idx >= 1000 else cx.theme["fills"], idx)
-        return (fill_of(entry, cx, ph=cx.color(ref), part=cx.theme.get("part") or part) or {}) if entry is not None else {}
-    return None
+    return (_theme_fill(ref, cx, part) or {}) if ref is not None else None
+
+
+def _styles(deck: Deck, tx, ph, elems: list) -> list:
+    """The list styles of a placeholder's text, the strongest first: its elements' own, the master's (tx, p:txStyles),
+    the presentation's."""
+    t = _ph_type(ph)
+    which = "titleStyle" if t in TITLES else ("otherStyle" if t in HF else "bodyStyle")
+    return [e.find(f"{P}txBody/{A}lstStyle") for e in elems] + [tx.find(f"{P}{which}") if tx is not None else None, deck.default_style]
 
 
 def _chain(deck: Deck, master, layout, slide_el=None):
@@ -1558,7 +1468,6 @@ def _chain(deck: Deck, master, layout, slide_el=None):
         if ph is None:
             return {"elements": [], "styles": [deck.default_style, tx.find(f"{P}otherStyle") if tx is not None else None],
                     "bodies": []}
-        t = _ph_type(ph)
         elems = []
         lay = _match_ph(l_el, ph) if (l_el is not None and slide_el is not None) else None
         if lay is not None:
@@ -1567,17 +1476,7 @@ def _chain(deck: Deck, master, layout, slide_el=None):
         mas = _match_ph(m_el, lay_ph if lay_ph is not None else ph, master_level=True)
         if mas is not None:
             elems.append(mas)
-        styles = []
-        bodies = []
-        for e in elems:
-            txb = e.find(f"{P}txBody")
-            styles.append(txb.find(f"{A}lstStyle") if txb is not None else None)
-            bodies.append(txb.find(f"{A}bodyPr") if txb is not None else None)
-        if tx is not None:
-            which = "titleStyle" if t in TITLES else ("otherStyle" if t in HF else "bodyStyle")
-            styles.append(tx.find(f"{P}{which}"))
-        styles.append(deck.default_style)
-        return {"elements": elems, "styles": styles, "bodies": bodies}
+        return {"elements": elems, "styles": _styles(deck, tx, ph, elems), "bodies": [e.find(f"{P}txBody/{A}bodyPr") for e in elems]}
     return chain_for
 
 
@@ -1610,11 +1509,8 @@ def _bg_prim(f: dict) -> dict:
         pr["grad"] = f["grad"]
         pr["fill"] = f.get("fill")
     if f.get("img"):
-        pr["img"] = f["img"]
         pr["fill"] = pr.get("fill") or "#FFFFFF"
-        if f.get("tile"):
-            pr["tile"] = 1
-            pr.update({k2: f[k2] for k2 in ("tsize", "talign") if f.get(k2)})
+        _pictured(pr, f)
     return pr
 
 
@@ -1657,24 +1553,16 @@ def text_style(prs, layout, ph_el, lvl: int = 0, deck: Deck | None = None) -> di
     m_el = master.element
     tx = m_el.find(f"{P}txStyles")
     ph = _ph(ph_el)
-    styles = []
+    styles = [deck.default_style]
     if ph is not None:
-        txb = ph_el.find(f"{P}txBody")
-        styles.append(txb.find(f"{A}lstStyle") if txb is not None else None)
         mas = _match_ph(m_el, ph, master_level=True)
-        if mas is not None:
-            txb = mas.find(f"{P}txBody")
-            styles.append(txb.find(f"{A}lstStyle") if txb is not None else None)
-        t = _ph_type(ph)
-        if tx is not None:
-            styles.append(tx.find(f"{P}{'titleStyle' if t in TITLES else ('otherStyle' if t in HF else 'bodyStyle')}"))
-    styles.append(deck.default_style)
+        styles = _styles(deck, tx, ph, [ph_el] + ([mas] if mas is not None else []))
     d = TextChain(deck, cx, styles, []).level(lvl)
     rd = d.get("r") or {}
     face = deck.face(rd.get("latin") or "+mn-lt", cx.theme) or "Calibri"
     col = cx.color(rd["fill"]) if rd.get("fill") is not None else None
     ls = d.get("lnSpc")
-    return {"size": _size(rd), "font": face, "bold": rd.get("b") in ("1", "true"),
+    return {"size": _size(rd), "font": face, "bold": _on(rd.get("b")),
             "color": css_color(col) if col else None,
             "line": (ls[1] if ls and ls[0] == "pct" else 1.0),
             "after": _gap(d.get("spcAft"), _size(rd)), "before": _gap(d.get("spcBef"), _size(rd)),
