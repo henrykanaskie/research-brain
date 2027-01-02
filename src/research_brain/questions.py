@@ -44,6 +44,7 @@ import os
 import re
 import threading
 import time
+from collections import Counter
 from pathlib import Path
 
 VERDICTS = ("new", "supports", "against", "related", "dismissed")
@@ -409,26 +410,21 @@ def _card_fields(c) -> dict | None:
             "section": section, "kind_label": str(card.get("kind") or card.get("type") or "")}
 
 
-def _card_search(text: str, k: int = 10) -> list[dict]:
-    mod = _cards()
-    if mod is None or not hasattr(mod, "search"):
-        return []
+def _found_cards(search: str, *args, **kw) -> list[dict]:
+    """What a search of app/cards.py gives; nothing when it fails."""
     try:
-        res = mod.search(text, k)
+        found = getattr(_cards(), search)(*args, **kw)
     except Exception:
         return []
-    return [x for x in (_card_fields(c) for c in (res or [])) if x]
+    return [x for x in (_card_fields(c) for c in (found or [])) if x]
+
+
+def _card_search(text: str, k: int = 10) -> list[dict]:
+    return _found_cards("search", text, k)
 
 
 def _cards_for_paper(pid: str) -> list[dict]:
-    mod = _cards()
-    if mod is None or not hasattr(mod, "for_paper"):
-        return []
-    try:
-        res = mod.for_paper(pid, confirmed_only=True)
-    except Exception:
-        return []
-    return [x for x in (_card_fields(c) for c in (res or [])) if x]
+    return _found_cards("for_paper", pid, confirmed_only=True)
 
 
 def cards_signature(store) -> str:
@@ -648,6 +644,15 @@ def _held_back(store, qid: str, reaches: tuple | None = None) -> str:
     return "" if now in (reaches or scout.SCOUTING) else NOW_PRIVATE if now == "private" else NOW_NEARER
 
 
+def _external(key: str, p: dict, score: float, ai: dict | None = None) -> dict:
+    """A published paper as evidence to triage. `ai`: why the AI agent proposed it."""
+    return {"id": _eid(key), "key": key, "kind": "external",
+            "ref": {"doi": p.get("doi") or "", "arxiv": p.get("arxiv") or "", "url": p.get("url") or ""},
+            "paper": {k: p.get(k) for k in ("title", "year", "date", "authors", "venue", "access", "found_via")},
+            **({"ai": ai} if ai else {}), "score": score, "found_at": now_iso(), "verdict": "new", "user_note": "",
+            "snippet": _snippet(p.get("abstract") or ""), "title": p.get("title") or ""}
+
+
 def scout_scan(ctx: Context, qid: str, notes: list[dict] | None = None, settings: dict | None = None,
                sources: dict | None = None) -> dict:
     """Search published papers for a scouting question now (app/scout.py). Returns {added, query, error}.
@@ -715,11 +720,7 @@ def scout_scan(ctx: Context, qid: str, notes: list[dict] | None = None, settings
                 key = scout.ev_key(p)
                 if not key or key in have:
                     continue
-                item = {"id": _eid(key), "key": key, "kind": "external",
-                        "ref": {"doi": p.get("doi") or "", "arxiv": p.get("arxiv") or "", "url": p.get("url") or ""},
-                        "paper": {k: p.get(k) for k in ("title", "year", "date", "authors", "venue", "access", "found_via")},
-                        "score": round(float(sim), 4), "found_at": now_iso(), "verdict": "new", "user_note": "",
-                        "snippet": _snippet(p.get("abstract") or ""), "title": p["title"]}
+                item = _external(key, p, round(float(sim), 4))
                 items.append(item)
                 have.add(key)
                 added.append(item)
@@ -796,12 +797,7 @@ def agent_scan(ctx: Context, qid: str, backend=None, sources=None, cites=None, s
             key = scout.ev_key(p)
             if not key or key in have or any(k in in_lib for k in scout.paper_keys(p)):
                 continue
-            item = {"id": _eid(key), "key": key, "kind": "external",
-                    "ref": {"doi": p.get("doi") or "", "arxiv": p.get("arxiv") or "", "url": p.get("url") or ""},
-                    "paper": {**{k: p.get(k) for k in ("title", "year", "date", "authors", "venue", "access")}, "found_via": "AI search"},
-                    "ai": {"stance": prop["stance"], "why": prop["why"]},
-                    "score": 0.0, "found_at": now_iso(), "verdict": "new", "user_note": "",
-                    "snippet": _snippet(p.get("abstract") or ""), "title": p.get("title") or ""}
+            item = _external(key, {**p, "found_via": "AI search"}, 0.0, {"stance": prop["stance"], "why": prop["why"]})
             data["items"].append(item)
             have.add(key)
             added.append(item)
@@ -857,23 +853,15 @@ def set_verdict(store, qid: str, eid: str, verdict: str | None = None, user_note
 
 def counts(q: dict, data: dict) -> dict:
     """{new (since last seen), untriaged, supports, against, related, dismissed, total}."""
-    seen = _parse(q.get("last_seen")) if q.get("last_seen") else None
-    c = {v: 0 for v in VERDICTS}
-    since = 0
-    for i in data["items"]:
-        c[i["verdict"]] += 1
-        if i["verdict"] == "new":
-            t = _parse(i.get("found_at"))
-            if seen is None or (t is not None and t > seen):
-                since += 1
-    return {"new": since, "untriaged": c["new"], "supports": c["supports"], "against": c["against"],
-            "related": c["related"], "dismissed": c["dismissed"], "total": len(data["items"])}
+    c = Counter(i["verdict"] for i in data["items"])
+    return {"new": sum(is_new(q, i) for i in data["items"]), "untriaged": c["new"], **{v: c[v] for v in VERDICTS[1:]},
+            "total": len(data["items"])}
 
 
 def is_new(q: dict, item: dict) -> bool:
     if item.get("verdict") != "new":
         return False
-    seen = _parse(q.get("last_seen")) if q.get("last_seen") else None
+    seen = _parse(q.get("last_seen"))
     t = _parse(item.get("found_at"))
     return seen is None or (t is not None and t > seen)
 
