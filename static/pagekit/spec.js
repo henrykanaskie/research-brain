@@ -92,10 +92,6 @@
       if (!t) throw new Error('"' + s + '" ends too soon');
       if (t.t === 'n') { var n = t.v; return function () { return n; }; }
       if (t.t === 'op' && t.v === '(') { var e = ternary(); take(')'); return e; }
-      if (t.t === 'op' && (t.v === '-' || t.v === '+' || t.v === '!')) {
-        var a = unary(), op = t.v;
-        return op === '-' ? function (v) { return -a(v); } : op === '!' ? function (v) { return a(v) ? 0 : 1; } : a;
-      }
       if (t.t === 'id') {
         var name = t.v;
         var own = names && !FUNCS[name] && peek() && peek().v === '(' ? resolve(name, names) : null;

@@ -223,12 +223,13 @@
     const m = /^\/viewer\/([^/]+)\/?$/.exec(u.pathname);
     return m ? { paper: decodeURIComponent(m[1]), hash: u.hash.slice(1), url: u.pathname + u.hash } : null;
   };
+  const plain = (e) => !(e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey);  // not one that asks for a new tab
   // A link to a paper's note (/#note=<id>: a paper the AI names without a page, a highlight's Open, Back to the
   // map) clicked in a viewer, while research brain's own window is open: the note opens there and that window
   // comes forward. The owner, 2026-12-15: "i clicked a link to a paper in the ai extension and it took me to the web
   // browser when it should have taken me to the app". Without that window, the browser is where the app is.
   document.addEventListener('click', (e) => {
-    if (!VIEWER || !APP || e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    if (!VIEWER || !APP || !plain(e)) return;
     const a = e.target && e.target.closest && e.target.closest('a[href^="/#note="]');
     const m = a && /^\/#note=([^&]+)/.exec(a.getAttribute('href') || '');
     if (!m) return;
@@ -242,7 +243,7 @@
   }, true);
 
   document.addEventListener('click', (e) => {
-    if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    if (!plain(e)) return;
     const a = e.target && e.target.closest && e.target.closest('a[href^="/viewer/"]');
     if (!a || a.hasAttribute('download')) return;
     const t = parse(a);

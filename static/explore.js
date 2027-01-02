@@ -369,5 +369,4 @@
     window.RBBlocks.register('explore', { label: 'interactive explorer',
       draw: (src) => { const box = document.createElement('div'); draw(src, box); return box; } });
   }
-  window.RBExplore = { compile, validate, draw };
 })();

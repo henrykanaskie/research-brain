@@ -146,25 +146,7 @@
     e.preventDefault();
   }, true);
 
-  // ---- copying, with a fallback where the clipboard API isn't allowed (the Mac window)
-  async function copy(text, type = 'text/plain') {
-    if (type === 'text/plain') {
-      try { await navigator.clipboard.writeText(text); return true; } catch { /* below */ }
-    }
-    let ok = false;
-    const onCopy = (e) => { e.clipboardData.setData('text/plain', text); e.preventDefault(); ok = true; };
-    document.addEventListener('copy', onCopy, true);
-    try { document.execCommand('copy'); } catch { ok = false; }
-    document.removeEventListener('copy', onCopy, true);
-    if (ok) return true;
-    const ta = document.createElement('textarea');
-    ta.value = text; ta.setAttribute('aria-hidden', 'true');
-    ta.style.cssText = 'position:fixed;left:-9999px;top:0;opacity:0';
-    document.body.appendChild(ta); ta.select();
-    try { ok = document.execCommand('copy'); } catch { ok = false; }
-    ta.remove();
-    return ok;
-  }
+  // ---- copying
   function say(msg, ok = true) {
     const rb = window.__rb;
     if (rb && rb.toast) { rb.toast(msg, ok ? 'ok' : 'info'); return; }
@@ -176,19 +158,19 @@
   async function copyTex(eq) {
     const tex = texOf(eq);
     if (!tex) return;
-    const ok = await copy(tex);
+    const ok = await window.RBCopy.copy(tex);
     say(ok ? 'Copied the equation as LaTeX' : 'Couldn’t copy: select it and press Cmd+C (Ctrl+C)', ok);
   }
   async function copyText(eq) {
     const tex = texOf(eq);
     if (!tex) return;
-    const ok = await copy(plainOf(tex));
+    const ok = await window.RBCopy.copy(plainOf(tex));
     say(ok ? 'Copied the equation as text' : 'Couldn’t copy: select it and press Cmd+C (Ctrl+C)', ok);
   }
   async function copyWord(eq) {
     const ml = mathmlOf(eq);
     if (!ml) return;
-    const ok = await copy(ml);
+    const ok = await window.RBCopy.copy(ml);
     say(ok ? 'Copied as MathML for Word' : 'Couldn’t copy', ok);
   }
 

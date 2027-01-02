@@ -11,7 +11,6 @@
   const CTX = 32;            // prefix / suffix length stored with a selector
   const HOST_ID = "rb-annotate-host";
   const isMac = /Mac|iPhone|iPad/.test(navigator.platform);
-  const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
 
   const S = {
     on: false,

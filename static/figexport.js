@@ -22,7 +22,7 @@
  */
 (function () {
   'use strict';
-  const SVGNS = 'http://www.w3.org/2000/svg', XLINK = 'http://www.w3.org/1999/xlink', XHTML = 'http://www.w3.org/1999/xhtml';
+  const SVGNS = 'http://www.w3.org/2000/svg', XLINK = 'http://www.w3.org/1999/xlink';
 
   // what is written on each element: inherited ones only where they differ from the parent, the others where they
   // aren't at their initial value

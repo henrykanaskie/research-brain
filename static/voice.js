@@ -431,8 +431,8 @@
     new Int16Array(buf, 44).set(pcm);
     return new Blob([buf], { type: 'audio/wav' });
   }
-  async function transcribe(wav) {
-    const r = await fetch('/api/voice/stt', { method: 'POST', headers: { 'Content-Type': 'audio/wav' }, body: wav });
+  async function transcribe(wav, query = '') {
+    const r = await fetch('/api/voice/stt' + query, { method: 'POST', headers: { 'Content-Type': 'audio/wav' }, body: wav });
     if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || 'Couldn’t make out what was said');
     return ((await r.json()).text || '').trim();
   }
@@ -736,10 +736,7 @@
       this.chain = this.chain.then(async () => {
         try {
           const before = cb.before ? cb.before() : '';
-          const r = await fetch(`/api/voice/stt?purpose=dictate&before=${encodeURIComponent(before.slice(-200))}`,
-            { method: 'POST', headers: { 'Content-Type': 'audio/wav' }, body: wav });
-          if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || 'Couldn’t make out what was said');
-          const text = ((await r.json()).text || '').trim();
+          const text = await transcribe(wav, `?purpose=dictate&before=${encodeURIComponent(before.slice(-200))}`);
           if (text && cb.onText) cb.onText(text);
         } catch (e) { if (cb.onError) cb.onError(e); }
         finally {

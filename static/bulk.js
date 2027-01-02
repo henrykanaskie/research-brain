@@ -14,7 +14,7 @@
   'use strict';
   const rb = window.__rb;
   if (!rb || !rb.h) return;
-  const { h, api, toast, toastErr, truncate } = rb;
+  const { h, api, toast, toastErr } = rb;
   const enc = encodeURIComponent;
 
   const CSS = `

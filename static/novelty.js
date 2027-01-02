@@ -91,10 +91,6 @@
   .nv-acts .btn { height: 24px; font-size: 12px; padding: 0 8px; }
   details.nv-bg { margin-top: 16px; }
   details.nv-bg > summary { cursor: pointer; font: 600 13px var(--sans); color: var(--ink-2); }
-  .nv-past { margin-top: 26px; font-size: 12.5px; color: var(--ink-2); }
-  .nv-past button { all: unset; cursor: pointer; display: block; padding: 4px 0; color: var(--ink-2); }
-  .nv-past button:hover { color: var(--ink); text-decoration: underline; }
-  .nv-past button.on { color: var(--ink); font-weight: 500; }
   .nv-fine { font-size: 12px; color: var(--ink-3); line-height: 1.5; margin-top: 22px; }
   .nv-card .nv-h:first-of-type { margin-top: 4px; }
   .nv-card .nv-row input.nv-name { width: 92px; }
@@ -340,14 +336,16 @@
     } });
   }
 
+  /** How many of the papers are close, overlap in part, or are background. */
+  const bandsEl = (c, size = '') => h('div', { class: 'nv-bands' + size }, ...['close', 'partial', 'background'].map((b) =>
+    h('div', { class: 'nv-band ' + b, title: BAND_HINT[b] }, h('div', { class: 'n', text: String(c[b] || 0) }), h('div', { class: 'l', text: BAND[b] }))));
   function reportKids(r) {
     if (running(r)) return progressKids(r);
     if (r.status === 'error') return [h('div', { class: 'nv-err', text: r.error || 'The check failed.' }), resumeBtn(r)].filter(Boolean);
     if (isTopic(r)) return topicKids(r);
     const c = r.counts || {};
     const kids = [h('div', { class: 'nv-meta' }, h('span', { text: isDeep(r) ? examinedLine(r) : `${c.examined || r.examined || 0} papers examined, from abstracts${r.online ? '' : ', your library only'}` })),
-      h('div', { class: 'nv-bands sm' }, ...['close', 'partial', 'background'].map((b) =>
-        h('div', { class: 'nv-band ' + b, title: BAND_HINT[b] }, h('div', { class: 'n', text: String(c[b] || 0) }), h('div', { class: 'l', text: BAND[b] }))))];
+      bandsEl(c, ' sm')];
     if (r.stopped) kids.push(h('p', { class: 'nv-note warn', text: 'You stopped it early: this is what it had found by then.' }));
     if (r.verdict) kids.push(h('p', { class: 'nv-verdict-t', text: r.verdict }));
     if (r.uncovered) kids.push(h('div', { class: 'nv-unc nv-uncov' }, h('b', { text: 'What none of them does: ' }), rb.mdEl(r.uncovered)));
@@ -634,8 +632,7 @@
       put(...kids);
       return;
     }
-    kids.push(h('div', { class: 'nv-bands' }, ...['close', 'partial', 'background'].map((b) =>
-      h('div', { class: 'nv-band ' + b, title: BAND_HINT[b] }, h('div', { class: 'n', text: String(c[b] || 0) }), h('div', { class: 'l', text: BAND[b] })))));
+    kids.push(bandsEl(c));
     if (c.compared) kids.push(h('div', { class: 'nv-new', text: c.new ? `${c.new} close or overlapping paper${c.new === 1 ? '' : 's'} new since your last check` : 'Nothing close is new since your last check.' }));
     if (r.verdict || r.uncovered) {
       kids.push(h('div', { class: 'machine nv-verdict' },
