@@ -127,12 +127,16 @@ def _split_particle(family: str) -> dict:
     return {"family": family}
 
 
+def full_family(n: dict) -> str:
+    """The family name with the particle that belongs to it ("van der Waals")."""
+    return " ".join(x for x in (n.get("non-dropping-particle"), n.get("family")) if x)
+
+
 def name_text(n: dict) -> str:
     """A CSL name back to "Given Family" (for search, display and the legacy authors list)."""
     if n.get("literal"):
         return n["literal"]
-    fam = " ".join(x for x in (n.get("non-dropping-particle"), n.get("family")) if x)
-    return " ".join(x for x in (n.get("given"), n.get("dropping-particle"), fam, n.get("suffix")) if x)
+    return " ".join(x for x in (n.get("given"), n.get("dropping-particle"), full_family(n), n.get("suffix")) if x)
 
 
 def _clean_str(v) -> str:

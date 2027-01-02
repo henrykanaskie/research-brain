@@ -15,7 +15,7 @@ import json
 import re
 import unicodedata
 
-from .cite import arxiv_id, year_of
+from .cite import arxiv_id, full_family, year_of
 
 HEADER = "% Written by research brain"
 
@@ -89,18 +89,11 @@ def latex_text(s: str, ascii_only: bool, protect=None) -> str:
     """Escape text for a BibTeX field. Keeps $math$, turns CSL rich text (<i>, <b>, <sup>, <sub>,
     <span class="nocase">) into LaTeX; `protect(word) -> bool` braces words."""
     s = str(s or "")
-    parts, pos = [], 0
+    out, pos = [], 0
     for m in _MATH.finditer(s):
-        parts.append(("t", s[pos:m.start()]))
-        parts.append(("m", m.group(0)))
+        out += [_rich(s[pos:m.start()], ascii_only, protect), m.group(0)]
         pos = m.end()
-    parts.append(("t", s[pos:]))
-    out = []
-    for kind, chunk in parts:
-        if kind == "m":
-            out.append(chunk)
-            continue
-        out.append(_rich(chunk, ascii_only, protect))
+    out.append(_rich(s[pos:], ascii_only, protect))
     return "".join(out)
 
 
@@ -188,8 +181,7 @@ def _verbatim(s: str) -> str:
 def _bib_name(n: dict, ascii_only: bool) -> str:
     if n.get("literal"):
         return "{" + latex_text(n["literal"], ascii_only) + "}"
-    fam = " ".join(x for x in (n.get("non-dropping-particle"), n.get("family")) if x)
-    fam = latex_text(fam, ascii_only)
+    fam = latex_text(full_family(n), ascii_only)
     if " " in (n.get("family") or "") and not n.get("non-dropping-particle"):
         fam = "{" + fam + "}"  # a two-word family name ("Garcia Lopez") must stay together
     given = latex_text(" ".join(x for x in (n.get("given"), n.get("dropping-particle")) if x), ascii_only)
@@ -213,34 +205,21 @@ def _is_masters(item: dict) -> bool:
     return bool(re.search(r"master|\bm\.?\s?s\.?c?\b|\bm\.?a\.?\b|\bmeng\b|\bmaîtrise", str(item.get("genre", "")), re.I))
 
 
+_ENTRY = {"article-journal": "article", "article-magazine": "article", "article-newspaper": "article",
+          "review": "article", "review-book": "article", "paper-conference": "inproceedings",
+          "book": "book", "classic": "book", "collection": "book", "periodical": "book",
+          "chapter": "incollection", "entry": "incollection", "entry-dictionary": "incollection",
+          "entry-encyclopedia": "incollection", "report": "techreport", "manuscript": "unpublished",
+          "pamphlet": "booklet"}
+_BIBLATEX_ENTRY = {**_ENTRY, "report": "report", "webpage": "online", "post": "online", "post-weblog": "online",
+                   "dataset": "dataset", "software": "software", "patent": "patent"}
+
+
 def entry_type(item: dict, flavor: str) -> str:
     t = item.get("type", "article")
-    bl = flavor == "biblatex"
-    if t in ("article-journal", "article-magazine", "article-newspaper", "review", "review-book"):
-        return "article"
-    if t == "paper-conference":
-        return "inproceedings"
-    if t in ("book", "classic", "collection", "periodical"):
-        return "book"
-    if t in ("chapter", "entry", "entry-dictionary", "entry-encyclopedia"):
-        return "incollection"
     if t == "thesis":
         return "mastersthesis" if _is_masters(item) else "phdthesis"
-    if t == "report":
-        return "report" if bl else "techreport"
-    if t in ("webpage", "post", "post-weblog") and bl:
-        return "online"
-    if t == "dataset" and bl:
-        return "dataset"
-    if t == "software" and bl:
-        return "software"
-    if t == "patent" and bl:
-        return "patent"
-    if t == "manuscript":
-        return "unpublished"
-    if t == "pamphlet":
-        return "booklet"
-    return "misc"
+    return (_BIBLATEX_ENTRY if flavor == "biblatex" else _ENTRY).get(t, "misc")
 
 
 def _pages(p: str) -> str:
@@ -256,6 +235,10 @@ def _date_parts(item: dict, var: str = "issued") -> list[int]:
         return [y] if y else []
 
 
+def _joined(date: list[int], sep: str) -> str:
+    return sep.join(f"{x:02d}" if i else f"{x:04d}" for i, x in enumerate(date))
+
+
 def bib_fields(item: dict, flavor: str = "bibtex") -> list[tuple[str, str, str]]:
     """[(field, value, kind)] in a fixed order. kind: "text" (escaped), "raw" (already LaTeX), "verb"."""
     bl = flavor == "biblatex"
@@ -267,94 +250,74 @@ def bib_fields(item: dict, flavor: str = "bibtex") -> list[tuple[str, str, str]]
         if value not in (None, ""):
             f.append((name, value, kind))
 
+    def text(value):
+        return latex_text(value, ascii_only)
+
     title = str(item.get("title") or "")
     add("title", latex_text(title, ascii_only, _title_protector(title)))
-    if item.get("author"):
-        add("author", _names(item["author"], ascii_only))
-    if item.get("editor"):
-        add("editor", _names(item["editor"], ascii_only))
-    if item.get("translator") and bl:
-        add("translator", _names(item["translator"], ascii_only))
-    cont = str(item.get("container-title") or "")
-    if cont:
-        if et == "article":
-            add("journaltitle" if bl else "journal", latex_text(cont, ascii_only))
-            if bl and item.get("container-title-short"):
-                add("shortjournal", latex_text(item["container-title-short"], ascii_only))
-        elif et in ("inproceedings", "incollection"):
-            add("booktitle", latex_text(cont, ascii_only))
-        elif et == "online":
-            add("organization", latex_text(cont, ascii_only))
-        elif et == "misc":
-            add("howpublished", latex_text(cont, ascii_only))
-        elif et == "book":
-            add("series", latex_text(cont, ascii_only))
-        else:
-            add("booktitle", latex_text(cont, ascii_only))
-    if item.get("collection-title") and not any(k == "series" for k, *_ in f):
-        add("series", latex_text(item["collection-title"], ascii_only))
-    if item.get("event") or item.get("event-title"):
-        if bl and et == "inproceedings":
-            add("eventtitle", latex_text(item.get("event-title") or item.get("event"), ascii_only))
+    for who in ("author", "editor") + (("translator",) if bl else ()):
+        add(who, _names(item.get(who) or [], ascii_only))
+    if item.get("container-title"):
+        add({"article": "journaltitle" if bl else "journal", "online": "organization", "misc": "howpublished",
+             "book": "series"}.get(et, "booktitle"), text(item["container-title"]))
+        if bl and et == "article":
+            add("shortjournal", text(item.get("container-title-short")))
+    if not any(k == "series" for k, *_ in f):
+        add("series", text(item.get("collection-title")))
+    if bl and et == "inproceedings":
+        add("eventtitle", text(item.get("event-title") or item.get("event")))
     pub = str(item.get("publisher") or "")
     ax = arxiv_id(item)
     if ax and re.fullmatch(r"arxiv", pub.strip(), re.I):
         pub = ""  # arXiv is the eprint archive, not a publisher
     if et in ("phdthesis", "mastersthesis"):
-        add("institution" if bl else "school", latex_text(pub, ascii_only))
+        add("institution" if bl else "school", text(pub))
     elif et in ("techreport", "report"):
-        add("institution", latex_text(pub, ascii_only))
+        add("institution", text(pub))
         if bl:
             add("type", "techreport")
     else:
-        add("publisher", latex_text(pub, ascii_only))
-    place = item.get("publisher-place") or item.get("event-place") or ""
-    add("location" if bl else "address", latex_text(place, ascii_only))
-    if item.get("edition"):
-        add("edition", latex_text(item["edition"], ascii_only))
-    add("volume", latex_text(item.get("volume", ""), ascii_only))
-    if et in ("techreport", "report"):
-        add("number", latex_text(item.get("number", ""), ascii_only) if not ax else "")
-    else:
-        add("number", latex_text(item.get("issue", ""), ascii_only))
-    add("pages", latex_text(_pages(item.get("page", "")), ascii_only))
+        add("publisher", text(pub))
+    add("location" if bl else "address", text(item.get("publisher-place") or item.get("event-place")))
+    add("edition", text(item.get("edition")))
+    add("volume", text(item.get("volume")))
+    if et not in ("techreport", "report"):
+        add("number", text(item.get("issue")))
+    elif not ax:
+        add("number", text(item.get("number")))
+    add("pages", text(_pages(item.get("page", ""))))
     dp = _date_parts(item)
     if dp:
         if bl:
-            add("date", "-".join(f"{x:04d}" if i == 0 else f"{x:02d}" for i, x in enumerate(dp)))
+            add("date", _joined(dp, "-"))
         else:
             add("year", str(dp[0]))
             if len(dp) > 1 and 1 <= dp[1] <= 12:
                 f.append(("month", _MONTHS[dp[1] - 1], "macro"))
     elif (item.get("issued") or {}).get("literal"):
-        add("year" if not bl else "date", latex_text(item["issued"]["literal"], ascii_only))
-    if item.get("DOI"):
-        add("doi", _verbatim(item["DOI"]), "verb")
+        add("date" if bl else "year", text(item["issued"]["literal"]))
+    add("doi", _verbatim(item.get("DOI")), "verb")
     if ax:
         add("eprint", _verbatim(ax), "verb")
-        add("archiveprefix" if not bl else "eprinttype", "arXiv" if not bl else "arxiv")
+        add(*(("eprinttype", "arxiv") if bl else ("archiveprefix", "arXiv")))
         cls = item.get("arxiv-class") or item.get("primaryClass") or ""
         if not cls:
             m = re.search(r"\[([a-z\-]+(?:\.[A-Za-z\-]+)?)\]", str(item.get("note", "")))
             cls = m.group(1) if m else ""
-        if cls:
-            add("primaryclass" if not bl else "eprintclass", latex_text(cls, ascii_only))
+        add("eprintclass" if bl else "primaryclass", text(cls))
         if not bl and et == "misc" and not any(k == "howpublished" for k, *_ in f):
             add("howpublished", f"arXiv:{_plain_escape(ax, True)}")  # plain.bst ignores eprint
     url = str(item.get("URL") or "")
     if url and not (item.get("DOI") and "doi.org/" in url):
         add("url", _verbatim(url), "verb")
-        if item.get("accessed") and bl:
-            ad = _date_parts(item, "accessed")
-            if ad:
-                add("urldate", "-".join(f"{x:04d}" if i == 0 else f"{x:02d}" for i, x in enumerate(ad)))
-    add("isbn", latex_text(item.get("ISBN", ""), ascii_only))
-    add("issn", latex_text(item.get("ISSN", ""), ascii_only))
-    if item.get("language") and bl:
-        lang = str(item["language"]).lower()
-        add("langid", {"en": "english", "en-us": "american", "en-gb": "british", "de": "german", "fr": "french"}.get(lang, ""))
-    if item.get("abstract"):
-        add("abstract", latex_text(" ".join(str(item["abstract"]).split()), ascii_only))
+        if bl:
+            add("urldate", _joined(_date_parts(item, "accessed"), "-"))
+    add("isbn", text(item.get("ISBN")))
+    add("issn", text(item.get("ISSN")))
+    if bl:
+        lang = str(item.get("language")).lower()
+        add("langid", {"en": "english", "en-us": "american", "en-gb": "british", "de": "german", "fr": "french"}.get(lang))
+    add("abstract", text(" ".join(str(item.get("abstract") or "").split())))
     return f
 
 
@@ -412,9 +375,8 @@ RIS_TYPES = {"article-journal": "JOUR", "article-magazine": "MGZN", "article-new
 def _ris_name(n: dict) -> str:
     if n.get("literal"):
         return n["literal"]
-    fam = " ".join(x for x in (n.get("non-dropping-particle"), n.get("family")) if x)
     given = " ".join(x for x in (n.get("given"), n.get("dropping-particle")) if x)
-    return ", ".join(x for x in (fam, given, n.get("suffix")) if x)
+    return ", ".join(x for x in (full_family(n), given, n.get("suffix")) if x)
 
 
 def to_ris(entries: list[tuple[str, dict]]) -> str:
@@ -437,8 +399,7 @@ def to_ris(entries: list[tuple[str, dict]]) -> str:
         dp = _date_parts(it)
         if dp:
             lines.append(("PY", str(dp[0])))
-            parts = [f"{dp[0]:04d}"] + [f"{x:02d}" for x in dp[1:]]
-            lines.append(("DA", "/".join(parts + [""] * (3 - len(parts))) + "/"))  # 2018/06/03/ or 2024///
+            lines.append(("DA", _joined(dp, "/") + "/" * (4 - len(dp))))  # 2018/06/03/ or 2024///
         for tag, var in (("VL", "volume"), ("IS", "issue"), ("PB", "publisher"), ("CY", "publisher-place"),
                          ("ET", "edition"), ("SN", "ISSN"), ("SN", "ISBN"), ("DO", "DOI"), ("UR", "URL"),
                          ("LA", "language")):
@@ -450,7 +411,7 @@ def to_ris(entries: list[tuple[str, dict]]) -> str:
             lines.append(("SP", parts[0]))
             if len(parts) > 1:
                 lines.append(("EP", parts[1]))
-        if t in ("RPRT",) and it.get("number") and not ax:
+        if t == "RPRT" and it.get("number") and not ax:
             lines.append(("M1", it["number"]))
         if ax:
             lines.append(("AN", f"arXiv:{ax}"))
@@ -458,9 +419,8 @@ def to_ris(entries: list[tuple[str, dict]]) -> str:
                 lines.append(("UR", f"https://arxiv.org/abs/{ax}"))
         if it.get("abstract"):
             lines.append(("AB", " ".join(str(it["abstract"]).split())))
-        lines.append(("ER", ""))
-        recs.append("\r\n".join(f"{tag}  - {_ris_value(v)}".rstrip() if tag == "ER" else f"{tag}  - {_ris_value(v)}"
-                                for tag, v in lines if v not in (None,) and (tag == "ER" or str(v).strip())))
+        recs.append("\r\n".join([f"{tag}  - {_ris_value(v)}" for tag, v in lines if v is not None and str(v).strip()]
+                                + ["ER  -"]))
     return "\r\n\r\n".join(recs) + ("\r\n" if recs else "")
 
 
@@ -470,10 +430,5 @@ def _ris_value(v) -> str:
 
 # ---------------------------------------------------------------------------------------------- CSL-JSON
 def to_csl_json(entries: list[tuple[str, dict]]) -> str:
-    out = []
-    for key, it in entries:
-        d = dict(it)
-        d["id"] = key
-        d["citation-key"] = key
-        out.append(d)
+    out = [{**it, "id": key, "citation-key": key} for key, it in entries]
     return json.dumps(out, ensure_ascii=False, indent=2) + "\n"
