@@ -9,8 +9,6 @@ this works for private questions and private papers alike.
 """
 from __future__ import annotations
 
-import math
-
 from . import chunks, locate
 
 FLOOR = {"tfidf": 0.06, "dense": 0.25}   # below this a passage isn't about it at all
@@ -31,12 +29,7 @@ def _quote(passage: str, query: str) -> str:
     if not sents:
         return passage[:300]
     ct = locate.terms(query)
-    df: dict[str, int] = {}
-    for s in sents:
-        for t in set(locate.terms(s)):
-            df[t] = df.get(t, 0) + 1
-    idf = {t: math.log(1 + len(sents) / (1 + d)) for t, d in df.items()}
-    score, text = locate._best(ct, sents, idf)
+    score, text = locate._best(ct, sents, locate.rarity(sents))
     return locate._quote(text if score > 0 else sents[0], ct)
 
 

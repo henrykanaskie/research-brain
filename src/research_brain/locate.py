@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import math
 import re
+from collections import Counter
 
 from .textscan import sub_wikilinks
 
@@ -77,10 +78,18 @@ def sentences(text: str) -> list[str]:
     return [p for p in parts if len(p) >= 12]
 
 
+def rarity(sents: list[str]) -> dict[str, float]:
+    """{term: how much it counts}, more for a term in fewer of these sentences."""
+    df = Counter(t for s in sents for t in set(terms(s)))
+    return {t: math.log(1 + len(sents) / (1 + d)) for t, d in df.items()}
+
+
+def _weights(claim_terms: list[str], idf: dict[str, float]) -> dict[str, float]:
+    return {t: idf.get(t, 1.0) * (1.6 if t[0].isdigit() else 1.0) for t in claim_terms}
+
+
 def _best(claim_terms: list[str], sents: list[str], idf: dict[str, float]) -> tuple[float, str]:
-    want = {}
-    for t in claim_terms:
-        want[t] = max(want.get(t, 0.0), idf.get(t, 1.0) * (1.6 if t[0].isdigit() else 1.0))
+    want = _weights(claim_terms, idf)
     total = sum(want.values())
     if not total or not sents:
         return 0.0, ""
@@ -103,9 +112,7 @@ def _best(claim_terms: list[str], sents: list[str], idf: dict[str, float]) -> tu
 def _rough(claim_terms: list[str], sents: list[str], idf: dict[str, float]) -> tuple[float, str]:
     """The stretch of ROUGH_SENTS sentences holding most of the claim's vocabulary: no single sentence says
     it, but the claim is drawn from around here (a paragraph, not the whole page)."""
-    want = {}
-    for t in claim_terms:
-        want[t] = max(want.get(t, 0.0), idf.get(t, 1.0) * (1.6 if t[0].isdigit() else 1.0))
+    want = _weights(claim_terms, idf)
     total = sum(want.values())
     if not total or not sents:
         return 0.0, ""
@@ -147,15 +154,7 @@ def locate(fulltext: str, page: int | None, claim: str) -> dict:
         return {"page": page, "quote": "", "score": 0.0, "moved": False, "precision": "page"}
     cand = [p for p in (page, page - 1, page + 1) if p in pages]
     sents = {p: sentences(pages[p]) for p in cand}
-    # rarity across the candidate pages' sentences
-    df: dict[str, int] = {}
-    n = 0
-    for ss in sents.values():
-        for s in ss:
-            n += 1
-            for t in set(terms(s)):
-                df[t] = df.get(t, 0) + 1
-    idf = {t: math.log(1 + n / (1 + d)) for t, d in df.items()}
+    idf = rarity([s for ss in sents.values() for s in ss])
     scored = {p: _best(ct, sents[p], idf) for p in cand}
     here = scored.get(page, (0.0, ""))
     best_p = max(scored, key=lambda p: scored[p][0])
