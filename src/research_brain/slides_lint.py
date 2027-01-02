@@ -26,6 +26,10 @@ outline slides that were joined to it or left out beside it, so the editor can s
 from __future__ import annotations
 
 import re
+from itertools import zip_longest
+
+from . import slides_design as D
+from . import slides_math as Mx
 
 BULLET_WORDS = 22  # a point on a slide: more than this is a paragraph, and is read instead of listened to
 SUB_WORDS = 16
@@ -174,17 +178,15 @@ def _fork(p: dict, **changes) -> dict:
 
 
 def _words(text) -> int:
-    from .slides_math import plain_text
-    return len(plain_text(str(text or "")).split())  # an equation counts as the characters it reads as
+    return len(Mx.plain_text(str(text or "")).split())  # an equation counts as the characters it reads as
 
 
 def _all_text(p: dict) -> list[str]:
-    from .slides_design import _flat
     out = [p.get(k) or "" for k in ("subtitle", "caption", "label", "quote", "left_title", "right_title")]
     if p.get("layout") == "two-column":
-        out += _flat(p.get("left")) + _flat(p.get("right"))
+        out += D._flat(p.get("left")) + D._flat(p.get("right"))
     else:
-        out += _flat(p.get("bullets"))
+        out += D._flat(p.get("bullets"))
     for st in p.get("steps") or []:
         out += [st.get("title", ""), st.get("text", "")]
     return [x for x in out if x]
@@ -192,7 +194,6 @@ def _all_text(p: dict) -> list[str]:
 
 def finish(planned: list[dict]) -> list[dict]:
     """Every planned slide's score, from what was repaired and what is still wrong with it."""
-    from .slides_design import _tops
     for p in planned:
         note(p, 0, "")  # every slide has a score
         p["quality"]["reasons"] = [r for r in p["quality"]["reasons"] if r]
@@ -206,19 +207,16 @@ def finish(planned: list[dict]) -> list[dict]:
         if k in ("bullets", "two-column", "stat", "table", "process", "agenda", "references", "timeline", "matrix") and not p.get("title"):
             note(p, 15, "No title: a slide needs to say what it is about")
         if k == "timeline":
-            from .slides_design import parse_date
-            unread = sum(1 for e in p.get("events") or [] if parse_date(e.get("date")) is None)
+            unread = sum(1 for e in p.get("events") or [] if D.parse_date(e.get("date")) is None)
             if unread:
                 note(p, 5, f"{unread} event{'s' if unread > 1 else ''} without a date the app can read: placed between the events beside {'them' if unread > 1 else 'it'}")
         if k in ("title", "section", "closing", "agenda", "references", "table", "timeline", "matrix", "backup"):
             continue
         n = sum(_words(x) for x in _all_text(p))
-        if n > 110:
-            note(p, 20, f"Dense: {n} words on one slide")
-        elif n > 75:
-            note(p, 10, f"Dense: {n} words on one slide")
+        if n > 75:
+            note(p, 20 if n > 110 else 10, f"Dense: {n} words on one slide")
         if k == "bullets":
-            tops = _tops(p.get("bullets") or [])
+            tops = D._tops(p.get("bullets") or [])
             if len(tops) > 6:
                 note(p, 5, f"{len(tops)} points: more than six is hard to take in")
             if len(tops) == 1 and not tops[0][1] and p.get("src") is not None:
@@ -259,8 +257,7 @@ def tighten(text: str, cap: int = BULLET_WORDS) -> tuple[str, bool]:
     otherwise it stops at the last clause that fits, or after cap words, and says so with an ellipsis."""
     text = str(text or "")
     words = text.split()
-    from . import slides_math as _Mx
-    if _Mx.has(text) and _Mx.has_math(text):
+    if Mx.has(text) and Mx.has_math(text):
         return text, False  # a point with an equation is never cut: half an equation is worse than a long point
     if len(words) <= cap:
         return text, False
@@ -286,23 +283,14 @@ def tighten(text: str, cap: int = BULLET_WORDS) -> tuple[str, bool]:
 
 def _tighten_items(items) -> tuple[list, dict]:
     """(items with long points shortened, {shortened point: [the whole point, ...]})."""
-    out: list = []
     over: dict = {}
-    for it in items or []:
-        if isinstance(it, str):
-            short, cut = tighten(it, BULLET_WORDS)
-            if cut:
-                over.setdefault(short, []).append(it)
-            out.append(short)
-        else:
-            sub = []
-            for x in it:
-                short, cut = tighten(x, SUB_WORDS)
-                if cut:
-                    over.setdefault(short, []).append(x)
-                sub.append(short)
-            out.append(sub)
-    return out, over
+
+    def one(text, cap):
+        short, cut = tighten(text, cap)
+        if cut:
+            over.setdefault(short, []).append(text)
+        return short
+    return [one(it, BULLET_WORDS) if isinstance(it, str) else [one(x, SUB_WORDS) for x in it] for it in items or []], over
 
 
 def _with_notes(notes: str, fulls: list[str]) -> str:
@@ -319,9 +307,8 @@ def _shortened(p: dict, fulls: list[str]) -> list[str]:
 
 
 def _fulls(items, over: dict) -> list[str]:
-    from .slides_design import _flat
     out = []
-    for x in _flat(items):
+    for x in D._flat(items):
         if x in over:  # two points may shorten to the same words: each takes its own whole text, in order
             out.append(over[x].pop(0) if len(over[x]) > 1 else over[x][0])
     return out
@@ -343,6 +330,16 @@ def _listed(p: dict, pts: list, why: str) -> dict | None:
         note(out, 8, why)
         return out
     return _statement(p) if p.get("title") else None
+
+
+# a kind of slide: what it can't be drawn without, the text that is left then, and what is said of it
+_NEEDS = {
+    "table": (("rows",), "caption", "A table without rows"),
+    "process": (("steps",), "", ""),
+    "timeline": (("events",), "caption", "A timeline without events"),
+    "matrix": (("options", "criteria"), "caption", "A comparison without options or criteria"),
+    "quote": (("quote",), "by", "A quote slide without a quote"),
+}
 
 
 def fix_empty(p: dict) -> dict | None:
@@ -371,16 +368,9 @@ def fix_empty(p: dict) -> dict | None:
         out = {**p, "layout": "bullets", "bullets": items, "title": title or head}
         note(out, 5, "Only one column had points: shown as a list")
         return out
-    if k == "table":
-        return p if p.get("rows") else _listed(p, [p.get("caption")], "A table without rows: shown as a list")
-    if k == "process":
-        return p if p.get("steps") else _listed(p, [], "")
-    if k == "timeline":
-        return p if p.get("events") else _listed(p, [p.get("caption")], "A timeline without events: shown as a list")
-    if k == "matrix":
-        return p if (p.get("options") and p.get("criteria")) else _listed(p, [p.get("caption")], "A comparison without options or criteria: shown as a list")
-    if k == "quote":
-        return p if p.get("quote") else _listed(p, [p.get("by")], "A quote slide without a quote: shown as a list")
+    if k in _NEEDS:
+        needs, left, why = _NEEDS[k]
+        return p if all(p.get(x) for x in needs) else _listed(p, [p.get(left)], f"{why}: shown as a list")
     if k in ("figure", "image"):
         return p if (p.get("figure") or p.get("figure_ref") or p.get("bullets") or p.get("caption") or title) else None
     return p
@@ -395,7 +385,6 @@ def _theme() -> dict:
     here fits in every theme."""
     global _MEASURE
     if _MEASURE is None:
-        from . import slides_design as D
         sample = "The quick brown fox jumps over the lazy dog 0123456789"
         _MEASURE = max(D.THEMES.values(), key=lambda t: D.G.width(sample, 20, t["body"][1]))
     return _MEASURE
@@ -403,7 +392,6 @@ def _theme() -> dict:
 
 def _top(title: str) -> float:
     """Where a content slide's text starts under its title (the tallest header of the built-in themes)."""
-    from . import slides_design as D
     w = D.W * D.G.span(1, 12)[1]
     lines = max(D.lines_for(title or "", D.G.scale(t)["heading"][0], w, t["head"][1], t["head_bold"]) for t in D.THEMES.values())
     return 0.235 if lines <= 1 else 0.305
@@ -420,30 +408,25 @@ def _items_of(tops: list) -> list:
 
 def _height(tops: list, size: float, width: float) -> float:
     """The height of a list at a size in a column width (both in fractions of the slide), measured."""
-    from . import slides_design as D
     return D.text_height(D._bullet_paras(_items_of(tops), size, _theme()), D.W * width) / D.H
 
 
 def _one_width() -> float:
-    from . import slides_design as D
     return D.G.span(1, 12)[1]
 
 
 def _two_width() -> float:
     """A column's text in a two-column slide: six columns of the grid, less the card's padding."""
-    from . import slides_design as D
     return D.G.span(1, 6)[1] - 2 * D.G.PADX
 
 
 def _two_room(y: float, heads: bool = False) -> float:
     """The height a column's list has in a two-column slide under a title that ends at y."""
-    from . import slides_design as D
     return D.G.BOTTOM - y - (2 * D.G.PADY + 0.01) - (0.1 if heads else 0.0)
 
 
 def _single(tops: list, y: float) -> float | None:
     """The size a list fits at in one column, None when it does not even at the safe size."""
-    from . import slides_design as D
     for z in D.G.steps(24, SAFE_PT):
         if _height(tops, z, _one_width()) <= D.G.BOTTOM - y:
             return float(z)
@@ -454,7 +437,6 @@ def _double(tops: list, y: float) -> tuple[float, int] | None:
     """(size, how many points go left) for the list in two balanced columns, None when it does not fit."""
     if len(tops) < 4:
         return None
-    from . import slides_design as D
     room = _two_room(y)
     width = _two_width()
     at = min(range(1, len(tops)), key=lambda k: (max(_height(tops[:k], COMFORT_PT, width), _height(tops[k:], COMFORT_PT, width)), -k))
@@ -502,8 +484,7 @@ def _partition(weights: list[float], k: int) -> list[int]:
 
 def _condense(p: dict, over: dict, cap: int) -> list[dict]:
     """A bullets slide as the fewest slides its list fits on: one column, else two columns, else continued."""
-    from .slides_design import _tops
-    tops = _tops(p.get("bullets") or [])
+    tops = D._tops(p.get("bullets") or [])
     title = p.get("title") or ""
     base_notes = p.get("notes") or ""
     over = {k: list(v) for k, v in over.items()}
@@ -537,10 +518,25 @@ def _condense(p: dict, over: dict, cap: int) -> list[dict]:
     return [made(tops, None, 0, 1)]
 
 
+def _continued(p: dict, parts: list[dict], why: str = "") -> list[dict]:
+    """One slide as several: each with what parts says of it, the title "(continued)" and no notes after the first."""
+    out = []
+    for j, changes in enumerate(parts):
+        q = _fork(p, **({**changes, "title": (p.get("title") or "") + " (continued)", "notes": ""} if j else changes))
+        if why:
+            note(q, 12, f"{why}: continued over {len(parts)} slides")
+        out.append(q)
+    return out
+
+
+def _evenly(items: list, k: int) -> list[list]:
+    size = -(-len(items) // k)
+    return [items[a:a + size] for a in range(0, len(items), size)]
+
+
 def _split_table(p: dict) -> list[dict]:
     """A table too tall for a slide even in its smallest type: continued, with its header, on as few slides as it
     needs."""
-    from . import slides_design as D
     rows = p.get("rows") or []
     t = _theme()
     y = _top(p.get("title") or "")
@@ -550,19 +546,11 @@ def _split_table(p: dict) -> list[dict]:
         return [p]
     em = D.emphasised(p)
     for k in range(2, len(rows) + 1):
-        size = -(-len(rows) // k)
-        parts = [rows[a:a + size] for a in range(0, len(rows), size)]
+        parts = _evenly(rows, k)
+        size = len(parts[0])
         if all(fits(part) for part in parts) or k == len(rows):
-            out = []
-            for j, part in enumerate(parts):
-                q = _fork(p, rows=part)
-                if j:
-                    q["title"] = (p.get("title") or "") + " (continued)"
-                    q["notes"] = ""
-                q["emphasis"] = em - j * size if em and j * size < em <= j * size + len(part) else 0
-                note(q, 12, f"The table is too long for one slide: continued over {len(parts)} slides")
-                out.append(q)
-            return out
+            return _continued(p, [{"rows": part, "emphasis": em - j * size if em and j * size < em <= j * size + len(part) else 0}
+                                  for j, part in enumerate(parts)], "The table is too long for one slide")
     return [p]
 
 
@@ -572,8 +560,8 @@ REFS_PT = 12       # references are continued on another slide rather than set s
 
 def _chunks(tops: list, k: int, width: float) -> list[list]:
     """A list of points cut into k runs of even height (fewer when it has fewer points)."""
-    k = max(1, min(k, len(tops)))
-    if k == 1:
+    k = min(k, len(tops))
+    if k <= 1:
         return [tops]
     cuts = [0, *_partition([_height([t], SMALL_PT, width) + 0.015 for t in tops], k), len(tops)]
     return [tops[a:b] for a, b in zip(cuts, cuts[1:])]
@@ -582,8 +570,7 @@ def _chunks(tops: list, k: int, width: float) -> list[list]:
 def _split_two(p: dict) -> list[dict]:
     """A two-column slide whose lists do not fit even in their smallest type: continued, each column over as few
     slides as it needs, with its headings."""
-    from .slides_design import _tops
-    left, right = _tops(p.get("left") or []), _tops(p.get("right") or [])
+    left, right = D._tops(p.get("left") or []), D._tops(p.get("right") or [])
     width = _two_width()
     heads = bool(p.get("left_title") or p.get("right_title"))
     title = p.get("title") or ""
@@ -597,25 +584,15 @@ def _split_two(p: dict) -> list[dict]:
     most = max(len(left), len(right))
     for k in range(2, most + 1):
         ls, rs = _chunks(left, k, width), _chunks(right, k, width)
-        n = max(len(ls), len(rs))
-        parts = [(ls[j] if j < len(ls) else [], rs[j] if j < len(rs) else []) for j in range(n)]
+        parts = list(zip_longest(ls, rs, fillvalue=[]))
         if all(fits(a, b, y) for a, b in parts) or k == most:
-            out = []
-            for j, (a, b) in enumerate(parts):
-                q = _fork(p, left=_items_of(a), right=_items_of(b))
-                if j:
-                    q["title"] = title + " (continued)"
-                    q["notes"] = ""
-                note(q, 12, f"Too much for one slide: continued over {len(parts)} slides")
-                out.append(q)
-            return out
+            return _continued(p, [{"left": _items_of(a), "right": _items_of(b)} for a, b in parts], "Too much for one slide")
     return [p]
 
 
 def split_refs(p: dict) -> list[dict]:
     """A references slide with more than fits in two columns of readable type: continued on as few slides as it
     needs (each slide's numbers go on from the one before: the list is one list)."""
-    from . import slides_design as D
     items = [x for x in D._flat(p.get("bullets") or []) if x]
     title = p.get("title") or ""
     t = _theme()
@@ -629,24 +606,19 @@ def split_refs(p: dict) -> list[dict]:
         return [p]
     y = _top(title + " (continued)")
     for k in range(2, len(items) + 1):
-        size = -(-len(items) // k)
-        parts = [items[a:a + size] for a in range(0, len(items), size)]
+        parts = _evenly(items, k)
         if all(fits(part, y) for part in parts) or k == len(items):
-            out = []
-            for j, part in enumerate(parts):
-                q = _fork(p, bullets=part)
-                if j:
-                    q["title"] = title + " (continued)"
-                    q["notes"] = ""
-                    q["start"] = j * size + 1
-                out.append(q)
-            return out
+            return _continued(p, [{"bullets": part, **({"start": j * len(parts[0]) + 1} if j else {})} for j, part in enumerate(parts)])
     return [p]
 
 
 # ---------------------------------------------------------------- one-point slides
 def _key(text) -> str:
     return re.sub(r"[\W_]+", " ", re.sub(r"(?:(?<!\s)\s+)?\((continued|cont\.?|\d+)\)\s*$", "", str(text or ""), flags=re.I)).strip().lower()
+
+
+def _same_title(a: dict, b: dict) -> bool:
+    return bool(_key(a.get("title"))) and _key(a.get("title")) == _key(b.get("title"))
 
 
 def _fragment(p: dict) -> str | None:
@@ -664,13 +636,12 @@ def _fragment(p: dict) -> str | None:
 def merge_fragments(slides: list[dict], cap: int) -> list[dict]:
     """A slide with one short point joins the slide before it (else the one after) when they have the same title,
     or stand next to each other in the same section; its notes and sources go with it."""
-    from .slides_design import _tops
     out: list[dict] = []
     in_section = False
     pending: dict | None = None  # a fragment waiting for the slide after it
 
     def room(q: dict) -> bool:
-        return q.get("layout") == "bullets" and not q.get("auto") and 0 < len(_tops(q.get("bullets") or [])) < min(cap, 7)
+        return q.get("layout") == "bullets" and not q.get("auto") and 0 < len(D._tops(q.get("bullets") or [])) < min(cap, 7)
 
     def join(q: dict, frag: dict, first: bool, same: bool) -> None:
         point = frag["bullets"][0]
@@ -678,7 +649,7 @@ def merge_fragments(slides: list[dict], cap: int) -> list[dict]:
         if not same and ft and _words(ft) <= 6:
             point = f"{ft.rstrip(' :.')}: {point}"
         q["bullets"] = [point, *q["bullets"]] if first else [*q["bullets"], point]
-        q["notes"] = "\n\n".join(x for x in ((frag.get("notes"), q.get("notes")) if first else (q.get("notes"), frag.get("notes"))) if x)
+        q["notes"] = _with_notes(frag.get("notes"), [q.get("notes") or ""]) if first else _with_notes(q.get("notes"), [frag.get("notes") or ""])
         q["cite"] = list(dict.fromkeys([*(q.get("cite") or []), *(frag.get("cite") or [])]))[:6]
         q["also"] = [*(q.get("also") or []), frag["src"], *(frag.get("also") or [])]
         if "_over" in frag:
@@ -687,7 +658,7 @@ def merge_fragments(slides: list[dict], cap: int) -> list[dict]:
 
     for p in slides:
         if pending is not None:
-            same = bool(_key(pending.get("title"))) and _key(pending.get("title")) == _key(p.get("title"))
+            same = _same_title(pending, p)
             if room(p) and (same or (in_section and p.get("layout") != "section")):
                 join(p, pending, True, same)
             else:
@@ -700,7 +671,7 @@ def merge_fragments(slides: list[dict], cap: int) -> list[dict]:
         frag = _fragment(p)
         prev = out[-1] if out else None
         if frag is not None and prev is not None:
-            same = bool(_key(p.get("title"))) and _key(p.get("title")) == _key(prev.get("title"))
+            same = _same_title(p, prev)
             if room(prev) and (same or in_section):
                 join(prev, p, False, same)
                 continue

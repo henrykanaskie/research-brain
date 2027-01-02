@@ -21,6 +21,9 @@ from __future__ import annotations
 
 import re
 
+from . import slides_design as D
+from . import slides_lint as L
+
 # slides that are the deck's structure, not its content: they do not count against the budget
 STRUCTURE = ("title", "section", "closing", "agenda", "references", "backup")
 EVIDENCE = ("figure", "image", "stat", "table", "matrix", "timeline")
@@ -52,6 +55,10 @@ _ASKS = _rx(r"\b(asks?|requests?|decisions?( needed)?|next steps?|needs?|support
 _ASK = _rx(r"\b(ask|try it|join|come (to|and)|talk to (me|us)|contact|find (me|us)|next steps?|call to action|help|collaborat\w+|"
            r"looking for|get involved|what you can do|use it|sign up|read the paper)\b")
 _EVIDENCE_WORDS = _rx(r"\b(evidence|results?|data|measured|shows?|proof|demonstrat\w+)\b")
+
+# a beat found by what a slide's title (or its section's) reads like
+_READS = {"question": _QUESTION, "method": _METHOD, "result": _RESULT, "meaning": _MEANING, "limits": _LIMITS, "status": _STATUS,
+          "results": _REVIEW_RESULT, "risks": _RISKS, "schedule": _SCHEDULE, "asks": _ASKS, "ask": _ASK}
 
 SKELETONS: dict[str, dict] = {
     "conference-12": {
@@ -146,10 +153,7 @@ def named(raw) -> str:
         return t
     if t in ("none", "no", "off", "free", "false"):
         return NONE
-    for sid, pat in _NAMES:
-        if re.search(pat, t, re.I):
-            return sid
-    return ""
+    return next((sid for sid, pat in _NAMES if re.search(pat, t, re.I)), "")
 
 
 def offer(text: str) -> str:
@@ -178,11 +182,6 @@ def choices() -> list[dict]:
 
 
 # ---------------------------------------------------------------- beats
-def _is_claim(text) -> bool:
-    from .slides_design import is_claim
-    return is_claim(text)
-
-
 def _has_evidence(p: dict) -> bool:
     k = p.get("layout")
     if k in ("figure", "image"):
@@ -206,41 +205,21 @@ def _meets(p: dict, beat: str, section: str) -> bool:
     both = title + " \n " + (section if k not in STRUCTURE else "")
     if k == "closing":
         if beat == "takeaway":
-            return bool(_TAKEAWAY.search(title)) or (_is_claim(title) and not title.rstrip().endswith("?"))
+            return bool(_TAKEAWAY.search(title)) or (D.is_claim(title) and not title.rstrip().endswith("?"))
         if beat in ("ask", "asks"):
-            return bool((_ASK if beat == "ask" else _ASKS).search(title + " " + str(p.get("subtitle") or "")))
+            return bool(_READS[beat].search(title + " " + str(p.get("subtitle") or "")))
         return False
     if k in STRUCTURE:
         return False
-    if beat == "question":
-        return bool(_QUESTION.search(both))
-    if beat == "method":
-        return bool(_METHOD.search(both)) or k == "process"
-    if beat == "result":
-        return bool(_RESULT.search(both)) or (_is_claim(title) and _has_evidence(p))
-    if beat == "meaning":
-        return bool(_MEANING.search(both))
-    if beat == "limits":
-        return bool(_LIMITS.search(both))
     if beat == "takeaway":
         return bool(_TAKEAWAY.search(title)) or p.get("auto") == "takeaways"
-    if beat == "status":
-        return bool(_STATUS.search(both))
-    if beat == "results":
-        return bool(_REVIEW_RESULT.search(both)) or (_is_claim(title) and _has_evidence(p))
-    if beat == "risks":
-        return bool(_RISKS.search(both))
-    if beat == "schedule":
-        return bool(_SCHEDULE.search(both)) or k == "timeline"
-    if beat == "asks":
-        return bool(_ASKS.search(both))
     if beat == "claim":
-        return _is_claim(title) or k in ("statement", "stat")
+        return D.is_claim(title) or k in ("statement", "stat")
     if beat == "evidence":
         return _has_evidence(p) or bool(_EVIDENCE_WORDS.search(title))
-    if beat == "ask":
-        return bool(_ASK.search(both))
-    return False
+    if beat in ("result", "results") and D.is_claim(title) and _has_evidence(p):
+        return True
+    return bool(_READS[beat].search(both)) or (beat, k) in (("method", "process"), ("schedule", "timeline"))
 
 
 def _main(planned: list[dict]) -> list[int]:
@@ -273,12 +252,10 @@ def beats(planned: list[dict], sk: dict) -> list[dict]:
         said = [i for i in hits if _says(planned[i], bid)]
         pool = said or hits
         # a later slide than the beat before, a slide of its own when there is one
-        nxt = next((i for i in pool if i > at), None)
-        if nxt is None:
-            nxt = next((i for i in pool if i == at), None)
-        late = False
-        if nxt is None and pool:
-            nxt, late = pool[0], True
+        nxt = next((i for i in pool if i > at), at if at in pool else None)
+        late = nxt is None and bool(pool)
+        if late:
+            nxt = pool[0]
         out.append({"id": bid, "name": name, "met": nxt is not None, "slide": nxt, "late": late})
         if nxt is not None and not late:
             at = nxt
@@ -330,7 +307,6 @@ def split(planned: list[dict]) -> tuple[list[dict], list[dict], dict | None]:
 def enforce(out: list[dict], back: list[dict], divider: dict | None, outline: dict) -> list[dict]:
     """The deck with its backup section (see the module docstring). out is the talk with its title, closing and
     references slides already in place, back and divider are split()'s; slides keep "src"."""
-    from . import slides_lint as L
     sid = named(outline.get("skeleton"))
     sk = get(sid)
     if sk:
@@ -361,7 +337,6 @@ def enforce(out: list[dict], back: list[dict], divider: dict | None, outline: di
 def review(planned: list[dict], outline: dict) -> None:
     """What the deck lacks as a talk of its kind, on the score of its first slide (and a result that is not a claim,
     or has no evidence, on that slide's)."""
-    from . import slides_lint as L
     sid = named(outline.get("skeleton"))
     sk = get(sid)
     if not sk or not planned:
@@ -386,7 +361,7 @@ def review(planned: list[dict], outline: dict) -> None:
         if b["id"] in ("result", "results") and b["met"]:
             p = planned[b["slide"]]
             if p.get("layout") not in STRUCTURE:
-                if not _is_claim(p.get("title")):
+                if not D.is_claim(p.get("title")):
                     L.note(p, 5, "The key result reads as a topic: say what was found in the title")
                 if not _has_evidence(p) and b["id"] == "result":
                     L.note(p, 5, "The key result has no evidence on its slide: a figure, a number or a table")
